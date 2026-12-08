@@ -189,6 +189,9 @@ def parse_gedcom(text: str) -> GedcomDocument:
     Raises :class:`GedcomParseError` when the text has no usable
     records at all. Everything else is best-effort with warnings.
     """
+    # Windows tools often save GEDCOM with a UTF-8 BOM; strip it
+    # so the first line is '0 HEAD', not '\ufeff0 HEAD'.
+    text = text.lstrip("\ufeff")
     lines = _parse_lines(text)
     if not lines:
         raise GedcomParseError("empty GEDCOM file")

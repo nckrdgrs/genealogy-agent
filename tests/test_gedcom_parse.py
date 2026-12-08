@@ -119,3 +119,10 @@ def test_parse_empty_and_headless_raise() -> None:
         parse_gedcom("0 @I1@ INDI\n1 NAME John /Smith/\n")
     with pytest.raises(GedcomParseError):
         parse_gedcom("this is not gedcom\n")
+
+
+def test_parse_tolerates_utf8_bom() -> None:
+    """Regression: Windows-saved GEDCOM starts with a BOM."""
+    doc = parse_gedcom("\ufeff" + GEDCOM_7)
+    assert doc.version == "7.0"
+    assert any(r.tag == "INDI" for r in doc.records)

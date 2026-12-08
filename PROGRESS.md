@@ -27,6 +27,11 @@ Last updated: 2026-12-08 (Sprint 6 delivered).
 - Sprint 6 — execution modes, reports & backup
   (GEN-100–104/120–122), delivered 2026-12-08, awaiting the
   owner's validation (incl. the unattended-week soak).
+- Sprint 6.1 hotfix — GEDCOM UTF-8 BOM tolerance, delivered
+  2026-12-08 after the owner hit `not a GEDCOM line:
+  '\ufeff0 HEAD'` importing a Windows-saved .ged file. Parser
+  strips a leading BOM; import reads `utf-8-sig`. Two
+  regression tests; suite 494 passed + 1 skipped.
 
 ## Sprint 0 — Repo skeleton, config, logging, CLI, LLM client (GEN-001/002/003/004/090)
 

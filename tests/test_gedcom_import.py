@@ -219,3 +219,13 @@ def test_import_unparseable_date_kept_verbatim(tmp_path: Path) -> None:
     claim = store.list_claims(claim_type="birth")[0]
     assert claim.date_raw == "CAL 1842"
     assert claim.date_norm == ""  # never guessed
+
+
+def test_import_tolerates_utf8_bom_file(tmp_path: Path) -> None:
+    """Regression: import failed with "not a GEDCOM line: '\\ufeff0 HEAD'"."""
+    store = TreeStore(tmp_path / "data")
+    path = tmp_path / "bom.ged"
+    path.write_bytes(b"\xef\xbb\xbf" + GEDCOM_7.encode("utf-8"))
+    result = import_gedcom(store, path)
+    assert result.persons_created == 2
+    assert result.families_created == 1

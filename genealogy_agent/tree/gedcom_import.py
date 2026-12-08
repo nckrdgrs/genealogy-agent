@@ -611,7 +611,8 @@ def import_gedcom(
     gedcom_path = Path(path)
     if not gedcom_path.is_file():
         raise FileNotFoundError(f"GEDCOM file not found: {gedcom_path}")
-    text = gedcom_path.read_text(encoding="utf-8")
+    # utf-8-sig: tolerate a UTF-8 BOM from Windows editors/tools.
+    text = gedcom_path.read_text(encoding="utf-8-sig")
     doc = parse_gedcom(text)
     run = run_id or f"import-{new_uuid()[:12]}"
     old_run_id = store.run_id
