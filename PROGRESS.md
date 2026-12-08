@@ -4,7 +4,7 @@ A record of what has been built and verified in this project. It is a
 log of delivered work only — not a todo list, not a plan, and not a
 place for upcoming work. Anything not listed here has not been built.
 
-Last updated: 2026-12-08 (Sprint 5a delivered).
+Last updated: 2026-12-08 (Sprint 5a.2 delivered).
 
 ## Status
 
@@ -21,6 +21,8 @@ Last updated: 2026-12-08 (Sprint 5a delivered).
   delivered 2026-12-08, awaiting the owner's validation. Built in
   parallel with the owner's Sprint 4d validation, at their
   direction. FamilySearch GEN-082 remains deferred.
+- Sprint 5a.2 — terminal logging verbosity (GEN-164–166),
+  delivered 2026-12-08, awaiting the owner's validation.
 
 ## Sprint 0 — Repo skeleton, config, logging, CLI, LLM client (GEN-001/002/003/004/090)
 
@@ -874,6 +876,58 @@ aggregated over time, each enable/disable/configurable.
   isolation (full dates are the documented form either way).
   Owner `run-once` smoke test now confirms rather than debugs.
   Zip rebuilt as `genealogy-agent-sprint5a.1.zip`.
+
+## Sprint 5a.2 — Terminal logging verbosity (GEN-164–166)
+
+Built and verified 2026-12-08. Owner request: file logging
+stays exactly as is; add terminal logging at a config-set
+verbosity.
+
+- **GEN-164 config + console handler.** New `logging:` config
+  section, `console_level` accepting DEBUG / INFO / WARNING /
+  ERROR / CRITICAL / OFF, case-insensitive; invalid values fail
+  fast naming `logging.console_level`. Unquoted `OFF` in YAML
+  (which parses as boolean `False`) is accepted as OFF — that
+  is how an owner will naturally write it, and a test caught
+  the trap. `setup_logging` adds a console handler on
+  **stderr** (stdout — `status --json`, exports — is never
+  polluted; the handler resolves the current `sys.stderr` at
+  emit time), OFF = no console handler. Same run-id and
+  secret-redaction filters as the file handlers. Console
+  format is compact (`HH:MM:SS LEVEL logger: message`); the
+  file format is unchanged. File handlers now carry their
+  level explicitly, so console DEBUG never leaks into the
+  files and console WARNING never suppresses file INFO.
+  Repeated `setup_logging` calls reuse the one console handler
+  (marked, never stacked); a level change between calls takes
+  effect; OFF removes it. Default `console_level: INFO` —
+  owner asked to see logs in the terminal; owner-correctable
+  (set OFF for the old file-only behaviour).
+- **GEN-165 CLI wiring + overrides.** All 23 `setup_logging`
+  call sites in `cli.py` go through one helper honouring the
+  configured level, so no command is silently file-only.
+  App-level `-v/--verbose` (DEBUG) and `-q/--quiet` (WARNING)
+  override config for that run only; using both together is
+  an error (exit 2). `genealogy status` shows the effective
+  console level in both human and `--json` output
+  (`console_log_level`). Web UI/uvicorn logging untouched.
+- **GEN-166 docs.** `config.yaml` / `config.example.yaml`
+  carry the commented `logging:` section (kept identical);
+  README gained a "Terminal logging verbosity" section.
+- Tests 449 → **471 passed + 1 skipped** (22 new in
+  `tests/test_logging.py`: handler present/absent per level
+  incl. OFF, filtering actually filters, console redaction,
+  file handlers/format unchanged, no duplicate handlers,
+  level change takes effect, invalid level fails fast,
+  case-insensitivity incl. YAML-boolean OFF, `-v`/`-q`
+  overrides, both-flags error, status shows level, and
+  `status --json` stdout pure JSON with logs on stderr).
+  Ruff clean; mypy --strict clean on 49 source files.
+  Existing tests adjusted only where behaviour legitimately
+  changed: five `status --json` tests now parse
+  `result.stdout` instead of the runner's mixed
+  `result.output` (console logs correctly go to stderr now),
+  and the example-config key-set test gained `logging`.
 
 
 ## GitHub repository

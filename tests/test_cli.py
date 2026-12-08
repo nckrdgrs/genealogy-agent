@@ -46,7 +46,7 @@ def test_status_json(isolated: Path) -> None:
     config = _write_config(isolated)
     result = runner.invoke(app, ["--config", str(config), "status", "--json"])
     assert result.exit_code == 0, result.output
-    payload = json.loads(result.output)
+    payload = json.loads(result.stdout)
     assert payload["status"] == "ok"
     assert payload["tree_seeded"] is False
     assert payload["generations_target"] == 4
@@ -59,7 +59,7 @@ def test_bare_json_flag_runs_status(isolated: Path) -> None:
     config = _write_config(isolated)
     result = runner.invoke(app, ["--config", str(config), "--json"])
     assert result.exit_code == 0, result.output
-    payload = json.loads(result.output)
+    payload = json.loads(result.stdout)
     assert payload["tree_seeded"] is False
 
 

@@ -456,7 +456,7 @@ def test_status_distinguishes_configured_from_implemented(
         app, ["--config", str(config), "status", "--json"]
     )
     assert result.exit_code == 0, result.output
-    payload = json.loads(result.output)
+    payload = json.loads(result.stdout)
     assert payload["sources"]["local_files"] == {
         "configured": True, "implemented": True,
     }
@@ -480,7 +480,7 @@ def test_data_dir_resolves_relative_to_config_file(
         app, ["--config", str(config), "status", "--json"]
     )
     assert result.exit_code == 0, result.output
-    payload = json.loads(result.output)
+    payload = json.loads(result.stdout)
     assert payload["data_dir"] == str(project / "data")
 
 

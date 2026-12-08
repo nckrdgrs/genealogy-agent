@@ -425,6 +425,34 @@ with the real Thomas (born 1842, Millbrook). Build it in code with
 `genealogy_agent.tree.fixture.build_golden_fixture(store)`; the D7
 test plan (`D7_TEST_PLAN.md`) runs its tasks against it.
 
+## Terminal logging verbosity (Sprint 5a.2)
+
+Log output also goes to the terminal, at a verbosity you control
+in `config.yaml`:
+
+```yaml
+logging:
+  console_level: INFO   # DEBUG | INFO | WARNING | ERROR | CRITICAL | OFF
+```
+
+- Default `INFO`. Levels are case-insensitive; an invalid value
+  fails fast at startup naming the key. `OFF` restores the old
+  file-only behaviour.
+- Console logs go to **stderr**, never stdout, so
+  `genealogy status --json` and exports stay machine-clean.
+  Format is compact: `HH:MM:SS LEVEL logger: message`.
+- File logging is unchanged whatever this is set to:
+  `logs/agent.log` (rotating) and `logs/runs/<run_id>/run.log`
+  keep the full timestamp + run-id format at INFO. Console
+  `DEBUG` does not leak into the files, and console `WARNING`
+  does not suppress file INFO. Secret redaction applies to the
+  terminal exactly as it does to the files.
+- Per-run override flags (app-level, before the subcommand):
+  `genealogy -v status` logs at DEBUG for that run;
+  `genealogy -q run-once` logs at WARNING. They override the
+  config value for that run only; using both together is an
+  error. `genealogy status` shows the effective console level.
+
 ## Layout
 
 ```
@@ -436,6 +464,7 @@ genealogy-agent/
     cli.py        # `genealogy` entry point
     config.py     # config.yaml loader
     logging_setup.py  # rotating logs/agent.log + logs/runs/<run_id>/
+                      # + terminal handler on stderr (GEN-164)
     llm/
       config.py   # <-- MODEL + ENDPOINT: env vars (GENEALOGY_LLM_*),
                   #     falling back to the code default (placeholder)

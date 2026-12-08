@@ -950,6 +950,52 @@ GEN-161 measurements), cache TTL.*
   to match the old spec.
   Tasks: spec edit; cross-check against PROGRESS.md decisions.
 
+### Epic E17 — Terminal logging verbosity (Sprint 5a.2)
+*Owner request 2026-12-08: file logging stays exactly as is;
+add terminal (console) logging whose verbosity is set in the
+config file.*
+
+- **GEN-164 — Logging config + console handler [3]**
+  As the owner, I want log output in the terminal at a
+  verbosity I control from `config.yaml`, without changing
+  file logging.
+  Acceptance: new `logging:` config section with
+  `console_level` accepting DEBUG / INFO / WARNING / ERROR /
+  CRITICAL / OFF (case-insensitive; invalid values fail fast
+  naming the key, per config strictness). `setup_logging`
+  adds a console handler at that level (OFF = no console
+  handler) writing to **stderr** so stdout (e.g.
+  `status --json`, exports) is never polluted. The console
+  handler carries the same run-id and secret-redaction
+  filters as the file handlers. File handlers, file format,
+  and file level are unchanged. Default `console_level: INFO`
+  (owner asked to see logs in the terminal; documented as
+  owner-correctable). Repeated `setup_logging` calls do not
+  stack duplicate console handlers; changing level between
+  calls takes effect.
+  Tasks: config model + validation; console handler; tests.
+
+- **GEN-165 — CLI verbosity override, all commands wired [2]**
+  As the owner, I want every command to honour the config
+  verbosity, with a per-run override.
+  Acceptance: every CLI command that sets up logging passes
+  the configured console level (no command silently
+  file-only); `-v/--verbose` (DEBUG) and `-q/--quiet`
+  (WARNING) flags on the app override config for that run
+  only; `genealogy status` shows the effective console level.
+  Web UI (uvicorn) logging is out of scope unless trivial.
+  Tasks: call-site wiring; flags; status line; tests.
+
+- **GEN-166 — Docs + config example [2]**
+  As a user, I want the verbosity knob documented where I
+  will look for it.
+  Acceptance: `config.yaml` / `config.example.yaml` carry the
+  `logging:` section with comments (levels, OFF, stderr
+  note); README documents terminal verbosity + flags;
+  PROGRESS.md Sprint 5a.2 section records what was built and
+  the default-level judgment call.
+  Tasks: config comments; README; PROGRESS.md.
+
 ---
 
 ## Sprint plan (proposed — owner picks the sprint to start)
@@ -1041,6 +1087,22 @@ data providers over time, each enable/disable/configurable in
 config — GEN-084 registry designed for N providers. Starts
 after owner validates Sprint 4d.*
 Done when: real searches work, rate limits respected. (SPEC P4)
+*Sprint 5a.1 hotfix 2026-12-08: live check found Chronicling
+unfiltered without `searchType=advanced` and WikiTree
+`relatives()` broken (`key=` vs `keys=`, wrong nesting); both
+fixed, mocks replaced with live shapes, zip rebuilt as
+sprint5a.1.*
+
+### Sprint 5a.2 — Terminal logging verbosity
+*Goal: logs visible in the terminal at a config-set verbosity;
+file logging unchanged. Owner request 2026-12-08.*
+Stories: GEN-164 (3), GEN-165 (2), GEN-166 (2).
+Total: 7 points.
+Done when: `logging.console_level` in config controls stderr
+log output for every command (OFF disables), `-v`/`-q` override
+per run, file logs byte-for-byte the same behaviour as before,
+redaction applies to console too, full suite green, zip
+delivered, pushed to GitHub.
 
 ### Sprint 6 — Execution modes, reports & backup
 *Goal: daemon, cron, and manual all work from one runner.*

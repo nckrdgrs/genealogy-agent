@@ -162,6 +162,16 @@ privacy:
   # was removed in GEN-159; delete it from older config files).
   living_cutoff_years: 110
 
+logging:
+  # Terminal (console) log verbosity (GEN-164): DEBUG | INFO |
+  # WARNING | ERROR | CRITICAL | OFF (case-insensitive). Console
+  # logs go to stderr, so stdout (status --json, exports) stays
+  # clean. File logging (logs/agent.log + per-run run.log) is
+  # unchanged whatever this is set to; OFF restores the old
+  # file-only behaviour. Per-run override: -v (DEBUG) / -q
+  # (WARNING) on the command line.
+  console_level: INFO
+
 paths:
   # Relative paths resolve against this config file's directory,
   # not the cwd you run the CLI from (GEN-159).

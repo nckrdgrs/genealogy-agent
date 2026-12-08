@@ -31,11 +31,13 @@ from dotenv import load_dotenv as _dotenv_load
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 __all__ = [
+    "CONSOLE_LOG_LEVELS",
     "AppConfig",
     "ConfigError",
     "DuplicatesConfig",
     "ExecutionConfig",
     "LLMArchitectureConfig",
+    "LoggingConfig",
     "PathsConfig",
     "PrivacyConfig",
     "ResearchConfig",
@@ -349,6 +351,48 @@ class PathsConfig(_StrictModel):
     logs_dir: str = "logs"
 
 
+# Terminal log verbosity levels (GEN-164). OFF means no console
+# handler at all; file logging is unaffected either way.
+CONSOLE_LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL", "OFF")
+
+
+class LoggingConfig(_StrictModel):
+    """Terminal (console) logging verbosity (GEN-164).
+
+    File logging (``logs/agent.log`` + per-run ``run.log``) is
+    unchanged by this section — it only controls the additional
+    console handler, which writes to stderr so stdout (e.g.
+    ``status --json``, exports) is never polluted. Default INFO:
+    the owner asked to see logs in the terminal
+    (owner-correctable — set ``console_level: OFF`` for the old
+    file-only behaviour).
+    """
+
+    console_level: str = "INFO"
+
+    @field_validator("console_level", mode="before")
+    @classmethod
+    def _check_console_level(cls, value: object) -> str:
+        # YAML 1.1 parses unquoted OFF/off as boolean False; that is
+        # how an owner will naturally write it, so accept it as OFF.
+        if value is False:
+            return "OFF"
+        if not isinstance(value, str):
+            raise ValueError(
+                "logging.console_level must be one of "
+                + ", ".join(CONSOLE_LOG_LEVELS)
+                + f" (got {value!r})"
+            )
+        level = value.strip().upper()
+        if level not in CONSOLE_LOG_LEVELS:
+            raise ValueError(
+                "logging.console_level must be one of "
+                + ", ".join(CONSOLE_LOG_LEVELS)
+                + f" (got {value!r})"
+            )
+        return level
+
+
 class AppConfig(_StrictModel):
     tree: TreeConfig = TreeConfig()
     research: ResearchConfig = ResearchConfig()
@@ -360,6 +404,7 @@ class AppConfig(_StrictModel):
     sources: SourcesConfig = SourcesConfig()
     privacy: PrivacyConfig = PrivacyConfig()
     paths: PathsConfig = PathsConfig()
+    logging: LoggingConfig = LoggingConfig()
 
 
 def default_config() -> AppConfig:

@@ -44,6 +44,10 @@ Commands:
 
 ``genealogy --json`` on its own runs ``status`` in JSON mode.
 ``genealogy --help`` prints help.
+Terminal log verbosity comes from ``logging.console_level`` in
+config (default INFO, stderr only; GEN-164); ``-v``/``--verbose``
+(DEBUG) and ``-q``/``--quiet`` (WARNING) override it per run
+(GEN-165). File logging is unchanged either way.
 """
 
 from __future__ import annotations
@@ -106,6 +110,29 @@ app = typer.Typer(
 )
 console = Console()
 
+# Per-run console verbosity override from -v/-q (GEN-165), set by
+# the app callback; None = use logging.console_level from config.
+_CONSOLE_LEVEL_OVERRIDE: str | None = None
+
+
+def _effective_console_level(app_config: AppConfig) -> str:
+    """Console log level for this run: -v/-q override, else config."""
+    return _CONSOLE_LEVEL_OVERRIDE or app_config.logging.console_level
+
+
+def _setup_logging(
+    app_config: AppConfig,
+) -> tuple[Any, str, Path]:
+    """setup_logging honouring the configured console verbosity.
+
+    Every command goes through here so no command is silently
+    file-only (GEN-165); file logging is unchanged.
+    """
+    return setup_logging(
+        app_config.paths.logs_dir,
+        console_level=_effective_console_level(app_config),
+    )
+
 
 def _load_app_config(config_path: Path | None) -> AppConfig:
     """Load config (or fail fast with a clear error).
@@ -160,6 +187,9 @@ def _status_payload(
         "scoring_method": config.scoring.method,
         "duplicates_method": config.duplicates.method,
         "execution_mode": config.execution.mode,
+        # Effective terminal verbosity (GEN-165): -v/-q override
+        # wins over logging.console_level from config.
+        "console_log_level": _effective_console_level(config),
         "llm_architecture": config.llm.architecture,
         "llm_provider": llm.provider,
         "llm_base_url": llm.base_url,
@@ -245,6 +275,11 @@ def _print_status(payload: dict[str, Any], as_json: bool) -> None:
             state += ", not implemented (deferred/no adapter)"
         source_bits.append(f"{name} ({state})")
     console.print("Sources: " + "; ".join(source_bits))
+    console.print(
+        "Console log level: {} (stderr; file logs unchanged)".format(
+            payload.get("console_log_level", "INFO")
+        )
+    )
     console.print(f"Runs recorded: {payload['runs_recorded']}  run_id: {payload['run_id']}")
     console.print(f"Config: {payload['config_file'] or 'built-in defaults (no config.yaml found)'}")
 
@@ -258,8 +293,30 @@ def _callback(
         help="Path to config.yaml (default: ./config.yaml, then repo config.yaml)."
     ),
     json_output: bool = typer.Option(False, "--json", help="Machine-readable JSON output."),
+    verbose: bool = typer.Option(
+        False,
+        "-v",
+        "--verbose",
+        help="Terminal logs at DEBUG for this run (overrides logging.console_level).",
+    ),
+    quiet: bool = typer.Option(
+        False,
+        "-q",
+        "--quiet",
+        help="Terminal logs at WARNING for this run (overrides logging.console_level).",
+    ),
 ) -> None:
     """Global options. With no subcommand, runs ``status``."""
+    global _CONSOLE_LEVEL_OVERRIDE
+    if verbose and quiet:
+        typer.echo(
+            "Configuration error: use only one of -v/--verbose and -q/--quiet",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+    _CONSOLE_LEVEL_OVERRIDE = (
+        "DEBUG" if verbose else "WARNING" if quiet else None
+    )
     ctx.obj = {"config": config, "json": json_output}
     if ctx.invoked_subcommand is None:
         _run_status(config=config, as_json=json_output)
@@ -268,7 +325,7 @@ def _callback(
 def _run_status(config: Path | None, as_json: bool) -> None:
     app_config = _load_app_config(config)
     config_path = config or find_config_file()
-    logger, run_id, _run_dir = setup_logging(app_config.paths.logs_dir)
+    logger, run_id, _run_dir = _setup_logging(app_config)
     payload = _status_payload(app_config, config_path, run_id)
     _print_status(payload, as_json)
     logger.info("status checked tree_seeded=%s", payload["tree_seeded"])
@@ -302,7 +359,7 @@ def llm_smoke(
     """
     obj = ctx.obj or {}
     app_config = _load_app_config(obj.get("config"))
-    _, run_id, _run_dir = setup_logging(app_config.paths.logs_dir)
+    _, run_id, _run_dir = _setup_logging(app_config)
     llm = get_llm_config()
     if llm.is_placeholder_model:
         console.print(
@@ -341,7 +398,7 @@ def backup(
     """
     obj = ctx.obj or {}
     app_config = _load_app_config(obj.get("config"))
-    _, run_id, _run_dir = setup_logging(app_config.paths.logs_dir)
+    _, run_id, _run_dir = _setup_logging(app_config)
     data_dir = Path(app_config.paths.data_dir)
     tree_db = data_dir / "tree.db"
     if not tree_db.is_file():
@@ -401,7 +458,7 @@ def export(
         raise typer.Exit(code=2)
     obj = ctx.obj or {}
     app_config = _load_app_config(obj.get("config"))
-    _, run_id, _run_dir = setup_logging(app_config.paths.logs_dir)
+    _, run_id, _run_dir = _setup_logging(app_config)
     data_dir = Path(app_config.paths.data_dir)
     if not (data_dir / "tree.db").is_file():
         console.print("[red]No tree to export yet[/red] (no tree.db — seed step is Sprint 2).")
@@ -459,7 +516,7 @@ def seed(
         raise typer.Exit(code=2)
     obj = ctx.obj or {}
     app_config = _load_app_config(obj.get("config"))
-    _, run_id, _run_dir = setup_logging(app_config.paths.logs_dir)
+    _, run_id, _run_dir = _setup_logging(app_config)
     data_dir = Path(app_config.paths.data_dir)
     if interactive:
         data = interactive_seed_data()
@@ -524,7 +581,7 @@ def import_gedcom_cmd(
     """
     obj = ctx.obj or {}
     app_config = _load_app_config(obj.get("config"))
-    _, run_id, _run_dir = setup_logging(app_config.paths.logs_dir)
+    _, run_id, _run_dir = _setup_logging(app_config)
     data_dir = Path(app_config.paths.data_dir)
     store = TreeStore(
         data_dir, auto_sync=False, actor="import",
@@ -569,7 +626,7 @@ def undo_import_cmd(
     """
     obj = ctx.obj or {}
     app_config = _load_app_config(obj.get("config"))
-    _, run_id, _run_dir = setup_logging(app_config.paths.logs_dir)
+    _, run_id, _run_dir = _setup_logging(app_config)
     data_dir = Path(app_config.paths.data_dir)
     store = TreeStore(
         data_dir, auto_sync=False, actor="user",
@@ -606,7 +663,7 @@ def import_files_cmd(
     """
     obj = ctx.obj or {}
     app_config = _load_app_config(obj.get("config"))
-    _, run_id, _run_dir = setup_logging(app_config.paths.logs_dir)
+    _, run_id, _run_dir = _setup_logging(app_config)
     data_dir = Path(app_config.paths.data_dir)
     store = TreeStore(
         data_dir, auto_sync=False, actor="import",
@@ -670,7 +727,7 @@ def webui(
         raise typer.Exit(code=2)
     obj = ctx.obj or {}
     app_config = _load_app_config(obj.get("config"))
-    _, run_id, _run_dir = setup_logging(app_config.paths.logs_dir)
+    _, run_id, _run_dir = _setup_logging(app_config)
     data_dir = Path(app_config.paths.data_dir)
     if not (data_dir / "tree.db").is_file():
         console.print(
@@ -717,7 +774,7 @@ def person(
     """Show one person + facts + sources, read-only (GEN-114)."""
     obj = ctx.obj or {}
     app_config = _load_app_config(obj.get("config"))
-    _, _run_id, _run_dir = setup_logging(app_config.paths.logs_dir)
+    _, _run_id, _run_dir = _setup_logging(app_config)
     data_dir = Path(app_config.paths.data_dir)
     _require_tree(data_dir)
     store = _open_store(app_config)
@@ -765,7 +822,7 @@ def queue(
     """List research tasks by priority (GEN-040; GEN-032 conflicts included)."""
     obj = ctx.obj or {}
     app_config = _load_app_config(obj.get("config"))
-    _, _run_id, _run_dir = setup_logging(app_config.paths.logs_dir)
+    _, _run_id, _run_dir = _setup_logging(app_config)
     data_dir = Path(app_config.paths.data_dir)
     _require_tree(data_dir)
     store = _open_store(app_config)
@@ -794,7 +851,7 @@ def scan_gaps(ctx: typer.Context) -> None:
     """Open one task per gap in the tree (GEN-040). Idempotent."""
     obj = ctx.obj or {}
     app_config = _load_app_config(obj.get("config"))
-    _, _run_id, _run_dir = setup_logging(app_config.paths.logs_dir)
+    _, _run_id, _run_dir = _setup_logging(app_config)
     data_dir = Path(app_config.paths.data_dir)
     _require_tree(data_dir)
     store = _open_store(app_config, auto_sync=True)
@@ -828,7 +885,7 @@ def duplicates(
     """
     obj = ctx.obj or {}
     app_config = _load_app_config(obj.get("config"))
-    _, _run_id, _run_dir = setup_logging(app_config.paths.logs_dir)
+    _, _run_id, _run_dir = _setup_logging(app_config)
     data_dir = Path(app_config.paths.data_dir)
     _require_tree(data_dir)
     store = _open_store(app_config)
@@ -900,7 +957,7 @@ def plan(
     """
     obj = ctx.obj or {}
     app_config = _load_app_config(obj.get("config"))
-    _, _run_id, _run_dir = setup_logging(app_config.paths.logs_dir)
+    _, _run_id, _run_dir = _setup_logging(app_config)
     data_dir = Path(app_config.paths.data_dir)
     _require_tree(data_dir)
     store = _open_store(app_config)
@@ -946,7 +1003,7 @@ def run_once(
     """
     obj = ctx.obj or {}
     app_config = _load_app_config(obj.get("config"))
-    _, run_id, _run_dir = setup_logging(app_config.paths.logs_dir)
+    _, run_id, _run_dir = _setup_logging(app_config)
     data_dir = Path(app_config.paths.data_dir)
     _require_tree(data_dir)
     store = _open_store(app_config, auto_sync=True)
@@ -983,7 +1040,7 @@ def citations(
     """List the citations of one claim (GEN-030)."""
     obj = ctx.obj or {}
     app_config = _load_app_config(obj.get("config"))
-    _, _run_id, _run_dir = setup_logging(app_config.paths.logs_dir)
+    _, _run_id, _run_dir = _setup_logging(app_config)
     data_dir = Path(app_config.paths.data_dir)
     _require_tree(data_dir)
     store = _open_store(app_config)
@@ -1013,7 +1070,7 @@ def unsourced(ctx: typer.Context) -> None:
     """List claims with no citation at all (GEN-030)."""
     obj = ctx.obj or {}
     app_config = _load_app_config(obj.get("config"))
-    _, _run_id, _run_dir = setup_logging(app_config.paths.logs_dir)
+    _, _run_id, _run_dir = _setup_logging(app_config)
     data_dir = Path(app_config.paths.data_dir)
     _require_tree(data_dir)
     store = _open_store(app_config)
@@ -1047,7 +1104,7 @@ def log(
         raise typer.Exit(code=2)
     obj = ctx.obj or {}
     app_config = _load_app_config(obj.get("config"))
-    _, _run_id, _run_dir = setup_logging(app_config.paths.logs_dir)
+    _, _run_id, _run_dir = _setup_logging(app_config)
     data_dir = Path(app_config.paths.data_dir)
     _require_tree(data_dir)
     store = _open_store(app_config)
@@ -1071,7 +1128,7 @@ def conflicts(ctx: typer.Context) -> None:
     """List direct contradictions (GEN-032)."""
     obj = ctx.obj or {}
     app_config = _load_app_config(obj.get("config"))
-    _, _run_id, _run_dir = setup_logging(app_config.paths.logs_dir)
+    _, _run_id, _run_dir = _setup_logging(app_config)
     data_dir = Path(app_config.paths.data_dir)
     _require_tree(data_dir)
     store = _open_store(app_config)
@@ -1103,7 +1160,7 @@ def undo_audit_cmd(
     """Revert one audit-log entry (GEN-113)."""
     obj = ctx.obj or {}
     app_config = _load_app_config(obj.get("config"))
-    _, _run_id, _run_dir = setup_logging(app_config.paths.logs_dir)
+    _, _run_id, _run_dir = _setup_logging(app_config)
     data_dir = Path(app_config.paths.data_dir)
     _require_tree(data_dir)
     store = _open_store(app_config, auto_sync=True)
@@ -1131,7 +1188,7 @@ def _review_list(ctx: typer.Context) -> None:
         return
     obj = ctx.obj or {}
     app_config = _load_app_config(obj.get("config"))
-    _, _run_id, _run_dir = setup_logging(app_config.paths.logs_dir)
+    _, _run_id, _run_dir = _setup_logging(app_config)
     data_dir = Path(app_config.paths.data_dir)
     _require_tree(data_dir)
     store = _open_store(app_config)
@@ -1163,7 +1220,7 @@ def _review_action_cmd(action: str) -> Any:
     ) -> None:
         obj = ctx.obj or {}
         app_config = _load_app_config(obj.get("config"))
-        _, _run_id, _run_dir = setup_logging(app_config.paths.logs_dir)
+        _, _run_id, _run_dir = _setup_logging(app_config)
         data_dir = Path(app_config.paths.data_dir)
         _require_tree(data_dir)
         store = _open_store(app_config, auto_sync=True)
@@ -1220,7 +1277,7 @@ def score(
     """
     obj = ctx.obj or {}
     app_config = _load_app_config(obj.get("config"))
-    _, _run_id, _run_dir = setup_logging(app_config.paths.logs_dir)
+    _, _run_id, _run_dir = _setup_logging(app_config)
     data_dir = Path(app_config.paths.data_dir)
     _require_tree(data_dir)
     store = _open_store(app_config)

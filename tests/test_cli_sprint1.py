@@ -161,7 +161,7 @@ def test_status_json_with_tree(isolated: Path) -> None:
     _seed_tree(isolated / "data")
     result = runner.invoke(app, ["--config", str(config), "status", "--json"])
     assert result.exit_code == 0, result.output
-    payload = json.loads(result.output)
+    payload = json.loads(result.stdout)
     assert payload["tree_seeded"] is True
     assert payload["tree_stats"]["persons"] == 2
     assert payload["tree_stats"]["claims"] == 2
