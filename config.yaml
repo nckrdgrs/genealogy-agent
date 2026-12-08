@@ -1,0 +1,131 @@
+# config.example.yaml — example configuration for the genealogy agent.
+# Copy to config.yaml and edit. All behaviour config lives here;
+# the model and endpoint are configured in Python code, in
+# genealogy_agent/llm/config.py (see SPEC.md §9), NOT here.
+# Every key below is validated by genealogy_agent/config.py (Pydantic);
+# an unknown key or an out-of-range value fails fast at startup.
+
+tree:
+  # UUID of the root (starting) person. Set by the seed step (Sprint 1).
+  root_person_id: ""
+  # Living persons are excluded from GEDCOM export / reports unless true.
+  include_living_in_exports: false
+  # G1: verified tree to exactly this many generations
+  # (to great-great-grandparents).
+  generations_target: 4
+
+research:
+  # D4: traversal strategy — bfs | priority | dfs. All three are
+  # implemented (Sprint 4); the active one is chosen here at runtime.
+  # Default, decided in Sprint 4 (GEN-046): priority. SPEC §10.1
+  # already defines the priority order (conflicts first, closest
+  # generations, easiest wins); the agreed D7 test plan fixes
+  # "priority" for the architecture experiment, so the default
+  # matches what that test measures; and G1 "all lines equally" is
+  # served by the priority scorer's generation-closeness weighting
+  # plus D10 decay, while plain BFS would work conflicts and brick
+  # walls last. "bfs" stays available here for an even fill.
+  strategy: priority
+  # Auto-add is OFF by default (auto_add_enabled: false) until the
+  # owner has reviewed at least one batch of proposals and turns it on.
+  auto_add_enabled: false
+  # Score >= auto_add_threshold may auto-add, but only if enabled above.
+  auto_add_threshold: 85
+  # Score >= propose_threshold goes to the review queue.
+  propose_threshold: 60
+  # GEN-063 bands: high >= auto_add_threshold (85), medium >=
+  # propose_threshold (60), lead >= lead_threshold (40), discard
+  # below it. Leads are kept, discards are recorded and logged.
+  lead_threshold: 40
+  # Worker bounds (GEN-048): exceeding one parks the task.
+  max_searches_per_task: 5
+  max_llm_calls_per_task: 10
+  max_task_minutes: 10
+  # Search variants per task (GEN-042): base + maiden/married +
+  # spelling + initial + phonetic, cut to this many.
+  max_variants_per_task: 8
+  # Rate limit (GEN-049): at most 1 adapter request per this many
+  # seconds, per adapter.
+  rate_limit_seconds: 2.0
+  max_tasks_per_sprint: 10
+  sprint_minutes: 60
+  sprint_interval_hours: 6
+  # No searching during these local hours.
+  quiet_hours: "22:00-06:00"
+  # D10: a hypothesis further than this many tree steps from the
+  # nearest user-approved evidence is parked, not deleted.
+  max_steps_from_approved_evidence: 3
+  # D10: gradual decay — priority = base * (decay ^ distance).
+  evidence_decay_per_step: 0.85
+  max_attempts_per_hypothesis: 3
+
+scoring:
+  # D6: weighted | bayesian | both. Both are implemented (Sprint 4);
+  # the active method is chosen here at runtime.
+  method: weighted
+  # GEN-060 weighted factors (must sum to more than 0; defaults sum
+  # to 100): source type, independence, directness, consistency,
+  # informant quality, corroboration. Each factor is normalised to
+  # 0-100, then combined by these weights.
+  weights:
+    source_type: 25
+    independence: 20
+    directness: 20
+    consistency: 15
+    informant_quality: 10
+    corroboration: 10
+  # GEN-061 Bayesian prior (0-1, exclusive) and likelihood ratios:
+  # one update per independent source that agrees. A contradicting
+  # item uses bayesian_contradiction_lr instead.
+  bayesian_prior: 0.5
+  bayesian_lr_primary: 4.0
+  bayesian_lr_derivative: 2.0
+  bayesian_lr_authored: 1.5
+  bayesian_direct_multiplier: 1.5
+  bayesian_indirect_multiplier: 0.75
+  bayesian_contradiction_lr: 0.25
+  # GEN-062 both-mode: the weighted score is the auditable base; the
+  # Bayesian posterior is the corroboration update. The final score
+  # is the weighted score, unless the Bayesian score is lower by
+  # more than this many points — then it caps the result (recorded
+  # as bayesian_cap in the breakdown). Both breakdowns are stored.
+  both_mode_divergence: 20
+
+duplicates:
+  # D5: fuzzy | llm | both. In both-mode fuzzy is the candidate filter
+  # and the LLM judge reviews candidate pairs.
+  method: both
+  merge_threshold: 85
+  review_threshold: 60
+
+execution:
+  # D8: daemon | cron | manual. All three share the same runner
+  # (Sprint 6); the active mode is chosen here at runtime.
+  mode: daemon
+
+llm:
+  # D7: test-first — the architecture (tool-calling | pipeline |
+  # hybrid) is decided by testing in Sprint 7, not on paper.
+  # "test" means: undecided, run the D7 test harness first.
+  architecture: test
+
+webui:
+  # Port for `genealogy webui`. The host is NOT configurable:
+  # the UI binds 127.0.0.1 by construction, never 0.0.0.0.
+  port: 8000
+
+sources:
+  familysearch: { enabled: false }
+  local_files: { enabled: true }
+  public_archives: { enabled: true }
+
+privacy:
+  # A person with no death date and born less than this many years ago
+  # is treated as possibly living, and is private by default.
+  living_cutoff_years: 110
+  private_by_default: true
+
+paths:
+  data_dir: "data"
+  evidence_dir: "data/evidence"
+  logs_dir: "logs"

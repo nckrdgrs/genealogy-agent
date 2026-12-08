@@ -1,0 +1,21 @@
+# Secrets and local config
+.env
+
+# Runtime data (tree, evidence, logs) — local only, never committed
+data/
+logs/
+*.db
+*.sqlite
+*.sqlite3
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.venv*/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/

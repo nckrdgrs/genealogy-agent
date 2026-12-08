@@ -1,0 +1,400 @@
+# Genealogy AI Agent
+
+Autonomous genealogy researcher and family tree builder — Python,
+local-first. It researches a family tree in the background, proposes
+only well-evidenced findings, and leaves every decision to a human
+reviewer.
+
+**Status: Sprint 2 (P1, part 2) is built.** The repo skeleton, config,
+logging, CLI, and LLM client work (Sprint 0); the fact-centric tree
+store works too (Sprint 1); and now seeding and GEDCOM import work:
+seed from your own facts or a GEDCOM file, import Ancestry exports,
+export back to GEDCOM 7 with a lossless round-trip, import local
+docs/photos/CSVs, and test against the synthetic golden-fixture
+family. Research loop, source adapters, and the D7 experiment come
+in later sprints (see `SCRUM_TODO.md`). The full design is in
+`SPEC.md` (v0.2).
+
+## First run
+
+```bash
+git clone <your-repo-url> genealogy-agent
+cd genealogy-agent
+
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
+
+cp config.example.yaml config.yaml   # edit thresholds / strategy if you like
+cp .env.example .env                 # only if you need a remote LLM key
+
+genealogy status
+```
+
+Expected: `Tree: no tree seeded yet`, plus the configured strategy,
+scoring, and LLM settings. That is the correct result before seeding
+— the seed step is Sprint 2 (see below).
+
+## Configure the model (environment variables, not in config)
+
+The model and endpoint are set with environment variables, documented
+in `.env.example`. Copy it and fill in your values:
+
+```bash
+cp .env.example .env
+```
+
+```dotenv
+GENEALOGY_LLM_PROVIDER=ollama
+GENEALOGY_LLM_BASE_URL=http://localhost:11434/v1
+GENEALOGY_LLM_MODEL=llama3.1:8b   # <-- your model here
+GENEALOGY_LLM_TEMPERATURE=0.2
+GENEALOGY_LLM_MAX_TOKENS=1024
+GENEALOGY_LLM_TIMEOUT_SECONDS=60
+GENEALOGY_LLM_MAX_RETRIES=2
+```
+
+Precedence: an explicitly passed config beats environment variables,
+environment variables beat the code defaults in
+`genealogy_agent/llm/config.py` (`DEFAULT_LLM_CONFIG`), and real
+environment variables beat values in the `.env` file. The model is
+never in `config.yaml`.
+
+The shipped default is a placeholder (`model="change-me"`) on purpose:
+**no real model has been picked for you.** Pick one — a local
+Ollama / LM Studio model, or a remote OpenAI-compatible endpoint —
+then verify it:
+
+```bash
+genealogy llm-smoke
+```
+
+It makes one small call and prints the reply. If the endpoint is
+unreachable it says so and exits non-zero. A remote endpoint needs
+its key in `.env` as `GENEALOGY_LLM_API_KEY`; local endpoints need
+no key. Keys are never hard-coded and never logged. `.env` is
+git-ignored; never commit it.
+
+## Tree store (Sprint 1)
+
+The store lives in `genealogy_agent/tree/` (`store.py`, `models.py`,
+`sync.py`, `gedcom_io.py`, `privacy.py`, `dates.py`, `places.py`) and
+`genealogy_agent/evidence/vault.py`. Key rules, all decided in Sprint 1
+and documented in those modules' docstrings (the owner may correct them):
+
+- **Fact-centric (D2):** a person row holds identity only — no dates.
+  Every fact is a claim row with source, confidence, and status
+  (`proposed / approved / rejected / preferred`). Conflicting claims
+  coexist. Preferred claim per (subject, type): highest confidence,
+  then most recently created, then smallest id.
+- **Uncertain dates:** `abt / bef / aft / range / Q1 1871` parse to a
+  normalised form plus earliest/latest bounds; raw text is always kept.
+  `abt` spans ±2 years (documented v1 convention).
+- **Hybrid sync (D1):** SQLite is the working store; `data/tree.json`
+  is the full canonical copy (every table, every claim status) and
+  `data/tree.ged` is the privacy-filtered GEDCOM 7 export view. Files
+  are written after every approved change. On divergence the newer
+  approved-change timestamp wins (then higher revision, then content
+  hash); both-sides-changed resolves to SQLite, and every resolution
+  is logged. A file-only rebuild reproduces the same
+  persons/claims/citations.
+- **Evidence vault:** files are copied into `data/evidence/` (never
+  modified), stored content-addressed by SHA-256, and hash-verified on
+  every read.
+- **Privacy:** born <110 years ago with no death date (or no known
+  birth year at all) = possibly living = private. Living persons are
+  excluded from GEDCOM exports and reports unless `--include-living`,
+  and are never sent to a source adapter.
+
+## Back up and export
+
+```bash
+genealogy backup                    # timestamped copy under data/backups/
+genealogy backup --out /path/to/dir
+genealogy export --format gedcom --out tree.ged            # living excluded
+genealogy export --format gedcom --out tree.ged --include-living
+genealogy export --format json --out tree.json             # full canonical copy
+genealogy status                    # tree stats, queue depth, sync status
+```
+
+## Set the starting person, then run
+
+Seed the tree from what you know, or from an existing GEDCOM:
+
+```bash
+genealogy seed --interactive        # prompts for you, parents, grandparents
+genealogy seed --file seed.json     # same, from a JSON file (see below)
+genealogy import-gedcom --file tree.ged
+genealogy status                    # tree stats, queue depth, last run
+genealogy scan-gaps                 # open one task per gap (idempotent)
+genealogy plan                      # planner order + distance + decayed priority
+genealogy run-once                  # work one queued task with the bounded worker
+```
+
+Seeded facts are approved claims cited to "User-supplied facts"
+(run 0, `seed-0`). Nothing is guessed: a blank answer stays
+unknown. Seeding only works into an empty tree — to add to an
+existing tree, import instead. After seeding, set the root person's
+id as `tree.root_person_id` in `config.yaml`.
+
+`seed.json` shape:
+
+```json
+{
+  "root_key": "root",
+  "persons": [
+    {"key": "root", "given_names": "Ada", "surname": "Hawthorne",
+     "sex": "F", "birth_date": "1912", "birth_place": "Millbrook",
+     "father_key": "father", "mother_key": "mother"},
+    {"key": "father", "given_names": "Samuel", "surname": "Hawthorne",
+     "sex": "M", "birth_date": "1880"}
+  ]
+}
+```
+
+Dates use the same uncertain-date words as everywhere else
+(`abt 1842`, `bef 1900`, `Q1 1871`). `father_key` / `mother_key` /
+`spouse_key` link people; families are derived from those links.
+
+## Importing a GEDCOM (incl. Ancestry)
+
+```bash
+genealogy import-gedcom --file tree.ged
+genealogy undo-import <run_id>      # reverses that one import
+genealogy import-files note.txt census.csv scan.jpg   # local evidence
+```
+
+GEDCOM 7 imports fully; GEDCOM 5.5.1 imports best-effort with a
+warning for lossy fields. Imported facts start as **proposed**
+claims (confidence 50, "imported, unverified") — including Ancestry
+facts — and are always cited, so their origin is traceable. They
+become tree facts only when approved. Re-importing the same file
+adds nothing (persons/families/claims are deduped). Undo deletes
+exactly what that import created; anything later work attached new
+facts to is left in place and reported.
+
+**Ancestry.com export steps** (no login or scraping by the agent —
+you download the file yourself):
+
+1. In Ancestry, open your tree → Tree Settings → "Download your
+   GEDCOM file" (under "Manage your tree").
+2. Save the `.ged` file, then run
+   `genealogy import-gedcom --file <that file>`.
+3. The import is detected as Ancestry automatically (header +
+   `_APID` tags): facts are labelled with source Ancestry, Ancestry
+   person ids are kept as external ids, and every fact stays
+   proposed until it passes the same evidence check as any other
+   claim.
+
+Local files (`.ged .csv .pdf .jpg .png .tiff .txt .md`) are hashed
+and copied into the evidence vault; text files are transcribed
+verbatim plus a normalised extraction (both kept, method labelled);
+binary files have no text extraction in v1 — add a manual
+transcription if needed. A `.ged` given to `import-files` is routed
+to the GEDCOM import. Every file import is reversible via its run
+id (`genealogy undo-import <run_id>`).
+
+## Web UI — review queue (Sprint 3, D9)
+
+The primary review interface is a local web UI:
+
+```bash
+genealogy webui            # http://127.0.0.1:8000/queue
+genealogy webui --port 8123
+```
+
+It binds **127.0.0.1 only** — never `0.0.0.0`. There is no login in
+v1: anyone on this machine can reach it, no one else can. The port
+is `webui.port` in `config.yaml` (default 8000); the host is not
+configurable, by design.
+
+Pages:
+
+- **Review queue** (`/queue`) — pending proposals with person,
+  proposed change (diff), evidence links, confidence + score
+  breakdown, conflicts, and distance from approved evidence (D10).
+  Filter by status, person, or minimum confidence. Review forms
+  take `approve`, `reject`, `approve_with_edit`, `merge_duplicate`,
+  `keep_separate`, or `defer` — each with a reason, kept on the
+  proposal. Rejected proposals are never re-proposed.
+- **Person** (`/person/<id>`) — claims with status, source,
+  confidence, and evidence links. Read-only: facts are never edited
+  directly here; edits go through proposals.
+- **Tree** (`/tree`) — read-only overview of persons.
+- **Conflicts** (`/conflicts`) — direct contradictions, side by side.
+  Any finding touching a contradicted fact is forced to Propose,
+  regardless of score.
+- **Research log** (`/log?person=<id>` or `?claim=<id>`) — what was
+  searched, found, and rejected, and why; `?format=md` downloads it
+  as Markdown. Negative searches are logged with the exact query
+  and date range.
+- **Audit log** (`/audit`) — every tree change with before/after
+  data, and an Undo button per entry. The revert itself is logged.
+
+The same review actions exist on the CLI: `genealogy review`
+lists pending proposals, `genealogy review approve|reject|defer|
+merge|keep-separate|edit <id> --note "..."`, `genealogy person <id>`,
+`genealogy queue`, `genealogy conflicts`, `genealogy citations
+--claim <id>`, `genealogy unsourced`, `genealogy log --person <id>
+| --claim <id>`, `genealogy undo-audit <audit_id>`.
+
+Living-person privacy applies in the UI exactly as in exports:
+possibly living persons are hidden unless `?include_living=1` is
+passed explicitly — the same opt-in as `--include-living`.
+
+## Research engine — planner & worker (Sprint 4a)
+
+The queue holds one task per gap (`missing_event`, `unsourced_fact`,
+`brick_wall`, `conflict`, `duplicate_review`, `place_standardise`,
+`source_check`), persisted in SQLite with status open / in_progress /
+done / parked / blocked. `genealogy scan-gaps` finds the gaps;
+`genealogy plan` shows the planner's order with the D10 distance and
+decayed priority of each task; `genealogy run-once` works the top
+task(s) with the bounded worker.
+
+- **Planner (D4):** all three strategies implement one interface,
+  chosen by `research.strategy` in config. Default is `priority`
+  (decided Sprint 4, GEN-046): SPEC §10.1 already defines the
+  priority order (conflicts first, closest generations, easiest
+  wins); the agreed D7 test plan fixes `priority` for the
+  architecture experiment; and G1 "all lines equally" is served by
+  the priority scorer's generation-closeness weighting plus D10
+  decay, while plain BFS would work conflicts and brick walls last.
+  `bfs` (generation by generation) and `dfs` (one line down, then
+  the next) stay available in config. An invalid value fails fast.
+- **Decay (D10):** priority is `base * (decay ^ distance)`, distance
+  being tree steps to the nearest person with user-approved
+  evidence (`research.evidence_decay_per_step`, default 0.85).
+  Beyond `research.max_steps_from_approved_evidence` (default 3)
+  a task is parked, not deleted; approving closer evidence
+  re-opens it on the next plan.
+- **Worker (GEN-048/050):** bounded — max 5 searches, 10 LLM calls,
+  10 wall-clock minutes per task; exceeding a bound parks the task.
+  Hypotheses (1–3 per task) are logged before searching; a
+  contradicted hypothesis is never re-searched blindly. Findings
+  are written incrementally; a crash leaves the task `in_progress`
+  and the next run resumes it without duplicating findings or
+  proposals. A hypothesis with no new information after
+  `max_attempts_per_hypothesis` (default 3) attempts parks its task
+  with a "next try when…" note. Findings are scored (see below)
+  and acted on by band: medium/high go to the review queue as
+  proposals, high auto-adds only when auto-add is explicitly
+  enabled (OFF by default). The worker never sends living-person
+  data to an adapter.
+- **Cache & rate limiting (GEN-049):** cache key is query + adapter
+  + date; at most 1 request per 2 s per adapter, with exponential
+  back-off on 429/5xx; a blocked adapter is logged and skipped.
+
+Adapters are mock until Sprint 5, so `run-once` searches canned
+results; the LLM judge runs only when a real model is configured,
+otherwise results are recorded as leads.
+
+## Evidence scoring (Sprint 4b, D6)
+
+Every judged result is scored by the configured D6 scorer
+(`scoring.method` in config: `weighted` | `bayesian` | `both`).
+The scorers are deterministic rules and Bayesian math only — the
+LLM judge decides *whether* a record supports a hypothesis, the
+scorer decides *how much* that support is worth. LLM-assigned
+scoring is not the driver. Every scored finding keeps its full
+breakdown in storage (`genealogy score --finding <id>` shows it,
+and the review queue shows the score, band, and breakdown).
+
+- **Weighted (GEN-060):** six factors, each normalised to 0–100
+  and combined by `scoring.weights` (defaults: source type 25,
+  independence 20, directness 20, consistency 15, informant
+  quality 10, corroboration 10). Primary sources score 100,
+  derivative 60, authored 35; independence counts agreeing
+  sources (1 → 40, 2 → 75, 3+ → 100); directness, consistency,
+  and corroboration (date / place / relative signals) are derived
+  from the record and the hypothesis.
+- **Bayesian (GEN-061):** prior `scoring.bayesian_prior`
+  (default 0.5) updated by one likelihood ratio per independent
+  source: primary 4.0, derivative 2.0, authored 1.5, times 1.5
+  when the record names the person directly (0.75 when indirect);
+  a contradicting item uses 0.25. The stored breakdown keeps the
+  prior, every update, and the posterior.
+- **Both-mode (GEN-062):** the weighted score is the auditable
+  base; the Bayesian posterior is the corroboration update. The
+  final score is the weighted score, unless the Bayesian score is
+  lower by more than `scoring.both_mode_divergence` (default 20
+  points) — then the finding is capped at the Bayesian score and
+  the breakdown records `bayesian_cap`. Corroboration can only
+  temper the base when the evidence does not cohere; it never
+  silently inflates it. Both breakdowns are stored.
+- **Bands (GEN-063):** high ≥ 85, medium ≥ 60, lead ≥ 40, discard
+  below 40 (thresholds are `research.auto_add_threshold`,
+  `research.propose_threshold`, `research.lead_threshold`, all
+  config). High proposes — or auto-adds, but only when
+  `research.auto_add_enabled` is explicitly turned on (it is OFF
+  by default and stays off); medium proposes; lead is kept as a
+  lead; discard is recorded and logged, never proposed. A
+  contradicting record is always recorded as disproven, whatever
+  its score.
+
+## Golden fixture family (for testing, Sprint 7 / D7)
+
+`tests/fixtures/golden_family.ged` is a synthetic 4-generation
+family (~30 people, the Hawthornes of Millbrook, Alder County —
+invented people, places, and dates, no real data) with census and
+birth records, plus one planted distractor: a second Thomas
+Hawthorne, born 1845 in Cedar County, who must never be merged
+with the real Thomas (born 1842, Millbrook). Build it in code with
+`genealogy_agent.tree.fixture.build_golden_fixture(store)`; the D7
+test plan (`D7_TEST_PLAN.md`) runs its tasks against it.
+
+## Layout
+
+```
+genealogy-agent/
+  SPEC.md / SCRUM_TODO.md / D7_TEST_PLAN.md   # design + backlog + D7 test plan
+  config.yaml / config.example.yaml          # behaviour config (Pydantic-validated)
+  .env.example                                # secrets template (dummy values only)
+  genealogy_agent/
+    cli.py        # `genealogy` entry point
+    config.py     # config.yaml loader
+    logging_setup.py  # rotating logs/agent.log + logs/runs/<run_id>/
+    audit.py      # audit log hook (logs/audit.jsonl)
+    llm/
+      config.py   # <-- MODEL + ENDPOINT: env vars (GENEALOGY_LLM_*),
+                  #     falling back to the code default (placeholder)
+      client.py   # LLMClient protocol + OpenAI-compatible adapter
+      prompts/    # versioned prompt files (Sprint 7)
+    skills/       # D7 skills file (Sprint 7)
+    tree/         # store, sync, GEDCOM, privacy, dates, seed, import,
+                  # file import, golden fixture (Sprints 1–2);
+                  # citations, research log, conflicts, distance,
+                  # review service (Sprint 3)
+    research/     # Sprint 4a: queue, hypotheses, variants, planner,
+                  # adapters (mock), cache/rate limit, worker
+    webui/        # Sprint 3: FastAPI review UI (localhost only)
+    evidence/     # Sprint 1: evidence vault (hash-verified file store)
+  tests/          # pytest suite (mock LLM + mock HTTP only)
+  tests/fixtures/ # golden fixture GEDCOM (GEN-140)
+  data/ logs/     # runtime data, git-ignored, created on first run
+```
+
+Behaviour (thresholds, strategy, schedule, sources) is configured in
+`config.yaml`; the model is configured with environment variables
+(see above). That separation is intentional (SPEC §9, §15).
+
+Key defaults: research strategy `priority`, scoring `weighted`,
+duplicates `both` (fuzzy filter + LLM judge), execution `daemon`,
+4 generations (G1), D10 decay 0.85/step with a 3-step limit, and
+**auto-add OFF** until you have reviewed a batch of proposals and
+turn it on in `config.yaml`.
+
+## Development
+
+```bash
+pytest            # tests (no network, no real LLM, no real credentials)
+ruff check .      # lint
+mypy .            # strict type checking
+```
+
+## Privacy
+
+All tree data, evidence, logs, and config live on your machine by
+default. Living persons are private by default. No data leaves the
+machine except to a source adapter you explicitly enable, or to the
+LLM endpoint you configure in code. No secrets in code, logs, or git.

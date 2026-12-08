@@ -1,0 +1,579 @@
+# Progress Report — Genealogy Agent
+
+A record of what has been built and verified in this project. It is a
+log of delivered work only — not a todo list, not a plan, and not a
+place for upcoming work. Anything not listed here has not been built.
+
+Last updated: 2026-12-08 (Sprint 4b delivered).
+
+## Status
+
+- Sprint 0 — delivered 2026-12-07, validated by the owner on their machine.
+- Sprint 1 — delivered 2026-12-07, validated by the owner on their machine.
+- Sprint 2 — delivered 2026-12-07, validated by the owner on their machine.
+- Sprint 3 — delivered 2026-12-07, validated by the owner on their machine.
+- Sprint 4a — delivered 2026-12-08, validated by the owner on their machine.
+- Sprint 4b — delivered 2026-12-08, awaiting the owner's validation.
+
+## Sprint 0 — Repo skeleton, config, logging, CLI, LLM client (GEN-001/002/003/004/090)
+
+Built and verified 2026-12-07.
+
+- Repo skeleton: Python 3.12+, `pyproject.toml`, MIT license, README,
+  `.gitignore`, `config.yaml` / `config.example.yaml`, `.env.example`.
+- Config: Pydantic v2 models, `extra="forbid"` (unknown keys fail fast),
+  missing `config.yaml` falls back to built-in defaults. Auto-add is OFF
+  by default. Defaults include generations target 4, research strategy
+  `priority`, scoring `weighted`, duplicates `both`, execution `daemon`,
+  evidence decay 0.85 per step, 3-step limit.
+- Logging: rotating `logs/agent.log`, per-run `logs/runs/<run_id>/run.log`,
+  run id on every line, secret-redacting filter. `logs/audit.jsonl`
+  writer exists; no state-changing command wrote to it yet at this point.
+- CLI (Typer): `genealogy status`, `genealogy status --json`,
+  `genealogy llm-smoke`, `genealogy version`.
+- LLM client: OpenAI-compatible httpx client (`complete`, `complete_json`),
+  retries on 429/5xx, invalid JSON retried once then fails, `trust_env=False`,
+  API key from env only, never logged. `FakeLLMClient` for tests. Only
+  `client.py` imports httpx.
+- Verification: 42 pytest tests passed; ruff clean; mypy --strict clean
+  (14 source files). Fresh-extract smoke test passed.
+
+## Sprint 1 — Core store: fact-centric + hybrid sync (GEN-010–016)
+
+Built and verified 2026-12-07.
+
+- Persons/families: `persons` (UUID, names, sex, living/deceased/unknown,
+  privacy flag), `families`, `person_family` (child/spouse), `external_ids`
+  (FamilySearch/Ancestry as external identifiers only, never the key).
+  Migration 001 (`create_all` + `schema_migrations` row, no Alembic).
+- Claims (D2): every fact is its own claim row (subject, claim_type,
+  value/date/place raw + normalised, qualifier, status
+  proposed/approved/rejected/preferred, confidence). Person rows hold no
+  birth/death dates. Conflicting claims coexist and are listable.
+  Preferred-claim selector with an explicit rule, logged to the audit log.
+- Uncertain dates, name variants, places: parser for `abt 1842`,
+  `bef 1900`, `aft 1850`, `1840–1850`, `Q1 1871`, ISO dates, day-month-year,
+  month-year. Name-variant table (aka/maiden/married/spelling/birth).
+  Cosmetic place normalisation, no external gazetteer. Round-trip
+  preserves raw text.
+- Sources, citations, evidence vault (D3): `sources`, `citations`
+  (fact → source → evidence), `evidence` (file path, SHA-256, MIME,
+  extracted text). Originals are only ever read, never modified. Stored
+  files are content-addressed by hash and verified on every read.
+- Provenance: `research_tasks`, `hypotheses`, `findings`, `proposals`,
+  `audit_log`, `runs`. Every tree change writes an audit-log row with
+  before/after JSON.
+- Hybrid sync (D1): `data/tree.json` (full canonical copy) and
+  `data/tree.ged` (GEDCOM 7 export view, preferred claims only) written
+  after every store mutation and on export/backup. Atomic temp+rename
+  writes. Divergence resolves by newer approved-change timestamp, then
+  revision, then content hash; both-sides-changed resolves to SQLite,
+  always logged. A file-only rebuild reproduces identical
+  persons/claims/citations (tested).
+- Privacy: born under 110 years ago with no death date counts as possibly
+  living and is private. GEDCOM export and reports exclude living persons
+  unless `--include-living` is passed. Adapter guard blocks living-person
+  data from source adapters.
+- New commands: `genealogy backup`, `genealogy export --format gedcom|json
+  [--include-living]`; `genealogy status` reports tree stats and sync status.
+- Verification: 151 pytest tests passed (42 from Sprint 0 + 109 new);
+  ruff clean; mypy --strict clean (21 source files). Fresh-extract smoke
+  test passed.
+- Fix after delivery: two tests assumed the model would always be the
+  `change-me` placeholder and failed once the owner set a real model.
+  Both now pin their own config and pass with either a placeholder or a
+  real model (verified 151 passed both ways).
+
+## Sprint 2 — Seed & GEDCOM (GEN-020–024, GEN-140)
+
+Built and verified 2026-12-07.
+
+- Seed: `genealogy seed --interactive` / `--file seed.json`. Pydantic
+  seed schema; creates the root person plus parents/grandparents as
+  claims with status `approved`, confidence 100, cited to a
+  `User-supplied facts` source. Families derived from the stated links.
+  Logged as run 0. Seeding into a non-empty tree is refused. Blank
+  fields stay unknown — the agent never invents seed facts.
+- GEDCOM 7 import: in-house parser (`gedcom_parse.py`, `gedcom_import.py`),
+  `genealogy import-gedcom`. Creates persons/families/claims with
+  citations where present. Imported claims start `proposed`, confidence 50.
+  GEDCOM 5.5.1 imports best-effort with warning logs for lossy fields.
+  Unparseable dates are kept verbatim with an empty norm, never guessed.
+  Re-import is idempotent. `genealogy undo-import <run_id>` reverses an
+  import run (vault files are never deleted by undo — only rows).
+- Ancestry path: auto-detected from the file header (`SOUR Ancestry.com`
+  or `_APID` tags). Ancestry facts are claims with source `Ancestry`, never
+  verified on import. `_APID`/`_UID` kept as external ids. No Ancestry
+  login or scraping. Download steps documented in the README. Tested with
+  a synthetic Ancestry-style GEDCOM.
+- GEDCOM 7 export: all event types (including `EVEN`+`TYPE`), person/family/
+  source notes, name variants, citation quotes. Export → import round-trip
+  on the golden fixture loses nothing: 30 persons, 10 families, 115 claims,
+  115 citations.
+- Local file import: `genealogy import-files` for
+  `.ged/.csv/.pdf/.jpg/.png/.tiff/.txt/.md`. `.ged` routes to the GEDCOM
+  import; other files are hashed and vaulted (original never modified).
+  Transcriptions table (migration 002): verbatim text + normalised
+  extraction, method labelled (`verbatim` / `none` for binary — no OCR or
+  PDF extraction in v1, nothing invented). Reversible via the same undo
+  mechanism.
+- Golden fixture (GEN-140): 30 synthetic people (29 Hawthornes of
+  fictional Millbrook, Alder County, plus 1 distractor), 10 families,
+  115 claims, 115 citations, 7 sources; 4 generations from root Elias;
+  census (1850/1880/1900) and birth records cited. Distractor: a second
+  Thomas Hawthorne, b. 1845 in Cedar County, vs the real Thomas, b. 1842
+  in Millbrook — tests assert the two stay separate persons with no
+  family link, including after GEDCOM import. No real living-person data.
+- New commands: `seed`, `import-gedcom`, `undo-import`, `import-files`.
+- Verification: 200 pytest tests passed (158 from Sprints 0–1 + 42 new);
+  ruff clean; mypy --strict clean (26 source files). Fresh-extract smoke
+  test passed. CLI end-to-end checked: seed → status → import-files →
+  import-gedcom (fixture) → undo-import, with undo restoring the
+  seeded-only tree.
+- Bugs found and fixed during verification: export dropped multi-valued
+  facts (a second residence was lost in round-trip) — single-valued facts
+  still export preferred-only; multi-valued facts (residence, occupation,
+  immigration, military, relationship) now export every approved/preferred
+  claim, oldest first. A name claim in GEDCOM form exported with a double
+  slash. Citation children (`PAGE`/`DATA`/`TEXT` under `SOUR`) were
+  wrongly flagged as unmapped tags.
+
+## Sprint 3 — Evidence, citations & web UI review (GEN-030–032, GEN-110–114)
+
+Built and verified 2026-12-07.
+
+- Citation workflow (GEN-030): a claim may have any number of
+  citations (source + evidence + page + quote); claims with 0
+  citations are listed as unsourced (`genealogy unsourced`,
+  `genealogy citations --claim <id>`). Rejected claims are not
+  listed as unsourced — a rejected fact is judged wrong, not a gap.
+- Research log (GEN-031): per-person and per-fact log views (CLI +
+  web UI) built on the Sprint 1 provenance tables
+  (`research_tasks` → `hypotheses` → `findings`), no duplicate log
+  tables. `log_search` records one search as task + hypothesis +
+  finding; a negative search is a finding with outcome `no_result`
+  carrying the exact query and date range (FR-R5). Markdown export
+  (`genealogy log --person <id> | --claim <id> [--out FILE]`,
+  `/log?format=md`).
+- Conflict display (GEN-032): direct contradictions are two
+  approved/preferred claims about the same subject and single-valued
+  fact (birth, death, burial, baptism, marriage, divorce) with
+  different values. Multi-valued facts (residence, occupation, …)
+  never conflict; `name` claims never conflict (variants, not
+  contradictions). Any finding touching a contradicted fact is
+  forced to Propose regardless of score, and a pending proposal is
+  opened (`force_propose_on_conflict`). Each conflict syncs to an
+  open `conflict` research task (`genealogy conflicts`,
+  `genealogy queue`, conflicts section on the queue page).
+- Evidence distance (D10): BFS over the person/family graph to the
+  nearest person with approved evidence (an approved/preferred claim
+  with ≥1 citation). Proposed claims do not count. Distance `None`
+  (no approved evidence anywhere reachable) parks the hypothesis
+  (decayed priority 0.0). Priority decays as
+  `base * (decay ^ distance)`.
+- Web UI skeleton (GEN-110): FastAPI + uvicorn (chosen because it is
+  Pydantic-native like the rest of the codebase, and its TestClient
+  runs on httpx, already a dependency; `python-multipart` is required
+  for form posts). `genealogy webui` starts it; it binds 127.0.0.1
+  only — the host is a constant, not a setting, so no config value
+  can expose it; `--host` other than 127.0.0.1/localhost is refused.
+  No auth in v1, documented on every page and in the README. Port is
+  `webui.port` in `config.yaml` (default 8000).
+- Review queue (GEN-111): `/queue` lists proposals with person,
+  proposed change (diff), evidence links, confidence + score
+  breakdown, conflicts, and distance from approved evidence (D10);
+  filters by status / person / minimum confidence.
+- Review actions (GEN-112): `approve`, `reject`, `approve_with_edit`,
+  `merge_duplicate`, `keep_separate`, `defer` — each with a reason,
+  kept on the proposal row; every action is audit-logged. All six
+  actions are implemented once in `tree/review.py` and shared by the
+  CLI and the web UI. Rejected proposals are never re-proposed:
+  `propose_change` refuses a change identical to a rejected one,
+  naming the earlier reason. `merge_duplicate` re-points the removed
+  person's claims, memberships, external ids, and name variants at
+  the kept person, keeps the removed name as an `aka` variant, and
+  deletes the removed person in one transaction. `keep_separate`
+  records the decision on the proposal; no tree change.
+- Undo from the UI (GEN-113): any single-row agent change can be
+  reverted from the audit log (`/audit` Undo buttons,
+  `genealogy undo-audit <audit_id>`, `TreeStore.revert_audit_entry`).
+  A creation is undone by deleting the row, a deletion by restoring
+  the before snapshot, an update by restoring before values;
+  preferred claims are re-selected afterwards. The revert itself is
+  audit-logged. Imports, merges, backups, exports, and seed have
+  their own undo paths and raise here.
+- Tree & person view (GEN-114): `/person/<id>` lists claims with
+  status, source, confidence, and evidence links; `/tree` is a
+  read-only overview. No fact editing in the UI — edits go through
+  proposals. Evidence files download from `/evidence/<id>`
+  (hash-verified).
+- Living-person privacy applies in the UI exactly as in exports:
+  possibly living persons are hidden in queue, person, tree, and
+  conflict views unless `?include_living=1` is passed explicitly.
+- New CLI commands: `webui`, `review` (+ `approve`/`reject`/`defer`/
+  `merge`/`keep-separate`/`edit` subcommands, `--note` required),
+  `person`, `queue`, `citations`, `unsourced`, `log`, `conflicts`,
+  `undo-audit`.
+- Verification: 263 pytest tests passed (200 from Sprints 0–2 + 63
+  new); ruff clean; mypy --strict clean (35 source files).
+  Fresh-extract smoke test passed, including starting the web UI on
+  localhost and serving the queue page. Test files carry the same
+  pre-existing mypy gaps as in earlier sprints (mypy is run on the
+  package only, as before).
+- Bugs found and fixed during verification: `merge_persons` never
+  added the removed person's name as an `aka` variant (the name was
+  in the set it was checked against); FastAPI form posts need
+  `python-multipart` (added as a dependency); the queue page showed
+  no proposal id for reviewed proposals (a Proposal column was
+  added).
+
+## Sprint 4a — Research engine: planner, decay & worker (GEN-040–050)
+
+Built and verified 2026-12-08. Sprint 4 split into 4a (planner +
+decay), 4b (scoring), 4c (duplicates); only 4a was built here. No
+real source adapters (Sprint 5) and no real LLM research (Sprint 7
+D7): the worker runs against mock adapters and the FakeLLMClient,
+with the same bounds the real worker will use.
+
+- Task queue (GEN-040): `genealogy_agent/research/queue.py`. Task
+  types are `missing_event`, `unsourced_fact`, `brick_wall`,
+  `conflict`, `duplicate_review`, `place_standardise`,
+  `source_check`; statuses are open / in_progress / done / parked /
+  blocked. Reuses the Sprint 1 `research_tasks` table (a
+  `priority` column was added — the table had no priority field).
+  `scan_gaps` opens tasks for missing vital events, unsourced
+  claims, conflicts, and duplicates; it is idempotent and skips
+  any person that already has a live (non-done) task of the same
+  type. `genealogy queue` was extended with a `--status` filter
+  instead of a second queue command.
+- Hypothesis generation (GEN-041):
+  `genealogy_agent/research/hypotheses.py`. 1–3 testable
+  hypotheses per task, generated and logged BEFORE any search.
+  Statuses open / supported / contradicted / inconclusive. A
+  contradicted hypothesis is marked and its reason kept, so it is
+  not re-searched blindly. Hypothesis templates are deterministic
+  and built from the person's name, relatives' birth years, and
+  known places; no LLM call is used to generate them.
+- Name-variant & search-variant generation (GEN-042):
+  `genealogy_agent/research/variants.py`. Spelling, initial,
+  maiden/married, and phonetic (Soundex) variants; bounded by
+  `research.max_variants_per_task` (default 8). The variant list
+  for each search is logged (`variants_log_line`, one log line per
+  hypothesis round). Maiden/married variants come from marriage
+  claims and the stored `aka` name variants; Soundex is the classic
+  algorithm (retains the first letter, collapses H/W, drops
+  vowels).
+- Planners (GEN-043/044/045/046):
+  `genealogy_agent/research/planner.py`. All three strategies
+  implement the same `Planner` protocol and return the same
+  `Plan` (ordered tasks + parked tasks with reasons). BFS visits
+  generation by generation; priority scores gaps by configurable
+  weights (conflicts first, closest generations, easiest wins)
+  and sorts ties by (strategy visit index, priority, created);
+  DFS follows one line down then the next, visiting parents
+  before spouses/children/siblings at each step. The strategy is
+  read at runtime from `research.strategy` (`bfs | priority |
+  dfs`); an invalid value fails fast with a clear error. Default
+  is `priority` (GEN-046 decision, recorded below).
+- Evidence-distance gradual decay (GEN-047, D10):
+  `genealogy_agent/research/planner.py` reuses the Sprint 3
+  `tree/distance.py` BFS (no second distance calculator). A
+  hypothesis beyond `research.max_steps_from_approved_evidence`
+  (default 3) is parked, not deleted; approving closer evidence
+  re-prioritises it (`reprioritise`, tested: approving a close
+  fact lifts a parked task back into the order). Every planner
+  log line includes distance and decayed priority
+  (`priority = base * (decay ^ distance)`, decay 0.85).
+- Worker (GEN-048): `genealogy_agent/research/worker.py`. Picks
+  tasks via the configured planner, generates hypotheses, runs
+  bounded mock searches, writes findings incrementally, and
+  proposes through the Sprint 3 review/proposal path — it never
+  auto-adds and never approves its own findings. Bounds:
+  `max_searches_per_task` 5, `max_llm_calls_per_task` 10,
+  `max_task_minutes` 10; exceeding a bound parks the task. A
+  cached search hit does NOT consume the search budget (the
+  budget limits external calls; a cached answer costs none).
+  Re-running a task creates no duplicate persons, facts, or
+  proposals (per-hypothesis query dedup + pending-proposal check);
+  a crash mid-task leaves it `in_progress` with its findings, and
+  a re-run resumes it without duplicating anything. Living-person
+  privacy applies: the worker skips tasks for possibly-living
+  persons (Sprint 1 adapter guard).
+- Search cache & rate limiting (GEN-049):
+  `genealogy_agent/research/cache.py`. Cache key is query +
+  adapter + date (migration 003 adds the `search_cache` table
+  and the `hypotheses.attempts` column). Default at most 1 request / 2 s per adapter
+  (`research.rate_limit_seconds`); exponential back-off on
+  429/5xx (0.5 s × 2^n, max 3 attempts); a 429/5xx that survives
+  back-off, or a `BlockedError`, is logged and the adapter is
+  skipped, not retried aggressively.
+- Stopping rules & parking (GEN-050): `max_attempts_per_hypothesis`
+  (default 3) parks the task with a "next try when…" note naming
+  the source type and the next retry date (attempts + 3 days).
+- New CLI: `genealogy scan-gaps`, `genealogy plan`,
+  `genealogy run-once [--max-tasks N]`, and `genealogy queue
+  --status <status>`. `run_once` scans gaps, plans, works the top
+  tasks, and prints a summary (attempted / done / parked /
+  blocked / findings / proposals / errors).
+- New config keys (all in `config.yaml` / `config.example.yaml`,
+  with defaults): `research.max_llm_calls_per_task` (10),
+  `research.max_task_minutes` (10), `research.max_variants_per_task`
+  (8), `research.rate_limit_seconds` (2.0).
+- Verification: full suite 263 → 321 tests passed (58 new),
+  ruff clean, mypy --strict clean on the package (43 source
+  files). Zip `genealogy-agent-sprint4a.zip`, fresh-extract
+  smoke-tested (fresh venv, `pip install -e ".[dev]"`,
+  `genealogy status`, full pytest, `ms-validator.sh` default
+  run).
+- Bugs found and fixed during verification: (1) the worker's
+  search budget counted cache hits, so a task with two hypotheses
+  parked at the 5-search default before finishing — cache hits
+  are now free; (2) DFS visited a spouse before the parent line
+  because neighbours were sorted alphabetically — DFS now visits
+  parents first; (3) `genealogy plan` printed `Planner
+  [priority]` but Rich ate the brackets as markup, showing an
+  empty name — the header now uses parentheses; (4) the
+  `run_once` test tree gave Elias a missing-death task that
+  outranked Samuel's missing-birth task — test setup now gives
+  Elias a cited death claim.
+
+## Sprint 4b — Evidence scoring (GEN-060–063)
+
+Built and verified 2026-12-08. Sprint 4 split into 4a (planner +
+decay), 4b (scoring), 4c (duplicates); only 4b was built here.
+No LLM-assigned scoring (D6): the scorers are deterministic
+rules and Bayesian math only. The LLM judge (Sprint 4a) decides
+*whether* a record supports a hypothesis; the scorer decides
+*how much* that support is worth.
+
+- Weighted scorer (GEN-060):
+  `genealogy_agent/research/scoring.py`. Six factors, each
+  normalised to a 0–100 sub-score and combined by config weights
+  (`scoring.weights`): source type (primary 100 / derivative 60 /
+  authored 35), independence (1 source → 40, 2 → 75, 3+ → 100),
+  directness (direct 100 / indirect 40), consistency (agree 100 /
+  disagree 30 / contradiction 0), informant quality (0–1), and
+  corroboration (0–3 matching signals, each worth a third).
+  Default weights: source_type 25, independence 20, directness
+  20, consistency 15, informant_quality 10, corroboration 10.
+  Hand-computed checks: strong evidence (primary, 3 sources,
+  direct, consistent, informant 0.9, 3 corroborations) scores 99;
+  weak evidence (authored, 1 source, indirect, inconsistent,
+  informant 0.35, no corroboration) scores 33.
+- Bayesian scorer (GEN-061): prior from config
+  (`bayesian_prior`, default 0.5), one likelihood-ratio update
+  per independent source. Ratios from source type (primary 4.0,
+  derivative 2.0, authored 1.5) times a directness multiplier
+  (direct 1.5, indirect 0.75); a contradicting item uses
+  `bayesian_contradiction_lr` (0.25). Posterior computed in odds
+  space. Checks: one primary direct update from a 0.5 prior
+  scores 86; two composed updates score 89; a contradiction
+  scores 20. Every finding stores prior, updates, and posterior.
+- Scoring config switch + both-mode (GEN-062):
+  `scoring.method: weighted | bayesian | both`. Both-mode is
+  defined as: the weighted score is the auditable base and the
+  Bayesian posterior is the corroboration update — the final
+  score is the weighted score, *unless* the Bayesian score is
+  lower by more than `both_mode_divergence` (default 20 points),
+  in which case the finding is capped at the Bayesian score and
+  the breakdown records `bayesian_cap: true` (and
+  `capped_from`). Corroboration can only temper the base when
+  the evidence does not cohere; it never silently inflates it.
+  Both-mode stores both breakdowns. The definition is documented
+  in the scorer's module docstring, the README, and the
+  `config.example.yaml` comments. Switching `scoring.method` to
+  `bayesian` changes scores (tested: the standard mock
+  birth-register result scores 79 weighted / 86 Bayesian).
+- Confidence bands & thresholds (GEN-063): `high` ≥ auto-add
+  threshold (85), `medium` ≥ propose threshold (60), `lead` ≥
+  lead threshold (40, new `research.lead_threshold`), `discard`
+  below 40. All three thresholds are config; `load_config`
+  validates lead ≤ propose ≤ auto-add. The worker acts on the
+  band: high and medium findings become proposals through the
+  Sprint 3 review path; high auto-adds ONLY when auto-add is
+  explicitly enabled in config (OFF by default and unchanged);
+  lead findings are kept as leads; discard findings are recorded
+  and logged, never proposed. `run_once` summary gained an
+  `auto_added` count.
+- Storage (GEN-060): reuses the Sprint 1 `findings` table — no
+  parallel scoring table. Every scored finding keeps its full
+  breakdown in `finding.score_breakdown_json` under `"scoring"`
+  (weighted factors, or Bayesian prior/updates/posterior, or
+  both in both-mode), so a score can be recomputed from what is
+  stored (tested). `FindingOutcome` gained `"discarded"`.
+- Worker wiring: `_judge` now returns `(verdict, reason)`; the
+  LLM's confidence number is no longer used — the score comes
+  from the deterministic D6 scorer. Each judged result is scored
+  via `score_for_config`; `_decide_outcome` maps verdict + band
+  to outcome (contradicts → disproven; supports + high +
+  auto-add enabled → auto_add; supports + high/medium →
+  propose; supports + lead → lead; supports + discard →
+  discarded + logged; neither → lead). `_maybe_auto_add`
+  applies high-scoring claims directly (approved), skips
+  human-rejected changes, skips already-approved claims, and
+  closes any pending proposal for the same change as redundant
+  (marked approved by "worker"). `_maybe_propose` skips changes
+  already approved in the tree. Hypothesis marking treats
+  `auto_add` like `propose` (supported).
+- Review identity fix: `review.py` `_canonical` now ignores
+  claim `confidence` and normalises missing text fields to `""`,
+  and both sides of the comparison are canonicalised — otherwise
+  a fact proposed at score 79 and re-proposed at 83 counted as
+  different changes.
+- Web UI: queue rows carry the band; `finding_info` flattens the
+  nested scoring breakdown into readable lines (older flat
+  breakdowns pass through unchanged); templates show
+  `confidence (band)`. `create_app`/`run_webui` accept band
+  thresholds (defaults 85/60/40).
+- New CLI: `genealogy score --finding <id>` reads the stored
+  breakdown back and shows method/score/band. The `webui`
+  command passes the config thresholds.
+- New config keys (all in `config.yaml` /
+  `config.example.yaml`, with defaults): `scoring.weights`,
+  `scoring.bayesian_prior` (0.5), `scoring.bayesian_lr_primary`
+  (4.0), `scoring.bayesian_lr_derivative` (2.0),
+  `scoring.bayesian_lr_authored` (1.5),
+  `scoring.bayesian_direct_multiplier` (1.5),
+  `scoring.bayesian_indirect_multiplier` (0.75),
+  `scoring.bayesian_contradiction_lr` (0.25),
+  `scoring.both_mode_divergence` (20),
+  `research.lead_threshold` (40). The config validator
+  requires all six factor names in `weights`, no unknown or
+  negative weights, and a sum above 0. Factor names live in
+  `config.py` as `SCORING_FACTOR_NAMES` (not in `scoring.py`)
+  to avoid a circular import.
+- `derive_factors` infers the six factors from a `SearchResult`
+  (source type from record-kind keywords, directness from the
+  person name in the record, consistency from date/place vs the
+  hypothesis, corroboration from date/place/relative signals);
+  unknowns default to the middle.
+- Verification: full suite 321 → 366 tests passed (45 new:
+  `tests/test_scoring.py` and `tests/test_scoring_worker.py`),
+  1 warning; ruff clean; mypy --strict clean on the package
+  (44 source files). The 1 warning is a third-party
+  `StarletteDeprecationWarning` from FastAPI's TestClient
+  (httpx vs httpx2), not from project code. Zip
+  `genealogy-agent-sprint4b.zip`, fresh-extract smoke-tested
+  (fresh venv, `pip install -e ".[dev]"`, `genealogy status`,
+  full pytest, `ms-validator.sh` default run).
+- Bugs found and fixed during verification: (1) the year
+  regex `1[678]` silently missed every 19xx year — in both the
+  scorer's `_years_in` and the worker's `_date_range_from` —
+  now `((?:1[6789]|20)\d{2})`, with a regression test; (2) the
+  review-identity issue above (confidence in the change JSON
+  made re-proposals look like different changes); (3) ruff
+  import sorting in `cli.py` and a mypy `dict[str, Any]`
+  annotation on the both-mode breakdown in `scoring.py`.
+
+## Validator script
+
+- `ms-validator.sh` (2026-12-07, maintained): quick real-use-case checks
+  for the project, replacing the owner's earlier one-off script. No
+  hard-coded paths — it runs from its own directory, or `--dir PATH`.
+  Default run: venv setup + install, `genealogy status`, pytest,
+  `llm-smoke` (reported SKIP while the model is the placeholder, not a
+  failure). `--with-seed` seeds a synthetic demo tree, imports the
+  golden fixture, and exports GEDCOM + JSON in an isolated temp dir
+  that is deleted afterwards — the real tree is never touched.
+  `--with-webui` starts the UI on 127.0.0.1:8469, checks
+  `/queue`, `/tree`, `/conflicts`, then stops it. `--all` runs
+  everything; `--fresh`, `--no-install`, `--skip-tests`, `--skip-llm`,
+  `--setup-env`, `--port N` adjust the run. Every step reports
+  PASS / FAIL / SKIP with a summary; exit code is 1 on any failure.
+  The venv location is hardcoded as `VENV_DIR` near the top of the
+  script (owner's machine path, Milestones folder) — update that one
+  line when moving to a new milestone folder. Run artifacts are kept
+  in `.validator-work/` next to the script (step log, demo tree,
+  exports, web UI log) — never in /tmp, never deleted on exit; the
+  demo tree is rebuilt at the start of each `--with-seed` run so
+  re-runs still work. Verified 2026-12-07: default run 3 pass +
+  1 skip; `--all` 13 pass + 1 skip; after the work-dir change,
+  `--all` run twice in a row gave 14 pass + 1 skip each time with
+  the artifacts still on disk after both runs.
+
+## LLM configuration
+
+- Model and endpoint are configured by environment variables, documented
+  in `.env.example`: `GENEALOGY_LLM_PROVIDER`, `GENEALOGY_LLM_BASE_URL`,
+  `GENEALOGY_LLM_MODEL`, `GENEALOGY_LLM_TEMPERATURE`,
+  `GENEALOGY_LLM_MAX_TOKENS`, `GENEALOGY_LLM_TIMEOUT_SECONDS`,
+  `GENEALOGY_LLM_MAX_RETRIES` (implemented 2026-12-07, before Sprint 2).
+  Loaded from the real environment and from a `.env` file (python-dotenv).
+  Precedence: explicitly passed config, then env vars, then the code
+  default `DEFAULT_LLM_CONFIG` in `genealogy_agent/llm/config.py`.
+  Real env beats `.env`; a bad numeric value fails fast naming the var.
+  API key from env only, never logged. `.env` is git-ignored and is not
+  in any delivered zip.
+- First model chosen by the owner, 2026-12-07 (in their local copy only,
+  not in the repo): Ollama `hf.co/LiquidAI/LFM2.5-2.6B-GGUF:Q8_0`
+  (LFM2.5 2.6B, Q8_0). `genealogy llm-smoke` succeeded against their local
+  Ollama: 555 ms, reply "ok". The repo zip keeps the `change-me`
+  placeholder so the project stays generic.
+- D7 (LLM architecture) is undecided and test-first. The test plan is
+  `D7_TEST_PLAN.md`; its §9 settings were agreed 2026-12-07 and folded
+  into SPEC §21 and GEN-097: 3 repeats after a 1-repeat smoke run, D4
+  fixed to `priority` for the test, no added task (second distractor
+  deferred). The test itself runs in Sprint 7.
+
+## Decisions recorded (conventions the owner may correct)
+
+- Preferred-claim rule: highest confidence, then most recently created,
+  then smallest id. Uses `created_at`, not `updated_at`, because the
+  selector's own demotion would otherwise flip the next selection.
+- `abt` means ±2 years (v1 convention).
+- Living-person test uses the latest possible birth year, so a person
+  with no birth or death fact counts as possibly living, and a name-only
+  tree exports an empty GEDCOM until vital facts exist.
+- Imported-claim confidence is 50 ("imported, unverified"); seed
+  confidence is 100 ("owner stated it").
+- GEDCOM parser is in-house, no library: `gedcom7` 1.4.0 is GEDCOM 7-only
+  and strict (raises on non-compliant files, which Ancestry 5.5.1 exports
+  are); `python-gedcom` 1.1.0 is 5.5.1-only with no GEDCOM 7 citation
+  support. No single library covered both, and the mapping into the
+  fact-centric store is project-specific.
+- Migrations are `create_all` + a `schema_migrations` row (no Alembic).
+- Seed prints the root person id and asks the owner to set
+  `tree.root_person_id` in `config.yaml`; it does not edit the config
+  file itself.
+- Import runs in bulk mode (files written once at the end) and does not
+  resolve a pre-existing divergence; the next normal write does.
+- Date parser extended for GEDCOM round-tripping: `BET JAN 1871 AND MAR
+  1871`, `BET 12 MAR 1842 AND 3 JUN 1850`, and ISO year-month (`1842-03`).
+- Quarter norm is `1871-Q1`; GEDCOM renders quarters as
+  `BET JAN 1871 AND MAR 1871`.
+- Proposal change schema (Sprint 3): `add_claim` / `update_claim` /
+  `merge_persons` / `keep_separate`, each as one JSON object in
+  `change_json`. Review actions are implemented once in
+  `tree/review.py` and shared by the CLI and the web UI.
+- A direct contradiction (Sprint 3) is two approved/preferred claims
+  about the same subject and single-valued fact (birth, death,
+  burial, baptism, marriage, divorce) with different values.
+  Multi-valued facts and `name` claims can never contradict.
+- "Approved evidence" for D10 distance (Sprint 3) is an
+  approved/preferred claim with at least one citation. Proposed
+  claims do not count.
+- Rejected-not-re-proposed (Sprint 3) is enforced by comparing the
+  canonical JSON of a new proposal's change against rejected
+  proposals' `change_json`.
+- Web UI framework (Sprint 3): FastAPI + uvicorn (+ python-multipart
+  for forms). Host is fixed to 127.0.0.1 in code, not configurable;
+  port is `webui.port` in `config.yaml`.
+- Planner default strategy is `priority` (GEN-046, Sprint 4a):
+  SPEC §10.1 already defines the priority order (conflicts first,
+  closest generations, easiest wins); the D7 test plan fixes
+  `priority` for the architecture experiment; the goal "all lines
+  equally" is served by the priority scorer's generation-closeness
+  weighting plus D10 decay, while plain BFS would work conflicts
+  and brick walls last. `bfs` stays available in config.
+- Both-mode scoring (GEN-062, Sprint 4b): the weighted score is
+  the auditable base; the Bayesian posterior is the corroboration
+  update. Final score is the weighted score unless the Bayesian
+  score is lower by more than `both_mode_divergence` (default
+  20), in which case the finding is capped at the Bayesian score
+  with `bayesian_cap: true` in the breakdown. Corroboration can
+  only temper the base, never inflate it.
+- Scoring bands (GEN-063, Sprint 4b): high ≥ 85, medium ≥ 60,
+  lead ≥ 40, discard below 40. Auto-add at ≥ 85 only when
+  explicitly enabled (OFF by default); otherwise high findings
+  propose. A re-proposed fact at a different score is the same
+  change: review change identity ignores claim confidence.

@@ -1,0 +1,220 @@
+"""Task queue (GEN-040, SPEC §6.2 / §10.1).
+
+Tasks are persisted in SQLite — the Sprint 1 ``research_tasks``
+table, reused as-is. There is no in-memory-only queue: a crash
+leaves the queue exactly where it was.
+
+Task types (the seven queue types from the backlog):
+
+- ``missing_event`` — a vital event with no claim yet.
+- ``unsourced_fact`` — an approved/preferred claim with no citation.
+- ``brick_wall`` — a line the user flagged as stuck.
+- ``conflict`` — a direct contradiction (GEN-032).
+- ``duplicate_review`` — a possible duplicate pair to judge.
+- ``place_standardise`` — a raw place that needs normalising.
+- ``source_check`` — a source to verify against a fact.
+
+Task statuses: ``open / in_progress / done / parked / blocked``.
+``parked`` means "not now, try again later" (GEN-047/050);
+``blocked`` means "cannot proceed" (e.g. living-person data must
+never go to an adapter).
+
+:func:`scan_gaps` finds the gaps a fresh tree has — missing vital
+events, unsourced facts, conflicts — and opens one task per gap.
+It is idempotent: running it twice creates nothing the second time.
+"""
+
+from __future__ import annotations
+
+import re
+
+from genealogy_agent.tree import conflicts as conflicts_module
+from genealogy_agent.tree.models import ResearchTask
+from genealogy_agent.tree.schemas import ResearchTaskCreate
+from genealogy_agent.tree.store import TreeStore
+
+__all__ = [
+    "TASK_STATUSES",
+    "TASK_TYPES",
+    "create_task",
+    "list_queue",
+    "scan_gaps",
+    "set_task_status",
+]
+
+TASK_TYPES = frozenset(
+    {
+        "missing_event",
+        "unsourced_fact",
+        "brick_wall",
+        "conflict",
+        "duplicate_review",
+        "place_standardise",
+        "source_check",
+    }
+)
+
+TASK_STATUSES = frozenset({"open", "in_progress", "done", "parked", "blocked"})
+
+# The "search" type is used by the Sprint 3 research log
+# (``log_search``) for its bookkeeping tasks. It is not a queue
+# type — the planner never orders it — but it must keep working.
+_LEGACY_TYPES = frozenset({"search"})
+
+# Base priorities for gap tasks (SPEC §10.1 order, before decay).
+# Conflicts first, then brick walls, then missing events for the
+# closest generations, then unsourced facts, then the rest.
+_BASE_PRIORITY = {
+    "conflict": 100,
+    "duplicate_review": 90,
+    "brick_wall": 80,
+    "missing_event": 60,
+    "unsourced_fact": 40,
+    "source_check": 30,
+    "place_standardise": 20,
+}
+
+
+def base_priority(task_type: str) -> int:
+    """The SPEC §10.1 base priority for a task type (before decay)."""
+    if task_type not in _BASE_PRIORITY:
+        raise ValueError(f"unknown task type: {task_type!r}")
+    return _BASE_PRIORITY[task_type]
+
+
+def create_task(
+    store: TreeStore,
+    task_type: str,
+    *,
+    person_id: str | None = None,
+    priority: int | None = None,
+    due_note: str = "",
+    actor: str | None = None,
+) -> ResearchTask:
+    """Open a queue task. Raises ValueError on an unknown type."""
+    if task_type not in TASK_TYPES:
+        raise ValueError(
+            f"unknown task type: {task_type!r} "
+            f"(one of {sorted(TASK_TYPES)})"
+        )
+    if person_id is not None and store.get_person(person_id) is None:
+        raise ValueError(f"no such person: {person_id}")
+    return store.create_research_task(
+        ResearchTaskCreate(
+            type=task_type,
+            person_id=person_id,
+            priority=priority if priority is not None else base_priority(task_type),
+            due_note=due_note,
+        ),
+        actor=actor,
+    )
+
+
+def set_task_status(
+    store: TreeStore,
+    task_id: str,
+    status: str,
+    *,
+    actor: str | None = None,
+) -> ResearchTask | None:
+    """Set a task's status. Raises ValueError on an unknown status."""
+    if status not in TASK_STATUSES:
+        raise ValueError(
+            f"unknown task status: {status!r} "
+            f"(one of {sorted(TASK_STATUSES)})"
+        )
+    return store.set_task_status(task_id, status, actor=actor)
+
+
+def list_queue(
+    store: TreeStore, *, status: str | None = "open"
+) -> list[ResearchTask]:
+    """Queue tasks, highest priority first (``status=None`` = all)."""
+    if status is not None and status not in TASK_STATUSES:
+        raise ValueError(f"unknown task status: {status!r}")
+    return store.list_research_tasks(status=status)
+
+
+def _has_live_task(
+    store: TreeStore, task_type: str, person_id: str | None, due_note: str
+) -> bool:
+    """True when a non-done task already covers this gap.
+
+    Parked and blocked tasks count: the gap is already tracked, and
+    re-scanning must not open a duplicate for it. (The planner
+    appends a ``[parked: ...]`` note to a parked task's due note, so
+    the comparison strips that suffix first.)
+    """
+    wanted = re.sub(r" \[parked: [^\]]*\]$", "", due_note)
+    for status in ("open", "in_progress", "parked", "blocked"):
+        for task in store.list_research_tasks(status=status):
+            if task.type != task_type or task.person_id != person_id:
+                continue
+            if re.sub(r" \[parked: [^\]]*\]$", "", task.due_note) == wanted:
+                return True
+    return False
+
+
+def scan_gaps(store: TreeStore, *, actor: str | None = None) -> dict[str, int]:
+    """Open one task per gap in the tree. Idempotent.
+
+    - ``missing_event``: a person with no birth claim at all, and a
+      deceased person with no death claim. The due note names the
+      event (``missing birth`` / ``missing death``) — the hypothesis
+      generator reads it.
+    - ``unsourced_fact``: an approved/preferred claim with no
+      citation at all. Due note: ``unsourced <type> claim``.
+    - ``conflict``: via the Sprint 3 conflict sync (GEN-032).
+
+    Returns ``{"created": n, "skipped": n, "conflicts_created": n,
+    "conflicts_resolved": n}``. "Skipped" counts gaps that already
+    have an open (or in-progress) task.
+    """
+    created = 0
+    skipped = 0
+    for person in store.list_persons():
+        claims = store.list_claims(subject_id=person.id, subject_kind="person")
+        live = [c for c in claims if c.status != "rejected"]
+        if not any(c.claim_type == "birth" for c in live):
+            note = "missing birth"
+            if _has_live_task(store, "missing_event", person.id, note):
+                skipped += 1
+            else:
+                create_task(
+                    store, "missing_event", person_id=person.id,
+                    due_note=note, actor=actor,
+                )
+                created += 1
+        if person.status == "deceased" and not any(
+            c.claim_type == "death" for c in live
+        ):
+            note = "missing death"
+            if _has_live_task(store, "missing_event", person.id, note):
+                skipped += 1
+            else:
+                create_task(
+                    store, "missing_event", person_id=person.id,
+                    due_note=note, actor=actor,
+                )
+                created += 1
+        for claim in live:
+            if claim.status not in ("approved", "preferred"):
+                continue
+            if store.list_citations(claim_id=claim.id):
+                continue
+            note = f"unsourced {claim.claim_type} claim"
+            if _has_live_task(store, "unsourced_fact", person.id, note):
+                skipped += 1
+            else:
+                create_task(
+                    store, "unsourced_fact", person_id=person.id,
+                    due_note=note, actor=actor,
+                )
+                created += 1
+    synced = conflicts_module.sync_conflict_tasks(store)
+    return {
+        "created": created,
+        "skipped": skipped,
+        "conflicts_created": synced["created"],
+        "conflicts_resolved": synced["resolved"],
+    }

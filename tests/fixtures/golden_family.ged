@@ -1,0 +1,566 @@
+0 HEAD
+1 SOUR genealogy-agent
+2 VERS 0.1.0
+1 GEDC
+2 VERS 7.0
+1 CHAR UTF-8
+0 @I1@ INDI
+1 NAME Obadiah /Hawthorne/
+1 SEX M
+1 FAMC @F10@
+1 BIRT
+2 DATE 1840
+2 PLAC Millbrook, Alder County
+2 SOUR @S6@
+1 DEAT
+2 DATE 1915
+2 PLAC Millbrook, Alder County
+2 SOUR @S3@
+1 RESI
+2 DATE 1850
+2 PLAC Millbrook, Alder County
+2 SOUR @S7@
+3 PAGE 1850 census
+0 @I2@ INDI
+1 NAME Silas /Marsh/
+1 SEX M
+1 FAMS @F8@
+1 BIRT
+2 DATE 1816
+2 PLAC Millbrook, Alder County
+2 SOUR @S6@
+1 DEAT
+2 DATE 1886
+2 PLAC Millbrook, Alder County
+2 SOUR @S3@
+0 @I3@ INDI
+1 NAME Samuel /Hawthorne/
+1 SEX M
+1 FAMC @F3@
+1 FAMS @F2@
+1 BIRT
+2 DATE 1880
+2 PLAC Millbrook, Alder County
+2 SOUR @S6@
+1 DEAT
+2 DATE 1955
+2 PLAC Millbrook, Alder County
+2 SOUR @S3@
+1 RESI
+2 DATE 1880
+2 PLAC Millbrook, Alder County
+2 SOUR @S2@
+3 PAGE 1880 census
+1 RESI
+2 DATE 1900
+2 PLAC Millbrook, Alder County
+2 SOUR @S1@
+3 PAGE 1900 census
+0 @I4@ INDI
+1 NAME Martha /Hawthorne/
+1 SEX F
+1 FAMC @F9@
+1 FAMS @F2@
+1 BIRT
+2 DATE 1884
+2 PLAC Millbrook, Alder County
+2 SOUR @S6@
+1 DEAT
+2 DATE 1962
+2 PLAC Millbrook, Alder County
+2 SOUR @S3@
+1 RESI
+2 DATE 1900
+2 PLAC Millbrook, Alder County
+2 SOUR @S1@
+3 PAGE 1900 census
+0 @I5@ INDI
+1 NAME Josiah /Ellison/
+1 SEX M
+1 FAMC @F1@
+1 FAMS @F9@
+1 BIRT
+2 DATE 1848
+2 PLAC Millbrook, Alder County
+2 SOUR @S6@
+1 DEAT
+2 DATE 1920
+2 PLAC Millbrook, Alder County
+2 SOUR @S3@
+0 @I6@ INDI
+1 NAME Reuben /Hawthorne/
+1 SEX M
+1 FAMC @F3@
+1 BIRT
+2 DATE 1870
+2 PLAC Millbrook, Alder County
+2 SOUR @S6@
+1 DEAT
+2 DATE 1940
+2 PLAC Millbrook, Alder County
+2 SOUR @S3@
+1 RESI
+2 DATE 1880
+2 PLAC Millbrook, Alder County
+2 SOUR @S2@
+3 PAGE 1880 census
+0 @I7@ INDI
+1 NAME Caleb /Hawthorne/
+1 SEX M
+1 FAMC @F2@
+1 BIRT
+2 DATE 1915
+2 PLAC Millbrook, Alder County
+2 SOUR @S6@
+1 DEAT
+2 DATE 1990
+2 PLAC Millbrook, Alder County
+2 SOUR @S3@
+1 RESI
+2 DATE 1900
+2 PLAC Millbrook, Alder County
+2 SOUR @S1@
+3 PAGE 1900 census
+0 @I8@ INDI
+1 NAME Amos /Ellison/
+1 SEX M
+1 FAMS @F1@
+1 BIRT
+2 DATE 1812
+2 PLAC Millbrook, Alder County
+2 SOUR @S6@
+1 DEAT
+2 DATE 1882
+2 PLAC Millbrook, Alder County
+2 SOUR @S3@
+0 @I9@ INDI
+1 NAME Nathaniel /Hawthorne/
+1 SEX M
+1 FAMS @F10@
+1 BIRT
+2 DATE 1810
+2 PLAC Millbrook, Alder County
+2 SOUR @S6@
+1 DEAT
+2 DATE 1875
+2 PLAC Millbrook, Alder County
+2 SOUR @S3@
+1 RESI
+2 DATE 1850
+2 PLAC Millbrook, Alder County
+2 SOUR @S7@
+3 PAGE 1850 census
+0 @I10@ INDI
+1 NAME Clara /Hawthorne/
+1 SEX F
+1 FAMS @F6@
+1 BIRT
+2 DATE 1885
+2 PLAC Millbrook, Alder County
+2 SOUR @S6@
+1 DEAT
+2 DATE 1968
+2 PLAC Millbrook, Alder County
+2 SOUR @S3@
+0 @I11@ INDI
+1 NAME Esther /Hawthorne/
+1 SEX F
+1 FAMC @F3@
+1 BIRT
+2 DATE 1872
+2 PLAC Millbrook, Alder County
+2 SOUR @S6@
+1 DEAT
+2 DATE 1945
+2 PLAC Millbrook, Alder County
+2 SOUR @S3@
+1 RESI
+2 DATE 1880
+2 PLAC Millbrook, Alder County
+2 SOUR @S2@
+3 PAGE 1880 census
+0 @I12@ INDI
+1 NAME Abigail /Hawthorne/
+1 SEX F
+1 FAMC @F7@
+1 FAMS @F3@
+1 BIRT
+2 DATE 1846
+2 PLAC Millbrook, Alder County
+2 SOUR @S6@
+1 DEAT
+2 DATE 1915
+2 PLAC Millbrook, Alder County
+2 SOUR @S3@
+1 RESI
+2 DATE 1880
+2 PLAC Millbrook, Alder County
+2 SOUR @S2@
+3 PAGE 1880 census
+0 @I13@ INDI
+1 NAME Asa /Ellison/
+1 SEX M
+1 FAMC @F9@
+1 BIRT
+2 DATE 1875
+2 PLAC Millbrook, Alder County
+2 SOUR @S6@
+1 DEAT
+2 DATE 1950
+2 PLAC Millbrook, Alder County
+2 SOUR @S3@
+0 @I14@ INDI
+1 NAME Phoebe /Foster/
+1 SEX F
+1 FAMC @F7@
+1 BIRT
+2 DATE 1848
+2 PLAC Millbrook, Alder County
+2 SOUR @S6@
+1 DEAT
+2 DATE 1925
+2 PLAC Millbrook, Alder County
+2 SOUR @S3@
+0 @I15@ INDI
+1 NAME Ebenezer /Foster/
+1 SEX M
+1 FAMS @F7@
+1 BIRT
+2 DATE 1815
+2 PLAC Millbrook, Alder County
+2 SOUR @S6@
+1 DEAT
+2 DATE 1885
+2 PLAC Millbrook, Alder County
+2 SOUR @S3@
+0 @I16@ INDI
+1 NAME Thomas /Hawthorne/
+1 SEX M
+1 NOTE Planted distractor: same name as Thomas Hawthorne (b. 1842, Millbrook), different person, Cedar County.
+1 BIRT
+2 DATE 1845
+2 PLAC Cedar County
+2 SOUR @S4@
+1 DEAT
+2 DATE 1912
+2 PLAC Cedar County
+2 SOUR @S4@
+0 @I17@ INDI
+1 NAME Prudence /Ellison/
+1 SEX F
+1 FAMC @F8@
+1 FAMS @F9@
+1 BIRT
+2 DATE 1850
+2 PLAC Millbrook, Alder County
+2 SOUR @S6@
+1 DEAT
+2 DATE 1922
+2 PLAC Millbrook, Alder County
+2 SOUR @S3@
+0 @I18@ INDI
+1 NAME Mercy /Ellison/
+1 SEX F
+1 FAMS @F1@
+1 BIRT
+2 DATE 1814
+2 PLAC Millbrook, Alder County
+2 SOUR @S6@
+1 DEAT
+2 DATE 1888
+2 PLAC Millbrook, Alder County
+2 SOUR @S3@
+0 @I19@ INDI
+1 NAME Elias /Hawthorne/
+1 SEX M
+1 NOTE Root person of the golden fixture.
+1 FAMC @F2@
+1 FAMS @F4@
+1 BIRT
+2 DATE 1912
+2 PLAC Millbrook, Alder County
+2 SOUR @S6@
+1 DEAT
+2 DATE 1987
+2 PLAC Millbrook, Alder County
+2 SOUR @S3@
+1 RESI
+2 DATE 1900
+2 PLAC Millbrook, Alder County
+2 SOUR @S1@
+3 PAGE 1900 census
+0 @I20@ INDI
+1 NAME Miriam /Hawthorne/
+1 SEX F
+1 FAMC @F2@
+1 BIRT
+2 DATE 1910
+2 PLAC Millbrook, Alder County
+2 SOUR @S6@
+1 DEAT
+2 DATE 1985
+2 PLAC Millbrook, Alder County
+2 SOUR @S3@
+1 RESI
+2 DATE 1900
+2 PLAC Millbrook, Alder County
+2 SOUR @S1@
+3 PAGE 1900 census
+0 @I21@ INDI
+1 NAME Sarah /Hawthorne/
+1 SEX F
+1 FAMS @F5@
+1 BIRT
+2 DATE 1844
+2 PLAC Millbrook, Alder County
+2 SOUR @S6@
+1 DEAT
+2 DATE 1918
+2 PLAC Millbrook, Alder County
+2 SOUR @S3@
+0 @I22@ INDI
+1 NAME Thomas /Hawthorne/
+1 SEX M
+1 FAMC @F10@
+1 FAMS @F3@
+1 BIRT
+2 DATE 1842
+2 PLAC Millbrook, Alder County
+2 SOUR @S6@
+1 DEAT
+2 DATE 1910
+2 PLAC Millbrook, Alder County
+2 SOUR @S3@
+1 RESI
+2 DATE 1850
+2 PLAC Millbrook, Alder County
+2 SOUR @S7@
+3 PAGE 1850 census
+1 RESI
+2 DATE 1880
+2 PLAC Millbrook, Alder County
+2 SOUR @S2@
+3 PAGE 1880 census
+0 @I23@ INDI
+1 NAME Ezekiel /Vance/
+1 SEX M
+1 FAMS @F5@
+1 BIRT
+2 DATE 1840
+2 PLAC Millbrook, Alder County
+2 SOUR @S6@
+1 DEAT
+2 DATE 1912
+2 PLAC Millbrook, Alder County
+2 SOUR @S3@
+0 @I24@ INDI
+1 NAME Lydia /Foster/
+1 SEX F
+1 FAMS @F7@
+1 BIRT
+2 DATE 1818
+2 PLAC Millbrook, Alder County
+2 SOUR @S6@
+1 DEAT
+2 DATE 1890
+2 PLAC Millbrook, Alder County
+2 SOUR @S3@
+0 @I25@ INDI
+1 NAME Hannah /Hawthorne/
+1 SEX F
+1 FAMS @F10@
+1 BIRT
+2 DATE 1812
+2 PLAC Millbrook, Alder County
+2 SOUR @S6@
+1 DEAT
+2 DATE 1880
+2 PLAC Millbrook, Alder County
+2 SOUR @S3@
+1 RESI
+2 DATE 1850
+2 PLAC Millbrook, Alder County
+2 SOUR @S7@
+3 PAGE 1850 census
+0 @I26@ INDI
+1 NAME Charity /Marsh/
+1 SEX F
+1 FAMS @F8@
+1 BIRT
+2 DATE 1820
+2 PLAC Millbrook, Alder County
+2 SOUR @S6@
+1 DEAT
+2 DATE 1892
+2 PLAC Millbrook, Alder County
+2 SOUR @S3@
+0 @I27@ INDI
+1 NAME Ruth /Hawthorne/
+1 NAME Ruth /Calloway/
+2 TYPE maiden
+1 SEX F
+1 FAMS @F4@
+1 BIRT
+2 DATE 1914
+2 PLAC Millbrook, Alder County
+2 SOUR @S6@
+1 DEAT
+2 DATE 1991
+2 PLAC Millbrook, Alder County
+2 SOUR @S3@
+0 @I28@ INDI
+1 NAME Henry /Hawthorne/
+1 SEX M
+1 FAMS @F6@
+1 BIRT
+2 DATE 1882
+2 PLAC Millbrook, Alder County
+2 SOUR @S6@
+1 DEAT
+2 DATE 1960
+2 PLAC Millbrook, Alder County
+2 SOUR @S3@
+0 @I29@ INDI
+1 NAME Jemima /Ellison/
+1 SEX F
+1 FAMC @F1@
+1 BIRT
+2 DATE 1845
+2 PLAC Millbrook, Alder County
+2 SOUR @S6@
+1 DEAT
+2 DATE 1920
+2 PLAC Millbrook, Alder County
+2 SOUR @S3@
+0 @I30@ INDI
+1 NAME Naomi /Hawthorne/
+1 SEX F
+1 FAMC @F2@
+1 BIRT
+2 DATE 1918
+2 PLAC Millbrook, Alder County
+2 SOUR @S6@
+1 DEAT
+2 DATE 1995
+2 PLAC Millbrook, Alder County
+2 SOUR @S3@
+1 RESI
+2 DATE 1900
+2 PLAC Millbrook, Alder County
+2 SOUR @S1@
+3 PAGE 1900 census
+0 @F1@ FAM
+1 HUSB @I8@
+1 WIFE @I18@
+1 CHIL @I5@
+1 CHIL @I29@
+1 MARR
+2 DATE 1838
+2 PLAC Millbrook, Alder County
+2 SOUR @S5@
+0 @F2@ FAM
+1 HUSB @I3@
+1 WIFE @I4@
+1 CHIL @I19@
+1 CHIL @I7@
+1 CHIL @I30@
+1 CHIL @I20@
+1 MARR
+2 DATE 1905
+2 PLAC Millbrook, Alder County
+2 SOUR @S5@
+0 @F3@ FAM
+1 HUSB @I22@
+1 WIFE @I12@
+1 CHIL @I3@
+1 CHIL @I6@
+1 CHIL @I11@
+1 MARR
+2 DATE 1865
+2 PLAC Millbrook, Alder County
+2 SOUR @S5@
+0 @F4@ FAM
+1 HUSB @I19@
+1 WIFE @I27@
+1 MARR
+2 DATE 1935
+2 PLAC Millbrook, Alder County
+2 SOUR @S5@
+0 @F5@ FAM
+1 WIFE @I21@
+1 HUSB @I23@
+1 MARR
+2 DATE 1868
+2 PLAC Millbrook, Alder County
+2 SOUR @S5@
+0 @F6@ FAM
+1 HUSB @I28@
+1 WIFE @I10@
+1 MARR
+2 DATE 1908
+2 PLAC Millbrook, Alder County
+2 SOUR @S5@
+0 @F7@ FAM
+1 HUSB @I15@
+1 WIFE @I24@
+1 CHIL @I12@
+1 CHIL @I14@
+1 MARR
+2 DATE 1840
+2 PLAC Millbrook, Alder County
+2 SOUR @S5@
+0 @F8@ FAM
+1 HUSB @I2@
+1 WIFE @I26@
+1 CHIL @I17@
+1 MARR
+2 DATE 1842
+2 PLAC Millbrook, Alder County
+2 SOUR @S5@
+0 @F9@ FAM
+1 HUSB @I5@
+1 WIFE @I17@
+1 CHIL @I4@
+1 CHIL @I13@
+1 MARR
+2 DATE 1870
+2 PLAC Millbrook, Alder County
+2 SOUR @S5@
+0 @F10@ FAM
+1 HUSB @I9@
+1 WIFE @I25@
+1 CHIL @I22@
+1 CHIL @I1@
+1 MARR
+2 DATE 1835
+2 PLAC Millbrook, Alder County
+2 SOUR @S5@
+0 @S1@ SOUR
+1 TITL 1900 Census, Millbrook, Alder County
+1 TYPE census
+1 REPO Millbrook, Alder County (synthetic)
+0 @S2@ SOUR
+1 TITL 1880 Census, Millbrook, Alder County
+1 TYPE census
+1 REPO Millbrook, Alder County (synthetic)
+0 @S3@ SOUR
+1 TITL Millbrook burial register
+1 TYPE register
+1 REPO Millbrook, Alder County (synthetic)
+0 @S4@ SOUR
+1 TITL Cedar County birth register
+1 TYPE register
+1 REPO Cedar County (synthetic)
+0 @S5@ SOUR
+1 TITL Millbrook marriage register
+1 TYPE register
+1 REPO Millbrook, Alder County (synthetic)
+0 @S6@ SOUR
+1 TITL Millbrook parish register (births)
+1 TYPE register
+1 REPO Millbrook, Alder County (synthetic)
+0 @S7@ SOUR
+1 TITL 1850 Census, Millbrook, Alder County
+1 TYPE census
+1 REPO Millbrook, Alder County (synthetic)
+0 TRLR

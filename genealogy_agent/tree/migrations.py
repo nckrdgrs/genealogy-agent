@@ -1,0 +1,96 @@
+"""Schema migrations (GEN-010, GEN-024, GEN-049/050).
+
+Migration 001 creates the whole Sprint 1 schema from the SQLAlchemy
+models in ``models.py`` and records itself in ``schema_migrations``.
+Migration 002 adds the ``transcriptions`` table (GEN-024).
+Migration 003 adds the ``search_cache`` table (GEN-049) and the
+``hypotheses.attempts`` column (GEN-050).
+Each is idempotent: running it twice is a no-op the second time.
+
+This is deliberately not Alembic in v1 — migrations are small
+functions here, no extra dependency. A 004, if ever needed, gets its
+own function and ``apply_migrations`` runs them in order.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import cast
+
+from sqlalchemy import Engine, Table, text
+from sqlalchemy.orm import Session
+
+from genealogy_agent.tree.models import (
+    Base,
+    SchemaMigration,
+    SearchCache,
+    Transcription,
+)
+
+__all__ = [
+    "MIGRATION_001",
+    "MIGRATION_002",
+    "MIGRATION_003",
+    "apply_migrations",
+    "applied_migrations",
+]
+
+MIGRATION_001 = "001"
+MIGRATION_002 = "002"
+MIGRATION_003 = "003"
+
+
+def applied_migrations(engine: Engine) -> set[str]:
+    """IDs of migrations already recorded (empty if the DB is brand new)."""
+    Base.metadata.create_all(
+        engine, tables=[cast(Table, SchemaMigration.__table__)]
+    )
+    with Session(engine) as session:
+        rows = session.query(SchemaMigration.id).all()
+        return {row[0] for row in rows}
+
+
+def _record_migration(engine: Engine, migration_id: str) -> None:
+    with Session(engine) as session:
+        session.add(
+            SchemaMigration(id=migration_id, applied_at=datetime.now(UTC))
+        )
+        session.commit()
+
+
+def apply_migrations(engine: Engine) -> list[str]:
+    """Apply any pending migrations; return the IDs applied now."""
+    applied: list[str] = []
+    already = applied_migrations(engine)
+    if MIGRATION_001 not in already:
+        Base.metadata.create_all(engine)
+        _record_migration(engine, MIGRATION_001)
+        applied.append(MIGRATION_001)
+    if MIGRATION_002 not in already:
+        # create_all is additive: only the missing table is created.
+        Base.metadata.create_all(
+            engine, tables=[cast(Table, Transcription.__table__)]
+        )
+        _record_migration(engine, MIGRATION_002)
+        applied.append(MIGRATION_002)
+    if MIGRATION_003 not in already:
+        Base.metadata.create_all(
+            engine, tables=[cast(Table, SearchCache.__table__)]
+        )
+        with engine.begin() as connection:
+            columns = {
+                row[1]
+                for row in connection.execute(
+                    text("PRAGMA table_info(hypotheses)")
+                ).fetchall()
+            }
+            if "attempts" not in columns:
+                connection.execute(
+                    text(
+                        "ALTER TABLE hypotheses "
+                        "ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0"
+                    )
+                )
+        _record_migration(engine, MIGRATION_003)
+        applied.append(MIGRATION_003)
+    return applied

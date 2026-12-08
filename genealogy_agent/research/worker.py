@@ -1,0 +1,800 @@
+"""Worker (GEN-048/050, SPEC §10.2; scoring GEN-060–063, SPEC §10.3).
+
+One task, bounded, resumable, idempotent:
+
+- **Bounded**: max searches/task (default 5), max LLM calls/task
+  (default 10), max wall-clock/task (default 10 min) — all from
+  ``research.*`` config. Exceeding a bound parks the task; it
+  never hangs the daemon.
+- **Resumable**: the task stays ``in_progress`` in SQLite with its
+  findings written incrementally. A crash mid-task leaves a partial
+  log, not a half-merged tree. The next run picks the task up and
+  continues where it stopped — already-searched queries and
+  already-open proposals are skipped, never duplicated.
+- **Idempotent**: re-running the same job creates no duplicate
+  persons, facts, or proposals. Findings are keyed by
+  (hypothesis, query, adapter) in their score breakdown; proposals
+  are checked against pending ones before opening.
+- **Scored, then banded**: every judged result is scored by the
+  configured D6 scorer (weighted / Bayesian / both — deterministic
+  rules and math only; the LLM judge decides *whether* a record
+  supports a hypothesis, the scorer decides *how much* that is
+  worth). The confidence band drives the action: high (≥85)
+  proposes — or auto-adds, but only when auto-add is explicitly
+  enabled in config; medium (≥60) proposes; lead (≥40) is kept
+  as a lead; discard (<40) is recorded and logged, never proposed.
+  Auto-add stays OFF by default (D9/spec).
+- **Privacy**: a possibly-living person is never sent to an
+  adapter (Sprint 1 guard) — the task is blocked instead.
+
+The worker judges each result with the LLM client when one is
+given (``complete_json`` returning ``{"supports", "contradicts",
+"reason"}``). Without a judge, results are recorded as leads and
+nothing is proposed. Real adapters arrive in Sprint 5; until then
+the worker runs against mock adapters.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import time
+from collections.abc import Callable
+from datetime import date, timedelta
+from typing import Any, cast
+
+from genealogy_agent.config import AppConfig
+from genealogy_agent.llm.client import LLMClient
+from genealogy_agent.research import hypotheses as hypotheses_module
+from genealogy_agent.research import queue as queue_module
+from genealogy_agent.research.adapters import (
+    AdapterBlockedError,
+    MockAdapter,
+    SearchAdapter,
+    SearchResult,
+)
+from genealogy_agent.research.cache import (
+    RateLimiter,
+    SearchCacheStore,
+    call_with_backoff,
+    result_from_dict,
+)
+from genealogy_agent.research.planner import (
+    park_note,
+    plan_tasks,
+    reprioritise,
+)
+from genealogy_agent.research.scoring import (
+    derive_factors,
+    score_for_config,
+)
+from genealogy_agent.research.variants import (
+    generate_variants,
+    variants_log_line,
+)
+from genealogy_agent.tree import privacy as privacy_module
+from genealogy_agent.tree import review as review_module
+from genealogy_agent.tree.distance import person_display_name
+from genealogy_agent.tree.models import ResearchTask
+from genealogy_agent.tree.schemas import ClaimCreate, FindingCreate, FindingOutcome
+from genealogy_agent.tree.store import TreeStore
+
+__all__ = ["Worker"]
+
+logger = logging.getLogger(__name__)
+
+NEXT_TRY_DAYS = 90
+
+
+def _finding_breakdown(finding: Any) -> dict[str, Any]:
+    try:
+        data = json.loads(finding.score_breakdown_json or "{}")
+    except json.JSONDecodeError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+class Worker:
+    """Runs queued research tasks, one at a time, within bounds."""
+
+    def __init__(
+        self,
+        store: TreeStore,
+        config: AppConfig,
+        *,
+        adapters: list[SearchAdapter] | None = None,
+        llm_client: LLMClient | None = None,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+        actor: str = "worker",
+    ) -> None:
+        self.store = store
+        self.config = config
+        self.adapters = adapters if adapters is not None else [MockAdapter()]
+        self.llm_client = llm_client
+        self.clock = clock
+        self.sleep = sleep
+        self.actor = actor
+        self.cache = SearchCacheStore(store)
+        self.rate_limiter = RateLimiter(
+            config.research.rate_limit_seconds,
+            monotonic=clock,
+            sleep=sleep,
+        )
+        self._blocked_adapters: set[str] = set()
+
+    # -- entry points ----------------------------------------------------
+
+    def run_once(self, *, max_tasks: int = 1) -> dict[str, Any]:
+        """Work up to ``max_tasks`` tasks from the queue.
+
+        Scans for gaps, re-opens parked tasks that are back within
+        the evidence-distance limit, plans with the configured
+        strategy, and works the top tasks. In-progress tasks from an
+        interrupted run are resumed first.
+        """
+        scanned = queue_module.scan_gaps(self.store, actor=self.actor)
+        reprioritise(self.store, self.config)
+        tasks = [
+            t
+            for t in self.store.list_research_tasks(status="open")
+        ] + [
+            t
+            for t in self.store.list_research_tasks(status="in_progress")
+        ]
+        plan = plan_tasks(self.store, tasks, self.config, actor=self.actor)
+        # Resume interrupted work before starting anything new.
+        ordered = sorted(
+            plan.ordered,
+            key=lambda item: 0 if item.task.status == "in_progress" else 1,
+        )
+        summary: dict[str, Any] = {
+            "scanned": scanned,
+            "tasks_attempted": 0,
+            "tasks_done": 0,
+            "tasks_parked": 0,
+            "tasks_blocked": 0,
+            "findings": 0,
+            "proposals": 0,
+            "auto_added": 0,
+            "errors": 0,
+        }
+        for scored in ordered[:max_tasks]:
+            result = self.run_task(scored.task)
+            summary["tasks_attempted"] += 1
+            summary["findings"] += result.get("findings", 0)
+            summary["proposals"] += result.get("proposals", 0)
+            summary["auto_added"] += result.get("auto_added", 0)
+            if result.get("status") == "done":
+                summary["tasks_done"] += 1
+            elif result.get("status") == "parked":
+                summary["tasks_parked"] += 1
+            elif result.get("status") == "blocked":
+                summary["tasks_blocked"] += 1
+            if result.get("error"):
+                summary["errors"] += 1
+        return summary
+
+    def run_task(self, task: ResearchTask) -> dict[str, Any]:
+        """Work one task within its bounds. Returns a result summary."""
+        store = self.store
+        task = store.get_research_task(task.id) or task
+        if task.status in ("done", "parked", "blocked"):
+            return {"task_id": task.id, "status": task.status, "skipped": True}
+        person = (
+            store.get_person(task.person_id) if task.person_id else None
+        )
+        if person is not None:
+            claims = store.list_claims(
+                subject_id=person.id, subject_kind="person"
+            )
+            try:
+                privacy_module.assert_safe_for_adapter(
+                    person, claims,
+                    cutoff_years=self.config.privacy.living_cutoff_years,
+                )
+            except privacy_module.PrivacyError as exc:
+                queue_module.set_task_status(
+                    store, task.id, "blocked", actor=self.actor
+                )
+                store.update_research_task(
+                    task.id, due_note=f"{task.due_note} [blocked: {exc}]".strip()
+                )
+                logger.warning("task %s blocked: %s", task.id, exc)
+                return {
+                    "task_id": task.id, "status": "blocked",
+                    "reason": str(exc),
+                }
+        store.set_task_status(task.id, "in_progress", actor=self.actor)
+        store.update_research_task(task.id, attempts=task.attempts + 1)
+        research = self.config.research
+        deadline = self.clock() + research.max_task_minutes * 60.0
+        state: dict[str, Any] = {
+            "task_id": task.id,
+            "status": "in_progress",
+            "searches": 0,
+            "llm_calls": 0,
+            "findings": 0,
+            "proposals": 0,
+            "auto_added": 0,
+        }
+        try:
+            # Hypotheses are logged BEFORE any searching (GEN-041).
+            hypotheses = hypotheses_module.generate_hypotheses(
+                store, task.id, actor=self.actor
+            )
+            if not hypotheses:
+                # Every hypothesis for this task is already resolved
+                # (supported / contradicted / inconclusive): there is
+                # nothing left to test. Park it with a "next try"
+                # note instead of re-searching it (GEN-050).
+                name = (
+                    person_display_name(person)
+                    if person is not None
+                    else task.id
+                )
+                next_try = (
+                    date.today() + timedelta(days=NEXT_TRY_DAYS)
+                ).isoformat()
+                return self._park(
+                    task,
+                    f"all hypotheses resolved with no support; next try "
+                    f"when a new source for {name} appears or after {next_try}",
+                    state,
+                )
+            for hypothesis in hypotheses:
+                if hypothesis.status == "contradicted":
+                    logger.info(
+                        "task %s: skipping contradicted hypothesis %s",
+                        task.id, hypothesis.id,
+                    )
+                    continue
+                parked = self._work_hypothesis(
+                    task, hypothesis, person, deadline, state
+                )
+                if parked is not None:
+                    return parked
+            self._finish_task(task, state)
+            return state
+        except Exception as exc:  # crash mid-task: leave it resumable
+            logger.exception("task %s crashed: %s", task.id, exc)
+            state["error"] = str(exc)
+            return state
+
+    # -- one hypothesis ---------------------------------------------------
+
+    def _park(
+        self, task: ResearchTask, reason: str, state: dict[str, Any]
+    ) -> dict[str, Any]:
+        store = self.store
+        store.update_research_task(
+            task.id, due_note=park_note(task.due_note, reason)
+        )
+        store.set_task_status(task.id, "parked", actor=self.actor)
+        state["status"] = "parked"
+        state["park_reason"] = reason
+        logger.info("task %s parked: %s", task.id, reason)
+        return state
+
+    def _check_bounds(
+        self,
+        task: ResearchTask,
+        deadline: float,
+        state: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        research = self.config.research
+        if state["searches"] >= research.max_searches_per_task:
+            return self._park(
+                task,
+                f"search bound reached ({research.max_searches_per_task})",
+                state,
+            )
+        if state["llm_calls"] >= research.max_llm_calls_per_task:
+            return self._park(
+                task,
+                f"LLM-call bound reached ({research.max_llm_calls_per_task})",
+                state,
+            )
+        if self.clock() > deadline:
+            return self._park(
+                task,
+                f"wall-clock bound reached ({research.max_task_minutes} min)",
+                state,
+            )
+        return None
+
+    def _work_hypothesis(
+        self,
+        task: ResearchTask,
+        hypothesis: Any,
+        person: Any,
+        deadline: float,
+        state: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        """One search round for one hypothesis. Returns a park summary, or None."""
+        store = self.store
+        research = self.config.research
+        if hypothesis.attempts >= research.max_attempts_per_hypothesis:
+            name = (
+                person_display_name(person) if person is not None else task.id
+            )
+            next_try = (date.today() + timedelta(days=NEXT_TRY_DAYS)).isoformat()
+            return self._park(
+                task,
+                f"hypothesis {hypothesis.id!r} reached "
+                f"{research.max_attempts_per_hypothesis} attempts with no new "
+                f"information; next try when a new source for {name} appears "
+                f"or after {next_try}",
+                state,
+            )
+        store.bump_hypothesis_attempts(hypothesis.id, actor=self.actor)
+        variants = (
+            generate_variants(
+                store, person.id,
+                max_variants=research.max_variants_per_task,
+            )
+            if person is not None
+            else []
+        )
+        logger.info(
+            "task %s hypothesis %s: %s",
+            task.id, hypothesis.id, variants_log_line(variants),
+        )
+        queries: list[str | None] = [variant.value for variant in variants]
+        if not queries:
+            queries = [None]
+        for query_or_none in queries:
+            query = query_or_none if query_or_none is not None else hypothesis.statement
+            parked = self._check_bounds(task, deadline, state)
+            if parked is not None:
+                return parked
+            result = self._search_once(
+                task, hypothesis, person, query, deadline, state
+            )
+            if result is not None:  # a park summary
+                return result
+        fresh = store.get_hypothesis(hypothesis.id)
+        if fresh is not None and fresh.status == "open":
+            findings = store.list_findings(hypothesis.id)
+            if any(f.outcome in ("propose", "auto_add") for f in findings):
+                hypotheses_module.mark_hypothesis(
+                    store, hypothesis.id, "supported", actor=self.actor
+                )
+            elif any(f.outcome == "disproven" for f in findings):
+                hypotheses_module.mark_hypothesis(
+                    store, hypothesis.id, "contradicted", actor=self.actor
+                )
+            elif findings:
+                hypotheses_module.mark_hypothesis(
+                    store, hypothesis.id, "inconclusive", actor=self.actor
+                )
+        return None
+
+    def _search_once(
+        self,
+        task: ResearchTask,
+        hypothesis: Any,
+        person: Any,
+        query: str,
+        deadline: float,
+        state: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        """One query against every usable adapter. Returns a park summary, or None."""
+        store = self.store
+        date_range = self._date_range_from(hypothesis.statement)
+        for adapter in self.adapters:
+            if adapter.name in self._blocked_adapters:
+                continue
+            if self._already_searched(hypothesis.id, query, adapter.name):
+                continue
+            parked = self._check_bounds(task, deadline, state)
+            if parked is not None:
+                return parked
+            try:
+                results, from_cache = self._cached_search(adapter, query, date_range)
+            except AdapterBlockedError as exc:
+                logger.warning("adapter %s blocked: %s", adapter.name, exc)
+                self._blocked_adapters.add(adapter.name)
+                continue
+            if not from_cache:
+                state["searches"] += 1
+            if not results:
+                self._write_finding(
+                    store, hypothesis, adapter.name, query, date_range,
+                    outcome="no_result",
+                    summary=f"[{adapter.name}] {query} ({date_range}): no result",
+                    confidence=0,
+                )
+                state["findings"] += 1
+                continue
+            for result in results:
+                judged = self._judge(hypothesis, result, state)
+                if judged is None:  # LLM bound hit while judging
+                    parked = self._check_bounds(task, deadline, state)
+                    if parked is not None:
+                        return parked
+                    continue
+                verdict, note = judged
+                scored = self._score_result(
+                    task, hypothesis, person, adapter.name, result
+                )
+                outcome = self._decide_outcome(
+                    verdict,
+                    scored.band,
+                    auto_add_enabled=self.config.research.auto_add_enabled,
+                )
+                finding = self._write_finding(
+                    store, hypothesis, adapter.name, query, date_range,
+                    outcome=outcome,
+                    summary=(
+                        f"[{adapter.name}] {query} ({date_range}): "
+                        f"{result.title} — {note} "
+                        f"(score {scored.score}, band {scored.band})"
+                    ),
+                    confidence=scored.score,
+                    score_breakdown={"scoring": scored.breakdown},
+                )
+                state["findings"] += 1
+                if outcome == "discarded":
+                    logger.info(
+                        "task %s: discarded low-scoring finding %s "
+                        "(score %d, band %s)",
+                        task.id, finding.id, scored.score, scored.band,
+                    )
+                elif outcome == "propose":
+                    self._maybe_propose(
+                        task, hypothesis, finding, result, state,
+                        confidence=scored.score,
+                    )
+                elif outcome == "auto_add":
+                    self._maybe_auto_add(
+                        task, hypothesis, finding, result, state,
+                        confidence=scored.score,
+                    )
+        return None
+
+    # -- scoring (GEN-060–063) ----------------------------------------------
+
+    def _score_context(self, task: ResearchTask, person: Any) -> dict[str, Any]:
+        """Names and places the scorer may corroborate against."""
+        store = self.store
+        relative_names: list[str] = []
+        known_places: list[str] = []
+        if person is not None:
+            for membership in store.list_person_families(person.id):
+                for other in store.list_family_members(membership.family_id):
+                    if other.person_id == person.id:
+                        continue
+                    relative = store.get_person(other.person_id)
+                    if relative is not None:
+                        relative_names.append(person_display_name(relative))
+                        for claim in store.list_claims(
+                            subject_id=relative.id, subject_kind="person"
+                        ):
+                            if claim.place_raw:
+                                known_places.append(claim.place_raw)
+            for claim in store.list_claims(
+                subject_id=person.id, subject_kind="person"
+            ):
+                if claim.place_raw:
+                    known_places.append(claim.place_raw)
+        return {
+            "person_name": person_display_name(person) if person is not None else "",
+            "relative_names": relative_names,
+            "known_places": known_places,
+        }
+
+    def _independent_sources(self, hypothesis_id: str, adapter: str) -> int:
+        """Distinct adapters that already supported this hypothesis, + this one."""
+        supporting = {
+            _finding_breakdown(f).get("adapter")
+            for f in self.store.list_findings(hypothesis_id)
+            if f.outcome in ("propose", "auto_add", "lead")
+        }
+        supporting.add(adapter)
+        return len([name for name in supporting if name])
+
+    def _score_result(
+        self,
+        task: ResearchTask,
+        hypothesis: Any,
+        person: Any,
+        adapter: str,
+        result: SearchResult,
+    ) -> Any:
+        """Score one result with the configured D6 method (GEN-060–062)."""
+        context = self._score_context(task, person)
+        factors = derive_factors(
+            result,
+            hypothesis_statement=hypothesis.statement,
+            person_name=context["person_name"],
+            relative_names=context["relative_names"],
+            known_places=context["known_places"],
+            independent_sources=self._independent_sources(hypothesis.id, adapter),
+        )
+        return score_for_config(factors, self.config)
+
+    @staticmethod
+    def _decide_outcome(
+        verdict: str, band: str, *, auto_add_enabled: bool = False
+    ) -> str:
+        """Finding outcome from the judge's verdict + the score band (GEN-063).
+
+        A contradicting record is always disproven, whatever its
+        score. A supporting record auto-adds at high band only when
+        auto-add is explicitly enabled (OFF by default), otherwise
+        proposes at medium/high, stays a lead at lead, and is
+        discarded below the lead threshold. Anything the judge
+        neither supports nor refutes is a lead.
+        """
+        if verdict == "contradicts":
+            return "disproven"
+        if verdict != "supports":
+            return "lead"
+        if band == "high" and auto_add_enabled:
+            return "auto_add"
+        if band in ("high", "medium"):
+            return "propose"
+        if band == "lead":
+            return "lead"
+        return "discarded"
+
+    # -- searching helpers -------------------------------------------------
+
+    def _cached_search(
+        self, adapter: SearchAdapter, query: str, date_range: str
+    ) -> tuple[list[SearchResult], bool]:
+        """Search via the cache. Returns ``(results, from_cache)``.
+
+        Only a real adapter call consumes the per-task search
+        budget; a cache hit is free (GEN-049).
+        """
+        cached = self.cache.lookup(query, adapter.name)
+        if cached is not None:
+            logger.info("cache hit: %s / %s", adapter.name, query)
+            return [result_from_dict(item) for item in cached], True
+        self.rate_limiter.acquire(adapter.name)
+        results = call_with_backoff(
+            adapter.name,
+            lambda: adapter.search(query, date_range=date_range),
+            sleep=self.sleep,
+        )
+        self.cache.record(query, adapter.name, results)
+        return results, False
+
+    def _already_searched(
+        self, hypothesis_id: str, query: str, adapter: str
+    ) -> bool:
+        """True when this (hypothesis, query, adapter) already has a finding."""
+        for finding in self.store.list_findings(hypothesis_id):
+            breakdown = _finding_breakdown(finding)
+            if (
+                breakdown.get("query") == query
+                and breakdown.get("adapter") == adapter
+            ):
+                return True
+        return False
+
+    def _date_range_from(self, statement: str) -> str:
+        # Same 1600s–2099 pattern as scoring._years_in: the old
+        # ``1[678]`` pattern silently missed every 19xx year.
+        years: list[str] = re.findall(r"\b((?:1[6789]|20)\d{2})\b", statement)
+        if len(years) >= 2:
+            return f"{min(years)}–{max(years)}"
+        if len(years) == 1:
+            return years[0]
+        return ""
+
+    # -- judging & proposing ------------------------------------------------
+
+    def _judge(
+        self,
+        hypothesis: Any,
+        result: SearchResult,
+        state: dict[str, Any],
+    ) -> tuple[str, str] | None:
+        """Ask the LLM judge whether a result supports the hypothesis.
+
+        Returns ``(verdict, reason)`` with verdict one of
+        ``"supports"``, ``"contradicts"``, ``"neither"``, or ``None``
+        when the LLM-call bound was hit (the caller re-checks
+        bounds). Without a judge, results are leads — never
+        proposals. The judge's verdict is used; its confidence
+        number is not — the score comes from the deterministic D6
+        scorer, never from the LLM (GEN-060–063).
+        """
+        if self.llm_client is None:
+            return ("neither", "no LLM judge configured; recorded as a lead")
+        if state["llm_calls"] >= self.config.research.max_llm_calls_per_task:
+            return None
+        state["llm_calls"] += 1
+        prompt = (
+            f"Hypothesis: {hypothesis.statement}\n"
+            f"Record: {result.title} — {result.snippet}\n"
+            "Does this record support the hypothesis, contradict it, "
+            "or neither? Reply as JSON: "
+            '{"supports": bool, "contradicts": bool, "reason": "..."}'
+        )
+        try:
+            judged = self.llm_client.complete_json(prompt)
+        except Exception as exc:
+            logger.warning("LLM judge failed: %s", exc)
+            return ("neither", f"judge failed ({exc}); recorded as a lead")
+        supports = bool(judged.get("supports", False))
+        contradicts = bool(judged.get("contradicts", False))
+        reason = str(judged.get("reason", "") or "")
+        if contradicts:
+            return ("contradicts", reason or "record contradicts it")
+        if supports:
+            return ("supports", reason or "record supports it")
+        return ("neither", reason or "record neither supports nor refutes it")
+
+    def _write_finding(
+        self,
+        store: TreeStore,
+        hypothesis: Any,
+        adapter: str,
+        query: str,
+        date_range: str,
+        *,
+        outcome: str,
+        summary: str,
+        confidence: int,
+        score_breakdown: dict[str, Any] | None = None,
+    ) -> Any:
+        breakdown: dict[str, Any] = {
+            "query": query,
+            "adapter": adapter,
+            "date_range": date_range,
+        }
+        breakdown.update(score_breakdown or {})
+        return store.add_finding(
+            FindingCreate(
+                hypothesis_id=hypothesis.id,
+                evidence_id=None,
+                confidence=max(0, min(100, confidence)),
+                outcome=cast(FindingOutcome, outcome),
+                summary=summary,
+                score_breakdown=breakdown,
+            ),
+            actor=self.actor,
+        )
+
+    def _change_for_result(
+        self,
+        task: ResearchTask,
+        result: SearchResult,
+        *,
+        confidence: int,
+    ) -> dict[str, Any] | None:
+        """The ``add_claim`` change a supported result implies, if any."""
+        fields = dict(result.fields)
+        claim_type = str(fields.pop("claim_type", "") or "")
+        if not claim_type or task.person_id is None:
+            return None
+        return {
+            "action": "add_claim",
+            "claim": {
+                "subject_id": task.person_id,
+                "subject_kind": "person",
+                "claim_type": claim_type,
+                "value_raw": str(fields.pop("value_raw", "") or ""),
+                "date_raw": str(fields.pop("date_raw", "") or ""),
+                "place_raw": str(fields.pop("place_raw", "") or ""),
+                "status": "proposed",
+                "confidence": confidence,
+            },
+        }
+
+    def _claim_already_approved(
+        self, task: ResearchTask, change: dict[str, Any]
+    ) -> bool:
+        """True when this exact claim is already an approved claim."""
+        claim = change.get("claim") or {}
+        for existing in self.store.list_claims(
+            subject_id=str(claim.get("subject_id", "")),
+            subject_kind="person",
+        ):
+            if (
+                existing.status in ("approved", "preferred")
+                and existing.claim_type == claim.get("claim_type")
+                and existing.value_raw == claim.get("value_raw")
+                and existing.date_raw == claim.get("date_raw")
+                and existing.place_raw == claim.get("place_raw")
+            ):
+                return True
+        return False
+
+    def _maybe_propose(
+        self,
+        task: ResearchTask,
+        hypothesis: Any,
+        finding: Any,
+        result: SearchResult,
+        state: dict[str, Any],
+        *,
+        confidence: int = 0,
+    ) -> None:
+        """Open a review proposal for a supported result, once only."""
+        store = self.store
+        change = self._change_for_result(task, result, confidence=confidence)
+        if change is None:
+            return
+        if self._claim_already_approved(task, change):
+            return  # already in the tree — never propose it
+        if review_module.find_proposal_with_change(store, change, status="pending"):
+            return  # already waiting for review — never duplicate it
+        try:
+            review_module.propose_change(
+                store, change, finding_id=finding.id, actor=self.actor
+            )
+        except ValueError as exc:
+            logger.info("not re-proposing: %s", exc)
+            return
+        state["proposals"] += 1
+
+    def _maybe_auto_add(
+        self,
+        task: ResearchTask,
+        hypothesis: Any,
+        finding: Any,
+        result: SearchResult,
+        state: dict[str, Any],
+        *,
+        confidence: int = 0,
+    ) -> None:
+        """Apply a high-scoring supported result directly (GEN-063).
+
+        Only ever called when auto-add is explicitly enabled in
+        config (OFF by default). A change a human already rejected
+        is never auto-added, and a claim that is already approved
+        is never added twice — re-runs stay idempotent.
+        """
+        store = self.store
+        change = self._change_for_result(task, result, confidence=confidence)
+        if change is None:
+            return
+        if review_module.is_change_rejected(store, change) is not None:
+            logger.info("not auto-adding a change a human rejected: %s", change)
+            return
+        if self._claim_already_approved(task, change):
+            return  # already in the tree — never duplicate it
+        claim_data = dict(change["claim"])
+        claim_data["status"] = "approved"
+        store.add_claim(ClaimCreate(**claim_data), actor=self.actor)
+        # A pending proposal for this same change (opened by an
+        # earlier hypothesis in this run) is now redundant: the
+        # claim is in the tree. Close it as approved by the worker
+        # so the queue never shows a proposal for an applied claim.
+        pending = review_module.find_proposal_with_change(
+            store, change, status="pending"
+        )
+        if pending is not None:
+            store.review_proposal(
+                pending.id,
+                "approved",
+                reviewed_by="worker",
+                review_note=(
+                    f"auto-added by the worker (score {confidence}); "
+                    "proposal closed as redundant"
+                ),
+                actor=self.actor,
+            )
+        state["auto_added"] += 1
+
+    # -- finishing ----------------------------------------------------------
+
+    def _finish_task(self, task: ResearchTask, state: dict[str, Any]) -> None:
+        """Mark the task done when nothing open is left to test."""
+        store = self.store
+        remaining = [
+            h for h in store.list_hypotheses(task.id) if h.status == "open"
+        ]
+        if not remaining:
+            store.set_task_status(task.id, "done", actor=self.actor)
+            state["status"] = "done"
+        logger.info(
+            "task %s finished: %s (findings %d, proposals %d)",
+            task.id, state["status"], state["findings"], state["proposals"],
+        )

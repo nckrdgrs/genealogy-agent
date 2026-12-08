@@ -1,0 +1,1029 @@
+# Genealogy AI Agent — Detailed Specification Sheet
+
+**Project:** Autonomous Genealogy Researcher & Family Tree Builder
+**Version:** v0.2 — Updated with D1–D10 decisions
+**Date:** 2026-12-07
+**Changelog v0.2:** D1–D10 decided (see §21). G1 is now exactly 4 generations, all lines equally. Review is a local web UI, not CLI-first. Research, duplicate detection, scoring, and execution are all pluggable and config-selectable. D7 (LLM architecture) is test-first, not decided. D10 evidence-distance gradual decay added.
+**Owner:** FigureItOut
+**Status:** Spec only — no code built yet. Build will follow this spec.
+**Workflow (owner instruction 2026-12-07):** Do NOT start coding until the owner asks for a specific aspect. The owner copies artefacts created here into their own local workspace, may make local changes, and will provide those changes back for reference.
+**Distribution:** Clone-able from a GitHub-type repo. A new user clones the repo, sets their starting person, then runs the agent. No owner-specific family data, paths, or credentials in the repo.
+**Priority (owner answer 2026-12-07):** For the owner's family first, reusable later. Build for the owner's use first; keep it generic/clone-able, but do not over-engineer for strangers yet.
+**First win (owner answer 2026-12-07):** Build a verified tree back a few generations — 4 generations, to great-great-grandparents (up to 30 direct ancestors from the starting person, plus spouses), all lines equally. Seed: owner knows their parents and grandparents, and has an existing tree built on Ancestry.com (import path is Ancestry GEDCOM export — Ancestry has no official API for direct sync). How sourced/verified that Ancestry tree already is still to be decided.
+**Language / runtime:** Python, run locally
+**AI:** Model selection and endpoint configured in Python code (see §9)
+
+---
+
+## 1. Purpose
+
+Build a local-first, autonomous AI agent that continuously researches a
+user's family history in the background, builds and verifies a family
+tree, and surfaces only well-evidenced findings for human review.
+
+It is *not* a general-purpose assistant. It does one job, slowly and
+carefully: hypothesize → search → extract evidence → verify →
+update the tree or log a conflict → pick the next gap.
+
+Success is not "many people added." Success is "every person and fact
+in the tree can be traced to a cited source, with a confidence score,
+and nothing uncertain was silently merged."
+
+---
+
+## 2. Design Principles
+
+1. **Local-first.** All tree data, evidence files, logs, and config
+   live on the user's machine by default. No cloud upload, no
+   publishing, no telemetry unless the user explicitly enables a
+   specific source that requires it.
+2. **Evidence before assertion.** No fact enters the tree without a
+   source citation. An LLM inference is a hypothesis, never evidence.
+3. **Human is the final authority.** The agent proposes; the user
+   approves, rejects, or corrects. Autonomy is bounded by confidence
+   thresholds the user can change.
+4. **Reproducible research.** Every research step is logged: what was
+   searched, where, when, what was found, what was rejected and why.
+   A finding can be re-run and re-checked.
+5. **Conservative merging.** When in doubt, do not merge. Create a
+   lead, a conflict, or a duplicate-candidate instead.
+6. **Privacy by default for living people.** Living persons are
+   private, excluded from exports/reports unless explicitly included,
+   and never sent to a public tree or external service.
+7. **Small, testable, resumable.** Work is done in small idempotent
+   jobs. A crash, reboot, or killed run must not corrupt the tree
+   or lose work. The agent can resume where it stopped.
+8. **Config over code for behaviour, code over config for the model.**
+   Research scope, thresholds, schedules, and sources are config.
+   Model + endpoint are configured *in Python code* (see §9), so
+   swapping a local Ollama model for an OpenAI-compatible endpoint
+   is a code change in one place, not a hidden env hack.
+9. **Clone-able, not bespoke.** The repo must work for a stranger
+   on first clone: no hard-coded family, no hard-coded paths,
+   no secrets, a documented first run (`clone → configure model
+   in code → set starting person → run`), and sample / synthetic
+   data only in tests and examples.
+
+---
+
+## 3. Scope
+
+### 3.1 In scope — v1
+
+- One root tree, seeded by the user (see §6.1).
+- Persons, families, and vital events: birth, baptism, marriage,
+  divorce, death, burial, residence, immigration, military service,
+  occupation (where sourced).
+- GEDCOM 7 import and export.
+- Local document/photo import: user-supplied scans, PDFs, images,
+  transcriptions, and notes.
+- FamilySearch as the first online source adapter (official API,
+  user credentials, read-first).
+- Other public, no-login sources in v1 where feasible without
+  scraping: e.g. US Census via FamilySearch, Chronicling America,
+  Find a Grave (read-only, rate-limited — see §12).
+- Research queue, hypothesis generation, evidence extraction,
+  confidence scoring, conflict detection.
+- Background daemon / scheduled runs + a daily/weekly research
+  report.
+- Local web UI review queue (primary interface in v1, D9) +
+  a CLI for status / import / export / manual runs. No public
+  web UI in v1 — the web UI is localhost-only.
+- Full audit log and research log per person / per fact.
+
+### 3.2 Out of scope — v1 (deferred)
+
+- Ancestry / MyHeritage / Findmypast automated login or scraping.
+  These may be added later as *user-export importers* (user exports
+  a GEDCOM / CSV from those services and the agent imports it).
+- DNA analysis, triangulation, or ethnicity inference.
+- Contacting living relatives, messaging, or social-media research.
+- Auto-publishing to any public tree.
+- Automatic merging of other users' trees.
+- OCR as a core dependency (may be an optional local tool later).
+- A hosted / multi-user web app.
+
+### 3.3 Future — v2+ (not to be built now)
+
+- Additional source adapters (archives, newspapers, military,
+  immigration, parish registers by country).
+- DNA hint ingestion (with explicit consent, local only).
+- Narrative family-history report generation (book-style chapters).
+- Local web UI for tree visualisation (review queue is v1; full
+  tree visualisation is v2).
+- Place standardisation / historical gazetteer.
+- Photo face / document clustering (local only).
+
+---
+
+## 4. Goals & Success Criteria
+
+These are the goals the spec must fulfil. They will become tracked
+goals / milestones during the build.
+
+| # | Goal | Measurable success criterion |
+|---|------|------------------------------|
+| G1 | Verified core tree — 4 generations, all lines | A seeded tree can be built to exactly 4 generations (to great-great-grandparents, up to 30 direct ancestors + spouses), all lines equally, with every vital fact cited, or explicitly marked unsourced / unknown |
+| G2 | Evidence discipline | 100% of tree facts added by the agent carry ≥1 source citation + confidence score; 0 facts added from LLM memory alone |
+| G3 | Autonomous background research | Agent runs unattended on a schedule, picks the next task from a prioritised queue, and produces a readable run report each run |
+| G4 | Safe autonomy | No auto-merge above the user-set confidence threshold; all medium/low-confidence findings go to a review queue; user can undo any agent change |
+| G5 | Portability | Tree exports cleanly to GEDCOM 7 and re-imports without loss of persons, families, events, or citations |
+| G6 | Local & private | Default run uses only local data + user-approved sources; living persons are private by default; no secrets in code or logs |
+| G7 | Reproducibility | Any agent finding can be traced to a research log entry: query, source, date, raw evidence, extraction, score |
+
+---
+
+## 5. Users & Actors
+
+- **FigureItOut (owner / researcher):** seeds the tree, sets scope
+  and thresholds, reviews the queue, approves/rejects findings,
+  supplies documents, decides on source accounts.
+- **The Agent (autonomous worker):** runs scheduled research jobs,
+  proposes changes, never contacts people, never publishes.
+- **Sources (external systems):** FamilySearch, public archives,
+  local files. All are read-first; writes to external systems are
+  out of scope in v1.
+
+---
+
+## 6. System Overview
+
+```
+                    ┌─────────────────────┐
+                    │  CLI / Review Queue │
+                    │  (human in the loop)│
+                    └─────────┬───────────┘
+                              │
+┌──────────────┐    ┌─────────┴───────────┐    ┌──────────────┐
+│  Seed /      │    │   Research Engine   │    │  Tree Store  │
+│  Import      ├────►  Planner → Worker  ├────►  SQLite +    │
+│  GEDCOM,     │    │   Hypothesis →      │    │  GEDCOM      │
+│  docs, photos│    │   Search → Extract  │    │  export      │
+└──────────────┘    │   → Score → Propose │    └──────┬───────┘
+                    └─────────┬───────────┘           │
+                              │                       │
+                    ┌─────────┴───────────┐    ┌──────┴───────┐
+                    │  Source Adapters    │    │ Evidence Vault│
+                    │  FamilySearch,      │    │ files, images,│
+                    │  local files,       │    │ citations,    │
+                    │  public archives    │    │ research log  │
+                    └─────────────────────┘    └──────────────┘
+                              │
+                    ┌─────────┴───────────┐
+                    │  LLM Layer (§9)     │
+                    │  model + endpoint   │
+                    │  configured in code │
+                    └─────────────────────┘
+```
+
+### 6.1 Seeding (the starting point)
+
+The agent cannot start from nothing. For the owner, the seed is
+both:
+
+- **A.** User-supplied facts — the owner knows their parents and
+grandparents (names, dates/places where known).
+- **B.** GEDCOM import — an existing tree built on Ancestry.com,
+  imported via an Ancestry GEDCOM export. Ancestry has no official
+  API for direct sync, so GEDCOM export is the import path.
+
+For a clone-able repo, the seed is generic: a new user sets their
+starting person (method A and/or B above) and then runs the agent.
+A brick-wall ancestor (method C) is a later mode, not the v1 seed.
+
+The seed is stored as `seed.json` + an initial research log entry.
+The agent must never invent seed facts. Imported Ancestry facts
+are stored as claims with their Ancestry source, at the same
+confidence as any other imported claim — they are not treated as
+verified until they pass the same evidence check (how sourced
+that Ancestry tree already is, is still open).
+
+### 6.2 The research loop (one job = one gap)
+
+1. Planner picks the highest-priority open task (see §10).
+2. Worker forms 1–3 testable hypotheses for that task.
+3. Worker searches the enabled adapters for each hypothesis,
+   with name/date/place variants.
+4. Worker extracts candidate evidence (transcription + fields).
+5. Verifier scores each candidate, checks for conflicts with
+   existing tree facts, and checks for duplicate persons.
+6. Outcome is exactly one of:
+   - **Auto-add** — score ≥ auto threshold AND no conflict.
+   - **Propose** — score in review band, or a conflict exists.
+   - **Lead** — interesting but below review band; keep as a lead.
+   - **Disproven** — evidence contradicts the hypothesis; log it
+     so it is not re-searched blindly.
+   - **No result** — log the search (negative search is evidence
+     of effort, and prevents repeat work).
+7. Tree / queue / log are updated atomically. Next task is picked.
+
+---
+
+## 7. Functional Requirements
+
+### 7.1 Tree & people — FR-TREE
+
+- FR-T1: Create / read / update / delete persons, families, events.
+- FR-T2: Every person has a stable local UUID, separate from any
+  external ID (e.g. FamilySearch ID is an external identifier,
+  not the primary key).
+- FR-T3: Every fact (name, event date/place, relationship) has:
+  `value, date/place as stated, normalised date/place, source(s),
+  confidence, added_by, added_at, status`.
+- FR-T4: Support name variants, aka / alternate names, and
+  uncertain dates (`abt`, `bef`, `aft`, date ranges).
+- FR-T5: Support duplicate-candidate detection: same / similar
+  name + overlapping dates/places + same relatives = candidate,
+  never auto-merged below the merge threshold.
+- FR-T6: Living / deceased / unknown status, with privacy flag.
+  Default: a person with no death date and born <110 years ago
+  is treated as *possibly living* → private.
+- FR-T7: Undo: any agent change can be reverted from the audit log.
+
+### 7.2 Evidence & citations — FR-EVID
+
+- FR-E1: Every source is a first-class record: title, type,
+  repository, URL / file path, accessed date, author / publisher
+  where known.
+- FR-E2: Every citation links fact → source → specific evidence
+  (page, image, line, transcription).
+- FR-E3: Evidence files are stored under `data/evidence/` with a
+  content hash; the original file is never modified.
+- FR-E4: Transcriptions are stored verbatim + a normalised
+  extraction. The LLM extraction is labelled as extraction, not
+  as the source itself.
+- FR-E5: Follow the Genealogical Proof Standard in spirit:
+  reasonably exhaustive search, complete citations, analysis /
+  correlation, resolution of conflicts, written conclusion in
+  the research log.
+
+### 7.3 Research — FR-RES
+
+- FR-R1: A prioritised task queue with types: `missing_event`,
+  `unsourced_fact`, `brick_wall`, `conflict`, `duplicate_review`,
+  `place_standardise`, `source_check`.
+- FR-R2: Hypotheses are explicit, testable, and logged before
+  searching.
+- FR-R3: Name-variant generation: spelling variants, initials,
+  married / maiden names, phonetic variants — logged, not silent.
+- FR-R4: Search results are cached (query + adapter + date) to
+  avoid re-querying the same thing and to respect rate limits.
+- FR-R5: Negative searches are logged with the exact query and
+  date range searched.
+- FR-R6: The agent must not search the same hypothesis more than
+  `N` times without new information (configurable, default 3),
+  then it parks the task with a "next try when…" note.
+
+### 7.4 Review — FR-REV
+
+- FR-V1: A review queue listing proposals with: person, proposed
+  change, evidence summary, confidence, conflicts, and links to
+  full evidence.
+- FR-V2: User actions: `approve`, `reject`, `approve_with_edit`,
+  `merge_duplicate`, `keep_separate`, `defer`.
+- FR-V3: Rejected proposals are kept (with reason) so the agent
+  does not re-propose the same thing.
+- FR-V4: A run report after each background run: tasks attempted,
+  findings, proposals, auto-adds, errors, next tasks.
+
+### 7.5 Import / export — FR-IO
+
+- FR-I1: Import GEDCOM 7 (and GEDCOM 5.5.1 best-effort, with a
+  warning log for lossy fields).
+- FR-I2: Export GEDCOM 7, with citations, notes, and privacy
+  filtering for living persons.
+- FR-I3: Import local files: `.ged`, `.csv` (user-provided
+  transcriptions), `.pdf`, images (`.jpg/.png/.tiff`), `.txt/.md`
+  notes. Each import is logged and reversible.
+- FR-I4: Export a human-readable report: Markdown and/or PDF
+  (family report, research log, source list).
+
+---
+
+## 8. Data Model (v1) — D1, D2, D3 decided
+
+**D1 — Hybrid source of truth:** SQLite AND files. SQLite is the
+working / query store (single file, local, backup-friendly).
+Files (GEDCOM 7 / JSON) are the portable canonical form
+(human-readable, git-friendly, clone-able). Sync rule (open
+sub-decision): SQLite is authoritative during a run; files are
+written after every approved change *and* on export/backup.
+When they diverge, the file with the newer approved-change
+timestamp wins, and the divergence is logged — never silently
+overwritten.
+
+**D2 — Fact-centric:** every fact is a claim row, not a field on
+a person row. A person row holds identity only. Conflicting
+facts coexist as separate claims, each with source, confidence,
+and status (`proposed / approved / rejected / preferred`).
+
+**D3 — Full provenance:** store the tree, evidence files and
+transcriptions, *and* hypotheses, scores, search log, proposals,
+and audit trail.
+
+Use SQLAlchemy + Pydantic models in code; the DB schema is derived
+from the models, not hand-written SQL in business logic.
+
+Core tables (names are indicative; exact schema is a build decision,
+but these entities must exist):
+
+- `persons` — id (UUID), given_names, surname, birth_surname,
+  sex, status (living/deceased/unknown), privacy_flag, notes,
+  created_at, updated_at. Identity only — no birth/death dates here.
+- `families` — id, husband_id, wife_id, marriage event link,
+  type (married / partners / unknown).
+- `person_family` — person_id, family_id, role (child / spouse).
+- `claims` — id, subject_id (person/family/event), claim_type
+  (name / birth / marriage / death / residence / relationship…),
+  value_raw, value_norm, date_raw, date_norm, date_qualifier
+  (`exact / abt / bef / aft / range`), place_raw, place_norm,
+  status (`proposed / approved / rejected / preferred`),
+  confidence, created_at. **This is the fact-centric core (D2).**
+- `events` — id, person_id, type, date_raw, date_norm (ISO / range),
+  place_raw, place_norm, notes. (Events are the subject of claims;
+  a claim may also point directly at a person or family.)
+- `sources` — id, title, type, repository, url_or_path,
+  accessed_at, external_id.
+- `citations` — id, fact_id (person/event/family + field),
+  source_id, evidence_id, quote / transcription excerpt, page.
+- `evidence` — id, source_id, file_path, sha256, mime, extracted_text.
+- `research_tasks` — id, type, person_id, priority, status
+  (open / in_progress / done / parked / blocked), created_at,
+  due_note, attempts.
+- `hypotheses` — id, task_id, statement, status
+  (open / supported / contradicted / inconclusive).
+- `findings` — id, hypothesis_id, evidence_id, confidence,
+  outcome (auto_add / propose / lead / disproven / no_result),
+  summary, created_at.
+- `proposals` — id, finding_id, change_json (exact diff),
+  status (pending / approved / rejected / deferred), reviewed_by,
+  reviewed_at, review_note.
+- `audit_log` — id, actor (agent / user / import), action,
+  entity, before_json, after_json, timestamp, run_id.
+- `runs` — id, started_at, ended_at, tasks_attempted,
+  findings_count, errors, report_path.
+
+Confidence is a 0–100 integer + a band:
+
+| Band | Range | Meaning / action |
+|------|-------|------------------|
+| High | 85–100 | Strong, triangulated — eligible for auto-add (if enabled) |
+| Medium | 60–84 | Plausible — goes to review queue |
+| Low | 40–59 | Lead only — do not propose as a fact |
+| Very low | 0–39 | Discard / log only |
+
+Default thresholds (configurable): auto-add ≥85, propose ≥60.
+Auto-add is OFF by default in the first build; it is enabled only
+after the user has reviewed at least one batch of proposals and
+explicitly turns it on.
+
+Conflict rule: any direct contradiction with an existing sourced
+fact (e.g. two different birth years from primary sources) forces
+the finding to **Propose**, regardless of score, with both sources
+shown side by side.
+
+---
+
+## 9. AI / LLM Layer — Model & Endpoint Configured in Python Code
+
+This is a hard requirement from the owner: **the model and the
+endpoint are configured in Python code, not hidden in env vars or
+a UI.**
+
+### 9.1 Design
+
+- One module owns all LLM access: `genealogy_agent/llm/client.py`
+  (or equivalent). No other module imports an LLM SDK directly.
+- A single config object in code, e.g. `LLMConfig` in
+  `genealogy_agent/llm/config.py`, holds:
+  - `provider` — e.g. `"ollama"`, `"lm_studio"`,
+    `"openai_compatible"`, `"anthropic"`, `"openai"`.
+  - `base_url` — e.g. `http://localhost:11434/v1`
+  - `model` — e.g. `"llama3.1:8b"`, `"qwen2.5:14b"`, or a remote
+    model name.
+  - `api_key` — read from environment / a local secrets file at
+    runtime, never hard-coded, never logged. Local providers use
+    a dummy / empty key.
+  - `temperature`, `max_tokens`, `timeout_seconds`,
+    `max_retries`.
+  - `structured_output` — whether the provider supports JSON
+    mode / tool calling; the code must degrade gracefully if not.
+- The owner edits `LLMConfig` (or a clearly-marked
+  `llm_settings.py`) to change model / endpoint. Changing the
+  model must not require changing research logic.
+- Support at minimum: a local OpenAI-compatible endpoint
+  (Ollama / LM Studio / llama.cpp server) and one remote
+  OpenAI-compatible endpoint. Other providers are adapters on
+  the same interface.
+
+### 9.2 LLM architecture — D7: TEST FIRST, not decided
+
+Initial hypothesis (owner): an AI agent with a **skills file**
+and **tools built for it to use**. That means:
+
+- `skills/` — a skills file (procedures, prompts, tool
+  descriptions, research rules) the agent loads at start, e.g.
+  `skills/genealogy-research/SKILL.md`.
+- `genealogy_agent/tools/` — Python tools the agent can call:
+  `search_source`, `fetch_evidence`, `extract_fields`,
+  `score_evidence`, `propose_claim`, `check_duplicate`,
+  `get_person`, `get_evidence_state`.
+- The agent loop, the pipeline, and the hybrid are all to be
+  *tested* on the same fixture family and same tasks before D7
+  is decided (see §17). If more than one proves viable, the
+  active architecture is config-selectable like D4–D6.
+
+### 9.3 LLM interface (to be implemented)
+
+```python
+class LLMClient(Protocol):
+    def complete(self, prompt: str, *, system: str | None = None,
+                 json_mode: bool = False) -> str: ...
+    def complete_json(self, prompt: str, *, system: str | None = None,
+                      schema: dict | None = None) -> dict: ...
+```
+
+- All prompts are versioned files under `prompts/` (e.g.
+  `extract_census_v1.txt`, `score_evidence_v1.txt`), not inline
+  strings scattered through code. Each prompt records its version
+  in the research log.
+- The LLM is used for: hypothesis drafting, name-variant
+  generation, evidence extraction (fields from a transcription),
+  conflict summarisation, and report drafting.
+- The LLM is **never** used as a source of fact. It must not be
+  asked "when was X born?" without a source document in the
+  prompt. If it hallucinates a date, the verifier must reject
+  it for lack of a citation.
+- Structured output is preferred: extraction returns JSON
+  validated by Pydantic. Invalid JSON → retry once → then log
+  a failure, do not guess.
+- Every LLM call is logged (model, prompt version, tokens if
+  available, latency, cost if remote) in the run log — without
+  logging PII / secrets.
+
+### 9.4 Model choice guidance (not a lock-in)
+
+- Local small/medium models are fine for extraction and
+  summarisation; a larger model helps for conflict analysis
+  and hypothesis generation.
+- The code must work with a modest local model first. If a task
+  needs a stronger model, that task should be flagged, not
+  silently downgraded.
+- No model name is assumed in the spec beyond the config example.
+  The owner picks the model.
+
+---
+
+## 10. Research Engine
+
+### 10.1 Planner — priority, traversal, and evidence-distance decay
+
+**D4 — Traversal: implement all three, config-selectable.**
+Breadth-first, priority queue, and depth-first are pluggable
+strategies behind one planner interface:
+`research.strategy: bfs | priority | dfs` in `config.yaml`.
+Default not yet chosen.
+
+**D10 — Evidence-distance gradual decay (decided).** The planner
+must be aware of the evidence state behind every hypothesis.
+Priority is lowered based on the number of tree steps away the
+closest user-approved evidence is, to limit time on a
+false-positive line. Decay is gradual — priority drops each step
+away, it does not hit a hard wall. Distance is tree steps
+(person/family edges) from the hypothesis person to the nearest
+person/fact with user-approved evidence. Config:
+`research.max_steps_from_approved_evidence` (step limit) and
+`research.evidence_decay_per_step` (decay rate, e.g. 0.85).
+Example: `priority = base_priority * (decay ^ distance)`.
+A hypothesis with no approved evidence within the limit is
+parked, not deleted, and is re-checked if you approve something
+closer to it.
+
+Priority (highest first, configurable weights, before decay):
+
+1. Conflicts and duplicate candidates (they block correctness).
+2. Brick walls the user flagged.
+3. Missing vital events for the closest generations (parents /
+   grandparents first, then outward).
+4. Unsourced facts already in the tree.
+5. Leads / follow-ups from previous findings.
+6. Place / name standardisation.
+
+The planner must explain *why* it picked a task, in one line in
+the log, including its distance from approved evidence and its
+decayed priority.
+
+### 10.2 Worker — one task, bounded
+
+- A worker run is bounded: max searches per task (default 5),
+  max LLM calls per task (default 10), max wall-clock per task
+  (default 10 minutes). Exceeding a bound parks the task, it does
+  not hang the daemon.
+- All external calls go through a rate limiter + cache.
+  Default: no more than 1 request / 2 seconds per adapter,
+  with exponential back-off on 429 / 5xx.
+- The worker writes its findings incrementally; a crash mid-task
+  leaves a partial log, not a half-merged tree.
+
+### 10.3 Scoring — how confidence is earned (D6: both, config-selectable)
+
+**D6 — Implement BOTH weighted rules AND Bayesian update,
+config-selectable** (`scoring.method: weighted | bayesian | both`).
+LLM-assigned scoring is not the driver.
+
+Score is *not* just "the LLM feels confident." It is computed
+from checkable factors, then the LLM may add a short justification:
+
+- Source type: primary / original (+), derivative, authored.
+- Independence: 2+ independent sources agreeing (+).
+- Directness: record names the person + event directly (+).
+- Consistency: dates/places/names agree within tolerance (+);
+  a direct contradiction (−, and forces review).
+- Informant / record quality where known.
+- Corroboration: same relatives / same place / same household.
+
+The exact weights are config, but the *factors and the score
+breakdown* must be stored with every finding, so the user can
+audit why something scored 82 and not 64.
+
+---
+
+## 10.4 Duplicate detection (D5: both, config-selectable)
+
+**D5 — Implement BOTH fuzzy scoring AND LLM judge,
+config-selectable** (`duplicates.method: fuzzy | llm | both`).
+In both-mode, fuzzy scoring is the candidate filter (blocking +
+similarity on name, dates, places, relatives) and the LLM judge
+reviews candidate pairs. Every pair keeps its score breakdown +
+LLM justification. Merge thresholds are config values.
+
+## 11. Source Adapters
+
+Every adapter implements the same interface:
+
+```python
+class SourceAdapter(Protocol):
+    name: str
+    def search(self, query: SearchQuery) -> list[SearchResult]: ...
+    def fetch(self, result_id: str) -> Evidence: ...
+    def rate_limit_seconds(self) -> float: ...
+```
+
+- `SearchQuery`: names (+ variants), date range, place, event
+  type, relatives, keywords.
+- `SearchResult`: title, source, date, place, snippet,
+  external_id, url, relevance note.
+- `Evidence`: full transcription / image reference, source
+  citation fields.
+
+v1 adapters (in build order):
+1. `local_files` — user-supplied documents (always available).
+2. `gedcom_import` — import, not search.
+3. `familysearch` — official API, OAuth / user credentials,
+   read-first. Must handle: person search, record search,
+   source attachment *as a citation only* (do not auto-attach
+   to FamilySearch in v1).
+4. `public_archives` — one or two no-login public sources
+   (e.g. Chronicling America), behind the same interface,
+   clearly labelled as secondary / newspaper evidence.
+
+Adapters that require login, a paid subscription, or scraping
+are **not** in v1. If a source blocks the agent, the agent logs
+the block and moves on; it does not retry aggressively or
+circumvent it.
+
+---
+
+## 12. Background / Autonomous Operation
+
+- **D8 — Background execution: implement ALL methods, sharing
+  the same runner and SQLite job queue, config-selectable.**
+  - `daemon` — long-running, picks tasks, sleeps between runs.
+  - `cron / scheduled run-once` — OS scheduler (cron / systemd /
+    Windows Task Scheduler) triggers it, it does a batch, exits.
+  - `manual` — user triggers a batch from CLI or web UI.
+  - `report` — generate a report without searching.
+- **Schedule (default, configurable):** a research sprint every
+  6 hours, max 60 minutes per sprint, max 10 tasks per sprint.
+  No searching between 22:00–06:00 local time by default.
+- **State:** all state in SQLite + files. No in-memory-only queue.
+- **Idempotency:** re-running the same job with the same inputs
+  must not duplicate persons, facts, or proposals.
+- **Failure handling:** a failed adapter / LLM call is logged
+  and retried with back-off (max 3). A failed task does not
+  block the queue.
+- **Logs:** `logs/agent.log` (rotating), `logs/runs/<run_id>/`
+  (per-run report + raw search cache).
+
+---
+
+## 13. Human Interface (v1) — D9: local web UI review queue
+
+Primary interface is a **local web UI review queue**
+(localhost-only, D9). The CLI is secondary, for status / import /
+export / manual runs. No public web UI in v1.
+
+Web UI must show, per proposal: person, proposed change (diff),
+evidence summary, confidence + score breakdown, conflicts, links
+to full evidence, and distance from approved evidence (D10).
+Actions: `approve`, `reject`, `approve_with_edit`,
+`merge_duplicate`, `keep_separate`, `defer` — with a reason kept.
+Undo is via the audit log / proposal revert.
+
+Required CLI commands (names indicative, secondary interface):
+
+```
+genealogy seed --from gedcom tree.ged | --interactive
+genealogy import docs/ --type census
+genealogy status                 # tree stats, queue depth, last run
+genealogy queue                  # list open tasks, by priority
+genealogy review                 # list pending proposals
+genealogy review approve <id> [--note ...]
+genealogy review reject <id> [--note ...]
+genealogy run-once [--task <id>]
+genealogy daemon start|stop|status
+genealogy report [--since 7d] [--format md|pdf]
+genealogy export --format gedcom --out tree.ged [--include-living]
+genealogy person <id>            # show person + facts + sources
+genealogy search "John Smith" --born 1840-1850 --place Ohio
+```
+
+- Every CLI action that changes the tree is logged to the audit log.
+- Output is plain, human-readable text by default; `--json`
+  for scripting.
+
+---
+
+## 14. Privacy, Security & Compliance
+
+- **Local by default.** No data leaves the machine except to a
+  source adapter the user explicitly enabled, for the exact query
+  that adapter needs. The LLM endpoint is the exception the user
+  configures in code: if the endpoint is remote, the user accepts
+  that prompt text goes to that provider; if it is local
+  (Ollama / LM Studio), prompts stay local.
+- **Secrets:** API keys / FamilySearch credentials live in a
+  local `.env` or OS keyring, never in code, never in git, never
+  in logs. A `.env.example` with dummy values is provided.
+- **Living persons:** private by default, excluded from GEDCOM
+  export and reports unless `--include-living` is passed
+  explicitly. No living-person data is sent to a public source
+  adapter.
+- **Backups:** the agent must support `genealogy backup` —
+  SQLite + `data/` copied to a timestamped folder. The agent
+  must never delete the only copy of the tree.
+- **Respect source terms:** respect robots / API terms, rate
+  limits, and login requirements. No scraping of a site that
+  forbids it, no credential sharing.
+- **No contact:** the agent never emails, messages, or contacts
+  any person.
+
+---
+
+## 15. Configuration
+
+All behaviour config in one place: `config.yaml` (checked-in
+example) + `.env` (secrets only). Model/endpoint is *in code*
+(§9), not in `config.yaml` — that separation is intentional.
+
+```yaml
+# config.yaml — example (values are defaults, not decisions)
+tree:
+  root_person_id: ""          # set by seed
+  include_living_in_exports: false
+  generations_target: 4         # G1: to great-great-grandparents
+research:
+  strategy: priority            # D4: bfs | priority | dfs (default TBD)
+  auto_add_threshold: 85        # OFF by default until user enables it
+  propose_threshold: 60
+  max_searches_per_task: 5
+  max_tasks_per_sprint: 10
+  sprint_minutes: 60
+  sprint_interval_hours: 6
+  quiet_hours: "22:00-06:00"
+  max_steps_from_approved_evidence: 3   # D10: step limit
+  evidence_decay_per_step: 0.85         # D10: gradual decay rate
+  max_attempts_per_hypothesis: 3
+scoring:
+  method: weighted              # D6: weighted | bayesian | both
+duplicates:
+  method: both                  # D5: fuzzy | llm | both
+  merge_threshold: 85
+  review_threshold: 60
+execution:
+  mode: daemon                  # D8: daemon | cron | manual
+llm:
+  architecture: test            # D7: test-first, TBD after testing
+sources:
+  familysearch: { enabled: false }
+  local_files: { enabled: true }
+  public_archives: { enabled: true }
+privacy:
+  living_cutoff_years: 110
+  private_by_default: true
+paths:
+  data_dir: "data"
+  evidence_dir: "data/evidence"
+  logs_dir: "logs"
+```
+
+---
+
+## 16. Project Layout (proposed)
+
+```
+genealogy-agent/
+  SPEC.md                  # this file
+  README.md
+  pyproject.toml           # Python 3.12+, dependencies, CLI entry point
+  config.yaml
+  config.example.yaml
+  .env.example
+  genealogy_agent/
+    __init__.py
+    __main__.py
+    cli.py
+    config.py              # loads config.yaml + .env
+    llm/
+      config.py            # <-- MODEL + ENDPOINT configured here
+      client.py            # LLMClient interface + adapters
+      prompts/             # versioned prompt files
+    skills/
+      genealogy-research/SKILL.md  # D7: skills file (procedures, tools)
+    tools/                 # D7: tools the agent can call
+      search_source.py
+      fetch_evidence.py
+      extract_fields.py
+      score_evidence.py
+      propose_claim.py
+      check_duplicate.py
+    tree/
+      models.py            # Pydantic models
+      store.py             # SQLite / SQLAlchemy store
+      gedcom_io.py
+      privacy.py
+    research/
+      planner.py           # D4 strategies + D10 decay
+      strategies/
+        bfs.py
+        priority.py
+        dfs.py
+      worker.py
+      hypotheses.py
+      scoring/             # D6: weighted.py, bayesian.py
+      duplicates/          # D5: fuzzy.py, llm_judge.py
+      queue.py
+    sources/
+      base.py              # SourceAdapter protocol
+      local_files.py
+      familysearch.py
+      public_archives.py
+    evidence/
+      vault.py
+      citations.py
+    review/
+      queue.py
+      reports.py
+    webui/                 # D9: local web UI review queue
+      app.py
+      templates/
+    runner/                # D8: shared runner for daemon/cron/manual
+      runner.py
+      scheduler.py
+  tests/
+    test_models.py
+    test_gedcom.py
+    test_scoring.py
+    test_planner.py
+    test_adapters_mock.py
+    fixtures/              # small synthetic GEDCOM + census fixtures
+  data/                    # git-ignored: tree.db, evidence/, logs/
+  docs/
+    RESEARCH_LOG_TEMPLATE.md
+    SOURCE_GUIDE.md
+```
+
+Tech stack (v1, to be confirmed at build start):
+- Python 3.12+
+- SQLite + SQLAlchemy, Pydantic v2
+- Typer or Click for CLI, Rich for readable CLI output
+- `python-gedcom` or a small GEDCOM 7 parser/writer written
+  for this project (decision at build: prefer a maintained
+  library if it supports GEDCOM 7 citations; otherwise a
+  focused in-house parser with tests)
+- `httpx` for adapters, `tenacity` for retries
+- `pytest` for tests
+- Local web UI in v1 (D9): a small local web framework
+  (e.g. FastAPI / Flask, localhost-only) — not a hosted app
+
+---
+
+## 17. Testing Strategy
+
+- Unit tests for: date/place normalisation, name-variant
+  generation, scoring, duplicate detection, GEDCOM round-trip.
+- Mock-adapter tests: the research worker must be testable
+  without network or a real LLM (a fake LLM + fake adapter).
+- Golden fixtures: a small synthetic family (4 generations,
+  matching G1, ~30 people) with known census / birth records;
+  the agent must find the expected facts and must *not* find the
+  planted distractor (same name, wrong county).
+- **D7 test harness:** the same fixture family and same research
+  tasks are run through each LLM architecture (tool-calling,
+  pipeline, hybrid). Compare: correct facts found, false merges,
+  auditability (can every finding be traced?), LLM calls / cost,
+  and failure modes. Decision on D7 is made from those results,
+  not on paper.
+- No test may use real living-person data or real credentials.
+- CI (local): `pytest`, `ruff`, `mypy --strict` on the core
+  modules (or a documented reason for any exception).
+
+---
+
+## 18. Build Phases (milestones)
+
+| Phase | What is built | Done when |
+|-------|---------------|-----------|
+| P0 | Skeleton + config + LLM client (local endpoint) + logging + skills file stub | `genealogy status` runs; LLM call works against the configured endpoint; no tree yet |
+| P1 | Fact-centric tree store (D2) + hybrid SQLite/files sync (D1) + GEDCOM import/export + seed (known family + Ancestry GEDCOM) | A GEDCOM imports, exports, and re-imports with no loss; claims keep sources; seed flow works |
+| P2 | Evidence vault + citations + local web UI review queue (D9, manual) | A user can add a document, cite a fact, and approve/reject a proposal in the web UI |
+| P3 | Research loop: planner with D4 strategies + D10 decay, worker, D6 scoring (both), D5 duplicates (both) — mock adapters | Golden-fixture family (4 gen) is researched end-to-end with mocked sources; scores and decay are auditable |
+| P4 | FamilySearch + public-archives adapters (real, rate-limited) | Real searches return real evidence, cached, with citations; rate limits respected |
+| P5 | All execution modes (D8: daemon + cron + manual) + run reports + backup | Agent runs unattended for a week, produces a report per sprint, no duplicates, backup works |
+| P6 | D7 test harness: tool-calling vs pipeline vs hybrid on the same fixture/tasks | D7 decided from test results; winning architecture (or config-selectable set) is locked in |
+| P7 | Hardening: undo, conflict UI, privacy audit, docs | All G1–G7 criteria pass on a real (user-seeded) tree; spec updated to v1.0 |
+
+Each phase ends with a demo on the synthetic fixture + a short
+written note on what changed in the spec (if anything).
+
+---
+
+## 19. Acceptance Criteria (v1.0)
+
+- [ ] G1–G7 in §4 pass on a real seeded tree.
+- [ ] GEDCOM round-trip: import → export → import loses no
+  persons, families, events, or citations (test on fixture).
+- [ ] No agent-added fact lacks a citation.
+- [ ] Review queue works in the local web UI: approve / reject / defer, with reasons kept.
+- [ ] Daemon / cron / manual runs all work from the same runner and write a report.
+- [ ] D4/D5/D6 choices are config-selectable and actually switch behaviour.
+- [ ] D10 decay is observable: a hypothesis far from approved evidence is deprioritised, and is re-prioritised when closer evidence is approved.
+- [ ] `pytest` passes; `ruff` clean; no secrets in repo or logs.
+- [ ] README explains: install, seed, configure the model in
+  code, run the daemon, review findings, back up, export.
+
+---
+
+## 20. Risks & Open Questions
+
+| # | Risk / question | Impact | Decision needed from owner |
+|---|-----------------|--------|----------------------------|
+| Q1 | Seed method — A, B, or C in §6.1? | Determines P1 work | Owner picks one |
+| Q2 | Which model / endpoint first? (Ollama local? LM Studio? remote?) | Determines P0 LLM adapter | Owner names model + base_url in code at build start |
+| Q3 | FamilySearch account — does the owner have one, and is API use approved? | Determines P4 scope | Owner confirms / creates account |
+| Q4 | Geography / time period of the family? (US? UK? Europe? 1800s? 1900s?) | Determines which adapters matter | Owner states focus |
+| Q5 | How much autonomy at first? Auto-add OFF, or ON at 85+? | Determines safety posture | Owner decides; default is OFF |
+| Q6 | Existing tree / GEDCOM / documents to import? | Determines seed effort | Owner supplies file(s) or "none yet" |
+| Q7 | Machine it will run on? (same machine as Muse? a home server? laptop?) | Determines daemon / scheduler choice | Owner states host + OS |
+| Q8 | Budget for remote LLM / source subscriptions? | Determines whether remote model is viable | Owner states $0 local-only, or a budget |
+
+Risks if unaddressed: hallucinating a plausible-but-wrong
+ancestor (mitigated by citations + thresholds), merging two
+same-name people (mitigated by duplicate review), hitting a
+source rate limit / block (mitigated by cache + back-off),
+and scope creep into DNA / contacting relatives (mitigated
+by §3.2).
+
+---
+
+## 21. Software Design Decisions — Decided (updated 2026-12-07, v0.2)
+
+Summary: D1 hybrid SQLite+files, D2 fact-centric, D3 full
+provenance, D4 all three traversals config-selectable, D5 fuzzy
++ LLM judge config-selectable, D6 weighted + Bayesian
+config-selectable, D7 test-first (skills file + tools), D8 all
+execution modes, D9 local web UI review, D10 gradual
+evidence-distance decay. Details below.
+
+Correction from owner: focus here is software, not personal
+logistics. These decisions are to be worked through one at a time
+before building. The spec's earlier SQLite / GEDCOM / CLI choices
+in §8, §15–§16 are proposals, not locked decisions, until each
+is confirmed here.
+
+- **D1 — Source of truth / storage: DECIDED 2026-12-07 — Hybrid:
+  SQLite AND Files.** SQLite is the working / query store
+  (citations, audit, queue, fast lookups). Files (GEDCOM / JSON)
+  are the portable canonical form (human-readable, git-friendly,
+  clone-able, backup). Open sub-decision: sync rule — which wins
+  when SQLite and files diverge, and whether files are written
+  after every approved change or on export/backup only.
+- **D2 — Data model / data structures: DECIDED 2026-12-07 —
+  Fact-centric.** Every fact is its own row with its source (and
+  confidence), not a field on a person row. Persons / families /
+  events are entities; facts are claims about them. Conflicting
+  facts coexist as separate claims. Open sub-decisions: exact
+  claim schema, how uncertain dates / name variants are stored
+  (raw + normalised + range), and how a "preferred" fact is
+  chosen for display / GEDCOM export.
+- **D3 — What data to store: DECIDED 2026-12-07 — Full
+  provenance.** Store persons, events, places, sources,
+  transcriptions, images, research log, hypotheses, scores,
+  proposals, and audit trail. What *not* to store (e.g. no raw
+  LLM output as fact, no living-person data in exports) remains
+  a sub-decision for the data-model detail.
+- **D4 — Research algorithm: DECIDED 2026-12-07 — Implement all
+  three, config-selectable at runtime.** Breadth-first,
+  priority queue, and depth-first are all implemented as
+  pluggable traversal strategies behind one planner interface,
+  with the active strategy chosen in a config file used at
+  runtime (e.g. `research.strategy: bfs | priority | dfs`).
+  Default strategy not yet chosen. Hypothesis generation,
+  search-variant generation, and stopping rules are still
+  open sub-decisions.
+- **D5 — Entity resolution / duplicate detection: DECIDED
+  2026-12-07 — Implement BOTH fuzzy scoring AND LLM judge,
+  config-selectable at runtime.** Config chooses fuzzy only,
+  LLM only, or both. In both-mode, fuzzy scoring is the
+  candidate filter (blocking + similarity on name, dates,
+  places, relatives) and the LLM judge reviews candidate
+  pairs. Deterministic exact-match rules are not the driver.
+  Merge threshold(s) are config values, and every candidate
+  pair keeps its score breakdown + LLM justification.
+- **D6 — Evidence scoring algorithm: DECIDED 2026-12-07 —
+  Implement BOTH weighted rules AND Bayesian update,
+  config-selectable at runtime.** Config chooses weighted,
+  Bayesian, or both (e.g. weighted as the auditable base score,
+  Bayesian as the corroboration update — exact combination is
+  a sub-decision). LLM-assigned scoring is not the driver.
+  Every finding keeps its score breakdown, so a 0–100 score
+  can be audited factor by factor.
+- **D7 — LLM architecture: UNDECIDED — TEST FIRST (2026-12-07).**
+  Tool-calling agent vs structured-output pipeline vs hybrid
+  is NOT decided on paper. Owner wants to test the options.
+  Initial hypothesis: an AI agent with a skills file and
+  tools built for it to use — i.e. a skills file (procedures,
+  prompts, tool descriptions) the agent loads, plus Python
+  tools (search, fetch, extract, score, propose) it can call.
+  Test plan: `D7_TEST_PLAN.md` (2026-12-07, design only, no
+  code). Same golden fixture (GEN-140, with the planted
+  same-name wrong-county distractor) and same 8 tasks T1–T8
+  run through all three architectures (GEN-094 pipeline,
+  GEN-095 tool-calling, GEN-096 hybrid), 3 repeats each
+  after a 1-repeat smoke run, D4 fixed to `priority` for
+  the test (so the D10 decay in T7 is observable; the D4
+  default itself is still undecided). Pre-registered
+  decision rule: eliminate any architecture with ≥1 false
+  merge or ≥1 hallucinated fact; rank survivors by correct
+  facts, then auditability, then LLM calls/task; winner
+  needs a ≥2-correct-fact lead on average or the result is
+  a tie and the architecture stays config-selectable.
+  Decision after testing, recorded here with the date; the
+  D7 result is conditional on the `priority` strategy and
+  the configured model. (§9 resolved 2026-12-07: 3 repeats
+  after a 1-repeat smoke run; D4 fixed to `priority`; no
+  added task — second distractor deferred.)
+- **D8 — Background execution: DECIDED 2026-12-07 — Implement
+  ALL methods.** Long-running daemon, cron / scheduled
+  run-once, and manual runs are all implemented, sharing the
+  same runner and SQLite job queue, config-selectable at
+  runtime. Idempotency, resume, rate limiting, and caching
+  apply to all three modes.
+- **D9 — Human review / undo: DECIDED 2026-12-07 — Local web
+  UI review queue.** Proposals are reviewed in a local
+  (localhost-only) web UI, with the proposal diff, evidence,
+  confidence, and conflicts shown. CLI / file-based review
+  are not the primary interface. Undo is via the audit log /
+  proposal revert, details still open.
+- **D10 — Evidence-distance priority decay: RULE ADDED
+  2026-12-07.** The agent must track the state of the data /
+  evidence a hypothesis depends on. Priority of investigating
+  a hypothesis is lowered based on the number of tree steps
+  away the closest user-approved evidence is, to limit time
+  spent on a false-positive line of research. The step limit
+  is set in a config file (e.g.
+  `research.max_steps_from_approved_evidence`). Distance is
+  measured in tree steps (person/family edges) from the
+  hypothesis person to the nearest person/fact with
+  user-approved evidence. Decay function DECIDED 2026-12-07:
+  gradual decay — priority drops each step away. Exact decay
+  rate / formula is a sub-decision for the planner detail.
+
+## 22. Glossary
+
+- **GEDCOM:** standard file format for exchanging genealogical data.
+- **GPS:** Genealogical Proof Standard — exhaustive search,
+  citations, analysis, conflict resolution, written conclusion.
+- **Hypothesis:** a testable statement ("X is the son of Y"),
+  logged before searching.
+- **Finding:** the result of testing a hypothesis against evidence.
+- **Proposal:** a specific tree change offered for human review.
+- **Lead:** a low-confidence hint, kept for later, not a fact.
+- **Sprint:** one bounded background research run.
+- **Adapter:** code that talks to one source (FamilySearch, files…).
+
+---
+
+*End of spec v0.2. Next step: build starts only when the owner
+asks for a specific aspect (P0, or a named sprint in
+SCRUM_TODO.md). D7 is decided by testing, not on paper.*
