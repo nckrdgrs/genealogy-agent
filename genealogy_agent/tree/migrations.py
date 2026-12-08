@@ -1,14 +1,15 @@
-"""Schema migrations (GEN-010, GEN-024, GEN-049/050).
+"""Schema migrations (GEN-010, GEN-024, GEN-049/050, GEN-073).
 
 Migration 001 creates the whole Sprint 1 schema from the SQLAlchemy
 models in ``models.py`` and records itself in ``schema_migrations``.
 Migration 002 adds the ``transcriptions`` table (GEN-024).
 Migration 003 adds the ``search_cache`` table (GEN-049) and the
 ``hypotheses.attempts`` column (GEN-050).
+Migration 004 adds the ``duplicate_decisions`` table (GEN-073).
 Each is idempotent: running it twice is a no-op the second time.
 
 This is deliberately not Alembic in v1 — migrations are small
-functions here, no extra dependency. A 004, if ever needed, gets its
+functions here, no extra dependency. A 005, if ever needed, gets its
 own function and ``apply_migrations`` runs them in order.
 """
 
@@ -22,6 +23,7 @@ from sqlalchemy.orm import Session
 
 from genealogy_agent.tree.models import (
     Base,
+    DuplicateDecision,
     SchemaMigration,
     SearchCache,
     Transcription,
@@ -31,6 +33,7 @@ __all__ = [
     "MIGRATION_001",
     "MIGRATION_002",
     "MIGRATION_003",
+    "MIGRATION_004",
     "apply_migrations",
     "applied_migrations",
 ]
@@ -38,6 +41,7 @@ __all__ = [
 MIGRATION_001 = "001"
 MIGRATION_002 = "002"
 MIGRATION_003 = "003"
+MIGRATION_004 = "004"
 
 
 def applied_migrations(engine: Engine) -> set[str]:
@@ -93,4 +97,11 @@ def apply_migrations(engine: Engine) -> list[str]:
                 )
         _record_migration(engine, MIGRATION_003)
         applied.append(MIGRATION_003)
+    if MIGRATION_004 not in already:
+        # create_all is additive: only the missing table is created.
+        Base.metadata.create_all(
+            engine, tables=[cast(Table, DuplicateDecision.__table__)]
+        )
+        _record_migration(engine, MIGRATION_004)
+        applied.append(MIGRATION_004)
     return applied

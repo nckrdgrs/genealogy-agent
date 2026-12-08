@@ -162,6 +162,10 @@ class DuplicatesConfig(_StrictModel):
     method: Literal["fuzzy", "llm", "both"] = "both"
     merge_threshold: int = Field(default=85, ge=0, le=100)
     review_threshold: int = Field(default=60, ge=0, le=100)
+    # Birth-year window for blocking (GEN-070): two same-name
+    # people whose birth-year ranges are further apart than this
+    # are never even compared.
+    birth_year_window: int = Field(default=10, ge=0, le=100)
 
 
 class ExecutionConfig(_StrictModel):

@@ -13,6 +13,10 @@ The autonomous loop, in pieces:
   update, both-mode, and the confidence bands (GEN-060–063).
   Deterministic only — the LLM judge decides *whether* a record
   supports a hypothesis, the scorer decides *how much*.
+- ``duplicates`` — D5 duplicate detection: blocking + fuzzy
+  scoring, the LLM judge for candidate pairs, and the one
+  config-selectable interface (GEN-070–072). Merging itself lives
+  in the review workflow (GEN-073).
 
 Real source adapters arrive in Sprint 5; real LLM research in
 Sprint 7 (D7). The worker runs against mock adapters and the

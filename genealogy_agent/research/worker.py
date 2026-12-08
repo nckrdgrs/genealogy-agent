@@ -46,6 +46,7 @@ from typing import Any, cast
 
 from genealogy_agent.config import AppConfig
 from genealogy_agent.llm.client import LLMClient
+from genealogy_agent.research import duplicates as duplicates_module
 from genealogy_agent.research import hypotheses as hypotheses_module
 from genealogy_agent.research import queue as queue_module
 from genealogy_agent.research.adapters import (
@@ -134,7 +135,9 @@ class Worker:
         strategy, and works the top tasks. In-progress tasks from an
         interrupted run are resumed first.
         """
-        scanned = queue_module.scan_gaps(self.store, actor=self.actor)
+        scanned = queue_module.scan_gaps(
+            self.store, config=self.config, actor=self.actor
+        )
         reprioritise(self.store, self.config)
         tasks = [
             t
@@ -220,6 +223,8 @@ class Worker:
             "auto_added": 0,
         }
         try:
+            if task.type == "duplicate_review":
+                return self._work_duplicate_task(task, deadline, state)
             # Hypotheses are logged BEFORE any searching (GEN-041).
             hypotheses = hypotheses_module.generate_hypotheses(
                 store, task.id, actor=self.actor
@@ -453,6 +458,204 @@ class Worker:
                         confidence=scored.score,
                     )
         return None
+
+    # -- duplicate tasks (GEN-070–073) -----------------------------------------
+
+    def _work_duplicate_task(
+        self,
+        task: ResearchTask,
+        deadline: float,
+        state: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Work one ``duplicate_review`` task (GEN-073).
+
+        The pair comes from the task's due note (``duplicate <id>
+        (score N)``, written by the gap scan). The pair is re-scored
+        from the live tree, judged when the configured method and an
+        LLM client allow it, and then:
+
+        - judge says ``different`` → finding ``disproven``, no
+          proposal, task done. The two people stay separate.
+        - score ≥ merge threshold **and** auto-add explicitly
+          enabled → the merge is applied directly (the Sprint 4b
+          auto-add rule, mirrored here), finding ``auto_add``.
+        - otherwise → a ``merge_persons`` proposal for human review,
+          finding ``propose``.
+
+        Nothing is ever auto-merged below the merge threshold, and
+        a pair a human already rejected or marked ``keep_separate``
+        is never proposed again.
+        """
+        store = self.store
+        person_a = (
+            store.get_person(task.person_id) if task.person_id else None
+        )
+        person_b_id = duplicates_module.parse_duplicate_note(task.due_note)
+        person_b = (
+            store.get_person(person_b_id) if person_b_id else None
+        )
+        if person_a is None or person_b is None:
+            # One side is gone (already merged, or deleted): the pair
+            # is resolved; there is nothing left to work.
+            store.set_task_status(task.id, "done", actor=self.actor)
+            state["status"] = "done"
+            logger.info(
+                "task %s: duplicate pair already resolved", task.id
+            )
+            return state
+        try:
+            privacy_module.assert_safe_for_adapter(
+                person_b,
+                store.list_claims(subject_id=person_b.id, subject_kind="person"),
+                cutoff_years=self.config.privacy.living_cutoff_years,
+            )
+        except privacy_module.PrivacyError as exc:
+            queue_module.set_task_status(
+                store, task.id, "blocked", actor=self.actor
+            )
+            store.update_research_task(
+                task.id, due_note=f"{task.due_note} [blocked: {exc}]".strip()
+            )
+            logger.warning("task %s blocked: %s", task.id, exc)
+            return {"task_id": task.id, "status": "blocked", "reason": str(exc)}
+        pair = duplicates_module.score_pair(
+            store, person_a.id, person_b.id,
+            birth_year_window=self.config.duplicates.birth_year_window,
+        )
+        hypotheses = hypotheses_module.generate_hypotheses(
+            store, task.id, actor=self.actor
+        )
+        if not hypotheses:
+            # Every hypothesis for this task is already resolved.
+            store.set_task_status(task.id, "done", actor=self.actor)
+            state["status"] = "done"
+            return state
+        hypothesis = next(
+            (h for h in hypotheses if "same person" in h.statement),
+            hypotheses[0],
+        )
+        duplicates_cfg = self.config.duplicates
+        if (
+            duplicates_cfg.method in ("llm", "both")
+            and self.llm_client is not None
+        ):
+            parked = self._check_bounds(task, deadline, state)
+            if parked is not None:
+                return parked
+            state["llm_calls"] += 1
+            pair = duplicates_module.judge_pair(
+                store, pair, self.llm_client
+            )
+        name_a = person_display_name(person_a)
+        name_b = person_display_name(person_b)
+        judge_note = (
+            f"judge: {pair.llm_verdict} ({pair.llm_justification})"
+            if pair.llm_verdict is not None
+            else "judge: not run"
+        )
+        summary = (
+            f"Duplicate: {name_a} vs {name_b} — fuzzy score "
+            f"{pair.score} ({pair.method}); {judge_note}"
+        )
+        breakdown: dict[str, Any] = {"duplicates": pair.to_dict()}
+        if pair.llm_verdict == "different":
+            self._write_finding(
+                store, hypothesis, "duplicates", task.due_note, "",
+                outcome="disproven", summary=summary,
+                confidence=pair.score, score_breakdown=breakdown,
+            )
+            state["findings"] += 1
+            hypotheses_module.mark_hypothesis(
+                store, hypothesis.id, "contradicted", actor=self.actor
+            )
+            store.set_task_status(task.id, "done", actor=self.actor)
+            state["status"] = "done"
+            logger.info(
+                "task %s: %s vs %s are different people; no proposal",
+                task.id, name_a, name_b,
+            )
+            return state
+        keep_id, remove_id = duplicates_module.choose_keep_remove(
+            store, person_a.id, person_b.id
+        )
+        change = {
+            "action": "merge_persons",
+            "keep_person_id": keep_id,
+            "remove_person_id": remove_id,
+        }
+        if review_module.is_change_rejected(store, change) is not None:
+            # A human already rejected this merge: record the check
+            # and close the task without re-proposing (FR-V3).
+            self._write_finding(
+                store, hypothesis, "duplicates", task.due_note, "",
+                outcome="lead",
+                summary=summary + "; merge already rejected by a human",
+                confidence=pair.score, score_breakdown=breakdown,
+            )
+            state["findings"] += 1
+            store.set_task_status(task.id, "done", actor=self.actor)
+            state["status"] = "done"
+            return state
+        if (
+            pair.score >= duplicates_cfg.merge_threshold
+            and self.config.research.auto_add_enabled
+        ):
+            self._write_finding(
+                store, hypothesis, "duplicates", task.due_note, "",
+                outcome="auto_add", summary=summary,
+                confidence=pair.score, score_breakdown=breakdown,
+            )
+            state["findings"] += 1
+            store.merge_persons(keep_id, remove_id, actor=self.actor)
+            # A pending proposal for this same merge (opened by an
+            # earlier run with auto-add off) is now redundant: the
+            # merge is done. Close it as approved by the worker so
+            # the queue never shows a proposal for a merged person.
+            pending = review_module.find_proposal_with_change(
+                store, change, status="pending"
+            )
+            if pending is not None:
+                store.review_proposal(
+                    pending.id,
+                    "approved",
+                    reviewed_by="worker",
+                    review_note=(
+                        f"auto-merged by the worker (score {pair.score}); "
+                        "proposal closed as redundant"
+                    ),
+                    actor=self.actor,
+                )
+            state["auto_added"] += 1
+            logger.info(
+                "task %s: auto-merged %s into %s (score %d)",
+                task.id, name_b, name_a, pair.score,
+            )
+        else:
+            finding = self._write_finding(
+                store, hypothesis, "duplicates", task.due_note, "",
+                outcome="propose", summary=summary,
+                confidence=pair.score, score_breakdown=breakdown,
+            )
+            state["findings"] += 1
+            if review_module.find_proposal_with_change(
+                store, change, status="pending"
+            ) is None:
+                try:
+                    review_module.propose_change(
+                        store, change, finding_id=finding.id, actor=self.actor
+                    )
+                except ValueError as exc:
+                    logger.info("not re-proposing: %s", exc)
+                    store.set_task_status(task.id, "done", actor=self.actor)
+                    state["status"] = "done"
+                    return state
+                state["proposals"] += 1
+        hypotheses_module.mark_hypothesis(
+            store, hypothesis.id, "supported", actor=self.actor
+        )
+        store.set_task_status(task.id, "done", actor=self.actor)
+        state["status"] = "done"
+        return state
 
     # -- scoring (GEN-060–063) ----------------------------------------------
 

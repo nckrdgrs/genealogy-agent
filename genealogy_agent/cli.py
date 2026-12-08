@@ -32,8 +32,10 @@ Commands:
 - ``genealogy undo-audit <audit_id>`` — revert one audit-log entry
   (GEN-113).
 - ``genealogy scan-gaps`` — open one task per gap in the tree
-  (GEN-040). ``genealogy plan`` — show the planner's order for the
-  queue with distance + decayed priority (GEN-043–047).
+  (GEN-040). ``genealogy duplicates`` — list duplicate candidate
+  pairs with fuzzy scores (GEN-070–072). ``genealogy plan`` — show
+  the planner's order for the queue with distance + decayed
+  priority (GEN-043–047).
   ``genealogy run-once [--max-tasks N]`` — work tasks with the
   bounded worker (GEN-048/050). Adapters are mock until Sprint 5;
   the LLM judge is used only when a real model is configured.
@@ -64,6 +66,7 @@ from genealogy_agent.config import (
 )
 from genealogy_agent.llm import LLMError, build_llm_client, get_llm_config
 from genealogy_agent.logging_setup import setup_logging
+from genealogy_agent.research import duplicates as duplicates_module
 from genealogy_agent.research import queue as queue_module
 from genealogy_agent.research.adapters import MockAdapter
 from genealogy_agent.research.planner import (
@@ -745,7 +748,7 @@ def queue(
             person = store.get_person(task.person_id)
             who = f" — {person_display_name(person)}" if person else ""
         console.print(
-            f"  [{task.type}] {task.status} priority {task.priority}{who}: "
+            f"  ({task.type}) {task.status} priority {task.priority}{who}: "
             f"{task.due_note or task.id}"
         )
 
@@ -759,13 +762,84 @@ def scan_gaps(ctx: typer.Context) -> None:
     data_dir = Path(app_config.paths.data_dir)
     _require_tree(data_dir)
     store = _open_store(app_config, auto_sync=True)
-    result = queue_module.scan_gaps(store, actor="user")
+    result = queue_module.scan_gaps(store, config=app_config, actor="user")
     console.print(
         f"Gap scan: {result['created']} tasks created, "
         f"{result['skipped']} already tracked, "
         f"{result['conflicts_created']} conflict tasks created, "
-        f"{result['conflicts_resolved']} resolved."
+        f"{result['conflicts_resolved']} resolved, "
+        f"{result['duplicates_created']} duplicate tasks created."
     )
+
+
+@app.command()
+def duplicates(
+    ctx: typer.Context,
+    judge: bool = typer.Option(
+        False,
+        "--judge",
+        help="Run the LLM judge on each candidate pair (needs a real model).",
+    ),
+) -> None:
+    """List duplicate candidate pairs with fuzzy scores (GEN-070–072).
+
+    Detection follows the configured ``duplicates.method``. Without
+    ``--judge`` the pairs are fuzzy candidates only; the judge runs
+    in the worker, or here with ``--judge`` when a real model is
+    configured (refuses the 'change-me' placeholder, like
+    ``llm-smoke``). Nothing is merged by this command — pairs go to
+    the review queue as proposals.
+    """
+    obj = ctx.obj or {}
+    app_config = _load_app_config(obj.get("config"))
+    _, _run_id, _run_dir = setup_logging(app_config.paths.logs_dir)
+    data_dir = Path(app_config.paths.data_dir)
+    _require_tree(data_dir)
+    store = _open_store(app_config)
+    llm_client = None
+    if judge:
+        llm = get_llm_config()
+        if llm.is_placeholder_model:
+            console.print(
+                "[red]LLM model is still the placeholder 'change-me'.[/red]\n"
+                "Edit DEFAULT_LLM_CONFIG in genealogy_agent/llm/config.py "
+                "to set your model + endpoint, then run this again."
+            )
+            raise typer.Exit(code=1)
+        try:
+            llm_client = build_llm_client(llm)
+        except LLMError as exc:
+            console.print(f"[red]LLM judge unavailable: {exc}[/red]")
+            raise typer.Exit(code=1) from exc
+    try:
+        pairs = duplicates_module.detect_duplicates(
+            store, app_config, llm_client=llm_client
+        )
+    finally:
+        if llm_client is not None:
+            llm_client.close()
+    if not pairs:
+        console.print("No duplicate candidates at or above the review threshold.")
+        return
+    for pair in pairs:
+        person_a = store.get_person(pair.person_a_id)
+        person_b = store.get_person(pair.person_b_id)
+        name_a = (
+            person_display_name(person_a) if person_a else pair.person_a_id
+        )
+        name_b = (
+            person_display_name(person_b) if person_b else pair.person_b_id
+        )
+        verdict = (
+            f" judge: {pair.llm_verdict}" if pair.llm_verdict else ""
+        )
+        console.print(
+            f"  {name_a} vs {name_b}: score {pair.score}{verdict} "
+            f"(name {pair.factors.get('name')} "
+            f"dates {pair.factors.get('dates')} "
+            f"places {pair.factors.get('places')} "
+            f"relatives {pair.factors.get('relatives')})"
+        )
 
 
 @app.command()

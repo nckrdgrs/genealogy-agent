@@ -84,12 +84,17 @@ def test_scan_gaps_command(seeded) -> None:
 def test_plan_command(seeded) -> None:
     config, _ = seeded
     runner.invoke(app, ["--config", str(config), "scan-gaps"])
-    result = runner.invoke(app, ["--config", str(config), "plan"])
+    # The gap scan now also opens duplicate_review tasks (GEN-070),
+    # so the default limit of 10 hides Zed's task: show them all.
+    result = runner.invoke(app, ["--config", str(config), "plan", "--limit", "30"])
     assert result.exit_code == 0, result.output
     assert "Planner (priority)" in result.output
     # Rich wraps the long line, so check the pieces, not the phrase.
     assert "distance 1" in result.output
     assert "decayed" in result.output and "55.2" in result.output
+    # The duplicate candidates are in the plan, with their type visible
+    # (parentheses: Rich eats square brackets as markup).
+    assert "(duplicate_review)" in result.output
 
 
 def test_queue_status_filter(seeded) -> None:

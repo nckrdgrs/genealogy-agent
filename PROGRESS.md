@@ -4,7 +4,7 @@ A record of what has been built and verified in this project. It is a
 log of delivered work only — not a todo list, not a plan, and not a
 place for upcoming work. Anything not listed here has not been built.
 
-Last updated: 2026-12-08 (Sprint 4b delivered).
+Last updated: 2026-12-08 (Sprint 4c delivered).
 
 ## Status
 
@@ -14,6 +14,7 @@ Last updated: 2026-12-08 (Sprint 4b delivered).
 - Sprint 3 — delivered 2026-12-07, validated by the owner on their machine.
 - Sprint 4a — delivered 2026-12-08, validated by the owner on their machine.
 - Sprint 4b — delivered 2026-12-08, awaiting the owner's validation.
+- Sprint 4c — delivered 2026-12-08, awaiting the owner's validation.
 
 ## Sprint 0 — Repo skeleton, config, logging, CLI, LLM client (GEN-001/002/003/004/090)
 
@@ -465,6 +466,135 @@ rules and Bayesian math only. The LLM judge (Sprint 4a) decides
   import sorting in `cli.py` and a mypy `dict[str, Any]`
   annotation on the both-mode breakdown in `scoring.py`.
 
+## Sprint 4c — Duplicate detection / entity resolution (GEN-070–073)
+
+Built and verified 2026-12-08. Sprint 4 split into 4a (planner +
+decay), 4b (scoring), 4c (duplicates); only 4c was built here.
+No LLM-assigned scoring (D6) and no real source adapters
+(Sprint 5): the duplicate judge is an LLM call, but the fuzzy
+score is deterministic rules only, and every merge decision is
+either a human review action or the auto-add rule below.
+
+- Blocking + fuzzy scoring (GEN-070):
+  `genealogy_agent/research/duplicates.py`. Blocking groups
+  people by normalised surname or Soundex code (surnames from
+  `variants.soundex`, reused) and requires birth-year ranges
+  within `duplicates.birth_year_window` (new config, default 10);
+  a missing birth year never blocks a comparison. Similarity is
+  Jaro-Winkler on the full name (best across stored name
+  variants; implemented in-module, no new dependency), date
+  ranges from the Sprint 1 uncertain-date parser (so `abt 1842`
+  spans 1840–1844), token overlap on places, and shared
+  family-member names for relatives. Four factors, each 0–100,
+  combined by weights name 40 / dates 30 / places 15 /
+  relatives 15. A factor with no data on one side is neutral
+  (50); relatives on one side only score 30. Every pair keeps
+  its full breakdown (factor scores + weights + what was
+  compared), so a score can be recomputed from what is stored
+  (tested). The planted distractor scores 67: identical name
+  (100), 3-year birth gap, different counties (places 25), no
+  shared relatives — above the review threshold (60), below the
+  merge threshold (85), so it is listed for review and never
+  auto-merged.
+- LLM judge (GEN-071): `judge_pair` sends both records (names,
+  dates, places, relatives, name variants, cited sources) plus
+  the fuzzy breakdown to the LLM, which returns
+  `{"verdict": "same" | "different", "justification": ...}` as
+  JSON, validated by the Pydantic model `DuplicateVerdict`. The
+  prompt is versioned (`DUPLICATE_JUDGE_PROMPT_VERSION = "v1"`);
+  the verdict, justification, and prompt version are stored
+  with the pair. A judge failure (endpoint error, bad JSON, bad
+  verdict) never raises and never drops the pair — it is kept on
+  its fuzzy score with the failure recorded as the
+  justification. Tests use FakeLLMClient only.
+- Config switch + both-mode (GEN-072): `duplicates.method:
+  fuzzy | llm | both` (already defaulted to `both` in Sprint 0;
+  verified). One interface, `detect_duplicates`: blocking +
+  fuzzy always run; `fuzzy` lists every pair at or above the
+  review threshold; `both` also runs the judge and a
+  `different` verdict drops the pair; `llm` makes the judge the
+  decision-maker (the fuzzy score is recorded but does not gate
+  which pairs reach the judge). With no LLM client (gap scan,
+  placeholder model) every mode degrades to fuzzy candidates and
+  the worker judges them later. Merge/review thresholds and the
+  birth-year window are config.
+- Gap scan + worker wiring: `scan_gaps` runs fuzzy detection and
+  opens one `duplicate_review` task per pair (due note
+  `duplicate <other id> (score N)`; `scan_gaps` returns a new
+  `duplicates_created` count). The worker handles
+  `duplicate_review` tasks directly: re-scores the pair from the
+  live tree, judges when the method and a client allow it, then
+  a `different` verdict records a `disproven` finding and closes
+  the task with no proposal; otherwise it proposes a
+  `merge_persons` change, or auto-merges (see below). A task
+  whose pair is already resolved (one side merged away) closes
+  as done. New CLI: `genealogy duplicates [--judge]` lists
+  candidate pairs with scores (refuses the placeholder model
+  with `--judge`, like `llm-smoke`).
+- Merge / keep-separate workflow (GEN-073): built on the Sprint 3
+  review actions. `keep_separate` records the pair + reason +
+  decider in a new `duplicate_decisions` table (migration 004);
+  the gap scan, `detect_duplicates`, and `propose_change` all
+  refuse that pair afterwards, so it is never re-proposed.
+  `merge_duplicate` applies the Sprint 3 `merge_persons` (both
+  claim sets kept, memberships / external ids / name variants
+  re-pointed, removed name kept as `aka`). Merge undo:
+  `merge_persons` now snapshots every touched row into its
+  audit row, and `undo_merge` / `revert_audit_entry` on the merge
+  audit row restores the removed person, re-points the moved
+  rows, re-inserts clash-deleted rows, and removes the `aka`
+  variant the merge created. The web UI queue flattens the
+  `duplicates` breakdown (factor scores, LLM verdict +
+  justification, prompt version) next to the merge diff.
+- Auto-merge rule (owner-correctable judgment call, mirroring
+  Sprint 4b): no auto-merge by default; a pair auto-merges only
+  when its score is at or above `merge_threshold` AND auto-add
+  is explicitly enabled in config (`research.auto_add_enabled`,
+  OFF by default). Otherwise the pair becomes a proposal for
+  human review. A pending proposal for the same merge is closed
+  as redundant when the merge is applied.
+- New config key (in `config.yaml` / `config.example.yaml`):
+  `duplicates.birth_year_window` (10).
+- Verification: full suite 366 → 399 tests passed (33 new:
+  `tests/test_duplicates.py`), 1 warning (the pre-existing
+  third-party Starlette deprecation from FastAPI's TestClient);
+  ruff clean; mypy --strict clean on the package (45 source
+  files). Zip `genealogy-agent-sprint4c.zip`, fresh-extract
+  smoke-tested (fresh venv, `pip install -e ".[dev]"`,
+  `genealogy status`, full pytest, `ms-validator.sh` default
+  run).
+- Bugs found and fixed during verification: (1) the plan output
+  and the queue command printed task types in square brackets,
+  which Rich eats as markup — `explain_pick` and the queue
+  listing now use parentheses (same remedy as the Sprint 4a
+  header fix); the `test_plan_command` test now passes
+  `--limit 30` because the gap scan legitimately opens 21
+  duplicate tasks on the golden fixture and the default limit
+  of 10 hid Zed's distance-1 task. (2) Pair order follows
+  `Person.id` order (the store's list order), not creation
+  order — the tests now compare pairs as unordered sets.
+  (3) A merge audit row predating the GEN-073 snapshot cannot
+  be undone (`undo_merge` raises, naming the missing snapshot).
+
+## GitHub repository
+
+- Public repo `nckrdgrs/genealogy-agent`, branch `main`,
+  https://github.com/nckrdgrs/genealogy-agent — created by the owner
+  on github.com 2026-12-08 (the Muse GitHub App cannot create a
+  user-account repo via API: `POST /user/repos` returns 403
+  "Resource not accessible by integration" even with All
+  repositories selected; reads work fine). Standing workflow: push
+  the code after each completed sprint.
+- First push 2026-12-08: Sprint 4b state, 98 files, commit
+  `8463f1e3e35acc0f2aa91ebdb326ff127653943b` ("Initial commit:
+  genealogy agent through Sprint 4b (evidence scoring)"), verified
+  by reading the repo root, `genealogy_agent/`, and `tests/` back
+  from GitHub. Sync record at
+  `~/workspace/genealogy-agent.muse-github-snapshot-sync.json`.
+  Excluded from pushes: `.venv/`, `.kanbn/`, `logs/`, `data/`,
+  `*.zip`, `.validator-work/`, caches, `__pycache__`, any real
+  `.env` (only `.env.example` is pushed).
+
 ## Validator script
 
 - `ms-validator.sh` (2026-12-07, maintained): quick real-use-case checks
@@ -577,3 +707,22 @@ rules and Bayesian math only. The LLM judge (Sprint 4a) decides
   explicitly enabled (OFF by default); otherwise high findings
   propose. A re-proposed fact at a different score is the same
   change: review change identity ignores claim confidence.
+- Duplicate fuzzy weights (GEN-070, Sprint 4c): name 40, dates
+  30, places 15, relatives 15 (code constants; only the
+  thresholds and the birth-year window are config). A factor
+  with no data on one side scores a neutral 50; relatives on
+  one side only score 30. Date-gap sub-scores: 0 years → 100,
+  1 → 85, 2 → 70, 3 → 55, 4 → 40, 5 → 25, 6 → 15, 7 → 8, 8+ → 0.
+- Duplicate modes (GEN-072, Sprint 4c): in `both` mode a pair
+  must pass the fuzzy review threshold AND the judge; in `llm`
+  mode the judge alone decides (the fuzzy score is recorded but
+  does not gate). With no LLM client every mode degrades to
+  fuzzy candidates and the worker judges later.
+- Duplicate auto-merge rule (GEN-073, Sprint 4c, mirroring
+  Sprint 4b): no auto-merge by default; auto-merge only when
+  the pair score is at or above `merge_threshold` AND auto-add
+  is explicitly enabled in config. Otherwise the pair becomes a
+  proposal for human review.
+- Merge keep/remove choice (GEN-073, Sprint 4c): the person
+  with more live claims is kept; tie goes to the
+  earlier-created person, then the smaller id.

@@ -64,6 +64,7 @@ from genealogy_agent.tree.models import (
     AuditLog,
     Citation,
     Claim,
+    DuplicateDecision,
     Event,
     Evidence,
     ExternalId,
@@ -1194,6 +1195,98 @@ class TreeStore:
             )
             return task
 
+    # -- duplicate decisions (GEN-073) -----------------------------------------
+
+    @staticmethod
+    def _decision_pair(
+        person_a_id: str, person_b_id: str
+    ) -> tuple[str, str]:
+        """Canonical order for a pair, so (A, B) == (B, A)."""
+        if person_a_id == person_b_id:
+            raise ValueError("a duplicate decision needs two different persons")
+        ordered = sorted((person_a_id, person_b_id))
+        return (ordered[0], ordered[1])
+
+    def record_duplicate_decision(
+        self,
+        person_a_id: str,
+        person_b_id: str,
+        decision: str,
+        reason: str,
+        *,
+        decided_by: str = "",
+        actor: str | None = None,
+    ) -> DuplicateDecision:
+        """Record a human decision about a candidate pair (GEN-073).
+
+        ``decision`` is ``keep_separate`` in v1. Re-deciding the
+        same pair updates the stored reason instead of adding a
+        second row. Audit-logged.
+        """
+        first, second = self._decision_pair(person_a_id, person_b_id)
+        if decision != "keep_separate":
+            raise ValueError(f"unknown duplicate decision: {decision!r}")
+        with self._write_tx() as session:
+            existing = session.scalars(
+                select(DuplicateDecision).where(
+                    DuplicateDecision.person_a_id == first,
+                    DuplicateDecision.person_b_id == second,
+                )
+            ).first()
+            if existing is not None:
+                before = row_to_dict(existing)
+                existing.decision = decision
+                existing.reason = reason
+                existing.decided_by = decided_by
+                session.flush()
+                self._audit(
+                    session, action="update_duplicate_decision",
+                    entity_type="duplicate_decision", entity_id=existing.id,
+                    before=before, after=row_to_dict(existing), actor=actor,
+                )
+                return existing
+            row = DuplicateDecision(
+                person_a_id=first,
+                person_b_id=second,
+                decision=decision,
+                reason=reason,
+                decided_by=decided_by,
+            )
+            session.add(row)
+            session.flush()
+            self._audit(
+                session, action="add_duplicate_decision",
+                entity_type="duplicate_decision", entity_id=row.id,
+                after=row_to_dict(row), actor=actor,
+            )
+            return row
+
+    def get_duplicate_decision(
+        self, person_a_id: str, person_b_id: str
+    ) -> DuplicateDecision | None:
+        """The recorded decision for a pair, either order, or None."""
+        if person_a_id == person_b_id:
+            return None
+        first, second = sorted((person_a_id, person_b_id))
+        with self.session() as session:
+            return session.scalars(
+                select(DuplicateDecision).where(
+                    DuplicateDecision.person_a_id == first,
+                    DuplicateDecision.person_b_id == second,
+                )
+            ).first()
+
+    def list_duplicate_decisions(self) -> list[DuplicateDecision]:
+        """All recorded duplicate decisions, oldest first."""
+        with self.session() as session:
+            return list(
+                session.scalars(
+                    select(DuplicateDecision).order_by(
+                        DuplicateDecision.created_at
+                    )
+                ).all()
+            )
+
     def lookup_search_cache(
         self, query: str, adapter: str, day: str
     ) -> str | None:
@@ -1529,6 +1622,13 @@ class TreeStore:
         is lost; then the removed person row is deleted. Preferred
         claims are re-selected for every affected (subject, type)
         group. The whole merge is one transaction and one audit row.
+
+        The audit row's ``before`` also snapshots every touched row
+        (GEN-073): the removed person's claims, memberships,
+        external ids, and name variants, the memberships / external
+        ids deleted on clash, and the id of the ``aka`` variant the
+        merge created. That snapshot is what :meth:`undo_merge`
+        restores — a merge is reversible from the audit log alone.
         """
         if keep_id == remove_id:
             raise ValueError("cannot merge a person into themselves")
@@ -1539,7 +1639,18 @@ class TreeStore:
                 raise ValueError(f"no such person: {keep_id}")
             if remove is None:
                 raise ValueError(f"no such person: {remove_id}")
-            before = {"keep": row_to_dict(keep), "remove": row_to_dict(remove)}
+            before: dict[str, Any] = {
+                "keep": row_to_dict(keep), "remove": row_to_dict(remove)
+            }
+            # Full-row snapshots for undo (GEN-073): re-pointed rows
+            # are restored by id; clash-deleted rows are re-inserted.
+            snap_claims: list[dict[str, Any]] = []
+            snap_memberships: list[dict[str, Any]] = []
+            snap_deleted_memberships: list[dict[str, Any]] = []
+            snap_external_ids: list[dict[str, Any]] = []
+            snap_deleted_external_ids: list[dict[str, Any]] = []
+            snap_variants: list[dict[str, Any]] = []
+            created_aka_variant_id: str | None = None
             moved: dict[str, list[str]] = {
                 "claims": [], "memberships": [], "external_ids": [], "name_variants": []
             }
@@ -1549,6 +1660,7 @@ class TreeStore:
                     Claim.subject_id == remove_id, Claim.subject_kind == "person"
                 )
             ).all():
+                snap_claims.append(row_to_dict(claim))
                 claim.subject_id = keep_id
                 moved["claims"].append(claim.id)
                 affected_types.add(claim.claim_type)
@@ -1559,8 +1671,10 @@ class TreeStore:
                     PersonFamily, (keep_id, membership.family_id, membership.role)
                 )
                 if clash is not None:
+                    snap_deleted_memberships.append(row_to_dict(membership))
                     session.delete(membership)
                 else:
+                    snap_memberships.append(row_to_dict(membership))
                     membership.person_id = keep_id
                     moved["memberships"].append(
                         f"{membership.family_id}/{membership.role}"
@@ -1576,13 +1690,16 @@ class TreeStore:
                     )
                 ).first()
                 if ext_clash is not None:
+                    snap_deleted_external_ids.append(row_to_dict(ext))
                     session.delete(ext)
                 else:
+                    snap_external_ids.append(row_to_dict(ext))
                     ext.person_id = keep_id
                     moved["external_ids"].append(ext.id)
             for variant in session.scalars(
                 select(NameVariant).where(NameVariant.person_id == remove_id)
             ).all():
+                snap_variants.append(row_to_dict(variant))
                 variant.person_id = keep_id
                 moved["name_variants"].append(variant.id)
             removed_name = (
@@ -1605,6 +1722,7 @@ class TreeStore:
                     )
                     session.add(variant)
                     session.flush()
+                    created_aka_variant_id = variant.id
                     moved["name_variants"].append(variant.id)
             session.delete(remove)
             session.flush()
@@ -1612,6 +1730,13 @@ class TreeStore:
                 self._apply_preferred(
                     session, keep_id, "person", claim_type, actor=actor
                 )
+            before["claims"] = snap_claims
+            before["memberships"] = snap_memberships
+            before["deleted_memberships"] = snap_deleted_memberships
+            before["external_ids"] = snap_external_ids
+            before["deleted_external_ids"] = snap_deleted_external_ids
+            before["name_variants"] = snap_variants
+            before["created_aka_variant_id"] = created_aka_variant_id
             self._audit(
                 session, action="merge_persons", entity_type="person",
                 entity_id=keep_id,
@@ -1682,10 +1807,12 @@ class TreeStore:
         The entry's before/after JSON is the whole input: a creation
         is undone by deleting the created row, a deletion by restoring
         the before snapshot, and an update by restoring the before
-        values. Preferred claims are re-selected afterwards. The
-        revert itself is audit-logged (``action=revert_audit_entry``).
-        Actions that are not single-row changes (imports, merges,
-        backups) raise ValueError — they have their own undo paths.
+        values. A merge (``merge_persons``) is undone from the
+        full-row snapshot its audit row carries (GEN-073). Preferred
+        claims are re-selected afterwards. The revert itself is
+        audit-logged (``action=revert_audit_entry``). Actions that
+        are not single-row changes (imports, backups) raise
+        ValueError — they have their own undo paths.
         """
         entry = self.get_audit_entry(audit_id)
         if entry is None:
@@ -1693,7 +1820,7 @@ class TreeStore:
         action = entry.action
         if action == "revert_audit_entry":
             raise ValueError("a revert cannot itself be reverted")
-        if action in ("merge_persons", "gedcom_import", "gedcom_import_undone",
+        if action in ("gedcom_import", "gedcom_import_undone",
                       "backup", "export", "seed"):
             raise ValueError(
                 f"audit action {action!r} cannot be reverted this way"
@@ -1701,7 +1828,10 @@ class TreeStore:
         before = json.loads(entry.before_json)
         after = json.loads(entry.after_json)
         with self._write_tx() as session:
-            result = self._apply_revert(session, action, entry, before, after)
+            if action == "merge_persons":
+                result = self._apply_merge_revert(session, entry, before, after)
+            else:
+                result = self._apply_revert(session, action, entry, before, after)
             self._audit(
                 session, action="revert_audit_entry", entity_type="audit_log",
                 entity_id=audit_id,
@@ -1712,6 +1842,129 @@ class TreeStore:
                 actor=actor,
             )
             return {"audit_id": audit_id, "action": action, **result}
+
+    def undo_merge(
+        self, audit_id: str, *, actor: str | None = None
+    ) -> dict[str, Any]:
+        """Undo a merge, restoring the pre-merge state (GEN-073).
+
+        ``audit_id`` is the ``merge_persons`` audit row's id. The
+        removed person is restored from its snapshot, every moved
+        row is re-pointed back, clash-deleted rows are re-inserted,
+        and the ``aka`` variant the merge created is removed.
+        Raises ValueError when the entry is not a merge, or when the
+        kept person no longer exists.
+        """
+        entry = self.get_audit_entry(audit_id)
+        if entry is None:
+            raise ValueError(f"no such audit entry: {audit_id}")
+        if entry.action != "merge_persons":
+            raise ValueError(
+                f"audit entry {audit_id} is {entry.action!r}, not a merge"
+            )
+        return self.revert_audit_entry(audit_id, actor=actor)
+
+    def _apply_merge_revert(
+        self,
+        session: Session,
+        entry: AuditLog,
+        before: dict[str, Any],
+        after: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Restore the pre-merge state inside an open transaction.
+
+        Reads the full-row snapshot ``merge_persons`` wrote into
+        ``before``. Rows that vanished since the merge (a claim
+        deleted afterwards, say) are skipped, not resurrected —
+        the undo restores the merge's own changes only.
+        """
+        keep_id = str(after.get("keep_person_id") or entry.entity_id)
+        removed_id = str(after.get("removed_person_id") or "")
+        if not removed_id:
+            raise ValueError("merge audit row has no removed_person_id")
+        if session.get(Person, keep_id) is None:
+            raise ValueError(
+                f"cannot undo merge: kept person {keep_id} no longer exists"
+            )
+        if session.get(Person, removed_id) is not None:
+            raise ValueError(
+                f"cannot undo merge: person {removed_id} already exists"
+            )
+        removed = before.get("remove") or {}
+        if not removed:
+            raise ValueError(
+                "merge audit row has no pre-merge snapshot of the "
+                "removed person (merge predates GEN-073 snapshots)"
+            )
+        restored: dict[str, int] = {
+            "claims": 0, "memberships": 0, "external_ids": 0,
+            "name_variants": 0, "deleted_memberships": 0,
+            "deleted_external_ids": 0,
+        }
+        session.add(self._row_from_dict(Person, removed))
+        session.flush()
+        for snapshot in before.get("claims") or []:
+            claim = session.get(Claim, str(snapshot.get("id") or ""))
+            if claim is None:
+                continue
+            claim.subject_id = removed_id
+            restored["claims"] += 1
+        for snapshot in before.get("memberships") or []:
+            membership = session.get(
+                PersonFamily,
+                (keep_id, str(snapshot.get("family_id") or ""),
+                 str(snapshot.get("role") or "")),
+            )
+            if membership is None:
+                continue
+            membership.person_id = removed_id
+            restored["memberships"] += 1
+        for snapshot in before.get("deleted_memberships") or []:
+            key = (
+                removed_id,
+                str(snapshot.get("family_id") or ""),
+                str(snapshot.get("role") or ""),
+            )
+            if session.get(PersonFamily, key) is None:
+                session.add(self._row_from_dict(PersonFamily, snapshot))
+                restored["deleted_memberships"] += 1
+        for snapshot in before.get("external_ids") or []:
+            ext = session.get(ExternalId, str(snapshot.get("id") or ""))
+            if ext is None:
+                continue
+            ext.person_id = removed_id
+            restored["external_ids"] += 1
+        for snapshot in before.get("deleted_external_ids") or []:
+            if session.get(ExternalId, str(snapshot.get("id") or "")) is None:
+                session.add(self._row_from_dict(ExternalId, snapshot))
+                restored["deleted_external_ids"] += 1
+        for snapshot in before.get("name_variants") or []:
+            variant = session.get(NameVariant, str(snapshot.get("id") or ""))
+            if variant is None:
+                continue
+            variant.person_id = removed_id
+            restored["name_variants"] += 1
+        created_aka = before.get("created_aka_variant_id")
+        if created_aka:
+            aka = session.get(NameVariant, str(created_aka))
+            if aka is not None:
+                session.delete(aka)
+        session.flush()
+        affected_types = {
+            str(s.get("claim_type") or "")
+            for s in (before.get("claims") or [])
+            if s.get("claim_type")
+        }
+        for claim_type in sorted(affected_types):
+            self._apply_preferred(session, keep_id, "person", claim_type)
+            self._apply_preferred(session, removed_id, "person", claim_type)
+        self._mark_approved_change(session)
+        return {
+            "result": "reverted",
+            "entity_id": keep_id,
+            "restored_person_id": removed_id,
+            "restored": restored,
+        }
 
     def _apply_revert(
         self,

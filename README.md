@@ -332,6 +332,45 @@ and the review queue shows the score, band, and breakdown).
   contradicting record is always recorded as disproven, whatever
   its score.
 
+## Duplicate detection (Sprint 4c, D5)
+
+The gap scan finds candidate duplicate pairs and opens one
+`duplicate_review` task per pair (`genealogy duplicates` lists
+them). Detection follows `duplicates.method` in config
+(`fuzzy` | `llm` | `both`, default `both`):
+
+- **Blocking + fuzzy scoring (GEN-070):** candidates share a
+  surname (or Soundex code) and birth years within
+  `duplicates.birth_year_window` (default 10 years). Each pair is
+  scored 0–100 on four factors — name (Jaro-Winkler, best across
+  name variants, weight 40), dates (birth/death year ranges, with
+  `abt` tolerance from the date parser, weight 30), places
+  (token overlap, weight 15), relatives (shared family-member
+  names, weight 15) — and the full breakdown is stored with the
+  pair. Pairs at or above `duplicates.review_threshold` (default
+  60) are listed; nothing is ever auto-merged below
+  `duplicates.merge_threshold` (default 85).
+- **LLM judge (GEN-071):** in `llm` and `both` modes the judge
+  receives both records (names, dates, places, relatives,
+  sources) plus the fuzzy breakdown and returns `same` /
+  `different` + justification as JSON (Pydantic-validated). The
+  prompt is versioned (`v1`); the verdict, justification, and
+  prompt version are stored with the pair. A judge failure never
+  drops a pair silently — the fuzzy score stands and a human
+  still reviews it. In `both` mode a `different` verdict drops
+  the pair; in `llm` mode the judge is the decision-maker.
+- **Merge / keep-separate (GEN-073):** the worker proposes a
+  merge for a surviving pair, or auto-merges it — but only when
+  the score is at or above the merge threshold **and** auto-add
+  is explicitly enabled (the Sprint 4b rule, mirrored here; OFF
+  by default). Merging keeps both claim sets, re-points family
+  memberships, external ids, and name variants, and keeps the
+  removed name as an `aka`. A merge is undoable from the audit
+  log (`genealogy undo-audit <id>` restores the pre-merge state).
+  `keep_separate` records the pair and the reason, so the pair is
+  never re-proposed — by the gap scan, the worker, or a new
+  proposal.
+
 ## Golden fixture family (for testing, Sprint 7 / D7)
 
 `tests/fixtures/golden_family.ged` is a synthetic 4-generation
@@ -366,7 +405,8 @@ genealogy-agent/
                   # citations, research log, conflicts, distance,
                   # review service (Sprint 3)
     research/     # Sprint 4a: queue, hypotheses, variants, planner,
-                  # adapters (mock), cache/rate limit, worker
+                  # adapters (mock), cache/rate limit, worker;
+                  # Sprint 4b: scoring; Sprint 4c: duplicates
     webui/        # Sprint 3: FastAPI review UI (localhost only)
     evidence/     # Sprint 1: evidence vault (hash-verified file store)
   tests/          # pytest suite (mock LLM + mock HTTP only)

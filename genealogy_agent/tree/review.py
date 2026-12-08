@@ -116,6 +116,28 @@ def find_proposal_with_change(
     return None
 
 
+def _duplicate_pair_ids(
+    change: dict[str, Any],
+) -> tuple[str | None, str | None]:
+    """The two person ids of a duplicate proposal's change, if any."""
+    action = change.get("action")
+    if action == "merge_persons":
+        keep = change.get("keep_person_id")
+        remove = change.get("remove_person_id")
+        return (
+            str(keep) if keep else None,
+            str(remove) if remove else None,
+        )
+    if action == "keep_separate":
+        first = change.get("person_a_id")
+        second = change.get("person_b_id")
+        return (
+            str(first) if first else None,
+            str(second) if second else None,
+        )
+    return (None, None)
+
+
 def propose_change(
     store: TreeStore,
     change: dict[str, Any],
@@ -127,7 +149,10 @@ def propose_change(
 
     Raises ValueError naming the earlier rejection (with its reason)
     when the identical change was rejected before — the agent must
-    not re-propose the same thing (FR-V3).
+    not re-propose the same thing (FR-V3). A merge for a pair a
+    human already marked ``keep_separate`` is refused the same way
+    (GEN-073): the decision, not just the identical change, blocks
+    it.
     """
     rejected = is_change_rejected(store, change)
     if rejected is not None:
@@ -136,6 +161,16 @@ def propose_change(
             + (f": {rejected.review_note}" if rejected.review_note else "")
             + f" (proposal {rejected.id})"
         )
+    if change.get("action") == "merge_persons":
+        first, second = _duplicate_pair_ids(change)
+        if first is not None and second is not None:
+            decision = store.get_duplicate_decision(first, second)
+            if decision is not None:
+                raise ValueError(
+                    "this pair was already decided keep_separate"
+                    + (f": {decision.reason}" if decision.reason else "")
+                    + f" (decision {decision.id})"
+                )
     return store.add_proposal(
         ProposalCreate(finding_id=finding_id, change=change), actor=actor
     )
@@ -262,6 +297,20 @@ def review_action(
         review_note=reason,
         actor=actor,
     )
+    if action == "keep_separate":
+        # The decision is the durable record (GEN-073): the pair,
+        # the reason, and who decided — the gap scan, the worker,
+        # and propose_change all consult it before re-proposing.
+        first, second = _duplicate_pair_ids(change)
+        if first is not None and second is not None:
+            store.record_duplicate_decision(
+                first,
+                second,
+                "keep_separate",
+                reason,
+                decided_by=reviewed_by,
+                actor=actor,
+            )
     return {"proposal_id": proposal_id, "status": status, "applied": applied}
 
 

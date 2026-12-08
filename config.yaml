@@ -97,6 +97,9 @@ duplicates:
   method: both
   merge_threshold: 85
   review_threshold: 60
+  # Birth-year window for blocking (GEN-070): same-name people
+  # further apart than this in birth year are never compared.
+  birth_year_window: 10
 
 execution:
   # D8: daemon | cron | manual. All three share the same runner

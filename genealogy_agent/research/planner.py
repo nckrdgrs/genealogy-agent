@@ -233,11 +233,11 @@ def explain_pick(scored: ScoredTask) -> str:
     task = scored.task
     if scored.parked:
         return (
-            f"park [{task.type}] {task.id}: {scored.park_reason} "
+            f"park ({task.type}) {task.id}: {scored.park_reason} "
             f"(base {scored.base_priority:.1f}, distance {scored.distance})"
         )
     return (
-        f"pick [{task.type}] {task.id}: base {scored.base_priority:.1f}, "
+        f"pick ({task.type}) {task.id}: base {scored.base_priority:.1f}, "
         f"distance {scored.distance}, decayed priority "
         f"{scored.decayed_priority:.1f}"
     )

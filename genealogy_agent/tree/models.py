@@ -43,6 +43,7 @@ __all__ = [
     "Base",
     "Citation",
     "Claim",
+    "DuplicateDecision",
     "Event",
     "Evidence",
     "ExternalId",
@@ -399,6 +400,35 @@ class ResearchTask(Base):
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False
+    )
+
+
+class DuplicateDecision(Base):
+    """A human decision about one candidate pair (GEN-073, migration 004).
+
+    ``keep_separate`` is the durable record that two people are
+    different people: the pair is never re-proposed by the gap scan,
+    the worker, or ``propose_change``. Person ids are stored in
+    sorted order, so the pair (A, B) and (B, A) are the same row.
+    A merged pair needs no row — the removed person no longer
+    exists, so the pair cannot recur.
+    """
+
+    __tablename__ = "duplicate_decisions"
+    __table_args__ = (
+        UniqueConstraint(
+            "person_a_id", "person_b_id", name="uq_duplicate_decision_pair"
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_uuid)
+    person_a_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    person_b_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    decision: Mapped[str] = mapped_column(String(16), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    decided_by: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False
     )
 
 

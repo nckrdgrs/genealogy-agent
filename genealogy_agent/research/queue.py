@@ -20,15 +20,19 @@ Task statuses: ``open / in_progress / done / parked / blocked``.
 never go to an adapter).
 
 :func:`scan_gaps` finds the gaps a fresh tree has — missing vital
-events, unsourced facts, conflicts — and opens one task per gap.
-It is idempotent: running it twice creates nothing the second time.
+events, unsourced facts, conflicts, and duplicate candidates — and
+opens one task per gap. It is idempotent: running it twice creates
+nothing the second time.
 """
 
 from __future__ import annotations
 
 import re
 
+from genealogy_agent.config import AppConfig, default_config
+from genealogy_agent.research import duplicates as duplicates_module
 from genealogy_agent.tree import conflicts as conflicts_module
+from genealogy_agent.tree import review as review_module
 from genealogy_agent.tree.models import ResearchTask
 from genealogy_agent.tree.schemas import ResearchTaskCreate
 from genealogy_agent.tree.store import TreeStore
@@ -155,7 +159,51 @@ def _has_live_task(
     return False
 
 
-def scan_gaps(store: TreeStore, *, actor: str | None = None) -> dict[str, int]:
+def _scan_duplicates(
+    store: TreeStore, config: AppConfig, *, actor: str | None = None
+) -> int:
+    """Open one ``duplicate_review`` task per candidate pair (GEN-070/072).
+
+    Detection runs fuzzy-only here — the gap scan owns no LLM
+    client, so the judge (if configured) runs later, in the worker.
+    The task's person is the pair's first person; the due note
+    names the second person and the fuzzy score, so the worker can
+    recover the pair from the task alone. Pairs with a pending
+    merge proposal, or a human ``keep_separate`` decision, are
+    never re-opened (the decision check lives in
+    :func:`detect_duplicates`).
+    """
+    created = 0
+    for pair in duplicates_module.detect_duplicates(store, config):
+        keep_id, remove_id = duplicates_module.choose_keep_remove(
+            store, pair.person_a_id, pair.person_b_id
+        )
+        change = {
+            "action": "merge_persons",
+            "keep_person_id": keep_id,
+            "remove_person_id": remove_id,
+        }
+        if review_module.find_proposal_with_change(
+            store, change, status="pending"
+        ):
+            continue
+        note = duplicates_module.format_duplicate_note(pair)
+        if _has_live_task(store, "duplicate_review", pair.person_a_id, note):
+            continue
+        create_task(
+            store, "duplicate_review", person_id=pair.person_a_id,
+            due_note=note, actor=actor,
+        )
+        created += 1
+    return created
+
+
+def scan_gaps(
+    store: TreeStore,
+    *,
+    config: AppConfig | None = None,
+    actor: str | None = None,
+) -> dict[str, int]:
     """Open one task per gap in the tree. Idempotent.
 
     - ``missing_event``: a person with no birth claim at all, and a
@@ -164,12 +212,15 @@ def scan_gaps(store: TreeStore, *, actor: str | None = None) -> dict[str, int]:
       generator reads it.
     - ``unsourced_fact``: an approved/preferred claim with no
       citation at all. Due note: ``unsourced <type> claim``.
+    - ``duplicate_review``: via fuzzy duplicate detection (GEN-070).
+      Due note: ``duplicate <other person id> (score N)``.
     - ``conflict``: via the Sprint 3 conflict sync (GEN-032).
 
     Returns ``{"created": n, "skipped": n, "conflicts_created": n,
-    "conflicts_resolved": n}``. "Skipped" counts gaps that already
-    have an open (or in-progress) task.
+    "conflicts_resolved": n, "duplicates_created": n}``. "Skipped"
+    counts gaps that already have an open (or in-progress) task.
     """
+    app_config = config if config is not None else default_config()
     created = 0
     skipped = 0
     for person in store.list_persons():
@@ -212,9 +263,11 @@ def scan_gaps(store: TreeStore, *, actor: str | None = None) -> dict[str, int]:
                 )
                 created += 1
     synced = conflicts_module.sync_conflict_tasks(store)
+    duplicates_created = _scan_duplicates(store, app_config, actor=actor)
     return {
         "created": created,
         "skipped": skipped,
         "conflicts_created": synced["created"],
         "conflicts_resolved": synced["resolved"],
+        "duplicates_created": duplicates_created,
     }

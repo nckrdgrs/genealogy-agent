@@ -123,7 +123,26 @@ def create_app(
         """
         out: dict[str, Any] = {}
         for key, value in breakdown.items():
-            if key == "scoring" and isinstance(value, dict):
+            if key == "duplicates" and isinstance(value, dict):
+                # Duplicate-pair breakdown (GEN-070–073): factor
+                # scores, the LLM verdict + justification, and the
+                # prompt version, flattened like the scoring block.
+                out["duplicate score"] = value.get("score", "")
+                out["duplicate method"] = value.get("method", "")
+                factors = value.get("factors") or {}
+                if isinstance(factors, dict):
+                    for name, sub in sorted(factors.items()):
+                        out[f"duplicate factor {name}"] = sub
+                out["duplicate llm verdict"] = (
+                    value.get("llm_verdict") or "not run"
+                )
+                if value.get("llm_justification"):
+                    out["duplicate llm justification"] = value[
+                        "llm_justification"
+                    ]
+                if value.get("prompt_version"):
+                    out["duplicate prompt"] = value["prompt_version"]
+            elif key == "scoring" and isinstance(value, dict):
                 out["scoring method"] = value.get("method", "")
                 out["score"] = value.get("score", "")
                 out["band"] = value.get("band", "")
