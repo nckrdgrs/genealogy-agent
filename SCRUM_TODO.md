@@ -603,7 +603,7 @@ the default. Sprint 7a (GEN-092/093/094/098) built 2026-12-08.*
   PROGRESS). `test` remains the legacy default until 7b;
   tool-calling/hybrid fail clearly as not yet implemented.
 
-- **GEN-095 — Tool-calling agent implementation [8]**
+- **GEN-095 — Tool-calling agent implementation [8] — DONE (Sprint 7b)**
   As a tester, I want a tool-calling implementation, so that D7
   can be compared fairly.
   Acceptance: LLM decides next tool call in a loop, bounded
@@ -611,16 +611,23 @@ the default. Sprint 7a (GEN-092/093/094/098) built 2026-12-08.*
   logged; the loop cannot write to the tree directly — it must
   go through `propose_claim`.
   Tasks: agent loop; tool-calling adapter; bounds; tests.
+  Done Sprint 7b: `architectures/tool_calling.py` +
+  `agent_loop.py`; LLM client gained `complete_with_tools`
+  (OpenAI tool_calls; malformed arguments reported, not
+  guessed); FakeLLMClient scripted tool turns.
 
-- **GEN-096 — Hybrid implementation [5]**
+- **GEN-096 — Hybrid implementation [5] — DONE (Sprint 7b)**
   As a tester, I want a hybrid implementation, so that D7 can
   be compared fairly.
   Acceptance: pipeline for extraction/scoring, tool-calling
   only for planning the next research step; same bounds and
   logging as GEN-094/095.
   Tasks: hybrid runner; tests.
+  Done Sprint 7b: `architectures/hybrid.py` (planner tools
+  only; pipeline extraction/scoring/proposing).
 
-- **GEN-097 — D7 test harness & default selection [5]**
+- **GEN-097 — D7 test harness & default selection [5] — DONE
+  (Sprint 7b; default selection pending owner harness run)**
   As the owner, I want the default architecture chosen from
   test results, so that the shipped default is evidence, not
   opinion. (D7 decided 2026-12-08: all three implemented,
@@ -636,6 +643,13 @@ the default. Sprint 7a (GEN-092/093/094/098) built 2026-12-08.*
   `priority`; no added task unless the owner adds one before
   the fixture freezes).
   Tasks: harness; fixture tasks; comparison report; decision log.
+  Done Sprint 7b: `genealogy d7-harness` +
+  `architectures/harness.py` (T1–T8, smoke + scored repeats,
+  mechanical scoring, decision rule, report + JSON).
+  **Default not yet chosen**: shipped default stays `test`
+  until the owner runs the harness against their configured
+  model; `--apply-default` is explicit opt-in, refused for
+  `--fake`.
 
 - **GEN-098 — LLM never invents facts (guardrail) [3] — DONE (Sprint 7a)**
   As a researcher, I want the LLM never to be a source of fact.
@@ -796,7 +810,7 @@ the default. Sprint 7a (GEN-092/093/094/098) built 2026-12-08.*
   *not* be merged; no real living-person data.
   Tasks: fixture GEDCOM + census records; distractor; tests.
 
-- **GEN-141 — Unit & mock-adapter test suite [5]**
+- **GEN-141 — Unit & mock-adapter test suite [5] — DONE (Sprint 7b)**
   As a developer, I want fast unit tests, so that changes do
   not break scoring, dates, or duplicates.
   Acceptance: unit tests for date/place normalisation,
@@ -805,13 +819,13 @@ the default. Sprint 7a (GEN-092/093/094/098) built 2026-12-08.*
   (no network, no real LLM).
   Tasks: test suite; CI (local) `pytest`, `ruff`, `mypy`.
 
-- **GEN-142 — End-to-end test on the fixture [5]**
+- **GEN-142 — End-to-end test on the fixture [5] — DONE (Sprint 7b)**
   As a tester, I want an end-to-end run on the fixture.
   Acceptance: seed → research → propose → review → approve
   → export, with mocked sources, passes; scores are auditable.
   Tasks: E2E test; test report.
 
-- **GEN-143 — D7 / D4 / D5 / D6 switch tests [3]**
+- **GEN-143 — D7 / D4 / D5 / D6 switch tests [3] — DONE (Sprint 7b)**
   As a tester, I want config switches tested, so that a
   config change actually changes behaviour.
   Acceptance: for each config-selectable choice, a test
@@ -1157,11 +1171,14 @@ GEN-143 (3).
 Total: 55 points — split 7a (skills + tools + pipeline,
 GEN-092/093/094/098, 24 points — DONE 2026-12-08, see
 PROGRESS.md Sprint 7a) / 7b (tool-calling + hybrid + harness,
-GEN-095/096/097 + GEN-141/142/143).
+GEN-095/096/097 + GEN-141/142/143 — DONE 2026-12-08, see
+PROGRESS.md Sprint 7b).
 Done when: all three architectures run the same fixture/tasks
 through the shared runner, config switch proven, comparison
 report delivered, default architecture chosen from results
-and recorded. (SPEC P6)
+and recorded. (SPEC P6) — all met except the default choice,
+which awaits the owner's harness run against their model;
+fake-model numbers must not pick it.
 
 ### Sprint 8 — Hardening & v1.0 release
 *Goal: G1–G7 pass on a real owner-seeded tree.*

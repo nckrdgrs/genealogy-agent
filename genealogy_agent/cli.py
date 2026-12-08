@@ -43,6 +43,10 @@ Commands:
   ``genealogy daemon start|stop|status`` runs sprints on the
   configured interval with quiet hours (GEN-101). Every sprint
   writes ``logs/runs/<run_id>/report.md`` (GEN-104).
+  ``genealogy d7-harness [--repeats N] [--fake] [--out FILE]``
+  — D7 architecture comparison on the golden fixture (GEN-097);
+  never changes the default unless ``--apply-default`` is given
+  after a real-model run.
   ``genealogy report [--out FILE]`` — family report Markdown
   (GEN-120). ``genealogy search "Name" [--born Y] [--place P]``
   — search the local tree (GEN-122); ``queue``/``person``/
@@ -1367,6 +1371,140 @@ def manual(
         ctx, mode="manual", max_tasks=max_tasks,
         task_id=task_id, as_json=as_json,
     )
+
+
+@app.command("d7-harness")
+def d7_harness(
+    ctx: typer.Context,
+    repeats: int = typer.Option(
+        3, "--repeats", min=1,
+        help="Scored repeats per architecture (test plan: 3).",
+    ),
+    smoke: bool = typer.Option(
+        True, "--smoke/--no-smoke",
+        help="Run one unscored smoke repeat first (test plan).",
+    ),
+    fake: bool = typer.Option(
+        False, "--fake",
+        help="Scripted fake model (smoke only; never evidence).",
+    ),
+    out: Path = typer.Option(
+        Path("d7-harness-report.md"), "--out",
+        help="Markdown report path (JSON sidecar alongside).",
+    ),
+    seed: int = typer.Option(
+        20261208, "--seed",
+        help="Seed for per-repeat architecture order randomisation.",
+    ),
+    apply_default: bool = typer.Option(
+        False, "--apply-default",
+        help="After a real-model run, write the recommended "
+        "architecture into config llm.architecture. Never "
+        "automatic; refused for --fake runs.",
+    ),
+    as_json: bool = typer.Option(
+        False, "--json", help="Machine-readable JSON output.",
+    ),
+) -> None:
+    """Compare the three D7 architectures (GEN-097).
+
+    Runs T1-T8 on the golden fixture with mock adapters through
+    tool-calling, pipeline, and hybrid, and writes a comparison
+    report applying the pre-registered decision rule. Uses the
+    configured model (genealogy_agent/llm/config.py) unless
+    --fake is given. The shipped default (llm.architecture:
+    test, legacy worker) is unchanged unless --apply-default
+    is explicitly passed after a real-model run.
+    """
+    from genealogy_agent.architectures.harness import run_harness
+
+    obj = ctx.obj or {}
+    app_config = _load_app_config(obj.get("config"))
+    _setup_logging(app_config)
+    if apply_default and fake:
+        typer.echo(
+            "--apply-default is refused for --fake runs: fake "
+            "results must never pick the default.",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+    factory = None
+    if not fake:
+        llm = get_llm_config()
+        if llm.is_placeholder_model:
+            typer.echo(
+                "No real model configured (placeholder "
+                f"{llm.model!r}). Set the model/endpoint in "
+                "genealogy_agent/llm/config.py (or the "
+                "GENEALOGY_LLM_* env vars), or use --fake for a "
+                "smoke run.",
+                err=True,
+            )
+            raise typer.Exit(code=2)
+        client = build_llm_client(llm)
+        factory = lambda: client  # noqa: E731 - one shared client
+    result = run_harness(
+        repeats=repeats, smoke=smoke, llm_factory=factory,
+        fake=fake, out_path=out, seed=seed,
+    )
+    recommended = result.decision.get("recommended_default")
+    applied = False
+    if apply_default:
+        if not recommended:
+            typer.echo(
+                "No recommended default (no survivor); config "
+                "unchanged.",
+                err=True,
+            )
+            raise typer.Exit(code=1)
+        config_path = obj.get("config") or find_config_file()
+        if config_path is None:
+            typer.echo(
+                "No config file found to apply the default to; "
+                f"set llm.architecture: {recommended} yourself.",
+                err=True,
+            )
+            raise typer.Exit(code=1)
+        text = Path(config_path).read_text(encoding="utf-8")
+        new_text, count = re.subn(
+            r"(?m)^(\s*architecture:\s*)\S+",
+            rf"\g<1>{recommended}",
+            text,
+            count=1,
+        )
+        if count != 1:
+            typer.echo(
+                f"No llm.architecture line in {config_path}; "
+                f"set llm.architecture: {recommended} yourself.",
+                err=True,
+            )
+            raise typer.Exit(code=1)
+        Path(config_path).write_text(new_text, encoding="utf-8")
+        applied = True
+    if as_json:
+        console.print_json(json.dumps({
+            "report_path": str(result.report_path),
+            "json_path": str(result.json_path),
+            "model": result.model,
+            "fake": result.fake,
+            "summary": result.summary,
+            "decision": result.decision,
+            "applied_default": recommended if applied else None,
+        }))
+    else:
+        if result.fake:
+            console.print(
+                "[yellow]Fake-model smoke run — not evidence "
+                "for picking a default.[/yellow]"
+            )
+        console.print(f"D7 harness report: {result.report_path}")
+        console.print(f"Raw data: {result.json_path}")
+        console.print(
+            f"Recommended default: {recommended or 'none'}"
+            + (" (applied to config)" if applied else
+               " (config unchanged; set llm.architecture "
+               "yourself, or re-run with --apply-default)")
+        )
 
 
 daemon_app = typer.Typer(

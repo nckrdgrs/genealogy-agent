@@ -503,6 +503,7 @@ class ToolRegistry:
         self._results: dict[str, _ResultRecord] = {}
         self._documents: dict[str, _DocumentRecord] = {}
         self._scores: dict[str, _ScoreRecord] = {}
+        self._extractions: dict[str, dict[str, Any]] = {}
         self._memo: dict[str, list[SearchResult]] = {}
         self._living_names: set[str] | None = None
         self.call_count = 0
@@ -607,6 +608,23 @@ class ToolRegistry:
         except Exception as exc:
             self._audit(name, "failed", {"error": str(exc)[:300]})
             raise ToolError(f"{name} failed: {exc}") from exc
+        if isinstance(checked, ExtractFieldsOutput):
+            # Remember extraction provenance so propose_claim can
+            # record prompt/model/skill even when the caller (a
+            # tool-calling model) does not repeat it (auditability).
+            payload_ref = getattr(validated, "evidence_ref", "")
+            if payload_ref:
+                self._extractions[str(payload_ref)] = {
+                    "verdict": (
+                        "contradicts" if checked.contradicts
+                        else "supports" if checked.supports
+                        else "neither"
+                    ),
+                    "prompt_version": checked.prompt_version,
+                    "model": checked.model,
+                    "skill_version": checked.skill_version,
+                    "extraction_source": checked.extraction_source,
+                }
         self._audit(name, "ok", self._audit_summary(name, checked))
         return checked
 
@@ -1596,7 +1614,10 @@ class ToolRegistry:
             "adapter": record.provider if record else "evidence",
             "date_range": record.query.date_range if record else "",
             "scoring": score.breakdown,
-            "judge": payload.judge,
+            "judge": {
+                **self._extractions.get(payload.source_ref, {}),
+                **payload.judge,
+            },
             "verifier": verification.to_dict(),
             "architecture": payload.architecture,
             "skill": self.context.skill.audit_dict(),

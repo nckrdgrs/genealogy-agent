@@ -26,7 +26,8 @@ The autonomous loop, in pieces:
 D7 LLM architectures live in ``genealogy_agent/architectures/``
 with shared guarded tools in ``genealogy_agent/tools/`` (Sprint
 7a: pipeline; 7b: tool-calling + hybrid + harness). The legacy
-worker (``llm.architecture: test``, the default until 7b) judges
+worker (``llm.architecture: test``, the shipped default
+until the owner's D7 harness run) judges
 with the configured LLM client when a real model is set, and
 records leads otherwise.
 """

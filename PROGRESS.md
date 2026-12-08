@@ -4,7 +4,7 @@ A record of what has been built and verified in this project. It is a
 log of delivered work only — not a todo list, not a plan, and not a
 place for upcoming work. Anything not listed here has not been built.
 
-Last updated: 2026-12-08 (Sprint 7a delivered).
+Last updated: 2026-12-08 (Sprint 7b delivered).
 
 ## Status
 
@@ -35,8 +35,13 @@ Last updated: 2026-12-08 (Sprint 7a delivered).
 - Sprint 7a — D7 seam, skills file, guarded tools, structured
   pipeline, verifier (GEN-092/093/094/098), delivered
   2026-12-08, awaiting the owner's validation. D7 decided
-  2026-12-08: all three architectures config-selectable; 7b
-  (tool-calling + hybrid + harness) picks the default.
+  2026-12-08: all three architectures config-selectable.
+- Sprint 7b — tool-calling, hybrid, D7 harness
+  (GEN-095/096/097 + GEN-141/142/143), delivered 2026-12-08,
+  awaiting the owner's validation. **Default architecture not
+  yet chosen**: shipped default stays `test` (legacy) until
+  the owner runs `genealogy d7-harness` against their
+  configured model.
 
 ## Sprint 0 — Repo skeleton, config, logging, CLI, LLM client (GEN-001/002/003/004/090)
 
@@ -1108,6 +1113,96 @@ harness are not built.
   clearly in worker and runner report). Ruff clean; mypy
   --strict clean on 60 source files (was 53). No existing tests
   adjusted.
+
+## Sprint 7b — Tool-calling, hybrid, D7 harness (GEN-095/096/097/141/142/143)
+
+Built and verified 2026-12-08. All three D7 architectures are
+now implemented behind the 7a seam and selectable via
+`llm.architecture`. **The default is not yet chosen**: the
+shipped default stays `test` (legacy worker) until the owner
+runs the harness against their configured model; no
+fake-model numbers were used to pick anything.
+
+- **LLM tool calls**: `LLMClient.complete_with_tools`
+  (OpenAI-compatible `tools`/`tool_calls`; malformed or
+  non-object arguments return as an error on the call, never
+  guessed). `FakeLLMClient` gained scripted tool turns
+  (queue or handler) and a JSON handler for tests/harness.
+- **GEN-095 tool-calling** (`architectures/tool_calling.py` +
+  shared bounded `agent_loop.py`): skills file as system
+  prompt, model decides each call among the eight guarded
+  tools. Every planning turn consumes LLM budget up front;
+  tool-internal LLM calls consume further budget in the tool
+  layer. Malformed/unknown/invalid calls are reported back
+  to the model as tool errors (failure modes recorded);
+  termination is explicit — model replies without a call
+  (done), budget bound (park), repeated identical call
+  (stop + park), 30 executed-tool-call cap (stop + park),
+  endpoint failure (park). Hypotheses logged before
+  searching; no-result searches and verified-but-not-proposed
+  claims become lead findings; a `check_duplicate`
+  recommendation becomes a merge *proposal* in code (no
+  merge tool exists). Propose-only, never auto-add/merge.
+- **GEN-096 hybrid** (`architectures/hybrid.py`): planner
+  may only inspect/search/duplicate-check; every search
+  result is immediately worked by the pipeline's fixed
+  fetch → extract → score → decide → propose steps. If the
+  planner never searches that is a recorded failure mode,
+  not a silent pipeline fallback. With no LLM configured it
+  records pipeline typed-candidate leads (documented
+  exception).
+- **GEN-097 harness** (`genealogy d7-harness`,
+  `architectures/harness.py`): T1–T8 from `D7_TEST_PLAN.md`
+  on the golden fixture (missing birth/marriage, conflicting
+  birth years, distractor duplicate, variant duplicate,
+  unsourced fact, D10 far branch, dead end), mock adapters,
+  fresh seed per task run, D4 `priority`, auto-add OFF,
+  bounds 5/10/10, architecture order randomised per repeat,
+  1-repeat smoke (unscored) + scored repeats (default 3).
+  Mechanical scoring: correct facts (T1/T2/T6), false facts,
+  hallucinated facts, false/missed merges, auditability
+  (citation + score breakdown + prompt/model/skill on every
+  proposal), LLM calls/searches/wall-clock per task, failure
+  modes. Markdown report + JSON sidecar apply the
+  pre-registered decision rule (eliminate ≥1 false merge or
+  hallucinated fact; rank correct facts → auditability →
+  LLM calls; ≥2-fact lead or tie). The harness never changes
+  config; `--apply-default` writes the recommendation into
+  `llm.architecture` only when explicitly passed after a
+  real-model run and is refused for `--fake`. Placeholder
+  model without `--fake` fails with instructions.
+  `FakeD7LLM` is a scripted smoke model (extraction reads
+  the document, judge compares birth facts, agent walks the
+  tools batching independent calls); fake reports are
+  labelled not-evidence. Fake smoke (1 repeat, no smoke
+  repeat): all three architectures 8/8 tasks, 3.00 correct
+  facts, 0 false merges/hallucinations, 100% auditability;
+  LLM calls/task tool-calling 4.38, pipeline 3.25, hybrid
+  2.38 — recorded as a smoke result only.
+- **Judgment calls**: (1) `test` retained as a fourth
+  selectable architecture (legacy worker) and shipped
+  default until the owner's harness run; owner-correctable.
+  (2) Planning turns consume LLM budget, so tool-calling
+  pays for its own decisions — that cost is part of what the
+  harness measures. (3) T7 is scored at planner level (D10
+  parking is architecture-independent by design). (4) Fresh
+  fixture seed per task run (isolation over sequential
+  state). (5) Extraction provenance is remembered by the
+  tool registry so proposals stay auditable even when a
+  tool-calling model does not repeat judge metadata.
+- Tests 517 → **541 passed + 1 skipped** (24 new in
+  `tests/test_sprint7b.py`: client tool-call parsing +
+  malformed arguments, fake scripted turns, tool-calling
+  propose-never-auto-add / error-back / repeated-call /
+  budget park / living block / duplicate-different / no-LLM
+  park, hybrid planning-tools-only + no-search failure +
+  merge proposal, architecture switch for all three +
+  implemented/status + default still `test`, decision-rule
+  elimination/winner/tie, fake harness end-to-end 8/8×3,
+  CLI fake-apply-default and placeholder refusals). Two 7a
+  tests that asserted tool-calling/hybrid were unimplemented
+  were replaced with implemented-behaviour tests. Ruff
+  clean; mypy --strict clean.
 
 ## GitHub repository
 

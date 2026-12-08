@@ -48,6 +48,7 @@ from genealogy_agent.research import queue as queue_module
 from genealogy_agent.research.variants import generate_variants, variants_log_line
 from genealogy_agent.tools.registry import (
     CheckDuplicateInput,
+    CheckDuplicateOutput,
     ExtractFieldsInput,
     FetchEvidenceInput,
     GetEvidenceStateInput,
@@ -228,22 +229,34 @@ class PipelineArchitecture:
                         result.privacy_blocked, context, state,
                     )
                     self._sync_counts(context, state)
-        fresh = store.get_hypothesis(hypothesis.id)
-        if fresh is not None and fresh.status == "open":
-            findings = store.list_findings(hypothesis.id)
-            if any(f.outcome in ("propose", "auto_add") for f in findings):
-                hypotheses_module.mark_hypothesis(
-                    store, hypothesis.id, "supported", actor=context.actor
-                )
-            elif any(f.outcome == "disproven" for f in findings):
-                hypotheses_module.mark_hypothesis(
-                    store, hypothesis.id, "contradicted", actor=context.actor
-                )
-            elif findings:
-                hypotheses_module.mark_hypothesis(
-                    store, hypothesis.id, "inconclusive", actor=context.actor
-                )
+        self._mark_hypothesis_from_findings(hypothesis, context)
         return None
+
+    @staticmethod
+    def _mark_hypothesis_from_findings(
+        hypothesis: Hypothesis, context: ArchitectureContext
+    ) -> None:
+        """Supported/contradicted/inconclusive from finding outcomes.
+
+        Shared by all three architectures (7b) so hypothesis
+        resolution cannot drift between them.
+        """
+        store = context.store
+        fresh = store.get_hypothesis(hypothesis.id)
+        if fresh is None or fresh.status != "open":
+            return
+        findings = store.list_findings(hypothesis.id)
+        if any(f.outcome in ("propose", "auto_add") for f in findings):
+            status = "supported"
+        elif any(f.outcome == "disproven" for f in findings):
+            status = "contradicted"
+        elif findings:
+            status = "inconclusive"
+        else:
+            return
+        hypotheses_module.mark_hypothesis(
+            store, hypothesis.id, status, actor=context.actor
+        )
 
     def _work_result(
         self,
@@ -423,6 +436,28 @@ class PipelineArchitecture:
         checked = context.tools.check_duplicate(CheckDuplicateInput(
             person_a_id=person_a.id, person_b_id=person_b.id
         ))
+        return self._finish_duplicate_task(
+            task, person_a, person_b, hypothesis, checked, context, state
+        )
+
+    def _finish_duplicate_task(
+        self,
+        task: ResearchTask,
+        person_a: Person,
+        person_b: Person,
+        hypothesis: Hypothesis,
+        checked: CheckDuplicateOutput,
+        context: ArchitectureContext,
+        state: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Deterministic duplicate outcome handling (shared, 7b).
+
+        ``check_duplicate`` is the only duplicate tool; there is
+        no merge tool, so turning a ``merge_proposal``
+        recommendation into a human-review proposal is code, in
+        every architecture. Never auto-merges.
+        """
+        store = context.store
         self._sync_counts(context, state)
         if checked.blocked:
             queue_module.set_task_status(

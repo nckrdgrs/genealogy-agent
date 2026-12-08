@@ -8,7 +8,9 @@ from genealogy_agent.llm.client import (
     FakeLLMClient,
     LLMClient,
     LLMError,
+    LLMToolCall,
     OpenAICompatibleClient,
+    ToolChatResponse,
     build_llm_client,
 )
 from genealogy_agent.llm.config import DEFAULT_LLM_CONFIG, LLMConfig, get_llm_config
@@ -19,6 +21,8 @@ __all__ = [
     "LLMClient",
     "LLMConfig",
     "LLMError",
+    "LLMToolCall",
+    "ToolChatResponse",
     "OpenAICompatibleClient",
     "build_llm_client",
     "get_llm_config",

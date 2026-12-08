@@ -41,13 +41,12 @@ Adapters come from the registry (GEN-084): every enabled provider
 in ``sources.*`` config, local files first. Tests inject adapters
 explicitly; the mock is never on by default.
 
-D7 architectures (Sprint 7a): ``llm.architecture: test`` (the
-shipped default until the Sprint 7b experiment picks one) is this
-legacy worker, unchanged. ``pipeline`` dispatches each task to
-the structured pipeline behind the shared architecture seam
-(skills file + guarded tools); ``tool-calling`` / ``hybrid``
-fail clearly as not yet implemented (Sprint 7b) rather than
-silently falling back.
+D7 architectures: ``llm.architecture: test`` (the shipped
+default until the owner runs the D7 harness and picks one) is
+this legacy worker, unchanged. ``tool-calling`` / ``pipeline`` /
+``hybrid`` dispatch each task behind the shared architecture
+seam (skills file + guarded tools, Sprint 7a/7b); an unknown
+name fails clearly rather than silently falling back.
 """
 
 from __future__ import annotations
@@ -290,17 +289,15 @@ class Worker:
         # The persistent cache key stays range-exact (Sprint 5a),
         # so a later task with a different range re-queries.
         self._task_memo: dict[str, list[SearchResult]] = {}
-        # D7 architecture selection (Sprint 7a): validate now so a
-        # not-yet-implemented architecture fails clearly at runner
-        # start, not mid-task. The skills file loads only for the
-        # pipeline, so the legacy default never depends on it.
+        # D7 architecture selection: validate now so an unknown
+        # architecture fails clearly at runner start, not mid-task.
+        # The skills file loads only for the D7 architectures, so
+        # the legacy default never depends on it.
         self.architecture_name = config.llm.architecture
         self.skill: LoadedSkill | None = None
-        if self.architecture_name == "pipeline":
+        if self.architecture_name != "test":
             get_architecture(self.architecture_name)
             self.skill = load_skill(skill_path)
-        elif self.architecture_name != "test":
-            get_architecture(self.architecture_name)  # raises clearly
 
     def close(self) -> None:
         """Close adapter HTTP clients, if any."""
@@ -459,10 +456,8 @@ class Worker:
             "auto_added": 0,
         }
         try:
-            if self.architecture_name == "pipeline":
-                return self._run_pipeline_task(task, deadline)
             if self.architecture_name != "test":
-                get_architecture(self.architecture_name)  # raises clearly
+                return self._run_architecture_task(task, deadline)
             if task.type == "duplicate_review":
                 return self._work_duplicate_task(task, deadline, state)
             # Hypotheses are logged BEFORE any searching (GEN-041).
@@ -509,11 +504,11 @@ class Worker:
             state["error"] = str(exc)
             return state
 
-    def _run_pipeline_task(
+    def _run_architecture_task(
         self, task: ResearchTask, deadline: float
     ) -> dict[str, Any]:
-        """Dispatch one task to the structured pipeline (GEN-094)."""
-        assert self.skill is not None  # loaded in __init__ for pipeline
+        """Dispatch one task to the configured D7 architecture."""
+        assert self.skill is not None  # loaded in __init__ for D7
         research = self.config.research
         budget = TaskBudget(
             max_searches=research.max_searches_per_task,
@@ -535,7 +530,7 @@ class Worker:
             cache=self.cache,
             rate_limiter=self.rate_limiter,
             blocked_adapters=self._blocked_adapters,
-            architecture="pipeline",
+            architecture=self.architecture_name,
         ))
         context = ArchitectureContext(
             store=self.store,
@@ -549,9 +544,11 @@ class Worker:
             budget=budget,
             tools=tools,
             services=_WorkerTaskServices(self),
-            architecture="pipeline",
+            architecture=self.architecture_name,
         )
-        return get_architecture("pipeline").run_task(task, context)
+        return get_architecture(self.architecture_name).run_task(
+            task, context
+        )
 
     # -- one hypothesis ---------------------------------------------------
 

@@ -29,11 +29,12 @@ The seam, deliberately small:
   :class:`BudgetExceeded`; the architecture parks the task with
   the reason recorded (SPEC §10.2).
 
-``llm.architecture: test`` (the shipped default until the 7b
-experiment picks one) means the pre-D7 legacy worker: deterministic
-search + LLM judge, unchanged. It is *not* the harness. Selecting
-``tool-calling`` or ``hybrid`` before 7b fails with a clear
-not-yet-implemented error rather than silently falling back.
+``llm.architecture: test`` (the shipped default until the owner
+runs the 7b harness against their configured model and picks a
+default from the report) means the pre-D7 legacy worker:
+deterministic search + LLM judge, unchanged. It is *not* the
+harness. All three D7 architectures are implemented (7b); an
+unknown name fails clearly rather than silently falling back.
 """
 
 from __future__ import annotations
@@ -69,18 +70,18 @@ __all__ = [
 
 ARCHITECTURE_NAMES = ("test", "tool-calling", "pipeline", "hybrid")
 
-# Configured vs implemented (GEN-159 pattern): "test" is the
-# legacy worker, "pipeline" lands in 7a, the other two in 7b.
+# Configured vs implemented (GEN-159 pattern): all four values
+# are implemented as of Sprint 7b ("test" = legacy worker).
 IMPLEMENTED_ARCHITECTURES: dict[str, bool] = {
     "test": True,
     "pipeline": True,
-    "tool-calling": False,
-    "hybrid": False,
+    "tool-calling": True,
+    "hybrid": True,
 }
 
 
 class ArchitectureNotImplementedError(RuntimeError):
-    """A configured architecture that does not exist yet (7b)."""
+    """An architecture name with no implementation behind it."""
 
 
 class BudgetExceeded(RuntimeError):
@@ -94,11 +95,16 @@ class BudgetExceeded(RuntimeError):
 def architecture_status(name: str) -> str:
     """One-line status for `genealogy status` / reports."""
     if name == "test":
-        return "legacy worker (default until the Sprint 7b experiment)"
+        return (
+            "legacy worker (shipped default until the owner runs "
+            "the D7 harness and picks a default)"
+        )
     if name == "pipeline":
         return "structured pipeline (Sprint 7a)"
-    if name in ("tool-calling", "hybrid"):
-        return "not yet implemented (Sprint 7b)"
+    if name == "tool-calling":
+        return "tool-calling agent (Sprint 7b)"
+    if name == "hybrid":
+        return "hybrid: LLM planning + pipeline extraction (Sprint 7b)"
     return "unknown"
 
 
@@ -240,13 +246,18 @@ def get_architecture(name: str) -> ResearchArchitecture:
         from genealogy_agent.architectures.pipeline import PipelineArchitecture
 
         return PipelineArchitecture()
-    if name in ("tool-calling", "hybrid"):
-        raise ArchitectureNotImplementedError(
-            f"llm.architecture={name!r} is not yet implemented "
-            "(Sprint 7b); use 'pipeline' or the default 'test' "
-            "(legacy worker) until then"
+    if name == "tool-calling":
+        from genealogy_agent.architectures.tool_calling import (
+            ToolCallingArchitecture,
         )
+
+        return ToolCallingArchitecture()
+    if name == "hybrid":
+        from genealogy_agent.architectures.hybrid import HybridArchitecture
+
+        return HybridArchitecture()
     raise ArchitectureNotImplementedError(
         f"llm.architecture={name!r} has no architecture implementation; "
-        "use 'pipeline' or the default 'test' (legacy worker)"
+        "use 'tool-calling', 'pipeline', 'hybrid', or 'test' "
+        "(legacy worker)"
     )

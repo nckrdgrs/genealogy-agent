@@ -1,8 +1,11 @@
 # D7 Test Plan — LLM architecture decision (tool-calling vs pipeline vs hybrid)
 
-Status: **design only, 2026-12-07.** No code. Implements SPEC v0.2 §9.2, §17,
-and story GEN-097. D7 is decided by testing, not on paper; this plan is the
-test the spec says is "to be defined" (SPEC §21, D7).
+Status: **implemented Sprint 7b, 2026-12-08** (`genealogy
+d7-harness`). D7 was decided 2026-12-08: all three
+architectures implemented, config-selectable; this experiment
+picks the *default*. Default not yet chosen — pending the
+owner's run against their configured model. Fake-model runs
+are smoke only and must never pick the default.
 
 ## 1. Question to answer
 

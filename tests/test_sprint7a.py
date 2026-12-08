@@ -9,7 +9,6 @@ from typing import Any
 import pytest
 
 from genealogy_agent.architectures import (
-    ArchitectureNotImplementedError,
     BudgetExceeded,
     SkillLoadError,
     TaskBudget,
@@ -528,18 +527,18 @@ def test_default_test_architecture_is_legacy(tree_store) -> None:
 
 
 @pytest.mark.parametrize("architecture", ["tool-calling", "hybrid"])
-def test_unimplemented_architectures_fail_clearly(tree_store, architecture) -> None:  # type: ignore[no-untyped-def]
+def test_tool_calling_and_hybrid_implemented_in_7b(tree_store, architecture) -> None:  # type: ignore[no-untyped-def]
+    # Sprint 7b: both architectures now construct and run
+    # (full behaviour in tests/test_sprint7b.py).
     root, _samuel = _setup_tree(tree_store)
-    with pytest.raises(
-        ArchitectureNotImplementedError, match="not yet implemented.*Sprint 7b"
-    ):
-        Worker(
-            tree_store, _config(root.id, architecture=architecture),
-            adapters=[], llm_client=None, sleep=lambda s: None,
-        )
+    worker = Worker(
+        tree_store, _config(root.id, architecture=architecture),
+        adapters=[], llm_client=None, sleep=lambda s: None,
+    )
+    assert worker.architecture_name == architecture
 
 
-def test_runner_reports_unimplemented_architecture(tree_store, tmp_path: Path) -> None:
+def test_runner_runs_hybrid_architecture(tree_store, tmp_path: Path) -> None:
     root, _samuel = _setup_tree(tree_store)
     runner = SharedRunner(
         tree_store, _config(root.id, architecture="hybrid"),
@@ -547,7 +546,5 @@ def test_runner_reports_unimplemented_architecture(tree_store, tmp_path: Path) -
         sleep=lambda s: None,
     )
     result = runner.run_sprint(mode="manual", max_tasks=1)
-    assert result.errors == 1
-    assert "not yet implemented" in result.summary["task_results"][0]["error"]
+    assert result.errors == 0
     assert result.report_path.is_file()
-    assert "not yet implemented" in result.report_path.read_text(encoding="utf-8")

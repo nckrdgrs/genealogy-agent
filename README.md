@@ -17,7 +17,8 @@ America, behind a many-provider registry; FamilySearch deferred —
 see `SPRINT5_DECISION_PACKET.md`), terminal logging verbosity
 (5a.2), execution modes/reports/backup (6), and the D7
 architecture seam + skills file + guarded tools + structured
-pipeline (7a). `genealogy status` says which sources and which
+pipeline (7a), and tool-calling + hybrid + the D7 comparison
+harness (7b). `genealogy status` says which sources and which
 LLM architecture are configured vs implemented. The full design
 is in `SPEC.md` (v0.3); built/verified detail is in `PROGRESS.md`.
 
@@ -437,23 +438,49 @@ with the real Thomas (born 1842, Millbrook). Build it in code with
 `genealogy_agent.tree.fixture.build_golden_fixture(store)`; the D7
 test plan (`D7_TEST_PLAN.md`) runs its tasks against it.
 
-## LLM architectures (D7, Sprint 7a)
+## LLM architectures (D7, Sprints 7a/7b)
 
 D7 was decided 2026-12-08: **all three** LLM architectures —
 tool-calling, structured pipeline, hybrid — behind one shared
 interface, selected at runtime by `llm.architecture` in
 `config.yaml` (the same pattern as traversal/scoring/duplicates).
-The Sprint 7b experiment on the golden fixture picks the
-*default*; until then the shipped default stays `test`.
+All three are implemented (7b). The shipped default stays
+`test` until the owner runs the comparison harness against
+their configured model and picks a default from the report —
+architecture quality is model-dependent, so no default is
+baked in from fake-model runs.
 
 - `test` — the legacy worker (deterministic search + LLM judge),
-  unchanged. This is the default.
-- `pipeline` — Sprint 7a structured pipeline: fixed steps, code
-  controls flow, the LLM returns Pydantic-validated JSON at the
+  unchanged. This is the shipped default, retained as a fourth
+  selectable option (owner-correctable).
+- `pipeline` — structured pipeline: fixed steps, code controls
+  flow, the LLM returns Pydantic-validated JSON at the
   extraction step (invalid → retry once → lead, never a guess).
-- `tool-calling` / `hybrid` — Sprint 7b. Selecting either now
-  fails with a clear not-yet-implemented error in the run report;
-  there is no silent fallback.
+- `tool-calling` — the LLM decides each tool call in a bounded
+  loop (skills file as system prompt; malformed/unknown calls
+  are reported back to the model; repeated identical calls
+  stop the loop and park the task).
+- `hybrid` — tool-calling only for planning the next research
+  step (inspect/search/duplicate-check); extraction, scoring,
+  and proposing are the pipeline's fixed steps.
+
+Picking the default (GEN-097):
+
+```bash
+genealogy d7-harness --fake --repeats 1 --no-smoke   # smoke only
+genealogy d7-harness                                # your model:
+# 1 unscored smoke repeat + 3 scored repeats, T1-T8 x 3
+# architectures, report + JSON sidecar written
+genealogy d7-harness --apply-default   # optional, explicit:
+# after a real-model run, write the recommended architecture
+# into config llm.architecture (refused for --fake runs)
+```
+
+The harness applies the pre-registered decision rule
+(eliminate ≥1 false merge or hallucinated fact; rank by
+correct facts, auditability, LLM calls/task; ≥2-fact lead or
+tie) and recommends a default; it never changes config unless
+`--apply-default` is given.
 
 All architectures share the skills file
 (`skills/genealogy-research/SKILL.md`, versioned, loaded as the
@@ -468,7 +495,7 @@ audit-logged, scores come only from the deterministic scorer,
 and `propose_claim` only ever opens a human-review proposal for
 a claim that cites a fetched source document and verifies
 against it (the LLM is never a source of fact, GEN-098). The
-pipeline never auto-adds or auto-merges, even if
+D7 architectures never auto-add or auto-merge, even if
 `research.auto_add_enabled` is on; the legacy `test` worker
 keeps the old auto-add behaviour.
 
@@ -580,8 +607,8 @@ genealogy-agent/
       config.py   # <-- MODEL + ENDPOINT: env vars (GENEALOGY_LLM_*),
                   #     falling back to the code default (placeholder)
       client.py   # LLMClient protocol + OpenAI-compatible adapter
-    architectures/  # Sprint 7a: D7 seam, skills loader, verifier,
-                    # structured pipeline (7b: tool-calling/hybrid)
+    architectures/  # D7 seam, skills, verifier, pipeline (7a);
+                    # tool-calling, hybrid, harness (7b)
     tools/        # Sprint 7a: eight shared guarded tools (GEN-093)
     tree/         # store, sync, GEDCOM, privacy, dates, seed, import,
                   # file import, golden fixture (Sprints 1–2);

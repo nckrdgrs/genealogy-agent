@@ -446,12 +446,35 @@ As built in Sprint 7a:
   result dict), the skills loader, the GEN-098 verifier, and
   the structured pipeline (GEN-094: fixed steps, JSON per step,
   invalid → retry once → log failure, never guess).
-- `llm.architecture: test` (shipped default until 7b) is the
-  pre-D7 legacy worker, unchanged — it is not the harness.
-  `tool-calling` / `hybrid` fail with a clear
-  not-yet-implemented error until Sprint 7b. D7 architectures
-  are propose-only: they never auto-add or auto-merge, even
-  when `research.auto_add_enabled` is on.
+- `llm.architecture: test` (shipped default) is the pre-D7
+  legacy worker, unchanged — it is not the harness. It is
+  retained as a fourth selectable option until the owner runs
+  the harness against their configured model and picks a
+  default (owner-correctable).
+
+As built in Sprint 7b:
+
+- `tool-calling` (GEN-095): the LLM decides each tool call in
+  a bounded loop (skills file as system prompt; every planning
+  turn consumes LLM budget; malformed/unknown/invalid calls
+  are reported back to the model; repeated identical calls
+  and the tool-call cap stop the loop and park the task).
+- `hybrid` (GEN-096): tool-calling only for planning
+  (inspect/search/duplicate-check); extraction, scoring, and
+  proposing are the pipeline's fixed steps. No silent fallback
+  if the planner never searches (recorded failure mode);
+  with no LLM configured it records pipeline typed leads.
+- `genealogy d7-harness` (GEN-097): T1–T8 on the golden
+  fixture, mock adapters, fresh seed per task run, D4
+  `priority`, randomised architecture order, 1-repeat smoke
+  (unscored) + 3 scored repeats, mechanical scoring, Markdown
+  report + JSON sidecar applying the §21 decision rule. The
+  harness never changes the default; `--apply-default` is an
+  explicit opt-in after a real-model run and is refused for
+  `--fake` smoke runs. **Default not yet chosen** — pending
+  the owner's run against their configured model.
+- D7 architectures are propose-only: they never auto-add or
+  auto-merge, even when `research.auto_add_enabled` is on.
 
 ### 9.3 LLM interface (to be implemented)
 
@@ -1070,7 +1093,8 @@ by §3.2).
 Summary: D1 hybrid SQLite+files, D2 fact-centric, D3 full
 provenance, D4 all three traversals config-selectable, D5 fuzzy
 + LLM judge config-selectable, D6 weighted + Bayesian
-config-selectable, D7 test-first (skills file + tools), D8 all
+config-selectable, D7 all three config-selectable
+(default pending owner harness run), D8 all
 execution modes, D9 local web UI review, D10 gradual
 evidence-distance decay. Details below.
 
@@ -1155,7 +1179,13 @@ is confirmed here.
   a tie and the architecture stays config-selectable.
   Decision after testing, recorded here with the date; the
   D7 result is conditional on the `priority` strategy and
-  the configured model. (§9 resolved 2026-12-07: 3 repeats
+  the configured model. Sprint 7b built all three
+  architectures + the harness (2026-12-08); the default is
+  **not yet chosen** — the shipped default stays `test`
+  (legacy worker, retained as a fourth selectable option)
+  until the owner runs `genealogy d7-harness` against their
+  configured model. Fake-model harness numbers must never
+  pick the default. (§9 resolved 2026-12-07: 3 repeats
   after a 1-repeat smoke run; D4 fixed to `priority`; no
   added task — second distractor deferred.)
 - **D8 — Background execution: DECIDED 2026-12-07 — Implement

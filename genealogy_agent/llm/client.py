@@ -3,7 +3,8 @@
 One module owns all LLM access. No other module imports an LLM SDK or
 uses httpx to talk to an LLM.
 
-- ``LLMClient`` — Protocol: ``complete()`` and ``complete_json()``.
+- ``LLMClient`` — Protocol: ``complete()``, ``complete_json()``, and
+  ``complete_with_tools()`` (Sprint 7b tool-calling/hybrid).
 - ``OpenAICompatibleClient`` — httpx adapter for any OpenAI-compatible
   ``/v1/chat/completions`` endpoint (Ollama, LM Studio, llama.cpp,
   or a remote OpenAI-compatible service). Retries 429/5xx with
@@ -21,6 +22,8 @@ from __future__ import annotations
 import json
 import logging
 import time
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
 import httpx
@@ -31,6 +34,8 @@ __all__ = [
     "FakeLLMClient",
     "LLMClient",
     "LLMError",
+    "LLMToolCall",
+    "ToolChatResponse",
     "OpenAICompatibleClient",
     "build_llm_client",
     "llm_model_name",
@@ -45,6 +50,31 @@ class LLMError(Exception):
     """Raised when an LLM call fails after retries, or returns bad output."""
 
 
+@dataclass(frozen=True)
+class LLMToolCall:
+    """One tool call the model asked for (Sprint 7b).
+
+    ``arguments`` is the parsed JSON object, or ``None`` when the
+    model sent malformed/non-object arguments — ``error`` then says
+    why, so the loop can report it back to the model instead of
+    crashing or guessing.
+    """
+
+    id: str
+    name: str
+    arguments: dict[str, Any] | None
+    raw_arguments: str = ""
+    error: str = ""
+
+
+@dataclass(frozen=True)
+class ToolChatResponse:
+    """One assistant turn in a tool-calling conversation."""
+
+    content: str = ""
+    tool_calls: tuple[LLMToolCall, ...] = ()
+
+
 @runtime_checkable
 class LLMClient(Protocol):
     def complete(
@@ -54,6 +84,14 @@ class LLMClient(Protocol):
     def complete_json(
         self, prompt: str, *, system: str | None = None, schema: dict[str, Any] | None = None
     ) -> dict[str, Any]: ...
+
+    def complete_with_tools(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        system: str | None = None,
+    ) -> ToolChatResponse: ...
 
 
 class OpenAICompatibleClient:
@@ -192,6 +230,99 @@ class OpenAICompatibleClient:
         raise last_error or LLMError("LLM returned invalid JSON")
 
 
+    def complete_with_tools(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        system: str | None = None,
+    ) -> ToolChatResponse:
+        """One tool-calling turn (OpenAI ``tools`` / ``tool_calls``).
+
+        ``tools`` is the OpenAI function-schema list; ``messages``
+        is the conversation so far (user/assistant/tool roles).
+        Malformed tool-call arguments are returned as an
+        ``LLMToolCall`` with ``arguments=None`` and an ``error``,
+        never raised and never guessed.
+        """
+        wire: list[dict[str, Any]] = []
+        if system:
+            wire.append({"role": "system", "content": system})
+        wire.extend(messages)
+        payload: dict[str, Any] = {
+            "model": self.config.model,
+            "messages": wire,
+            "temperature": self.config.temperature,
+            "max_tokens": self.config.max_tokens,
+            "tools": tools,
+            "tool_choice": "auto",
+        }
+        data = self._post(payload)
+        try:
+            message = data["choices"][0]["message"]
+        except (KeyError, IndexError, TypeError) as exc:
+            raise LLMError("LLM response has no choices[0].message") from exc
+        if not isinstance(message, dict):
+            raise LLMError("LLM response message was not an object")
+        content = message.get("content")
+        calls: list[LLMToolCall] = []
+        raw_calls = message.get("tool_calls") or []
+        if isinstance(raw_calls, list):
+            for index, raw in enumerate(raw_calls):
+                calls.append(self._parse_tool_call(raw, index))
+        return ToolChatResponse(
+            content=content if isinstance(content, str) else "",
+            tool_calls=tuple(calls),
+        )
+
+    @staticmethod
+    def _parse_tool_call(raw: Any, index: int) -> LLMToolCall:
+        call_id = f"call_{index}"
+        name = ""
+        raw_args = ""
+        if isinstance(raw, dict):
+            if isinstance(raw.get("id"), str) and raw["id"]:
+                call_id = raw["id"]
+            function = raw.get("function")
+            if isinstance(function, dict):
+                if isinstance(function.get("name"), str):
+                    name = function["name"]
+                args = function.get("arguments")
+                if isinstance(args, str):
+                    raw_args = args
+                elif isinstance(args, dict):
+                    return LLMToolCall(
+                        id=call_id, name=name, arguments=dict(args),
+                        raw_arguments=json.dumps(args),
+                    )
+        if not name:
+            return LLMToolCall(
+                id=call_id, name=name, arguments=None,
+                raw_arguments=raw_args,
+                error="tool call has no function name",
+            )
+        if not raw_args.strip():
+            return LLMToolCall(id=call_id, name=name, arguments={})
+        try:
+            parsed = json.loads(raw_args)
+        except json.JSONDecodeError as exc:
+            return LLMToolCall(
+                id=call_id, name=name, arguments=None,
+                raw_arguments=raw_args,
+                error=f"tool arguments are not valid JSON: {exc}",
+            )
+        if not isinstance(parsed, dict):
+            return LLMToolCall(
+                id=call_id, name=name, arguments=None,
+                raw_arguments=raw_args,
+                error="tool arguments must be a JSON object",
+            )
+        return LLMToolCall(
+            id=call_id, name=name, arguments=parsed,
+            raw_arguments=raw_args,
+        )
+
+
 class FakeLLMClient:
     """Deterministic fake for tests. No network, no real LLM."""
 
@@ -201,12 +332,23 @@ class FakeLLMClient:
         json_response: dict[str, Any] | None = None,
         *,
         model: str = "fake",
+        tool_responses: list[ToolChatResponse | Exception] | None = None,
+        tool_handler: Callable[
+            [list[dict[str, Any]], list[dict[str, Any]]], ToolChatResponse
+        ] | None = None,
+        json_handler: Callable[[str], dict[str, Any]] | None = None,
     ):
         self.text = text
         self.json_response = json_response if json_response is not None else {"ok": True}
         self.calls: list[dict[str, Any]] = []
         # Recorded with judged findings (GEN-160), like a real model.
         self.model = model
+        # Scripted tool-calling turns (Sprint 7b): a queue, or a
+        # handler that decides from the conversation so far (the
+        # D7 harness fake agent). Handler wins when both are set.
+        self.tool_responses = list(tool_responses or [])
+        self.tool_handler = tool_handler
+        self.json_handler = json_handler
 
     def complete(
         self, prompt: str, *, system: str | None = None, json_mode: bool = False
@@ -218,7 +360,29 @@ class FakeLLMClient:
         self, prompt: str, *, system: str | None = None, schema: dict[str, Any] | None = None
     ) -> dict[str, Any]:
         self.calls.append({"prompt": prompt, "system": system, "json_mode": True})
+        if self.json_handler is not None:
+            return dict(self.json_handler(prompt))
         return dict(self.json_response)
+
+    def complete_with_tools(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        system: str | None = None,
+    ) -> ToolChatResponse:
+        self.calls.append({
+            "prompt": "", "system": system, "json_mode": False,
+            "messages": messages, "tools": tools,
+        })
+        if self.tool_handler is not None:
+            return self.tool_handler(messages, tools)
+        if self.tool_responses:
+            response = self.tool_responses.pop(0)
+            if isinstance(response, Exception):
+                raise response
+            return response
+        return ToolChatResponse(content=self.text)
 
 
 def llm_model_name(client: LLMClient) -> str:
