@@ -8,8 +8,12 @@ not a setting, so no config value can accidentally expose it.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
+from genealogy_agent.config import AppConfig
+from genealogy_agent.tree.store import TreeStore
 from genealogy_agent.webui.app import create_app
 
 __all__ = ["DEFAULT_PORT", "LOCALHOST", "run_webui"]
@@ -27,6 +31,9 @@ def run_webui(
     auto_add_threshold: int = 85,
     propose_threshold: int = 60,
     lead_threshold: int = 40,
+    app_config: AppConfig | None = None,
+    logs_dir: str | Path | None = None,
+    runner_factory: Callable[[TreeStore], Any] | None = None,
 ) -> None:
     """Start the review UI on localhost.
 
@@ -44,6 +51,9 @@ def run_webui(
         auto_add_threshold=auto_add_threshold,
         propose_threshold=propose_threshold,
         lead_threshold=lead_threshold,
+        app_config=app_config,
+        logs_dir=logs_dir,
+        runner_factory=runner_factory,
     )
     print(f"Genealogy agent web UI — local only: http://{LOCALHOST}:{port}/queue")
     print("No login in v1: anyone on this machine can reach it, no one else can.")

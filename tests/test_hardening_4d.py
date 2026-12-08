@@ -337,11 +337,12 @@ def test_old_database_migrates_with_data_intact(tmp_path: Path) -> None:
     )
     store._engine.dispose()
 
-    # Roll the schema back to Sprint 1 era (pre-002..005).
+    # Roll the schema back to Sprint 1 era (pre-002..006).
     connection = sqlite3.connect(data_dir / "tree.db")
     try:
         connection.execute("PRAGMA foreign_keys=OFF")
-        for table in ("transcriptions", "search_cache", "duplicate_decisions"):
+        for table in ("transcriptions", "search_cache",
+                      "duplicate_decisions", "provider_rate_limits"):
             connection.execute(f"DROP TABLE IF EXISTS {table}")
         for (name,) in connection.execute(
             "SELECT name FROM sqlite_master "
@@ -356,9 +357,9 @@ def test_old_database_migrates_with_data_intact(tmp_path: Path) -> None:
     finally:
         connection.close()
 
-    upgraded = TreeStore(data_dir)  # migrations 002–005 run on open
+    upgraded = TreeStore(data_dir)  # migrations 002–006 run on open
     assert applied_migrations(upgraded._engine) == {
-        "001", "002", "003", "004", "005"
+        "001", "002", "003", "004", "005", "006"
     }
     person = upgraded.get_person(john.id)
     assert person is not None and person.given_names == "John"

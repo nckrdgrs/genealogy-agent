@@ -36,11 +36,17 @@ Commands:
   pairs with fuzzy scores (GEN-070–072). ``genealogy plan`` — show
   the planner's order for the queue with distance + decayed
   priority (GEN-043–047).
-  ``genealogy run-once [--max-tasks N]`` — work tasks with the
-  bounded worker (GEN-048/050) against the enabled source
-  providers in ``sources.*`` config (Sprint 5a: local files,
-  WikiTree, Chronicling America); the LLM judge is used only
-  when a real model is configured.
+  ``genealogy run-once [--max-tasks N] [--task ID]`` — one
+  shared-runner sprint (GEN-100/102) against the enabled source
+  providers in ``sources.*`` config; ``genealogy manual`` is the
+  same sprint triggered by hand (GEN-103), and
+  ``genealogy daemon start|stop|status`` runs sprints on the
+  configured interval with quiet hours (GEN-101). Every sprint
+  writes ``logs/runs/<run_id>/report.md`` (GEN-104).
+  ``genealogy report [--out FILE]`` — family report Markdown
+  (GEN-120). ``genealogy search "Name" [--born Y] [--place P]``
+  — search the local tree (GEN-122); ``queue``/``person``/
+  ``search``/``run-once``/``manual`` all take ``--json``.
 
 ``genealogy --json`` on its own runs ``status`` in JSON mode.
 ``genealogy --help`` prints help.
@@ -52,7 +58,9 @@ config (default INFO, stderr only; GEN-164); ``-v``/``--verbose``
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
@@ -82,7 +90,15 @@ from genealogy_agent.research.planner import (
 )
 from genealogy_agent.research.registry import implemented_sources
 from genealogy_agent.research.scoring import confidence_band
-from genealogy_agent.research.worker import Worker
+from genealogy_agent.runner import (
+    DaemonAlreadyRunning,
+    DaemonLoop,
+    SharedRunner,
+    daemon_status,
+    family_report_markdown,
+    start_daemon,
+    stop_daemon,
+)
 from genealogy_agent.tree import citations as citations_module
 from genealogy_agent.tree import conflicts as conflicts_module
 from genealogy_agent.tree import research_log as research_log_module
@@ -91,6 +107,7 @@ from genealogy_agent.tree import sync as sync_module
 from genealogy_agent.tree.distance import person_display_name
 from genealogy_agent.tree.file_import import import_local_file
 from genealogy_agent.tree.gedcom_import import import_gedcom, undo_import_run
+from genealogy_agent.tree.places import normalise_name, normalise_place
 from genealogy_agent.tree.privacy import is_possibly_living
 from genealogy_agent.tree.seed import (
     SeedFile,
@@ -187,6 +204,19 @@ def _status_payload(
         "scoring_method": config.scoring.method,
         "duplicates_method": config.duplicates.method,
         "execution_mode": config.execution.mode,
+        "execution": {
+            "mode": config.execution.mode,
+            "interval_hours": config.execution.effective_interval_hours,
+            "max_tasks_per_sprint":
+                config.execution.effective_max_tasks_per_sprint,
+            "max_sprint_minutes":
+                config.execution.effective_max_sprint_minutes,
+            "quiet_hours": config.execution.effective_quiet_hours,
+        },
+        "daemon": {
+            "running": daemon_status(logs_dir).running,
+            "pid": daemon_status(logs_dir).pid,
+        },
         # Effective terminal verbosity (GEN-165): -v/-q override
         # wins over logging.console_level from config.
         "console_log_level": _effective_console_level(config),
@@ -275,6 +305,13 @@ def _print_status(payload: dict[str, Any], as_json: bool) -> None:
             state += ", not implemented (deferred/no adapter)"
         source_bits.append(f"{name} ({state})")
     console.print("Sources: " + "; ".join(source_bits))
+    daemon = payload.get("daemon") or {}
+    console.print(
+        "Daemon: {}".format(
+            f"running (pid {daemon.get('pid')})"
+            if daemon.get("running") else "not running"
+        )
+    )
     console.print(
         "Console log level: {} (stderr; file logs unchanged)".format(
             payload.get("console_log_level", "INFO")
@@ -391,10 +428,13 @@ def backup(
         help="Destination folder (default: <data_dir>/backups/<timestamp>/).",
     ),
 ) -> None:
-    """Back up the tree: SQLite + canonical files + evidence vault (GEN-015).
+    """Back up the tree: SQLite + data/ + evidence (GEN-015/121).
 
     Copy-only — the agent never deletes the only copy of the tree.
-    The canonical files are written first, so the backup is current.
+    The canonical files are written first, so the backup is
+    current; a manifest.json with per-file SHA-256 hashes is
+    written and verified. Restore instructions are printed and in
+    the README.
     """
     obj = ctx.obj or {}
     app_config = _load_app_config(obj.get("config"))
@@ -419,14 +459,61 @@ def backup(
     store.write_files()
     store.checkpoint()
     dest.mkdir(parents=True, exist_ok=True)
-    for name in ("tree.db", "tree.json", "tree.ged"):
-        src = data_dir / name
-        if src.is_file():
-            shutil.copy2(src, dest / name)
+    # Copy the whole data dir (GEN-121: SQLite + data/), except
+    # previous backups, WAL sidecars (checkpointed above), and
+    # the canonical-write lock. Copy-only: nothing is deleted.
+    dest_resolved = dest.resolve()
+    for entry in sorted(data_dir.iterdir()):
+        if entry.name in ("backups", ".canonical.lock",
+                          "tree.db-wal", "tree.db-shm"):
+            continue
+        if dest_resolved == entry.resolve() or (
+            entry.is_dir()
+            and dest_resolved.is_relative_to(entry.resolve())
+        ):
+            continue
+        if entry.is_dir():
+            shutil.copytree(entry, dest / entry.name, dirs_exist_ok=True)
+        elif entry.is_file():
+            shutil.copy2(entry, dest / entry.name)
     evidence_src = Path(app_config.paths.evidence_dir)
-    if evidence_src.is_dir():
+    if evidence_src.is_dir() and not evidence_src.resolve().is_relative_to(
+        data_dir.resolve()
+    ):
         shutil.copytree(evidence_src, dest / "evidence", dirs_exist_ok=True)
-    console.print(f"Backup written to {dest}")
+    # Manifest + verification: every copied file hashed, then the
+    # hashes re-checked, so a truncated copy is caught now.
+    manifest_files: dict[str, dict[str, Any]] = {}
+    for path in sorted(dest.rglob("*")):
+        if path.is_file() and path.name != "manifest.json":
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            manifest_files[str(path.relative_to(dest))] = {
+                "sha256": digest, "bytes": path.stat().st_size,
+            }
+    for relative, info in manifest_files.items():
+        copied = dest / relative
+        if hashlib.sha256(copied.read_bytes()).hexdigest() != info["sha256"]:
+            console.print(f"[red]Backup verification failed: {relative}[/red]")
+            raise typer.Exit(code=1)
+    (dest / "manifest.json").write_text(
+        json.dumps(
+            {
+                "created_at": datetime.now(UTC).isoformat(),
+                "run_id": run_id,
+                "source_data_dir": str(data_dir),
+                "files": manifest_files,
+            },
+            indent=2, sort_keys=True,
+        ) + "\n",
+        encoding="utf-8",
+    )
+    console.print(
+        f"Backup written to {dest} "
+        f"({len(manifest_files)} files, hashes verified). "
+        "Restore: stop the daemon/web UI, copy the backup folder's "
+        "contents back over the data dir (keep the old data dir "
+        "until the restored tree checks out with `genealogy status`)."
+    )
 
 
 @app.command()
@@ -742,6 +829,9 @@ def webui(
         auto_add_threshold=app_config.research.auto_add_threshold,
         propose_threshold=app_config.research.propose_threshold,
         lead_threshold=app_config.research.lead_threshold,
+        app_config=app_config,
+        logs_dir=app_config.paths.logs_dir,
+        runner_factory=lambda store: _build_runner(app_config, store),
     )
     console.print(f"Web UI stopped (run {run_id}).")
 
@@ -763,6 +853,78 @@ def _require_tree(data_dir: Path) -> None:
         raise typer.Exit(code=1)
 
 
+def _build_runner(app_config: AppConfig, store: TreeStore) -> SharedRunner:
+    """Shared runner with the LLM judge when a real model is set."""
+    llm = get_llm_config()
+    llm_client = None
+    if not llm.is_placeholder_model:
+        try:
+            llm_client = build_llm_client(llm)
+        except LLMError as exc:
+            console.print(f"[yellow]LLM judge unavailable: {exc}[/yellow]")
+    return SharedRunner(
+        store, app_config, app_config.paths.logs_dir,
+        llm_client=llm_client,
+    )
+
+
+def _run_sprint_cli(
+    ctx: typer.Context,
+    *,
+    mode: str,
+    max_tasks: int | None,
+    task_id: str | None,
+    as_json: bool,
+) -> None:
+    """One shared-runner sprint from the CLI (GEN-100/102/103)."""
+    obj = ctx.obj or {}
+    app_config = _load_app_config(obj.get("config"))
+    _, run_id, _run_dir = _setup_logging(app_config)
+    data_dir = Path(app_config.paths.data_dir)
+    _require_tree(data_dir)
+    store = _open_store(app_config, auto_sync=True)
+    runner = _build_runner(app_config, store)
+    try:
+        result = runner.run_sprint(
+            mode=mode, run_id=run_id,
+            max_tasks=max_tasks, task_id=task_id,
+        )
+    finally:
+        runner.close()
+    summary = result.summary
+    if as_json:
+        console.print_json(json.dumps({
+            "run_id": result.run_id,
+            "mode": mode,
+            "report_path": str(result.report_path),
+            "tasks_attempted": summary.get("tasks_attempted", 0),
+            "tasks_done": summary.get("tasks_done", 0),
+            "tasks_parked": summary.get("tasks_parked", 0),
+            "tasks_blocked": summary.get("tasks_blocked", 0),
+            "findings": summary.get("findings", 0),
+            "proposals": summary.get("proposals", 0),
+            "auto_added": summary.get("auto_added", 0),
+            "errors": summary.get("errors", 0),
+            "next_tasks": summary.get("next_tasks", []),
+        }))
+    else:
+        console.print(
+            f"Run {result.run_id} ({mode}): attempted "
+            f"{summary.get('tasks_attempted', 0)}, "
+            f"done {summary.get('tasks_done', 0)}, "
+            f"parked {summary.get('tasks_parked', 0)}, "
+            f"blocked {summary.get('tasks_blocked', 0)}, "
+            f"findings {summary.get('findings', 0)}, "
+            f"proposals {summary.get('proposals', 0)}, "
+            f"auto-adds {summary.get('auto_added', 0)}, "
+            f"errors {summary.get('errors', 0)}."
+        )
+        console.print(f"Report: {result.report_path}")
+    if summary.get("errors"):
+        raise typer.Exit(code=1)
+
+
+
 @app.command()
 def person(
     ctx: typer.Context,
@@ -770,8 +932,11 @@ def person(
     include_living: bool = typer.Option(
         False, "--include-living", help="Show living persons (default: hidden).",
     ),
+    as_json: bool = typer.Option(
+        False, "--json", help="Machine-readable JSON output (GEN-122).",
+    ),
 ) -> None:
-    """Show one person + facts + sources, read-only (GEN-114)."""
+    """Show one person + facts + sources, read-only (GEN-114/122)."""
     obj = ctx.obj or {}
     app_config = _load_app_config(obj.get("config"))
     _, _run_id, _run_dir = _setup_logging(app_config)
@@ -780,12 +945,49 @@ def person(
     store = _open_store(app_config)
     row = store.get_person(person_id)
     if row is None:
-        console.print(f"[red]No such person: {person_id}[/red]")
+        if as_json:
+            console.print_json(json.dumps({"error": "no such person",
+                                           "person_id": person_id}))
+        else:
+            console.print(f"[red]No such person: {person_id}[/red]")
         raise typer.Exit(code=1)
     claims = store.list_claims(subject_id=person_id, subject_kind="person")
-    if is_possibly_living(
+    private = is_possibly_living(
         row, claims, cutoff_years=app_config.privacy.living_cutoff_years
-    ) and not include_living:
+    ) and not include_living
+    if as_json:
+        payload: dict[str, Any] = {
+            "id": row.id,
+            "name": person_display_name(row),
+            "sex": row.sex,
+            "status": row.status,
+            "private": private,
+            "name_variants": [
+                {"type": v.variant_type, "value": v.value_raw}
+                for v in store.list_name_variants(person_id)
+            ] if not private else [],
+            "claims": [] if private else [
+                {
+                    "id": claim.id,
+                    "claim_type": claim.claim_type,
+                    "value": claim.value_raw,
+                    "date": claim.date_raw,
+                    "place": claim.place_raw,
+                    "status": claim.status,
+                    "confidence": claim.confidence,
+                    "sources": [
+                        detail.source.title
+                        for detail in citations_module.claim_citation_detail(
+                            store, claim.id
+                        )
+                    ],
+                }
+                for claim in claims
+            ],
+        }
+        console.print_json(json.dumps(payload))
+        return
+    if private:
         console.print(
             f"{person_display_name(row)} — [yellow]possibly living, private.[/yellow]\n"
             "Pass --include-living to show this person's facts."
@@ -818,8 +1020,11 @@ def queue(
         "--status",
         help="Which tasks to list: open | in_progress | done | parked | blocked | all.",
     ),
+    as_json: bool = typer.Option(
+        False, "--json", help="Machine-readable JSON output (GEN-122).",
+    ),
 ) -> None:
-    """List research tasks by priority (GEN-040; GEN-032 conflicts included)."""
+    """List research tasks by priority (GEN-040/122)."""
     obj = ctx.obj or {}
     app_config = _load_app_config(obj.get("config"))
     _, _run_id, _run_dir = _setup_logging(app_config)
@@ -832,17 +1037,143 @@ def queue(
     except ValueError as exc:
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(code=2) from exc
+    if as_json:
+        rows = []
+        for task in tasks:
+            task_person = (
+                store.get_person(task.person_id) if task.person_id else None
+            )
+            rows.append({
+                "id": task.id,
+                "type": task.type,
+                "status": task.status,
+                "priority": task.priority,
+                "person_id": task.person_id,
+                "person_name": (
+                    person_display_name(task_person) if task_person else None
+                ),
+                "due_note": task.due_note,
+                "attempts": task.attempts,
+            })
+        console.print_json(json.dumps(rows))
+        return
     if not tasks:
         console.print(f"No {status} research tasks.")
         return
     for task in tasks:
         who = ""
         if task.person_id:
-            person = store.get_person(task.person_id)
-            who = f" — {person_display_name(person)}" if person else ""
+            person_row = store.get_person(task.person_id)
+            who = f" — {person_display_name(person_row)}" if person_row else ""
         console.print(
             f"  ({task.type}) {task.status} priority {task.priority}{who}: "
             f"{task.due_note or task.id}"
+        )
+
+
+@app.command()
+def search(
+    ctx: typer.Context,
+    name: str = typer.Argument(..., help="Name to search for, e.g. \"Thomas Hawthorne\"."),
+    born: str = typer.Option(
+        "", "--born", help="Birth year or range, e.g. 1842 or 1840-1850.",
+    ),
+    place: str = typer.Option(
+        "", "--place", help="Place text to match against claim places.",
+    ),
+    include_living: bool = typer.Option(
+        False, "--include-living", help="Include living persons (default: hidden).",
+    ),
+    as_json: bool = typer.Option(
+        False, "--json", help="Machine-readable JSON output (GEN-122).",
+    ),
+) -> None:
+    """Search the local tree by name / birth / place (GEN-122).
+
+    Local only — this never queries a source provider. Possibly
+    living persons are hidden unless --include-living.
+    """
+    obj = ctx.obj or {}
+    app_config = _load_app_config(obj.get("config"))
+    _, _run_id, _run_dir = _setup_logging(app_config)
+    data_dir = Path(app_config.paths.data_dir)
+    _require_tree(data_dir)
+    store = _open_store(app_config)
+    born_years: tuple[int, int] | None = None
+    if born:
+        match = re.fullmatch(r"(\d{4})(?:-(\d{4}))?", born.strip())
+        if not match:
+            console.print(
+                "[red]--born must be a year or range, e.g. 1842 or 1840-1850[/red]"
+            )
+            raise typer.Exit(code=2)
+        lo = int(match.group(1))
+        born_years = (lo, int(match.group(2)) if match.group(2) else lo)
+    tokens = [t for t in normalise_name(name).split() if t]
+    place_norm = normalise_place(place) if place else ""
+    results: list[dict[str, Any]] = []
+    for person_row in store.list_persons():
+        claims = store.list_claims(
+            subject_id=person_row.id, subject_kind="person"
+        )
+        if not include_living and is_possibly_living(
+            person_row, claims,
+            cutoff_years=app_config.privacy.living_cutoff_years,
+        ):
+            continue
+        haystacks = [
+            normalise_name(
+                f"{person_row.given_names} {person_row.surname}"
+            ),
+            normalise_name(
+                f"{person_row.given_names} {person_row.birth_surname or ''}"
+            ),
+        ] + [
+            normalise_name(v.value_raw)
+            for v in store.list_name_variants(person_row.id)
+        ]
+        if tokens and not any(
+            all(token in hay for token in tokens) for hay in haystacks
+        ):
+            continue
+        birth_claims = [c for c in claims if c.claim_type == "birth"]
+        if born_years is not None:
+            years = [
+                int(y) for c in birth_claims
+                for y in re.findall(r"\d{4}", c.date_norm or c.date_raw)
+            ]
+            if not any(born_years[0] <= y <= born_years[1] for y in years):
+                continue
+        if place_norm and not any(
+            place_norm.lower() in (c.place_norm or normalise_place(c.place_raw)).lower()
+            for c in claims
+        ):
+            continue
+        death = next(
+            (c.date_raw for c in claims if c.claim_type == "death"), ""
+        )
+        results.append({
+            "id": person_row.id,
+            "name": person_display_name(person_row),
+            "sex": person_row.sex,
+            "status": person_row.status,
+            "birth": birth_claims[0].date_raw if birth_claims else "",
+            "death": death,
+            "places": sorted({c.place_raw for c in claims if c.place_raw}),
+        })
+    results.sort(key=lambda r: r["name"])
+    if as_json:
+        console.print_json(json.dumps(results))
+        return
+    if not results:
+        console.print(f"No matches for {name!r}.")
+        return
+    for row in results:
+        console.print(
+            f"  {row['name']} ({row['id']})"
+            + (f" b. {row['birth']}" if row["birth"] else "")
+            + (f" d. {row['death']}" if row["death"] else "")
+            + (f" — {', '.join(row['places'])}" if row["places"] else "")
         )
 
 
@@ -987,49 +1318,191 @@ def plan(
 @app.command("run-once")
 def run_once(
     ctx: typer.Context,
-    max_tasks: int = typer.Option(
-        1, "--max-tasks", help="How many queue tasks to work this run.",
+    max_tasks: int | None = typer.Option(
+        None, "--max-tasks",
+        help="Tasks to work (default: execution.max_tasks_per_sprint).",
+    ),
+    task_id: str | None = typer.Option(
+        None, "--task", help="Work this one research task id.",
+    ),
+    as_json: bool = typer.Option(
+        False, "--json", help="Machine-readable JSON output.",
     ),
 ) -> None:
-    """Work queue tasks with the bounded worker (GEN-048/050).
+    """One shared-runner sprint, then exit (GEN-100/102).
 
-    Scans for gaps, plans with the configured strategy, and works
-    up to ``--max-tasks`` tasks against the enabled source
-    providers in ``sources.*`` config (local files, WikiTree,
-    Chronicling America; disabled providers are never queried).
-    The LLM judge is used only when a real model is configured
-    (otherwise results are recorded as leads). Findings go to the
-    review queue as proposals — nothing is auto-added.
+    The cron/systemd/Task Scheduler entry point: scans, plans,
+    works up to the sprint caps against the enabled providers,
+    writes logs/runs/<run_id>/report.md, exits non-zero on
+    errors. The LLM judge is used only when a real model is
+    configured; findings go to the review queue.
+    """
+    _run_sprint_cli(
+        ctx, mode="cron", max_tasks=max_tasks,
+        task_id=task_id, as_json=as_json,
+    )
+
+
+@app.command()
+def manual(
+    ctx: typer.Context,
+    max_tasks: int | None = typer.Option(
+        None, "--max-tasks",
+        help="Tasks to work (default: execution.max_tasks_per_sprint).",
+    ),
+    task_id: str | None = typer.Option(
+        None, "--task", help="Work this one research task id.",
+    ),
+    as_json: bool = typer.Option(
+        False, "--json", help="Machine-readable JSON output.",
+    ),
+) -> None:
+    """Trigger one sprint by hand (GEN-103); same runner/report."""
+    _run_sprint_cli(
+        ctx, mode="manual", max_tasks=max_tasks,
+        task_id=task_id, as_json=as_json,
+    )
+
+
+daemon_app = typer.Typer(
+    help="Daemon mode (GEN-101): sprints on the configured interval."
+)
+app.add_typer(daemon_app, name="daemon")
+
+
+@daemon_app.command("start")
+def daemon_start(ctx: typer.Context) -> None:
+    """Start the daemon detached (single-instance, lockfile-guarded)."""
+    obj = ctx.obj or {}
+    app_config = _load_app_config(obj.get("config"))
+    _setup_logging(app_config)
+    _require_tree(Path(app_config.paths.data_dir))
+    config_path = obj.get("config") or find_config_file()
+    try:
+        status = start_daemon(
+            logs_dir=app_config.paths.logs_dir,
+            config_path=Path(config_path).resolve() if config_path else None,
+            verbose=_CONSOLE_LEVEL_OVERRIDE == "DEBUG",
+            quiet=_CONSOLE_LEVEL_OVERRIDE == "WARNING",
+        )
+    except (DaemonAlreadyRunning, RuntimeError) as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+    console.print(
+        f"Daemon started (pid {status.pid}); interval "
+        f"{app_config.execution.effective_interval_hours}h, quiet hours "
+        f"{app_config.execution.effective_quiet_hours or 'off'}. "
+        f"Log: {Path(app_config.paths.logs_dir) / 'daemon.log'}"
+    )
+
+
+@daemon_app.command("stop")
+def daemon_stop(ctx: typer.Context) -> None:
+    """Stop the daemon gracefully (stop-file, then signal)."""
+    obj = ctx.obj or {}
+    app_config = _load_app_config(obj.get("config"))
+    _setup_logging(app_config)
+    try:
+        status = stop_daemon(app_config.paths.logs_dir)
+    except RuntimeError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+    if status.pid is None:
+        console.print("Daemon is not running.")
+    else:
+        console.print(f"Daemon stopped (pid {status.pid}).")
+
+
+@daemon_app.command("status")
+def daemon_status_cmd(
+    ctx: typer.Context,
+    as_json: bool = typer.Option(
+        False, "--json", help="Machine-readable JSON output.",
+    ),
+) -> None:
+    """Show whether the daemon is running."""
+    obj = ctx.obj or {}
+    app_config = _load_app_config(obj.get("config"))
+    _setup_logging(app_config)
+    status = daemon_status(app_config.paths.logs_dir)
+    if as_json:
+        console.print_json(json.dumps({
+            "running": status.running, "pid": status.pid,
+            "started_at": status.started_at, "stale": status.stale,
+        }))
+        return
+    if status.running:
+        console.print(
+            f"Daemon running (pid {status.pid}, since {status.started_at})."
+        )
+    elif status.stale:
+        console.print(
+            f"Daemon not running (stale pidfile for pid {status.pid}; "
+            "the next start will replace it)."
+        )
+    else:
+        console.print("Daemon not running.")
+
+
+@daemon_app.command("run", hidden=True)
+def daemon_run(ctx: typer.Context) -> None:
+    """Foreground daemon loop (spawned by `daemon start`)."""
+    obj = ctx.obj or {}
+    app_config = _load_app_config(obj.get("config"))
+    _setup_logging(app_config)
+    _require_tree(Path(app_config.paths.data_dir))
+    store = _open_store(app_config, auto_sync=True)
+    runner = _build_runner(app_config, store)
+    loop = DaemonLoop(
+        runner=runner, config=app_config,
+        logs_dir=Path(app_config.paths.logs_dir),
+        config_path=str(obj.get("config") or ""),
+    )
+    try:
+        loop.run()
+    except DaemonAlreadyRunning as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+    finally:
+        runner.close()
+
+
+@app.command()
+def report(
+    ctx: typer.Context,
+    out: Path | None = typer.Option(
+        None, "--out", help="Write the report to this file (default: stdout).",
+    ),
+    include_living: bool = typer.Option(
+        False, "--include-living",
+        help="Include living persons (default: excluded).",
+    ),
+) -> None:
+    """Family report in Markdown (GEN-120).
+
+    People + approved facts, families, research-log summary, and
+    the source list. Possibly-living persons are excluded unless
+    --include-living. Markdown only in v1 (no PDF dependency).
     """
     obj = ctx.obj or {}
     app_config = _load_app_config(obj.get("config"))
-    _, run_id, _run_dir = _setup_logging(app_config)
-    data_dir = Path(app_config.paths.data_dir)
-    _require_tree(data_dir)
-    store = _open_store(app_config, auto_sync=True)
-    llm = get_llm_config()
-    llm_client = None
-    if not llm.is_placeholder_model:
-        try:
-            llm_client = build_llm_client(llm)
-        except LLMError as exc:
-            console.print(f"[yellow]LLM judge unavailable: {exc}[/yellow]")
-    worker = Worker(store, app_config, llm_client=llm_client)
-    try:
-        summary = worker.run_once(max_tasks=max_tasks)
-    finally:
-        worker.close()
-        if llm_client is not None:
-            llm_client.close()
-    console.print(
-        f"Run {run_id}: attempted {summary['tasks_attempted']}, "
-        f"done {summary['tasks_done']}, parked {summary['tasks_parked']}, "
-        f"blocked {summary['tasks_blocked']}, "
-        f"findings {summary['findings']}, proposals {summary['proposals']}, "
-        f"errors {summary['errors']}."
+    _setup_logging(app_config)
+    _require_tree(Path(app_config.paths.data_dir))
+    store = _open_store(app_config)
+    include = bool(
+        include_living or app_config.tree.include_living_in_exports
     )
-    if summary["errors"]:
-        raise typer.Exit(code=1)
+    text = family_report_markdown(
+        store, include_living=include,
+        cutoff_years=app_config.privacy.living_cutoff_years,
+    )
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+        console.print(f"Family report written to {out}")
+    else:
+        # Plain print: Rich would interpret Markdown brackets.
+        typer.echo(text)
 
 
 @app.command()

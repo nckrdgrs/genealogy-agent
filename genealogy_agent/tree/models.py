@@ -30,6 +30,7 @@ from typing import Any
 from sqlalchemy import (
     Boolean,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -56,6 +57,7 @@ __all__ = [
     "Person",
     "PersonFamily",
     "Proposal",
+    "ProviderRateLimit",
     "ResearchTask",
     "Run",
     "SchemaMigration",
@@ -601,3 +603,26 @@ class Run(Base):
     findings_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     errors: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     report_path: Mapped[str] = mapped_column(String(1000), nullable=False, default="")
+
+
+class ProviderRateLimit(Base):
+    """Shared provider pacing state (Sprint 6, GEN-100).
+
+    One row per adapter: ``next_allowed_at`` is the epoch time of
+    the next unreserved call slot. Reservations are made under
+    ``BEGIN IMMEDIATE`` (see ``TreeStore.reserve_rate_limit``), so
+    a daemon and a manual run in different processes cannot both
+    take the same slot — the in-memory limiter alone doubled the
+    rate. This is operational state, not tree content: it is
+    deliberately excluded from the canonical files.
+    """
+
+    __tablename__ = "provider_rate_limits"
+
+    adapter: Mapped[str] = mapped_column(String(64), primary_key=True)
+    next_allowed_at: Mapped[float] = mapped_column(
+        Float, nullable=False, default=0.0
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False
+    )

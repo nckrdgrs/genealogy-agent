@@ -197,6 +197,9 @@ class Worker:
             config.research.rate_limit_seconds,
             monotonic=clock,
             sleep=sleep,
+            # Shared cross-process pacing (Sprint 6): daemon and
+            # manual runs reserve slots in the same SQLite table.
+            store=store,
         )
         self._blocked_adapters: set[str] = set()
         # In-task search memo, keyed ignoring date_range: the
@@ -216,13 +219,23 @@ class Worker:
 
     # -- entry points ----------------------------------------------------
 
-    def run_once(self, *, max_tasks: int = 1) -> dict[str, Any]:
+    def run_once(
+        self,
+        *,
+        max_tasks: int = 1,
+        task_id: str | None = None,
+        deadline_monotonic: float | None = None,
+    ) -> dict[str, Any]:
         """Work up to ``max_tasks`` tasks from the queue.
 
         Scans for gaps, re-opens parked tasks that are back within
         the evidence-distance limit, plans with the configured
         strategy, and works the top tasks. In-progress tasks from an
-        interrupted run are resumed first.
+        interrupted run are resumed first. ``task_id`` works that
+        one task (GEN-102 ``run-once --task``); a task already
+        done/parked/blocked is reported skipped, never re-worked.
+        ``deadline_monotonic`` is the sprint wall-clock cap
+        (GEN-101): no new task starts after it.
         """
         scanned = queue_module.scan_gaps(
             self.store, config=self.config, actor=self.actor
@@ -251,9 +264,38 @@ class Worker:
             "proposals": 0,
             "auto_added": 0,
             "errors": 0,
+            "task_results": [],
+            "next_tasks": [],
+            "deadline_reached": False,
         }
+        if task_id is not None:
+            target = self.store.get_research_task(task_id)
+            if target is None:
+                summary["errors"] += 1
+                summary["task_results"].append(
+                    {"task_id": task_id, "status": "not_found",
+                     "error": f"no such research task: {task_id}"}
+                )
+                return summary
+            ordered = [item for item in ordered if item.task.id == task_id]
+            if not ordered:
+                # Done/parked/blocked tasks are not in the plan;
+                # run_task reports them skipped without touching.
+                result = self.run_task(target)
+                summary["task_results"].append(result)
+                return summary
+            max_tasks = 1
+        worked_ids: set[str] = set()
         for scored in ordered[:max_tasks]:
+            if (
+                deadline_monotonic is not None
+                and self.clock() >= deadline_monotonic
+            ):
+                summary["deadline_reached"] = True
+                break
             result = self.run_task(scored.task)
+            worked_ids.add(scored.task.id)
+            summary["task_results"].append(result)
             summary["tasks_attempted"] += 1
             summary["findings"] += result.get("findings", 0)
             summary["proposals"] += result.get("proposals", 0)
@@ -266,6 +308,18 @@ class Worker:
                 summary["tasks_blocked"] += 1
             if result.get("error"):
                 summary["errors"] += 1
+        summary["next_tasks"] = [
+            {
+                "task_id": item.task.id,
+                "type": item.task.type,
+                "person_id": item.task.person_id,
+                "status": item.task.status,
+                "priority": item.task.priority,
+                "due_note": item.task.due_note,
+            }
+            for item in ordered
+            if item.task.id not in worked_ids
+        ][:10]
         return summary
 
     def run_task(self, task: ResearchTask) -> dict[str, Any]:
@@ -1006,12 +1060,18 @@ class Worker:
             results = [result_from_dict(item) for item in cached]
             self._task_memo[memo_key] = results
             return results, True
-        self.rate_limiter.acquire(
-            adapter.name, min_interval_seconds=adapter.rate_limit_seconds()
-        )
+        def _paced_search() -> list[SearchResult]:
+            # Acquire per attempt (Sprint 6): a 429/5xx retry is
+            # still a provider call and must take a shared slot.
+            self.rate_limiter.acquire(
+                adapter.name,
+                min_interval_seconds=adapter.rate_limit_seconds(),
+            )
+            return adapter.search(query)
+
         results = call_with_backoff(
             adapter.name,
-            lambda: adapter.search(query),
+            _paced_search,
             sleep=self.sleep,
         )
         self.cache.record(query, adapter.name, results)

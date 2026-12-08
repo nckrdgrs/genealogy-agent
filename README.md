@@ -120,6 +120,15 @@ genealogy export --format json --out tree.json             # full canonical copy
 genealogy status                    # tree stats, queue depth, sync status
 ```
 
+Backup copies the whole data dir (SQLite + canonical files +
+evidence) to a timestamped folder with a `manifest.json` of
+per-file SHA-256 hashes, verified after copying. It never
+deletes anything. **Restore:** stop the daemon and web UI, rename
+the current data dir out of the way (keep it until the restore
+checks out), copy the backup folder's contents into a fresh data
+dir, then run `genealogy status` and check the counts/sync state
+before deleting the old copy.
+
 ## Set the starting person, then run
 
 Seed the tree from what you know, or from an existing GEDCOM:
@@ -131,7 +140,7 @@ genealogy import-gedcom --file tree.ged
 genealogy status                    # tree stats, queue depth, last run
 genealogy scan-gaps                 # open one task per gap (idempotent)
 genealogy plan                      # planner order + distance + decayed priority
-genealogy run-once                  # work one queued task with the bounded worker
+genealogy run-once                  # one research sprint (shared runner)
 ```
 
 Seeded facts are approved claims cited to "User-supplied facts"
@@ -425,6 +434,69 @@ with the real Thomas (born 1842, Millbrook). Build it in code with
 `genealogy_agent.tree.fixture.build_golden_fixture(store)`; the D7
 test plan (`D7_TEST_PLAN.md`) runs its tasks against it.
 
+## Execution modes, reports & backup (Sprint 6)
+
+Daemon, cron, and manual all call one shared runner (GEN-100):
+scan → plan → work up to `execution.max_tasks_per_sprint` tasks
+within `execution.max_sprint_minutes` → report. Canonical-file
+writes are coalesced to one flush per sprint; provider pacing is
+reserved in SQLite, so concurrent daemon/manual/cron processes
+share one rate limit. Every sprint writes
+`logs/runs/<run_id>/report.md` (tasks, findings, proposals,
+auto-adds, errors, next tasks) — also listed at `/runs` in the
+web UI, where a sprint can be triggered manually.
+
+```bash
+genealogy daemon start     # detached, single-instance (lockfile)
+genealogy daemon status    # running? pid? (stale pidfiles reported)
+genealogy daemon stop      # graceful stop-file, then signal
+genealogy run-once [--max-tasks N] [--task ID] [--json]   # cron entry
+genealogy manual [--max-tasks N] [--task ID] [--json]     # by hand
+genealogy report [--out family.md] [--include-living]     # family report
+genealogy queue [--status open] [--json]
+genealogy person <id> [--json]
+genealogy search "Thomas Hawthorne" --born 1840-1850 --place Millbrook [--json]
+```
+
+Daemon schedule is config: `execution.interval_hours` (default
+6), `execution.quiet_hours` (default `22:00-06:00` local, `"off"`
+disables), sprint caps above. It works on Windows and POSIX
+without systemd: `start` spawns a detached
+`python -m genealogy_agent daemon run` holding
+`logs/daemon.lock`, publishing `logs/daemon.pid`, logging to
+`logs/daemon.log`. A crashed daemon's stale pidfile is detected
+and replaced on the next start; in-progress tasks resume. There
+is no auto-restart after a machine reboot — use the scheduler
+examples below if you want that.
+
+Scheduler examples (run-once instead of the daemon):
+
+```cron
+# cron: every 6 hours, from the project directory
+0 */6 * * * cd /path/to/genealogy-agent && .venv/bin/genealogy -q run-once >> logs/cron.log 2>&1
+```
+
+```ini
+# systemd user service + timer (genealogy-run.service)
+[Unit]
+Description=Genealogy research sprint
+[Service]
+WorkingDirectory=/path/to/genealogy-agent
+ExecStart=/path/to/genealogy-agent/.venv/bin/genealogy -q run-once
+# genealogy-run.timer: OnCalendar=*-*-* 00,06,12,18:00, Persistent=true
+```
+
+```powershell
+# Windows Task Scheduler: create a task running, every 6 hours,
+#   Program: C:\path\to\genealogy-agent\.venv\Scripts\genealogy.exe
+#   Arguments: -q run-once
+#   Start in: C:\path\to\genealogy-agent
+```
+
+The family report is Markdown (people + approved facts,
+families, research-log summary, source list); possibly-living
+persons are excluded unless `--include-living`. No PDF in v1.
+
 ## Terminal logging verbosity (Sprint 5a.2)
 
 Log output also goes to the terminal, at a verbosity you control
@@ -475,6 +547,7 @@ genealogy-agent/
                   # file import, golden fixture (Sprints 1–2);
                   # citations, research log, conflicts, distance,
                   # review service (Sprint 3)
+    runner/       # Sprint 6: shared runner, daemon, run/family reports
     research/     # Sprint 4a: queue, hypotheses, variants, planner,
                   # adapters (typed interface), cache/rate limit,
                   # worker; 4b scoring; 4c duplicates; 5a registry

@@ -15,6 +15,7 @@ from typing import Any
 
 __all__ = ["page", "render_audit_page", "render_conflicts_page",
            "render_log_page", "render_person_page", "render_queue_page",
+           "render_run_report_page", "render_runs_page",
            "render_tree_page"]
 
 _CSS = """
@@ -55,6 +56,7 @@ def page(title: str, body: str, *, message: str = "") -> str:
 <a href="/tree">Tree</a>
 <a href="/conflicts">Conflicts</a>
 <a href="/audit">Audit log</a>
+<a href="/runs">Runs</a>
 </nav>
 <h1>{_esc(title)}</h1>
 {msg}
@@ -378,3 +380,35 @@ def render_audit_page(
             "record. The revert itself is logged.</p>"
         )
     return page("Audit log", body)
+
+
+def render_runs_page(
+    rows: list[dict[str, Any]], *, csrf_token: str = "", message: str = ""
+) -> str:
+    """Run reports + manual trigger (GEN-103/104)."""
+    form = f"""<form method="post" action="/runs/manual">
+<input type="hidden" name="csrf_token" value="{_esc(csrf_token)}">
+<label>Max tasks <input type="number" name="max_tasks" value="1"
+ min="1" max="100"></label>
+<input type="submit" value="Run research sprint now">
+</form>
+<p class="muted">Manual runs use the same shared runner and report
+as daemon/cron runs. The sprint runs synchronously; findings go to
+the review queue, nothing is auto-added by default.</p>"""
+    if rows:
+        items = "".join(
+            f'<li><a href="/runs/{_esc(r["run_id"])}">{_esc(r["run_id"])}</a>'
+            f' <span class="muted">{_esc(r.get("modified", ""))}</span></li>'
+            for r in rows
+        )
+        listing = f"<ul>{items}</ul>"
+    else:
+        listing = "<p>No run reports yet.</p>"
+    return page("Runs", form + listing, message=message)
+
+
+def render_run_report_page(run_id: str, markdown: str) -> str:
+    """One run report, escaped (GEN-104)."""
+    body = f"<pre>{_esc(markdown)}</pre>"
+    body += '<p><a href="/runs">All runs</a></p>'
+    return page(f"Run report {run_id}", body)

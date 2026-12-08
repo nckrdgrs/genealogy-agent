@@ -10,6 +10,10 @@
   a cached answer costs none.
 - **Rate limiting**: at most 1 request per
   ``research.rate_limit_seconds`` (default 2 s) per adapter.
+  When a store is attached (the worker always attaches one) the
+  slot is reserved in SQLite (``provider_rate_limits``, Sprint
+  6), so daemon + manual + cron processes share one pacing
+  state instead of each pacing independently.
 - **Back-off**: on 429 / 5xx the call is retried with exponential
   back-off (1 s, 2 s, 4 s …). When retries are exhausted the
   adapter is blocked for the rest of the run: the worker logs it
@@ -117,12 +121,17 @@ class RateLimiter:
     """At most 1 request per interval, per adapter (GEN-049).
 
     ``monotonic`` and ``sleep`` are injectable so tests can prove
-    the limit without waiting real seconds.
+    the limit without waiting real seconds. With ``store`` set,
+    slots are reserved atomically in SQLite (Sprint 6) and
+    ``wall_clock`` (epoch seconds) is the shared time base;
+    without a store the limiter is process-local (tests/tools).
     """
 
     min_interval_seconds: float = 2.0
     monotonic: Callable[[], float] = time.monotonic
     sleep: Callable[[float], None] = time.sleep
+    store: TreeStore | None = None
+    wall_clock: Callable[[], float] = time.time
     _last_call: dict[str, float] = field(default_factory=dict)
 
     def acquire(
@@ -138,6 +147,18 @@ class RateLimiter:
         interval = max(
             self.min_interval_seconds, min_interval_seconds or 0.0
         )
+        if interval <= 0:
+            return 0.0
+        if self.store is not None:
+            wait = self.store.reserve_rate_limit(
+                adapter,
+                interval_seconds=interval,
+                now_epoch=self.wall_clock(),
+            )
+            if wait > 0:
+                self.sleep(wait)
+            self._last_call[adapter] = self.monotonic()
+            return wait
         now = self.monotonic()
         last = self._last_call.get(adapter)
         if last is None:

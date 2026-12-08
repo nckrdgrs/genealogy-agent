@@ -9,6 +9,8 @@ Migration 004 adds the ``duplicate_decisions`` table (GEN-073).
 Migration 005 adds the secondary indexes on FK/lookup columns
 (GEN-156, halftime hardening) — derived from the model metadata,
 so the migration and ``models.py`` cannot drift apart.
+Migration 006 adds ``provider_rate_limits`` (Sprint 6): shared
+cross-process provider pacing state.
 Each is idempotent: running it twice is a no-op the second time.
 
 This is deliberately not Alembic in v1 — migrations are small
@@ -29,6 +31,7 @@ from sqlalchemy.orm import Session
 from genealogy_agent.tree.models import (
     Base,
     DuplicateDecision,
+    ProviderRateLimit,
     SchemaMigration,
     SearchCache,
     Transcription,
@@ -40,6 +43,7 @@ __all__ = [
     "MIGRATION_003",
     "MIGRATION_004",
     "MIGRATION_005",
+    "MIGRATION_006",
     "apply_migrations",
     "applied_migrations",
 ]
@@ -49,6 +53,7 @@ MIGRATION_002 = "002"
 MIGRATION_003 = "003"
 MIGRATION_004 = "004"
 MIGRATION_005 = "005"
+MIGRATION_006 = "006"
 
 
 def applied_migrations(engine: Engine) -> set[str]:
@@ -130,4 +135,10 @@ def apply_migrations(engine: Engine) -> list[str]:
                     )
         _record_migration(engine, MIGRATION_005)
         applied.append(MIGRATION_005)
+    if MIGRATION_006 not in already:
+        Base.metadata.create_all(
+            engine, tables=[cast(Table, ProviderRateLimit.__table__)]
+        )
+        _record_migration(engine, MIGRATION_006)
+        applied.append(MIGRATION_006)
     return applied

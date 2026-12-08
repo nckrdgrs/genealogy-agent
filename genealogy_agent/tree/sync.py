@@ -40,9 +40,13 @@ file.
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 import logging
 import os
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -82,6 +86,7 @@ __all__ = [
     "SyncCheck",
     "SyncStatus",
     "build_canonical_dict",
+    "canonical_write_lock",
     "check_divergence",
     "content_hash",
     "gedcom_filename",
@@ -126,6 +131,76 @@ _DELETE_ORDER: list[type[Base]] = list(reversed(_INSERT_ORDER))
 
 # Tables excluded from the content hash: sync bookkeeping, not tree content.
 _HASH_EXCLUDED = {"meta", "schema_migrations"}
+
+# --- cross-process canonical-write lock (Sprint 6) -------------------
+# Daemon + web UI + CLI can flush canonical files concurrently; an
+# unlocked older snapshot could rename over a newer one. The lock
+# is a file lock (fcntl on POSIX, msvcrt on Windows) held for the
+# whole snapshot+write, re-entrant per thread so resolve_divergence
+# can call write_canonical_files inside it.
+_LOCK_GUARD = threading.Lock()
+_LOCK_STATE: dict[str, tuple[int, int, Any]] = {}
+
+
+@contextmanager
+def canonical_write_lock(data_dir: str | Path) -> Iterator[None]:
+    """Hold the per-data-dir canonical write lock (re-entrant)."""
+    data_path = Path(data_dir)
+    data_path.mkdir(parents=True, exist_ok=True)
+    key = str(data_path.resolve())
+    ident = threading.get_ident()
+    with _LOCK_GUARD:
+        held = _LOCK_STATE.get(key)
+        if held is not None and held[0] == ident:
+            _LOCK_STATE[key] = (ident, held[1] + 1, held[2])
+            handle = None
+        else:
+            handle = open(data_path / ".canonical.lock", "a+b")  # noqa: SIM115
+    if handle is not None:
+        try:
+            handle.seek(0)
+            if os.name == "nt":  # Windows: lock the first byte.
+                msvcrt: Any = importlib.import_module("msvcrt")
+
+                if handle.tell() == 0 and os.fstat(handle.fileno()).st_size == 0:
+                    handle.write(b"\0")
+                    handle.flush()
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        except BaseException:
+            handle.close()
+            raise
+        with _LOCK_GUARD:
+            _LOCK_STATE[key] = (ident, 1, handle)
+    try:
+        yield
+    finally:
+        held_handle = None
+        with _LOCK_GUARD:
+            current = _LOCK_STATE.get(key)
+            if current is not None and current[0] == ident:
+                if current[1] > 1:
+                    _LOCK_STATE[key] = (ident, current[1] - 1, current[2])
+                else:
+                    del _LOCK_STATE[key]
+                    held_handle = current[2]
+        if held_handle is not None:
+          try:
+            if os.name == "nt":
+                msvcrt = importlib.import_module("msvcrt")
+
+                held_handle.seek(0)
+                msvcrt.locking(held_handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(held_handle.fileno(), fcntl.LOCK_UN)
+          finally:
+            held_handle.close()
 
 
 @dataclass(frozen=True)
@@ -208,7 +283,7 @@ def _atomic_write(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
-def write_canonical_files(
+def _write_canonical_files_locked(
     engine: Engine,
     data_dir: str | Path,
     *,
@@ -243,6 +318,21 @@ def write_canonical_files(
     gedcom_path = data_path / gedcom_filename
     _atomic_write(gedcom_path, gedcom_text)
     return json_path, gedcom_path
+
+
+def write_canonical_files(
+    engine: Engine,
+    data_dir: str | Path,
+    *,
+    include_living: bool = False,
+    cutoff_years: int = 110,
+) -> tuple[Path, Path]:
+    """Write canonical files under the cross-process write lock."""
+    with canonical_write_lock(data_dir):
+        return _write_canonical_files_locked(
+            engine, data_dir,
+            include_living=include_living, cutoff_years=cutoff_years,
+        )
 
 
 def read_canonical_dict(path: str | Path) -> dict[str, Any]:
@@ -415,7 +505,7 @@ def check_divergence(engine: Engine, data_dir: str | Path) -> SyncCheck:
     )
 
 
-def resolve_divergence(
+def _resolve_divergence_locked(
     engine: Engine,
     data_dir: str | Path,
     *,
@@ -465,3 +555,20 @@ def resolve_divergence(
         engine, data_dir, include_living=include_living, cutoff_years=cutoff_years
     )
     return check
+
+
+def resolve_divergence(
+    engine: Engine,
+    data_dir: str | Path,
+    *,
+    actor: str = "sync",
+    run_id: str = "-",
+    include_living: bool = False,
+    cutoff_years: int = 110,
+) -> SyncCheck:
+    """Resolve divergence under the cross-process write lock."""
+    with canonical_write_lock(data_dir):
+        return _resolve_divergence_locked(
+            engine, data_dir, actor=actor, run_id=run_id,
+            include_living=include_living, cutoff_years=cutoff_years,
+        )

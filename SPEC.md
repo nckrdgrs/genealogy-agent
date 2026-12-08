@@ -651,6 +651,11 @@ circumvent it.
   block the queue.
 - **Logs:** `logs/agent.log` (rotating), `logs/runs/<run_id>/`
   (per-run report + raw search cache).
+- **Implemented (Sprint 6, GEN-100–104):** one shared runner for
+  daemon/cron/manual; daemon is a detached cross-platform process
+  (lockfile + pidfile + stop-file, no systemd); canonical writes
+  coalesce to one flush per sprint; provider pacing is reserved
+  in SQLite so concurrent processes share the rate limit.
 
 ---
 
@@ -788,17 +793,13 @@ research:
   # Rate limit (GEN-049): at most 1 adapter request per this many
   # seconds, per adapter.
   rate_limit_seconds: 2.0
+  # Sprint caps/interval/quiet hours live under execution:
+  mode: daemon            # daemon | cron | manual (D8, GEN-100)
+  interval_hours: 6       # daemon hours between sprints (GEN-101)
   max_tasks_per_sprint: 10
-  sprint_minutes: 60
-  sprint_interval_hours: 6
-  # No searching during these local hours.
-  quiet_hours: "22:00-06:00"
-  # D10: a hypothesis further than this many tree steps from the
-  # nearest user-approved evidence is parked, not deleted.
-  max_steps_from_approved_evidence: 3
-  # D10: gradual decay — priority = base * (decay ^ distance).
-  evidence_decay_per_step: 0.85
-  max_attempts_per_hypothesis: 3
+  max_sprint_minutes: 60
+  quiet_hours: "22:00-06:00"   # local; "off" disables
+  daemon_poll_seconds: 1.0
 
 scoring:
   # D6: weighted | bayesian | both. Both are implemented (Sprint 4);
@@ -850,9 +851,12 @@ duplicates:
   task_priority_per_point: 0.6
 
 execution:
-  # D8: daemon | cron | manual. All three share the same runner
-  # (Sprint 6); the active mode is chosen here at runtime.
-  mode: daemon
+  mode: daemon            # daemon | cron | manual (D8, GEN-100)
+  interval_hours: 6       # daemon hours between sprints (GEN-101)
+  max_tasks_per_sprint: 10
+  max_sprint_minutes: 60
+  quiet_hours: "22:00-06:00"   # local; "off" disables
+  daemon_poll_seconds: 1.0
 
 llm:
   # D7: test-first — the architecture (tool-calling | pipeline |

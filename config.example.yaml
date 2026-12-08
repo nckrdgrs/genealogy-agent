@@ -47,11 +47,10 @@ research:
   # Rate limit (GEN-049): at most 1 adapter request per this many
   # seconds, per adapter.
   rate_limit_seconds: 2.0
-  max_tasks_per_sprint: 10
-  sprint_minutes: 60
-  sprint_interval_hours: 6
-  # No searching during these local hours.
-  quiet_hours: "22:00-06:00"
+  # Sprint caps / interval / quiet hours moved to execution:
+  # below (GEN-100). The old research.max_tasks_per_sprint /
+  # sprint_minutes / sprint_interval_hours / quiet_hours keys
+  # are still accepted as legacy fallbacks.
   # D10: a hypothesis further than this many tree steps from the
   # nearest user-approved evidence is parked, not deleted.
   max_steps_from_approved_evidence: 3
@@ -110,8 +109,18 @@ duplicates:
 
 execution:
   # D8: daemon | cron | manual. All three share the same runner
-  # (Sprint 6); the active mode is chosen here at runtime.
+  # (GEN-100); the active mode is chosen here at runtime.
   mode: daemon
+  # Daemon: hours between research sprints (GEN-101).
+  interval_hours: 6
+  # Sprint caps, all modes: at most this many tasks and this
+  # many minutes per sprint.
+  max_tasks_per_sprint: 10
+  max_sprint_minutes: 60
+  # No daemon searching during these local hours ("off" disables).
+  quiet_hours: "22:00-06:00"
+  # How often a sleeping daemon checks its stop file (seconds).
+  daemon_poll_seconds: 1.0
 
 llm:
   # D7: test-first — the architecture (tool-calling | pipeline |

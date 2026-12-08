@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -127,6 +128,12 @@ class TreeStore:
         self.evidence_dir = Path(evidence_dir) if evidence_dir else self.data_dir / "evidence"
         self.evidence_dir.mkdir(parents=True, exist_ok=True)
         self.auto_sync = auto_sync
+        # Canonical-write coalescing (Sprint 6, GEN-161 verdict):
+        # inside coalesce_canonical_writes() mutations only mark
+        # the files dirty; one flush at the end rewrites them.
+        self._canonical_dirty = False
+        self._coalesce_depth = 0
+        self._canonical_lock = threading.RLock()
         self.cutoff_years = cutoff_years
         self.actor = actor
         self.run_id = run_id or get_run_id()
@@ -181,14 +188,106 @@ class TreeStore:
         finally:
             session.close()
 
+    @property
+    def canonical_dirty(self) -> bool:
+        """True when committed mutations await a canonical flush."""
+        return self._canonical_dirty
+
+    @contextmanager
+    def coalesce_canonical_writes(self) -> Iterator[None]:
+        """Batch canonical-file rewrites (Sprint 6).
+
+        Divergence is resolved once on entry; mutations inside
+        only set the dirty flag; the outermost exit flushes once
+        (even when the body raised — committed work must reach
+        the files). A process crash inside the block leaves the
+        files stale but SQLite current: the next sync resolves
+        DB-newer and rewrites them, so no approved data is lost.
+        """
+        with self._canonical_lock:
+            outermost = self._coalesce_depth == 0
+            if outermost and self.auto_sync and not self._canonical_dirty:
+                sync_module.resolve_divergence(
+                    self._engine, self.data_dir,
+                    actor=self.actor, run_id=self.run_id,
+                    cutoff_years=self.cutoff_years,
+                )
+            self._coalesce_depth += 1
+        try:
+            yield
+        finally:
+            with self._canonical_lock:
+                self._coalesce_depth -= 1
+                flush = self._coalesce_depth == 0 and self._canonical_dirty
+            if flush:
+                self.flush_canonical_files()
+
+    def flush_canonical_files(
+        self, *, force: bool = False
+    ) -> tuple[Path, Path] | None:
+        """Rewrite canonical files if dirty (or always, if forced)."""
+        with self._canonical_lock:
+            if not force and not self._canonical_dirty:
+                return None
+            paths = sync_module.write_canonical_files(
+                self._engine, self.data_dir, cutoff_years=self.cutoff_years
+            )
+            self._canonical_dirty = False
+            return paths
+
+    def reserve_rate_limit(
+        self, adapter: str, *, interval_seconds: float, now_epoch: float
+    ) -> float:
+        """Reserve the next provider call slot, cross-process.
+
+        Atomic under ``BEGIN IMMEDIATE``: two runners reserving at
+        the same moment get slots one interval apart. Returns the
+        seconds the caller must wait before calling.
+        """
+        if interval_seconds <= 0:
+            return 0.0
+        with self._engine.connect() as connection:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            try:
+                row = connection.execute(
+                    text(
+                        "SELECT next_allowed_at FROM provider_rate_limits "
+                        "WHERE adapter = :adapter"
+                    ),
+                    {"adapter": adapter},
+                ).fetchone()
+                next_allowed = float(row[0]) if row is not None else 0.0
+                scheduled = max(now_epoch, next_allowed)
+                connection.execute(
+                    text(
+                        "INSERT INTO provider_rate_limits "
+                        "(adapter, next_allowed_at, updated_at) "
+                        "VALUES (:adapter, :next, CURRENT_TIMESTAMP) "
+                        "ON CONFLICT(adapter) DO UPDATE SET "
+                        "next_allowed_at = excluded.next_allowed_at, "
+                        "updated_at = CURRENT_TIMESTAMP"
+                    ),
+                    {
+                        "adapter": adapter,
+                        "next": scheduled + interval_seconds,
+                    },
+                )
+                connection.commit()
+            except BaseException:
+                connection.rollback()
+                raise
+        return max(0.0, scheduled - now_epoch)
+
     @contextmanager
     def _write_tx(self) -> Iterator[Session]:
         """A mutating transaction.
 
         Resolves divergence first (newer side wins, logged), commits
-        on success, then rewrites the canonical files.
+        on success, then rewrites the canonical files — or, inside
+        coalesce_canonical_writes(), only marks them dirty.
         """
-        if self.auto_sync:
+        coalescing = self._coalesce_depth > 0
+        if self.auto_sync and not coalescing and not self._canonical_dirty:
             sync_module.resolve_divergence(
                 self._engine, self.data_dir,
                 actor=self.actor, run_id=self.run_id,
@@ -204,9 +303,14 @@ class TreeStore:
         finally:
             session.close()
         if self.auto_sync:
-            sync_module.write_canonical_files(
-                self._engine, self.data_dir, cutoff_years=self.cutoff_years
-            )
+            if coalescing:
+                self._canonical_dirty = True
+            else:
+                sync_module.write_canonical_files(
+                    self._engine, self.data_dir,
+                    cutoff_years=self.cutoff_years,
+                )
+                self._canonical_dirty = False
 
     # -- internal helpers ------------------------------------------------
 
@@ -2244,10 +2348,10 @@ class TreeStore:
         )
 
     def write_files(self) -> tuple[Path, Path]:
-        """Write tree.json + tree.ged from the current DB."""
-        return sync_module.write_canonical_files(
-            self._engine, self.data_dir, cutoff_years=self.cutoff_years
-        )
+        """Write tree.json + tree.ged from the current DB (forced)."""
+        paths = self.flush_canonical_files(force=True)
+        assert paths is not None
+        return paths
 
     def rebuild_from_files(self) -> dict[str, int]:
         """Rebuild SQLite from tree.json (GEN-015 acceptance test)."""

@@ -4,7 +4,7 @@ A record of what has been built and verified in this project. It is a
 log of delivered work only — not a todo list, not a plan, and not a
 place for upcoming work. Anything not listed here has not been built.
 
-Last updated: 2026-12-08 (Sprint 5a.2 delivered).
+Last updated: 2026-12-08 (Sprint 6 delivered).
 
 ## Status
 
@@ -22,7 +22,11 @@ Last updated: 2026-12-08 (Sprint 5a.2 delivered).
   parallel with the owner's Sprint 4d validation, at their
   direction. FamilySearch GEN-082 remains deferred.
 - Sprint 5a.2 — terminal logging verbosity (GEN-164–166),
-  delivered 2026-12-08, awaiting the owner's validation.
+  delivered 2026-12-08, validated by the owner ("things seem to
+  be working", 2026-12-08).
+- Sprint 6 — execution modes, reports & backup
+  (GEN-100–104/120–122), delivered 2026-12-08, awaiting the
+  owner's validation (incl. the unattended-week soak).
 
 ## Sprint 0 — Repo skeleton, config, logging, CLI, LLM client (GEN-001/002/003/004/090)
 
@@ -929,6 +933,78 @@ verbosity.
   `result.output` (console logs correctly go to stderr now),
   and the example-config key-set test gained `logging`.
 
+
+## Sprint 6 — Execution modes, reports & backup (GEN-100–104/120–122)
+
+Built and verified 2026-12-08.
+
+- **GEN-100 shared runner.** `genealogy_agent/runner/` — one
+  `SharedRunner.run_sprint(mode=...)` for daemon/cron/manual:
+  opens a `runs` row, works up to the sprint caps, writes the
+  report, finishes the row even when the worker raises.
+  Idempotency verified across modes (second sprint opens no
+  duplicate proposals).
+- **Write coalescing (GEN-161 verdict, now built).**
+  `TreeStore.coalesce_canonical_writes()`: divergence resolved
+  once on entry, mutations only set a dirty flag, one canonical
+  flush at the end (also on exception). Crash mid-sprint leaves
+  SQLite current and files stale; next sync resolves DB-newer
+  and rewrites — tested by simulating the crash. Canonical
+  snapshot+write also holds a cross-process file lock
+  (fcntl/msvcrt) so concurrent flushes cannot rename an older
+  snapshot over a newer one.
+- **SQLite concurrency.** Two processes writing persons
+  concurrently and two threads on one store both pass (WAL +
+  busy_timeout from GEN-156, canonical lock above).
+- **Shared rate limiting.** Provider slots are reserved
+  atomically in SQLite (`provider_rate_limits`, migration 006,
+  `BEGIN IMMEDIATE`), so daemon + manual + cron share one pacing
+  state; retries take a slot too. Two stores at the same instant
+  get slots one interval apart (tested). The table is
+  operational state, excluded from canonical files.
+- **GEN-101 daemon.** `genealogy daemon start|stop|status`,
+  cross-platform, no systemd: detached
+  `python -m genealogy_agent daemon run`
+  (start_new_session / DETACHED_PROCESS), lifetime lockfile
+  (single instance even if starts race), pidfile JSON, graceful
+  stop-file with signal escalation, stale-pidfile detection.
+  Interval/quiet-hours/caps from `execution.*` config
+  (defaults 6 h, 22:00–06:00 local, 10 tasks, 60 min; legacy
+  `research.sprint_*` keys still honoured as fallbacks,
+  execution wins). Sprint exceptions are reported and the loop
+  continues; in-progress tasks resume next sprint. No
+  auto-restart after reboot (documented; scheduler examples
+  provided). Real start/status/stop smoke-tested; Windows paths
+  are code-reviewed + unit-tested via fakes, not run on Windows.
+- **GEN-102/103 cron + manual.** `run-once [--max-tasks]
+  [--task ID] [--json]` (default cap is now the sprint cap, was
+  1) and `manual` (same runner/report), web UI `/runs` manual
+  trigger (CSRF-protected, synchronous). README cron/systemd/
+  Task Scheduler examples.
+- **GEN-104 run reports.** `logs/runs/<run_id>/report.md` every
+  sprint: tasks attempted/done/parked/blocked, findings,
+  proposals, auto-adds, errors, next tasks; living names
+  redacted. Listed/viewable in the web UI (`/runs`,
+  `/runs/<id>`).
+- **GEN-120 family report.** `genealogy report [--out FILE]
+  [--include-living]`: Markdown people + approved facts,
+  families, research-log summary, source list; living excluded
+  by default. Markdown only — no PDF dependency added
+  (judgment call; story said Markdown and/or PDF).
+- **GEN-121 backup.** Copies the whole data dir (except prior
+  backups/WAL/lock) + external evidence dir, writes
+  `manifest.json` with per-file SHA-256, verifies hashes,
+  prints restore instructions (also in README). Never deletes.
+- **GEN-122 CLI.** `queue --json`, `person <id> --json`
+  (living-private honoured), new local `search "Name"
+  [--born Y|Y-Y] [--place P] [--json]` (never queries
+  providers). `status` shows execution config + daemon state.
+- Tests 471 → **492 passed + 1 skipped** (21 new in
+  `tests/test_sprint6.py`). Ruff clean; mypy --strict clean on
+  53 source files. Existing test adjusted: the 4d old-DB
+  migration test now expects migration 006 (and drops
+  `provider_rate_limits` in its rollback) — behaviour change is
+  the new table, nothing else.
 
 ## GitHub repository
 

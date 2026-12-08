@@ -18,6 +18,7 @@ Pages:
 - ``/log`` — research log per person / per fact, HTML or Markdown
   (GEN-031).
 - ``/audit`` — audit log with Undo buttons (GEN-113).
+- ``/runs`` — run reports + manual sprint trigger (GEN-103/104).
 - ``/evidence/{id}`` — download one vault file (hash-verified).
 
 Privacy (GEN-016) applies here exactly as in exports: possibly
@@ -35,7 +36,10 @@ outright. Tokenless POSTs get 403 and change nothing.
 from __future__ import annotations
 
 import json
+import re
 import secrets
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -43,7 +47,9 @@ from urllib.parse import urlparse
 from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse
 
+from genealogy_agent.config import AppConfig
 from genealogy_agent.research.scoring import confidence_band
+from genealogy_agent.runner.reports import list_run_reports, run_report_path
 from genealogy_agent.tree import citations as citations_module
 from genealogy_agent.tree import conflicts as conflicts_module
 from genealogy_agent.tree import research_log as research_log_module
@@ -79,6 +85,9 @@ def create_app(
     auto_add_threshold: int = 85,
     propose_threshold: int = 60,
     lead_threshold: int = 40,
+    app_config: AppConfig | None = None,
+    logs_dir: str | Path | None = None,
+    runner_factory: Callable[[TreeStore], Any] | None = None,
 ) -> FastAPI:
     """Build the web UI app for one data directory.
 
@@ -100,6 +109,12 @@ def create_app(
     # instance, rendered only into this UI's own forms.
     csrf_token = secrets.token_urlsafe(32)
     app.state.csrf_token = csrf_token
+    resolved_logs = (
+        Path(logs_dir) if logs_dir is not None
+        else Path(app_config.paths.logs_dir) if app_config is not None
+        else data_dir.parent / "logs"
+    )
+    app.state.logs_dir = resolved_logs
 
     def check_csrf(request: Request, submitted: str) -> None:
         """Reject cross-site / tokenless POSTs (GEN-158)."""
@@ -561,5 +576,63 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return RedirectResponse(url="/audit", status_code=303)
+
+
+    @app.get("/runs", response_class=HTMLResponse)
+    def runs_page(msg: str = "") -> str:
+        rows = [
+            {
+                "run_id": path.parent.name,
+                "modified": datetime.fromtimestamp(
+                    path.stat().st_mtime, tz=UTC
+                ).isoformat(),
+            }
+            for path in list_run_reports(resolved_logs)
+        ]
+        return templates.render_runs_page(
+            rows, csrf_token=csrf_token, message=msg
+        )
+
+    @app.post("/runs/manual", include_in_schema=False)
+    def manual_run(
+        request: Request,
+        max_tasks: int = Form(1),
+        csrf_token_form: str = Form("", alias="csrf_token"),
+    ) -> RedirectResponse:
+        check_csrf(request, csrf_token_form)
+        if runner_factory is not None:
+            runner = runner_factory(store)
+        elif app_config is not None:
+            from genealogy_agent.runner.core import SharedRunner
+
+            runner = SharedRunner(store, app_config, resolved_logs)
+        else:
+            raise HTTPException(
+                status_code=400,
+                detail="manual runs need the app config (start via "
+                "`genealogy webui`)",
+            )
+        try:
+            result = runner.run_sprint(
+                mode="manual", max_tasks=max(1, min(max_tasks, 100))
+            )
+        finally:
+            close = getattr(runner, "close", None)
+            if callable(close):
+                close()
+        return RedirectResponse(
+            url=f"/runs/{result.run_id}", status_code=303
+        )
+
+    @app.get("/runs/{run_id}", response_class=HTMLResponse)
+    def run_report_page(run_id: str) -> str:
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", run_id):
+            raise HTTPException(status_code=404, detail="no such run")
+        path = run_report_path(resolved_logs, run_id)
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="no such run report")
+        return templates.render_run_report_page(
+            run_id, path.read_text(encoding="utf-8")
+        )
 
     return app

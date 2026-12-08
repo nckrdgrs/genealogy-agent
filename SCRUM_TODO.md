@@ -2,9 +2,9 @@
 
 **Project:** Autonomous Genealogy Researcher & Family Tree Builder
 **Spec:** `SPEC.md` v0.3 (2026-12-08) — this backlog builds that spec, nothing else
-**Status:** Sprints 0–4d built (see `PROGRESS.md`); each sprint is
+**Status:** Sprints 0–6 built (see `PROGRESS.md`); each sprint is
 delivered as a zip for owner validation and pushed to GitHub.
-Sprint 5 (real adapters) is next, subject to owner decisions.
+Sprint 7 (D7 experiment) is next, after owner validation.
 **Language:** Python 3.12+, local-first
 **First win (G1):** Verified tree to 4 generations
 (to great-great-grandparents, up to 30 direct ancestors + spouses),
@@ -1111,6 +1111,10 @@ GEN-104 (3), GEN-120 (5), GEN-121 (2), GEN-122 (3).
 Total: 26 points.
 Done when: agent runs unattended for a week, report per sprint,
 no duplicates, backup works. (SPEC P5)
+*Built 2026-12-08 (see PROGRESS.md Sprint 6): shared runner,
+cross-platform daemon, run/family reports, verified backup,
+queue/person/search CLI. The unattended-week soak is the owner's
+validation, not yet run.*
 
 ### Sprint 7 — D7 experiment: LLM architecture
 *Goal: D7 decided from test results, not on paper.*

@@ -189,7 +189,66 @@ class DuplicatesConfig(_StrictModel):
 
 
 class ExecutionConfig(_StrictModel):
+    """Shared-runner / daemon settings (D8, GEN-100–103).
+
+    ``interval_hours`` etc. are optional in the file so older
+    configs that set the Sprint 0 ``research.sprint_*`` /
+    ``research.quiet_hours`` keys keep working: AppConfig fills
+    any unset execution value from those legacy keys (execution
+    wins when both are set). After validation the fields are
+    always concrete.
+    """
+
     mode: Literal["daemon", "cron", "manual"] = "daemon"
+    interval_hours: float | None = Field(default=None, gt=0.0, le=168.0)
+    max_tasks_per_sprint: int | None = Field(default=None, ge=1, le=1000)
+    max_sprint_minutes: int | None = Field(default=None, ge=1, le=1440)
+    quiet_hours: str | None = None
+    # How often a sleeping daemon checks its stop file. Small so
+    # `daemon stop` is prompt; not a research-pacing knob.
+    daemon_poll_seconds: float = Field(default=1.0, ge=0.05, le=60.0)
+
+    @field_validator("quiet_hours")
+    @classmethod
+    def _check_execution_quiet_hours(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalised = value.strip().lower()
+        if normalised in ("", "off", "none"):
+            return ""
+        if not _QUIET_HOURS_RE.match(value.strip()):
+            raise ValueError(
+                "execution.quiet_hours must look like '22:00-06:00' "
+                "(HH:MM-HH:MM, 24-hour clock) or 'off'"
+            )
+        return value.strip()
+
+    # Concrete accessors: AppConfig fills unset values from the
+    # legacy research.* keys, so these never see None in practice;
+    # the fallbacks keep a hand-built ExecutionConfig() usable too.
+    @property
+    def effective_interval_hours(self) -> float:
+        return self.interval_hours if self.interval_hours is not None else 6.0
+
+    @property
+    def effective_max_tasks_per_sprint(self) -> int:
+        return (
+            self.max_tasks_per_sprint
+            if self.max_tasks_per_sprint is not None
+            else 10
+        )
+
+    @property
+    def effective_max_sprint_minutes(self) -> int:
+        return (
+            self.max_sprint_minutes
+            if self.max_sprint_minutes is not None
+            else 60
+        )
+
+    @property
+    def effective_quiet_hours(self) -> str:
+        return self.quiet_hours if self.quiet_hours is not None else "22:00-06:00"
 
 
 class LLMArchitectureConfig(_StrictModel):
@@ -405,6 +464,25 @@ class AppConfig(_StrictModel):
     privacy: PrivacyConfig = PrivacyConfig()
     paths: PathsConfig = PathsConfig()
     logging: LoggingConfig = LoggingConfig()
+
+    @model_validator(mode="after")
+    def _fill_execution_from_legacy_research(self) -> AppConfig:
+        """Concrete execution limits (GEN-100): execution.* wins,
+        legacy research.sprint_* / research.quiet_hours fill gaps."""
+        execution = self.execution
+        if execution.interval_hours is None:
+            execution.interval_hours = float(
+                self.research.sprint_interval_hours
+            )
+        if execution.max_tasks_per_sprint is None:
+            execution.max_tasks_per_sprint = (
+                self.research.max_tasks_per_sprint
+            )
+        if execution.max_sprint_minutes is None:
+            execution.max_sprint_minutes = self.research.sprint_minutes
+        if execution.quiet_hours is None:
+            execution.quiet_hours = self.research.quiet_hours
+        return self
 
 
 def default_config() -> AppConfig:
