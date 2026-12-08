@@ -486,8 +486,18 @@ def test_worker_duplicate_auto_merges_when_enabled(tree_store) -> None:
 def test_worker_duplicate_task_already_resolved(tree_store) -> None:
     built = _fixture(tree_store)
     task = _thomas_task(tree_store, built.real_thomas_id, built.distractor_id)
-    # Merge the pair first, by hand: the task's pair is gone.
-    tree_store.merge_persons(built.real_thomas_id, built.distractor_id)
+    # Merge the pair first, by hand, keeping the person named in
+    # the task note and removing the task's own person: the merge
+    # re-points the task at the keeper, so both sides of the pair
+    # now resolve to the same person. The worker must treat the
+    # task as already resolved, not crash scoring a person
+    # against themselves. (Orientation is forced here because
+    # scan pair order follows random person ids; unforced, this
+    # test was a coin flip.)
+    note_id = dup.parse_duplicate_note(task.due_note)
+    assert note_id is not None
+    assert task.person_id is not None
+    tree_store.merge_persons(note_id, task.person_id)
     worker = Worker(tree_store, default_config())
     result = worker.run_task(task)
     assert result["status"] == "done"

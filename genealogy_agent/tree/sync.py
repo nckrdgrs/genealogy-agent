@@ -288,6 +288,10 @@ def rebuild_database_from_files(
                 if not isinstance(row_data, dict):
                     continue
                 session.add(_row_from_dict(model, row_data))
+            # Flush per table (GEN-156): with foreign_keys=ON the
+            # insert order must be real, not whatever order the
+            # unit of work chooses at commit time.
+            session.flush()
             counts[key] = len(rows)
         session.add(
             AuditLog(

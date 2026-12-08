@@ -56,19 +56,19 @@ import typer
 from rich.console import Console
 
 from genealogy_agent import __version__
-from genealogy_agent.audit import append_audit
 from genealogy_agent.config import (
     AppConfig,
     ConfigError,
     find_config_file,
     load_config,
     load_dotenv,
+    resolve_config_paths,
 )
 from genealogy_agent.llm import LLMError, build_llm_client, get_llm_config
 from genealogy_agent.logging_setup import setup_logging
 from genealogy_agent.research import duplicates as duplicates_module
 from genealogy_agent.research import queue as queue_module
-from genealogy_agent.research.adapters import MockAdapter
+from genealogy_agent.research.adapters import IMPLEMENTED_SOURCES, MockAdapter
 from genealogy_agent.research.planner import (
     explain_pick,
     plan_tasks,
@@ -106,14 +106,18 @@ console = Console()
 
 
 def _load_app_config(config_path: Path | None) -> AppConfig:
-    """Load config (or fail fast with a clear error)."""
+    """Load config (or fail fast with a clear error).
+
+    Relative ``paths.*`` resolve against the config file's
+    directory, not the cwd (GEN-159).
+    """
     load_dotenv()
     try:
-        config, _used = load_config(config_path)
+        config, used = load_config(config_path)
     except ConfigError as exc:
         typer.echo(f"Configuration error: {exc}", err=True)
         raise typer.Exit(code=2) from exc
-    return config
+    return resolve_config_paths(config, used)
 
 
 def _status_payload(
@@ -135,7 +139,10 @@ def _status_payload(
     tree_stats: dict[str, Any] | None = None
     sync_status: str | None = None
     if tree_db.is_file():
-        store = TreeStore(data_dir, auto_sync=False)
+        store = TreeStore(
+            data_dir, auto_sync=False,
+            evidence_dir=config.paths.evidence_dir,
+        )
         tree_stats = store.stats()
         sync_status = store.sync_status().status
     return {
@@ -156,10 +163,15 @@ def _status_payload(
         "llm_base_url": llm.base_url,
         "llm_model": llm.model,
         "llm_model_is_placeholder": llm.is_placeholder_model,
+        # Configured vs implemented (GEN-159): a source can be
+        # enabled in config before its adapter exists (Sprint 5);
+        # status must not imply it works.
         "sources": {
-            "familysearch": config.sources.familysearch.enabled,
-            "local_files": config.sources.local_files.enabled,
-            "public_archives": config.sources.public_archives.enabled,
+            name: {
+                "configured": getattr(config.sources, name).enabled,
+                "implemented": IMPLEMENTED_SOURCES.get(name, False),
+            }
+            for name in ("familysearch", "local_files", "public_archives")
         },
         "config_file": str(config_path) if config_path else None,
         "run_id": run_id,
@@ -221,7 +233,13 @@ def _print_status(payload: dict[str, Any], as_json: bool) -> None:
         )
     )
     console.print(f"LLM architecture (D7): {payload['llm_architecture']} (test-first, undecided)")
-    console.print(f"Sources: {payload['sources']}")
+    source_bits = []
+    for name, info in payload["sources"].items():
+        state = "configured" if info["configured"] else "disabled"
+        if not info["implemented"]:
+            state += ", not implemented yet (Sprint 5)"
+        source_bits.append(f"{name} ({state})")
+    console.print("Sources: " + "; ".join(source_bits))
     console.print(f"Runs recorded: {payload['runs_recorded']}  run_id: {payload['run_id']}")
     console.print(f"Config: {payload['config_file'] or 'built-in defaults (no config.yaml found)'}")
 
@@ -324,26 +342,28 @@ def backup(
     if not tree_db.is_file():
         console.print("[red]No tree to back up yet[/red] (no tree.db — seed step is Sprint 2).")
         raise typer.Exit(code=1)
-    store = TreeStore(data_dir, auto_sync=False)
-    store.write_files()
+    store = TreeStore(
+        data_dir, auto_sync=False, evidence_dir=app_config.paths.evidence_dir
+    )
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     dest = out or (data_dir / "backups" / stamp)
+    # Audit in the table (GEN-159), recorded before the copy so the
+    # backup contains its own entry; checkpoint folds the WAL into
+    # tree.db so the single-file copy is current (GEN-156).
+    store.record_audit(
+        action="backup", entity_type="tree", entity_id="tree",
+        after={"destination": str(dest)}, actor="user",
+    )
+    store.write_files()
+    store.checkpoint()
     dest.mkdir(parents=True, exist_ok=True)
     for name in ("tree.db", "tree.json", "tree.ged"):
         src = data_dir / name
         if src.is_file():
             shutil.copy2(src, dest / name)
-    evidence_src = data_dir / "evidence"
+    evidence_src = Path(app_config.paths.evidence_dir)
     if evidence_src.is_dir():
         shutil.copytree(evidence_src, dest / "evidence", dirs_exist_ok=True)
-    append_audit(
-        logs_dir=app_config.paths.logs_dir,
-        run_id=run_id,
-        actor="user",
-        action="backup",
-        entity="tree",
-        after={"destination": str(dest)},
-    )
     console.print(f"Backup written to {dest}")
 
 
@@ -382,7 +402,9 @@ def export(
         console.print("[red]No tree to export yet[/red] (no tree.db — seed step is Sprint 2).")
         raise typer.Exit(code=1)
     include = bool(include_living or app_config.tree.include_living_in_exports)
-    store = TreeStore(data_dir, auto_sync=False)
+    store = TreeStore(
+        data_dir, auto_sync=False, evidence_dir=app_config.paths.evidence_dir
+    )
     if format_ == "gedcom":
         text = store.export_gedcom_text(include_living=include)
     else:
@@ -391,12 +413,11 @@ def export(
         text = json.dumps(canonical, indent=2, sort_keys=True) + "\n"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text, encoding="utf-8")
-    append_audit(
-        logs_dir=app_config.paths.logs_dir,
-        run_id=run_id,
-        actor="user",
+    store.record_audit(
         action="export",
-        entity="tree",
+        entity_type="tree",
+        entity_id="tree",
+        actor="user",
         after={
             "format": format_,
             "out": str(out),
@@ -445,18 +466,20 @@ def seed(
         except (json.JSONDecodeError, ValueError) as exc:
             console.print(f"[red]Invalid seed file:[/red] {exc}")
             raise typer.Exit(code=2) from exc
-    store = TreeStore(data_dir, auto_sync=False, actor="user")
+    store = TreeStore(
+        data_dir, auto_sync=False, actor="user",
+        evidence_dir=app_config.paths.evidence_dir,
+    )
     try:
         result = seed_from_data(store, data)
     except ValueError as exc:
         console.print(f"[red]Seed refused:[/red] {exc}")
         raise typer.Exit(code=1) from exc
-    append_audit(
-        logs_dir=app_config.paths.logs_dir,
-        run_id=run_id,
-        actor="user",
+    store.record_audit(
         action="seed",
-        entity="tree",
+        entity_type="tree",
+        entity_id="tree",
+        actor="user",
         after={
             "run_id": result.run_id,
             "root_person_id": result.root_person_id,
@@ -498,18 +521,20 @@ def import_gedcom_cmd(
     app_config = _load_app_config(obj.get("config"))
     _, run_id, _run_dir = setup_logging(app_config.paths.logs_dir)
     data_dir = Path(app_config.paths.data_dir)
-    store = TreeStore(data_dir, auto_sync=False, actor="import")
+    store = TreeStore(
+        data_dir, auto_sync=False, actor="import",
+        evidence_dir=app_config.paths.evidence_dir,
+    )
     try:
         result = import_gedcom(store, gedcom_file)
     except (FileNotFoundError, ValueError) as exc:
         console.print(f"[red]Import failed:[/red] {exc}")
         raise typer.Exit(code=1) from exc
-    append_audit(
-        logs_dir=app_config.paths.logs_dir,
-        run_id=run_id,
-        actor="import",
+    store.record_audit(
         action="import-gedcom",
-        entity="tree",
+        entity_type="tree",
+        entity_id="tree",
+        actor="import",
         after=result.summary(),
     )
     console.print(
@@ -541,18 +566,20 @@ def undo_import_cmd(
     app_config = _load_app_config(obj.get("config"))
     _, run_id, _run_dir = setup_logging(app_config.paths.logs_dir)
     data_dir = Path(app_config.paths.data_dir)
-    store = TreeStore(data_dir, auto_sync=False, actor="user")
+    store = TreeStore(
+        data_dir, auto_sync=False, actor="user",
+        evidence_dir=app_config.paths.evidence_dir,
+    )
     try:
         result = undo_import_run(store, import_run_id)
     except ValueError as exc:
         console.print(f"[red]Undo failed:[/red] {exc}")
         raise typer.Exit(code=1) from exc
-    append_audit(
-        logs_dir=app_config.paths.logs_dir,
-        run_id=run_id,
-        actor="user",
+    store.record_audit(
         action="undo-import",
-        entity="tree",
+        entity_type="tree",
+        entity_id="tree",
+        actor="user",
         after={"import_run_id": import_run_id, "deleted": result.deleted},
     )
     console.print(f"Undid import {import_run_id}: {result.deleted}")
@@ -576,7 +603,10 @@ def import_files_cmd(
     app_config = _load_app_config(obj.get("config"))
     _, run_id, _run_dir = setup_logging(app_config.paths.logs_dir)
     data_dir = Path(app_config.paths.data_dir)
-    store = TreeStore(data_dir, auto_sync=False, actor="import")
+    store = TreeStore(
+        data_dir, auto_sync=False, actor="import",
+        evidence_dir=app_config.paths.evidence_dir,
+    )
     failed = 0
     for file_path in files:
         try:
@@ -599,12 +629,11 @@ def import_files_cmd(
             )
         for warning in result.warnings or []:
             console.print(f"[yellow]warning:[/yellow] {warning}")
-    append_audit(
-        logs_dir=app_config.paths.logs_dir,
-        run_id=run_id,
-        actor="import",
+    store.record_audit(
         action="import-files",
-        entity="tree",
+        entity_type="tree",
+        entity_id="tree",
+        actor="import",
         after={"files": [str(f) for f in files], "failed": failed},
     )
     if failed:
@@ -647,6 +676,7 @@ def webui(
         data_dir,
         port=port or app_config.webui.port,
         cutoff_years=app_config.privacy.living_cutoff_years,
+        evidence_dir=app_config.paths.evidence_dir,
         auto_add_threshold=app_config.research.auto_add_threshold,
         propose_threshold=app_config.research.propose_threshold,
         lead_threshold=app_config.research.lead_threshold,
@@ -660,6 +690,7 @@ def _open_store(app_config: AppConfig, *, auto_sync: bool = False) -> TreeStore:
         Path(app_config.paths.data_dir),
         auto_sync=auto_sync,
         cutoff_years=app_config.privacy.living_cutoff_years,
+        evidence_dir=app_config.paths.evidence_dir,
         actor="user",
     )
 
@@ -831,7 +862,13 @@ def duplicates(
             person_display_name(person_b) if person_b else pair.person_b_id
         )
         verdict = (
-            f" judge: {pair.llm_verdict}" if pair.llm_verdict else ""
+
+                f" judge: {pair.llm_verdict}"
+                if pair.llm_verdict
+                else " judge: refused (possibly living)"
+                if pair.judge_refused
+                else ""
+
         )
         console.print(
             f"  {name_a} vs {name_b}: score {pair.score}{verdict} "

@@ -31,6 +31,7 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -187,6 +188,7 @@ class PersonFamily(Base):
     __tablename__ = "person_family"
     __table_args__ = (
         UniqueConstraint("person_id", "family_id", "role", name="uq_person_family"),
+        Index("ix_person_family_family", "family_id"),
     )
 
     person_id: Mapped[str] = mapped_column(
@@ -210,6 +212,9 @@ class NameVariant(Base):
     """
 
     __tablename__ = "name_variants"
+    __table_args__ = (
+        Index("ix_name_variants_person", "person_id"),
+    )
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_uuid)
     person_id: Mapped[str] = mapped_column(
@@ -237,6 +242,11 @@ class Claim(Base):
     """
 
     __tablename__ = "claims"
+    __table_args__ = (
+        Index("ix_claims_subject", "subject_kind", "subject_id"),
+        Index("ix_claims_subject_type", "subject_id", "claim_type"),
+        Index("ix_claims_status", "status"),
+    )
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_uuid)
     subject_id: Mapped[str] = mapped_column(String(32), nullable=False)
@@ -268,6 +278,10 @@ class Event(Base):
     """
 
     __tablename__ = "events"
+    __table_args__ = (
+        Index("ix_events_person", "person_id"),
+        Index("ix_events_family", "family_id"),
+    )
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_uuid)
     person_id: Mapped[str | None] = mapped_column(
@@ -316,6 +330,9 @@ class Evidence(Base):
     """
 
     __tablename__ = "evidence"
+    __table_args__ = (
+        Index("ix_evidence_source", "source_id"),
+    )
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_uuid)
     source_id: Mapped[str] = mapped_column(
@@ -346,6 +363,9 @@ class Transcription(Base):
     """
 
     __tablename__ = "transcriptions"
+    __table_args__ = (
+        Index("ix_transcriptions_evidence", "evidence_id"),
+    )
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_uuid)
     evidence_id: Mapped[str] = mapped_column(
@@ -363,6 +383,11 @@ class Citation(Base):
     """A fact → source → evidence link (GEN-013, FR-E2)."""
 
     __tablename__ = "citations"
+    __table_args__ = (
+        Index("ix_citations_claim", "claim_id"),
+        Index("ix_citations_source", "source_id"),
+        Index("ix_citations_evidence", "evidence_id"),
+    )
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_uuid)
     claim_id: Mapped[str] = mapped_column(
@@ -385,6 +410,10 @@ class ResearchTask(Base):
     """One prioritised research job (GEN-014, FR-R1)."""
 
     __tablename__ = "research_tasks"
+    __table_args__ = (
+        Index("ix_research_tasks_person", "person_id"),
+        Index("ix_research_tasks_status_type", "status", "type"),
+    )
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_uuid)
     type: Mapped[str] = mapped_column(String(32), nullable=False)
@@ -441,6 +470,9 @@ class Hypothesis(Base):
     """
 
     __tablename__ = "hypotheses"
+    __table_args__ = (
+        Index("ix_hypotheses_task", "task_id"),
+    )
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_uuid)
     task_id: Mapped[str] = mapped_column(
@@ -458,6 +490,10 @@ class Finding(Base):
     """The result of testing a hypothesis against evidence (GEN-014)."""
 
     __tablename__ = "findings"
+    __table_args__ = (
+        Index("ix_findings_hypothesis", "hypothesis_id"),
+        Index("ix_findings_evidence", "evidence_id"),
+    )
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_uuid)
     hypothesis_id: Mapped[str] = mapped_column(
@@ -479,6 +515,10 @@ class Proposal(Base):
     """A specific tree change offered for human review (GEN-014)."""
 
     __tablename__ = "proposals"
+    __table_args__ = (
+        Index("ix_proposals_finding", "finding_id"),
+        Index("ix_proposals_status", "status"),
+    )
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_uuid)
     finding_id: Mapped[str | None] = mapped_column(
@@ -500,6 +540,10 @@ class AuditLog(Base):
     """Every tree change, with before/after JSON (GEN-014, FR-V2/FR-T7)."""
 
     __tablename__ = "audit_log"
+    __table_args__ = (
+        Index("ix_audit_log_entity", "entity_type", "entity_id"),
+        Index("ix_audit_log_run", "run_id"),
+    )
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_uuid)
     run_id: Mapped[str] = mapped_column(String(64), nullable=False, default="-")

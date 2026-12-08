@@ -26,6 +26,7 @@ from typing import Any
 from genealogy_agent.research.adapters import (
     AdapterBlockedError,
     AdapterError,
+    SearchQuery,
     SearchResult,
 )
 from genealogy_agent.tree.store import TreeStore
@@ -48,6 +49,11 @@ def cache_key(query: str, adapter: str, on_date: str) -> tuple[str, str, str]:
     return (query, adapter, on_date)
 
 
+def _query_text(query: str | SearchQuery) -> str:
+    """Cache-key text for a query (structured queries serialise whole)."""
+    return query.cache_key_text() if isinstance(query, SearchQuery) else query
+
+
 @dataclass
 class SearchCacheStore:
     """The ``search_cache`` table, behind a small API."""
@@ -55,18 +61,18 @@ class SearchCacheStore:
     store: TreeStore
 
     def lookup(
-        self, query: str, adapter: str, *, on_date: str | None = None
+        self, query: str | SearchQuery, adapter: str, *, on_date: str | None = None
     ) -> list[dict[str, Any]] | None:
         """Cached results for this key, or ``None`` on a miss."""
         day = on_date or date.today().isoformat()
-        payload = self.store.lookup_search_cache(query, adapter, day)
+        payload = self.store.lookup_search_cache(_query_text(query), adapter, day)
         if payload is None:
             return None
         return list(json.loads(payload))
 
     def record(
         self,
-        query: str,
+        query: str | SearchQuery,
         adapter: str,
         results: list[SearchResult],
         *,
@@ -74,30 +80,13 @@ class SearchCacheStore:
     ) -> None:
         """Cache one adapter response (insert or replace the day's row)."""
         day = on_date or date.today().isoformat()
-        payload = json.dumps([_result_to_dict(r) for r in results], sort_keys=True)
-        self.store.record_search_cache(query, adapter, day, payload)
-
-
-def _result_to_dict(result: SearchResult) -> dict[str, Any]:
-    return {
-        "title": result.title,
-        "url": result.url,
-        "snippet": result.snippet,
-        "date": result.date,
-        "record_type": result.record_type,
-        "fields": dict(result.fields),
-    }
+        payload = json.dumps([r.to_dict() for r in results], sort_keys=True)
+        self.store.record_search_cache(_query_text(query), adapter, day, payload)
 
 
 def result_from_dict(data: dict[str, Any]) -> SearchResult:
-    return SearchResult(
-        title=str(data.get("title", "")),
-        url=str(data.get("url", "")),
-        snippet=str(data.get("snippet", "")),
-        date=str(data.get("date", "")),
-        record_type=str(data.get("record_type", "")),
-        fields=dict(data.get("fields") or {}),
-    )
+    """Rebuild a result from its cache form (incl. pre-4d rows)."""
+    return SearchResult.from_dict(data)
 
 
 @dataclass
@@ -113,17 +102,25 @@ class RateLimiter:
     sleep: Callable[[float], None] = time.sleep
     _last_call: dict[str, float] = field(default_factory=dict)
 
-    def acquire(self, adapter: str) -> float:
+    def acquire(
+        self, adapter: str, *, min_interval_seconds: float | None = None
+    ) -> float:
         """Wait until this adapter may be called again.
 
         Returns the seconds waited (0.0 when no wait was needed).
+        ``min_interval_seconds`` is the adapter's own limit
+        (GEN-154); the effective interval is the larger of it and
+        the configured ``research.rate_limit_seconds``.
         """
+        interval = max(
+            self.min_interval_seconds, min_interval_seconds or 0.0
+        )
         now = self.monotonic()
         last = self._last_call.get(adapter)
         if last is None:
             self._last_call[adapter] = now
             return 0.0
-        wait = self.min_interval_seconds - (now - last)
+        wait = interval - (now - last)
         if wait > 0:
             self.sleep(wait)
             now = self.monotonic()

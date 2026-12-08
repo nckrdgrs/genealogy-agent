@@ -23,15 +23,24 @@ Pages:
 Privacy (GEN-016) applies here exactly as in exports: possibly
 living persons are hidden unless ``?include_living=1`` is passed
 explicitly — the same opt-in as ``--include-living`` on the CLI.
+
+CSRF (GEN-158): binding 127.0.0.1 stops the network, not the
+browser — any website the owner visits could form-POST to this UI
+while it runs. Every state-changing POST therefore requires the
+per-session CSRF token rendered into the UI's own forms, and
+cross-site ``Origin`` / ``Sec-Fetch-Site`` headers are rejected
+outright. Tokenless POSTs get 403 and change nothing.
 """
 
 from __future__ import annotations
 
 import json
+import secrets
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
-from fastapi import FastAPI, Form, HTTPException
+from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse
 
 from genealogy_agent.research.scoring import confidence_band
@@ -66,6 +75,7 @@ def create_app(
     data_dir: str | Path,
     *,
     cutoff_years: int = 110,
+    evidence_dir: str | Path | None = None,
     auto_add_threshold: int = 85,
     propose_threshold: int = 60,
     lead_threshold: int = 40,
@@ -78,11 +88,34 @@ def create_app(
     """
     data_dir = Path(data_dir)
     seeded = (data_dir / "tree.db").is_file()
-    store = TreeStore(data_dir, auto_sync=True, cutoff_years=cutoff_years)
+    store = TreeStore(
+        data_dir, auto_sync=True, cutoff_years=cutoff_years,
+        evidence_dir=evidence_dir,
+    )
     app = FastAPI(title="Genealogy agent — local review UI")
     app.state.store = store
     app.state.seeded = seeded
     app.state.cutoff_years = cutoff_years
+    # Per-session CSRF token (GEN-158): fresh for every app
+    # instance, rendered only into this UI's own forms.
+    csrf_token = secrets.token_urlsafe(32)
+    app.state.csrf_token = csrf_token
+
+    def check_csrf(request: Request, submitted: str) -> None:
+        """Reject cross-site / tokenless POSTs (GEN-158)."""
+        if request.headers.get("sec-fetch-site") == "cross-site":
+            raise HTTPException(status_code=403, detail="cross-site POST rejected")
+        origin = request.headers.get("origin")
+        if origin:
+            host = urlparse(origin).hostname
+            if host not in ("127.0.0.1", "localhost", "::1"):
+                raise HTTPException(
+                    status_code=403, detail="cross-site POST rejected"
+                )
+        if not submitted or not secrets.compare_digest(submitted, csrf_token):
+            raise HTTPException(
+                status_code=403, detail="missing or invalid CSRF token"
+            )
 
     def claims_by_person() -> dict[str, list[Any]]:
         grouped: dict[str, list[Any]] = {}
@@ -272,16 +305,20 @@ def create_app(
             min_confidence=min_confidence,
             include_living=include_living,
             message=f"Review recorded: {msg}" if msg else "",
+            csrf_token=csrf_token,
         )
 
     @app.post("/proposals/{proposal_id}/review", include_in_schema=False)
     def review_proposal(
         proposal_id: str,
+        request: Request,
         action: str = Form(...),
         reason: str = Form(...),
         reviewed_by: str = Form(""),
         edits: str = Form(""),
+        csrf_token_form: str = Form("", alias="csrf_token"),
     ) -> RedirectResponse:
+        check_csrf(request, csrf_token_form)
         try:
             parsed_edits = json.loads(edits) if edits.strip() else None
         except json.JSONDecodeError as exc:
@@ -510,10 +547,15 @@ def create_app(
             }
             for row in store.list_audit(limit=100)
         ]
-        return templates.render_audit_page(rows)
+        return templates.render_audit_page(rows, csrf_token=csrf_token)
 
     @app.post("/audit/{audit_id}/undo", include_in_schema=False)
-    def undo_audit(audit_id: str) -> RedirectResponse:
+    def undo_audit(
+        audit_id: str,
+        request: Request,
+        csrf_token_form: str = Form("", alias="csrf_token"),
+    ) -> RedirectResponse:
+        check_csrf(request, csrf_token_form)
         try:
             store.revert_audit_entry(audit_id, actor="user")
         except ValueError as exc:

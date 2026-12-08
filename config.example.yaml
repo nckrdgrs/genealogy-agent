@@ -100,6 +100,13 @@ duplicates:
   # Birth-year window for blocking (GEN-070): same-name people
   # further apart than this in birth year are never compared.
   birth_year_window: 10
+  # Duplicate-task priority (GEN-155): planner base priority is
+  # task_priority_base + task_priority_per_point * fuzzy score, so
+  # sibling/spouse pairs (60-79) no longer starve missing-event
+  # research (base 60), while a merge-threshold pair (85) still
+  # plans early. Owner-correctable.
+  task_priority_base: 10.0
+  task_priority_per_point: 0.6
 
 execution:
   # D8: daemon | cron | manual. All three share the same runner
@@ -118,17 +125,23 @@ webui:
   port: 8000
 
 sources:
+  # Configured != implemented (GEN-159): these toggles configure
+  # adapters that arrive in Sprint 5. Until then only the mock
+  # adapter exists, and `genealogy status` says so.
   familysearch: { enabled: false }
   local_files: { enabled: true }
   public_archives: { enabled: true }
 
 privacy:
   # A person with no death date and born less than this many years ago
-  # is treated as possibly living, and is private by default.
+  # is treated as possibly living. Possibly-living persons are always
+  # private — there is no off-switch (the dead private_by_default key
+  # was removed in GEN-159; delete it from older config files).
   living_cutoff_years: 110
-  private_by_default: true
 
 paths:
+  # Relative paths resolve against this config file's directory,
+  # not the cwd you run the CLI from (GEN-159).
   data_dir: "data"
   evidence_dir: "data/evidence"
   logs_dir: "logs"

@@ -1,10 +1,10 @@
 # Genealogy AI Agent — Scrum Product Backlog & TODO List
 
 **Project:** Autonomous Genealogy Researcher & Family Tree Builder
-**Spec:** `SPEC.md` v0.2 (2026-12-07) — this backlog builds that spec, nothing else
-**Status:** PLAN ONLY — do NOT start coding until the owner asks for a
-specific aspect / sprint. The owner copies artefacts here into their
-own local workspace and may make local changes.
+**Spec:** `SPEC.md` v0.3 (2026-12-08) — this backlog builds that spec, nothing else
+**Status:** Sprints 0–4d built (see `PROGRESS.md`); each sprint is
+delivered as a zip for owner validation and pushed to GitHub.
+Sprint 5 (real adapters) is next, subject to owner decisions.
 **Language:** Python 3.12+, local-first
 **First win (G1):** Verified tree to 4 generations
 (to great-great-grandparents, up to 30 direct ancestors + spouses),
@@ -511,13 +511,19 @@ Ancestry GEDCOM export.*
   Tasks: LLMClient protocol (`complete`, `complete_json`);
   Ollama/LM-Studio adapter; remote adapter; tests with mock.
 
-- **GEN-091 — Versioned prompts [2]**
+- **GEN-091 — Versioned prompts [2] — DONE (Sprint 4d, GEN-160)**
   As a researcher, I want prompts versioned, so that a finding
   can be traced to the prompt that produced it.
   Acceptance: prompts under `prompts/` (e.g.
   `extract_census_v1.txt`); every LLM call logs model +
   prompt version + tokens/latency (no PII/secrets).
   Tasks: prompt loader; logging; tests.
+  Done via GEN-160: both judges (duplicate + worker) use
+  versioned `v1` prompts with Pydantic-validated responses, and
+  prompt version + model are recorded with each judged finding.
+  Prompts live as versioned constants in code, not `prompts/`
+  files — the file-based loader remains a Sprint 7 (D7) option,
+  not a gap in traceability.
 
 - **GEN-092 — Skills file (D7 hypothesis) [5]**
   As the agent, I want a skills file, so that procedures, tool
@@ -781,6 +787,137 @@ Ancestry GEDCOM export.*
   spec updated to v1.0.
   Tasks: checklist run; release notes; tag v1.0.
 
+### Epic E16 — Halftime hardening (Sprint 4d)
+*From HALFTIME_EVALUATION.md (2026-12-08, after Sprint 4c).
+Goal: close every blocker and should-fix-soon finding before
+Sprint 5 puts real data and real adapters on this foundation.
+Defer list stays deferred: store.py/worker.py decomposition,
+Alembic adoption, canonical-file write coalescing (pending
+GEN-161 measurements), cache TTL.*
+
+- **GEN-153 — Living-person guard at the LLM boundary [5]**
+  As the owner, I want possibly-living people's data to never
+  reach the LLM endpoint, so that SPEC §14's privacy promise
+  holds with any configured model, local or remote.
+  Acceptance: the possibly-living guard is enforced at the LLM
+  boundary itself — duplicate `judge_pair`, CLI
+  `duplicates --judge`, worker judge, and any prompt that names
+  relatives — not only at task selection. A pair with a
+  possibly-living side is never judged; the fuzzy score stands
+  and the refusal is recorded. Tests put a possibly-living
+  person in a duplicate pair and in a hypothesis naming living
+  relatives, and assert no LLM call is made.
+  Tasks: boundary guard; refusal recording; tests.
+
+- **GEN-154 — Adapter interface reshape (GEN-080 pulled
+  forward) [8]**
+  As a developer, I want the SPEC §11 adapter interface to be
+  real before three real adapters are built on it.
+  Acceptance: `SourceAdapter` protocol with structured
+  `SearchQuery` (names + variants, date range, place, event
+  type, relatives), typed `SearchResult` (no untyped `fields`
+  dict as the claim source), `fetch()` returning evidence, and
+  `rate_limit_seconds`. Worker, cache, hypotheses, and scoring
+  adapted; `scoring.derive_factors` consumes typed fields
+  instead of keyword-sniffing titles/snippets where the typed
+  data exists. Mock adapter updated; all existing behaviour
+  preserved (399 tests green, adjusted only where the interface
+  changed). No real adapters in this story.
+  Tasks: protocol + types; mock adapter; worker/cache/scoring
+  adaptation; tests.
+
+- **GEN-155 — Duplicate-task starvation tuning [3]**
+  As the agent, I want duplicate review to not starve
+  missing-event research (G1: verified tree to
+  great-great-grandparents).
+  Acceptance: on the golden fixture, missing-event tasks are
+  no longer outranked by all 21 sibling/spouse duplicate pairs;
+  the tuning mechanism (threshold / per-scan cap / priority
+  decay by score margin / judge-same gate) is config where it
+  is a judgment call, with the chosen default documented as
+  owner-correctable. A fixture test asserts plan order so the
+  Sprint 7 D7 test cannot silently measure duplicate-judging.
+  Tasks: tuning; config; plan-order test.
+
+- **GEN-156 — SQLite pragmas + FK indexes (migration 005) [3]**
+  As the owner, I want the database to enforce its own
+  integrity and stay fast at real-tree scale.
+  Acceptance: engine sets `PRAGMA foreign_keys=ON`, WAL journal
+  mode, and a busy timeout; migration 005 adds secondary
+  indexes on the obvious FK/lookup columns (claims subject,
+  citations claim, hypotheses task, findings hypothesis,
+  audit_log entity, and peers found by inspection). Behaviour
+  otherwise unchanged; full suite green.
+  Tasks: pragmas; migration 005; tests.
+
+- **GEN-157 — Old-database migration upgrade test [2]**
+  As the owner, I want proof that a database created by an
+  older sprint upgrades cleanly, since that is the path real
+  data takes.
+  Acceptance: a test builds a Sprint-1-era schema database
+  (pre-migrations 002–005), runs migrations, and asserts data
+  survives and the current code works against it. The Alembic
+  adoption trigger (first non-additive schema change) is
+  written down in PROGRESS.md decisions.
+  Tasks: upgrade test; decision note.
+
+- **GEN-158 — Web UI CSRF protection [3]**
+  As the owner, I want the review UI's approve/merge/undo
+  actions to be unforgeable by websites I visit while it runs.
+  Acceptance: every state-changing POST requires a per-session
+  CSRF token (or equivalent Origin/Sec-Fetch-Site check);
+  tokenless cross-site form POSTs are rejected; normal UI flow
+  unchanged; tests cover both.
+  Tasks: token issue/verify; template wiring; tests.
+
+- **GEN-159 — Config honesty + hygiene [5]**
+  As a user, I want config keys and status output to tell the
+  truth, and small known footguns removed.
+  Acceptance: `privacy.private_by_default` is wired or deleted
+  (no dead keys); `genealogy status` distinguishes configured
+  vs implemented adapters; `.gitignore` covers `config.yaml`,
+  `*.zip`, `.validator-work/`; `data_dir` resolves relative to
+  the config file, not cwd; the duplicate hand-rolled `.env`
+  parser is deleted in favour of python-dotenv; the two audit
+  systems are resolved to one authoritative system (the
+  `audit_log` table; `logs/audit.jsonl` deleted or made a
+  mirror); README Development section mypy command matches the
+  real gate.
+  Tasks: config/status; gitignore; path resolution; parser
+  dedup; audit dedup; README fix; tests.
+
+- **GEN-160 — Versioned prompts everywhere (GEN-091 folded
+  in) [2]**
+  As the owner, I want every LLM prompt versioned and every
+  LLM JSON response Pydantic-validated, so the Sprint 7 D7
+  auditability comparison is meaningful.
+  Acceptance: the worker judge prompt is versioned like the
+  duplicate judge prompt (`v1`), its response is
+  Pydantic-validated, and prompt version + model are recorded
+  with each judged finding. GEN-091 is thereby done and marked
+  so in this backlog.
+  Tasks: prompt versioning; validation; recording; tests.
+
+- **GEN-161 — Scale / perf smoke test [3]**
+  As the owner, I want the known scale cliffs measured before
+  real data finds them.
+  Acceptance: a synthetic ~2,000-person tree test (or scripted
+  benchmark kept out of the fast suite if too slow) measures
+  scan_gaps, plan, one worker task, canonical-file rewrite
+  cost, and duplicate detection; results recorded in
+  PROGRESS.md with a verdict on whether write coalescing is
+  needed before Sprint 6.
+  Tasks: fixture generator; measurements; verdict note.
+
+- **GEN-162 — SPEC v0.3 light refresh [2]**
+  As a reader, I want SPEC to describe the system that exists.
+  Acceptance: §15 config example current; §16 layout matches
+  the built flat layout; §20 answered questions marked
+  answered; GEN-046/062/072 both-mode and planner-default
+  decisions recorded in §21; changelog entry. No code changes
+  to match the old spec.
+  Tasks: spec edit; cross-check against PROGRESS.md decisions.
+
 ---
 
 ## Sprint plan (proposed — owner picks the sprint to start)
@@ -835,11 +972,30 @@ Done when: golden-fixture family is researched end-to-end with
 mocked sources; scores, decay, and duplicate decisions are
 auditable. (SPEC P3)
 
+### Sprint 4d — Halftime hardening
+*Goal: every blocker and should-fix-soon finding from
+HALFTIME_EVALUATION.md (2026-12-08) is closed before real data
+and real adapters arrive in Sprint 5.*
+Stories: GEN-153 (5), GEN-154 (8, GEN-080 pulled forward),
+GEN-155 (3), GEN-156 (3), GEN-157 (2), GEN-158 (3), GEN-159 (5),
+GEN-160 (2, GEN-091 folded in), GEN-161 (3), GEN-162 (2).
+Total: 36 points.
+Done when: no possibly-living data can reach the LLM endpoint;
+the adapter interface is the typed SPEC §11 shape with the mock
+adapter on it; duplicate tasks no longer starve missing-event
+research on the fixture; SQLite enforces FKs with WAL + indexes
+and an old database provably upgrades; web UI POSTs are
+CSRF-protected; config and status tell the truth; prompts are
+versioned and validated everywhere; scale cliffs are measured
+with a recorded verdict; SPEC is v0.3. Full suite green, ruff +
+mypy --strict clean, zip delivered, pushed to GitHub.
+
 ### Sprint 5 — Real source adapters
 *Goal: real searches return real evidence, cached, cited.*
-Stories: GEN-080 (3), GEN-081 (3), GEN-082 (8), GEN-083 (5),
-GEN-084 (2), GEN-130 (2), GEN-132 (2).
-Total: 25 points. *Blocked on: FamilySearch account (SPEC §20 Q3).*
+Stories: GEN-081 (3), GEN-082 (8), GEN-083 (5),
+GEN-084 (2), GEN-130 (2), GEN-132 (2). (GEN-080 moved to
+Sprint 4d as GEN-154.)
+Total: 22 points. *Blocked on: FamilySearch account (SPEC §20 Q3).*
 Done when: real searches work, rate limits respected. (SPEC P4)
 
 ### Sprint 6 — Execution modes, reports & backup

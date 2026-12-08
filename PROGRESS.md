@@ -4,7 +4,7 @@ A record of what has been built and verified in this project. It is a
 log of delivered work only — not a todo list, not a plan, and not a
 place for upcoming work. Anything not listed here has not been built.
 
-Last updated: 2026-12-08 (Sprint 4c delivered).
+Last updated: 2026-12-08 (Sprint 4d delivered).
 
 ## Status
 
@@ -15,6 +15,8 @@ Last updated: 2026-12-08 (Sprint 4c delivered).
 - Sprint 4a — delivered 2026-12-08, validated by the owner on their machine.
 - Sprint 4b — delivered 2026-12-08, awaiting the owner's validation.
 - Sprint 4c — delivered 2026-12-08, awaiting the owner's validation.
+- Sprint 4d — halftime hardening (GEN-153–162), delivered
+  2026-12-08, awaiting the owner's validation.
 
 ## Sprint 0 — Repo skeleton, config, logging, CLI, LLM client (GEN-001/002/003/004/090)
 
@@ -576,6 +578,162 @@ either a human review action or the auto-add rule below.
   (3) A merge audit row predating the GEN-073 snapshot cannot
   be undone (`undo_merge` raises, naming the missing snapshot).
 
+## Sprint 4d — Halftime hardening (GEN-153–162)
+
+Built and verified 2026-12-08. Closes every blocker and
+should-fix-soon finding in `HALFTIME_EVALUATION.md` before
+Sprint 5 puts real adapters on the foundation. The defer list
+stayed deferred: no `store.py`/`worker.py` decomposition, no
+Alembic, no write coalescing (measured only, GEN-161), no cache
+TTL.
+
+- **GEN-153 LLM-boundary privacy guard.** The possibly-living
+  guard now lives at the boundary itself: `judge_pair` refuses
+  before building a prompt when either side — or any relative
+  named in either record — is possibly living; the worker judge
+  refuses when the hypothesis or record names a possibly-living
+  relative; adapter queries carry only not-possibly-living
+  relatives and event-term keywords, never hypothesis text.
+  Refusal is recorded (`judge_refused` on the pair, `judge`
+  breakdown on findings), the fuzzy score stands, no LLM call is
+  made and no LLM bound is consumed. Tests assert
+  `FakeLLMClient.calls == []` for a living pair side, a living
+  relative, the `detect_duplicates` (CLI `--judge`) path, and a
+  worker hypothesis naming a living wife.
+- **GEN-154 adapter interface reshape (GEN-080 pulled forward).**
+  `SourceAdapter` protocol in SPEC §11 shape: structured
+  `SearchQuery` (names+variants, date range, place, event type,
+  relatives, keywords), typed `SearchResult` with a typed
+  `ClaimCandidate` (the untyped `fields` dict is gone as the
+  claim source), `fetch()` returning `FetchedEvidence`,
+  `rate_limit_seconds()` honoured by the worker's limiter
+  (larger of adapter/config). Worker, cache, and scoring adapted;
+  `derive_factors` consumes typed `source_type`/`direct`/place/
+  relatives where they exist and keyword-sniffs only as fallback.
+  Mock adapter on the new interface; no real adapters. Pre-4d
+  cache rows (with `fields`) still read. Judgment call: the
+  cache key excludes `date_range` (derived per hypothesis;
+  keying on it would re-search every variant per hypothesis and
+  burn the search bound — pre-4d behaviour preserved; Sprint 5
+  may revisit).
+- **GEN-155 duplicate-task starvation tuning.** Duplicate tasks
+  are score-scaled: planner base priority =
+  `duplicates.task_priority_base + duplicates.task_priority_per_point
+  * fuzzy_score` (new config, defaults 10 + 0.6·score:
+  review-threshold 60 → 46, distractor 67 → 50.2, merge-threshold
+  85 → 61), before closeness/attempt bonuses and D10 decay.
+  Owner-correctable in config. Fixture test: after `scan_gaps`
+  opens 21 duplicate tasks on the golden fixture, a missing-event
+  task plans first, ahead of every duplicate pair — so the
+  Sprint 7 D7 test cannot silently measure duplicate-judging.
+- **GEN-156 SQLite pragmas + indexes.** Every store connection
+  sets `PRAGMA foreign_keys=ON`, `journal_mode=WAL`,
+  `busy_timeout=5000`. Migration 005 adds 21 secondary indexes
+  on FK/lookup columns (claims subject/type/status, citations
+  claim/source/evidence, hypotheses task, findings
+  hypothesis/evidence, proposals finding/status, audit_log
+  entity/run, research_tasks person/status+type, person_family
+  family, name_variants person, events person/family, evidence
+  source, transcriptions evidence), derived from model metadata
+  so migration and models cannot drift. Backup checkpoints the
+  WAL before copying `tree.db`. FK enforcement exposed two real
+  bugs, both fixed: merge left events/research tasks dangling
+  (now re-pointed, snapshotted, and restored on undo-merge),
+  and canonical rebuild relied on unit-of-work insert order
+  (now flushes per table).
+- **GEN-157 old-database migration test.** A test rolls a DB
+  back to Sprint-1 schema (drops transcriptions/search_cache/
+  duplicate_decisions, the `hypotheses.attempts` column, all
+  `ix_*` indexes, and migration rows 002–005), reopens it, and
+  asserts data survives, migrations 002–005 apply, and current
+  code works. Alembic trigger recorded in Decisions below.
+- **GEN-158 web UI CSRF.** Per-session token rendered into the
+  review and undo forms; every state-changing POST requires it
+  (`secrets.compare_digest`), and cross-site `Origin` /
+  `Sec-Fetch-Site: cross-site` POSTs are rejected outright.
+  Tokenless/wrong-token/cross-site POSTs get 403 and change
+  nothing; normal flow unchanged. Existing web UI tests updated
+  to fetch and submit the token (legitimate interface change).
+- **GEN-159 config honesty + hygiene.** `privacy.private_by_default`
+  deleted (it was dead; possibly-living is always private, no
+  off-switch — older local configs containing the key now fail
+  fast and must remove it). `genealogy status` distinguishes
+  configured vs implemented sources (only the mock adapter is
+  implemented until Sprint 5). `.gitignore` covers `config.yaml`,
+  `*.zip`, `.validator-work/` (plus `.kanbn/`). Relative
+  `paths.*` resolve against the config file's directory, not
+  cwd. Hand-rolled `.env` parser deleted in favour of
+  python-dotenv. The two audit systems are resolved:
+  `audit_log` table is authoritative, `logs/audit.jsonl` and
+  `genealogy_agent/audit.py` are deleted, CLI backup/export/
+  seed/import actions record into the table (backup's entry is
+  inside the backup). `paths.evidence_dir` is now actually wired
+  through CLI and web UI. README Development mypy command
+  matches the real gate (`mypy --strict genealogy_agent`).
+- **GEN-160 versioned prompts everywhere (GEN-091 done).**
+  Worker judge prompt is versioned `v1`
+  (`WORKER_JUDGE_PROMPT_VERSION`), response Pydantic-validated
+  with strict booleans (a sloppy `"yes"` is a judge failure
+  recorded as a lead, never coerced); prompt version + model
+  recorded with each judged finding, duplicate pairs record
+  their model too. GEN-091 marked done in `SCRUM_TODO.md`
+  (prompts are versioned code constants; a `prompts/` file
+  loader remains a Sprint 7 D7 option).
+- **GEN-161 scale/perf smoke test.** `tests/test_perf_scale.py`
+  (marked `perf`, skipped unless `GENEALOGY_RUN_PERF=1`) builds
+  a synthetic 2,000-person / 500-family / 3,999-claim tree and
+  measures. Results on this machine (2026-12-08): build 0.30 s;
+  `scan_gaps` 30.5 s (created 2,001 gap tasks + 3,085 duplicate
+  tasks on this dense synthetic shape); `plan_tasks` 30.0 s for
+  5,086 tasks; one worker task 0.19 s (auto-sync off, mock
+  adapter); canonical-file rewrite 3.16 s (`tree.json` 15.2 MB,
+  `tree.ged` 159 KB); `detect_duplicates` 12.3 s (3,085 pairs
+  at/above review threshold). Profiling during the sprint found
+  and fixed three quadratic hot spots the measurement exposed:
+  duplicate pair scoring re-queried per pair (~9.5 ms/pair →
+  per-run cache, detect 57 s → 12 s), D10 evidence check listed
+  every citation per call (now indexed per-claim lookup), and
+  gap-scan live-task checks re-listed every task per gap (now
+  one key set per scan). **Write-coalescing verdict: needed
+  before Sprint 6.** A 3.2 s canonical rewrite per mutation at
+  2,000 persons means a worker task with auto-sync on (dozens of
+  writes) would spend minutes rewriting files; coalescing (or
+  write-once-per-task) should land with the Sprint 6 runner,
+  before unattended daemon runs on a large tree. Not implemented
+  here, per the defer list.
+- **GEN-162 SPEC v0.3 light refresh.** §15 config example is
+  `config.example.yaml` verbatim; §16 layout matches the built
+  flat layout; §20 Q1/Q2/Q5 marked answered, Q6 partly, Q3/Q4
+  still open Sprint 5 blockers; GEN-046/062/072 and the 4d
+  hardening decisions recorded in §21; changelog entry. No code
+  changed to match the old spec.
+- Existing tests adjusted only where interfaces legitimately
+  changed: typed `ClaimCandidate` instead of `fields=` dicts
+  (cache/worker/scoring tests), mock adapter calls are
+  structured queries, web UI POSTs carry the CSRF token, backup
+  audit asserted in the `audit_log` table instead of
+  `audit.jsonl`.
+- Verification: 421 pytest tests passed + 1 skipped (the
+  GEN-161 perf test, skipped by default; run separately above)
+  — up from 399 before Sprint 4d — with 1 third-party Starlette
+  deprecation warning; ruff clean; mypy --strict clean on the
+  package (44 source files; `audit.py` deleted). Zip
+  `genealogy-agent-sprint4d.zip` fresh-extract smoke-tested
+  (fresh venv, `pip install -e ".[dev]"`, `genealogy status`,
+  full pytest, `ms-validator.sh` default run).
+- Bug found in post-delivery verification (2026-12-08): a
+  duplicate task whose pair the owner had already merged by
+  hand could crash the worker ("cannot score a person against
+  themselves", task left `in_progress`) when the merge had
+  re-pointed the task at the surviving person, so both sides
+  resolved to them. Whether it triggered depended on random
+  person-id pair orientation, so the covering test was a coin
+  flip (~3 failures in 8 runs) and two full-suite runs passed
+  by luck. Fixed: the worker treats same-person resolution as
+  already-resolved (done); the test now forces the crashing
+  orientation deterministically and passes 8/8 repeat runs.
+
+
 ## GitHub repository
 
 - Public repo `nckrdgrs/genealogy-agent`, branch `main`,
@@ -662,6 +820,10 @@ either a human review action or the auto-add rule below.
   support. No single library covered both, and the mapping into the
   fact-centric store is project-specific.
 - Migrations are `create_all` + a `schema_migrations` row (no Alembic).
+  Alembic adoption trigger (GEN-157, Sprint 4d): the first
+  *non-additive* schema change (column drop, rename, or type
+  change). Additive tables/columns/indexes stay small idempotent
+  migration functions until then.
 - Seed prints the root person id and asks the owner to set
   `tree.root_person_id` in `config.yaml`; it does not edit the config
   file itself.
@@ -726,3 +888,18 @@ either a human review action or the auto-add rule below.
 - Merge keep/remove choice (GEN-073, Sprint 4c): the person
   with more live claims is kept; tie goes to the
   earlier-created person, then the smaller id.
+- Duplicate-task priority (GEN-155, Sprint 4d): score-scaled,
+  `task_priority_base + task_priority_per_point * score`
+  (defaults 10 + 0.6·score), owner-correctable in config. The
+  flat SPEC §10.1 duplicate weight (90) remains only as the
+  fallback for a task whose score cannot be recovered.
+- Possibly-living privacy has no off-switch (GEN-159, Sprint
+  4d): the dead `privacy.private_by_default` key was deleted
+  rather than wired; the cutoff years are the only privacy knob.
+- Search cache identity (GEN-154, Sprint 4d): structured query
+  minus `date_range` (see Sprint 4d section); revisit with real
+  adapters if a source's results truly differ by range.
+- Write coalescing (GEN-161, Sprint 4d): measured 3.16 s
+  canonical rewrite per mutation at 2,000 persons; verdict is
+  coalescing needed before Sprint 6 unattended runs, not built
+  in 4d.

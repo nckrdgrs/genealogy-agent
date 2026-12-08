@@ -66,9 +66,14 @@ def test_backup_copies_tree_and_evidence(isolated: Path) -> None:
     assert (dest / "tree.ged").is_file()
     assert (dest / "evidence").is_dir()
     assert "Backup written to" in result.output
-    # The backup is logged to the JSONL audit file.
-    audit = (isolated / "logs" / "audit.jsonl").read_text(encoding="utf-8")
-    assert '"action": "backup"' in audit
+    # The backup is logged in the audit_log table (GEN-159: the
+    # table is authoritative; logs/audit.jsonl is gone), and the
+    # backup DB contains its own entry.
+    assert not (isolated / "logs" / "audit.jsonl").exists()
+    backup_store = TreeStore(dest, auto_sync=False)
+    assert any(
+        row.action == "backup" for row in backup_store.list_audit(limit=1000)
+    )
 
 
 def test_backup_with_explicit_out(isolated: Path) -> None:

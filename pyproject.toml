@@ -40,6 +40,9 @@ include = ["genealogy_agent*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+markers = [
+    "perf: scale/perf smoke test, skipped unless GENEALOGY_RUN_PERF=1 (GEN-161)",
+]
 
 [tool.ruff]
 line-length = 100

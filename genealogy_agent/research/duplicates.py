@@ -50,6 +50,15 @@ available (scan-gaps, or the placeholder model), detection
 degrades to fuzzy candidates and the judge runs later, in the
 worker, which owns the LLM client.
 
+**Privacy at the LLM boundary (GEN-153)** — the judge never sees
+possibly-living data. If either side of the pair, or any relative
+named in either record, is possibly living, :func:`judge_pair`
+refuses *before* building a prompt: no LLM call is made, the fuzzy
+score stands, and the refusal is recorded on the pair
+(``judge_refused``). This holds for every caller — worker, CLI
+``duplicates --judge``, and detection — because the guard lives
+in ``judge_pair`` itself, not at task selection.
+
 **What detection never does** — it never merges anyone. Merging is
 the review workflow's job (GEN-073): pairs at or above
 ``duplicates.merge_threshold`` become merge proposals, and are
@@ -69,8 +78,9 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict
 
 from genealogy_agent.config import AppConfig
-from genealogy_agent.llm.client import LLMClient
+from genealogy_agent.llm.client import LLMClient, llm_model_name
 from genealogy_agent.research.variants import soundex
+from genealogy_agent.tree import privacy as privacy_module
 from genealogy_agent.tree.dates import DateParseError, parse_date
 from genealogy_agent.tree.distance import person_display_name
 from genealogy_agent.tree.models import Claim
@@ -208,6 +218,45 @@ def _token_jaccard(first: str, second: str) -> float:
 # -- person records ----------------------------------------------------------
 
 
+class _ScoreCache:
+    """Per-detection-run cache for pair scoring (GEN-161).
+
+    Scoring thousands of candidate pairs re-queried the same
+    persons, variants, best claims, and relatives for every pair
+    (~9.5 ms/pair measured on a 2,000-person tree). One cache per
+    ``detect_duplicates`` run keeps each person's data to one
+    round of queries; scores are identical.
+    """
+
+    def __init__(self, store: TreeStore) -> None:
+        self.store = store
+        self._persons: dict[str, Any] = {}
+        self._variants: dict[str, list[Any]] = {}
+        self._best: dict[tuple[str, str], Claim | None] = {}
+        self._relatives: dict[str, set[str]] = {}
+
+    def person(self, person_id: str) -> Any:
+        if person_id not in self._persons:
+            self._persons[person_id] = self.store.get_person(person_id)
+        return self._persons[person_id]
+
+    def variants(self, person_id: str) -> list[Any]:
+        if person_id not in self._variants:
+            self._variants[person_id] = self.store.list_name_variants(person_id)
+        return self._variants[person_id]
+
+    def best_claim(self, person_id: str, claim_type: str) -> Claim | None:
+        key = (person_id, claim_type)
+        if key not in self._best:
+            self._best[key] = _best_claim(self.store, person_id, claim_type)
+        return self._best[key]
+
+    def relative_names(self, person_id: str) -> set[str]:
+        if person_id not in self._relatives:
+            self._relatives[person_id] = _relative_names(self.store, person_id)
+        return self._relatives[person_id]
+
+
 def _best_claim(
     store: TreeStore, person_id: str, claim_type: str
 ) -> Claim | None:
@@ -270,6 +319,16 @@ def _relative_names(store: TreeStore, person_id: str) -> set[str]:
             if relative is not None:
                 names.add(normalise_name(person_display_name(relative)))
     return names
+
+
+def _relative_ids(store: TreeStore, person_id: str) -> set[str]:
+    """Ids of a person's family members (relatives named in records)."""
+    ids: set[str] = set()
+    for membership in store.list_person_families(person_id):
+        for other in store.list_family_members(membership.family_id):
+            if other.person_id != person_id:
+                ids.add(other.person_id)
+    return ids
 
 
 def person_record(store: TreeStore, person_id: str) -> dict[str, Any]:
@@ -350,6 +409,11 @@ class DuplicatePair:
     llm_verdict: str | None = None
     llm_justification: str = ""
     prompt_version: str | None = None
+    # GEN-153: judge refused (possibly-living side or named
+    # relative); no LLM call was made, fuzzy score stands.
+    judge_refused: bool = False
+    # GEN-160: model that produced the verdict ("" if none ran).
+    model: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         """Serialisable form, stored with findings and proposals."""
@@ -364,6 +428,8 @@ class DuplicatePair:
             "llm_verdict": self.llm_verdict,
             "llm_justification": self.llm_justification,
             "prompt_version": self.prompt_version,
+            "judge_refused": self.judge_refused,
+            "model": self.model,
         }
 
 
@@ -373,10 +439,12 @@ def score_pair(
     person_b_id: str,
     *,
     birth_year_window: int = 10,
+    _cache: _ScoreCache | None = None,
 ) -> DuplicatePair:
     """Fuzzy-score one pair (GEN-070). Raises on a missing person."""
-    person_a = store.get_person(person_a_id)
-    person_b = store.get_person(person_b_id)
+    cache = _cache if _cache is not None else _ScoreCache(store)
+    person_a = cache.person(person_a_id)
+    person_b = cache.person(person_b_id)
     if person_a is None:
         raise ValueError(f"no such person: {person_a_id}")
     if person_b is None:
@@ -388,12 +456,12 @@ def score_pair(
     names_a = {normalise_name(person_display_name(person_a))}
     names_a.update(
         normalise_name(v.value_raw)
-        for v in store.list_name_variants(person_a_id)
+        for v in cache.variants(person_a_id)
     )
     names_b = {normalise_name(person_display_name(person_b))}
     names_b.update(
         normalise_name(v.value_raw)
-        for v in store.list_name_variants(person_b_id)
+        for v in cache.variants(person_b_id)
     )
     name_score = max(
         jaro_winkler(a, b) for a in names_a for b in names_b
@@ -401,10 +469,10 @@ def score_pair(
     name_factor = round(name_score * 100)
 
     # Dates: birth and death year ranges, averaged when both exist.
-    birth_claim_a = _best_claim(store, person_a_id, "birth")
-    birth_claim_b = _best_claim(store, person_b_id, "birth")
-    death_claim_a = _best_claim(store, person_a_id, "death")
-    death_claim_b = _best_claim(store, person_b_id, "death")
+    birth_claim_a = cache.best_claim(person_a_id, "birth")
+    birth_claim_b = cache.best_claim(person_b_id, "birth")
+    death_claim_a = cache.best_claim(person_a_id, "death")
+    death_claim_b = cache.best_claim(person_b_id, "death")
     birth_a = _year_range(birth_claim_a.date_raw) if birth_claim_a else None
     birth_b = _year_range(birth_claim_b.date_raw) if birth_claim_b else None
     death_a = _year_range(death_claim_a.date_raw) if death_claim_a else None
@@ -434,8 +502,8 @@ def score_pair(
         place_factor = _NEUTRAL
 
     # Relatives: shared family-member names.
-    relatives_a = _relative_names(store, person_a_id)
-    relatives_b = _relative_names(store, person_b_id)
+    relatives_a = cache.relative_names(person_a_id)
+    relatives_b = cache.relative_names(person_b_id)
     if not relatives_a and not relatives_b:
         relatives_factor = _NEUTRAL
         relatives_note = "no relatives recorded on either side"
@@ -615,23 +683,79 @@ def build_duplicate_judge_prompt(
     )
 
 
+def judge_refusal_reason(
+    store: TreeStore, pair: DuplicatePair, *, cutoff_years: int = 110
+) -> str:
+    """Why the judge must not run on this pair, or "" (GEN-153).
+
+    Checks both sides *and* every relative who would be named in
+    either judge record. The reason names the role, not the
+    person's name, so recording it cannot leak what it protects.
+    """
+    checks: list[tuple[str, str]] = [
+        (pair.person_a_id, "one side of the pair"),
+        (pair.person_b_id, "one side of the pair"),
+    ]
+    for person_id in (pair.person_a_id, pair.person_b_id):
+        for relative_id in sorted(_relative_ids(store, person_id)):
+            checks.append((relative_id, "a relative named in the record"))
+    for person_id, role in checks:
+        person = store.get_person(person_id)
+        if person is None:
+            continue
+        claims = store.list_claims(subject_id=person_id, subject_kind="person")
+        if privacy_module.is_possibly_living(
+            person, claims, cutoff_years=cutoff_years
+        ):
+            return (
+                f"judge refused: {role} is possibly living; "
+                "no LLM call made, fuzzy score stands (GEN-153)"
+            )
+    return ""
+
+
 def judge_pair(
-    store: TreeStore, pair: DuplicatePair, llm_client: LLMClient
+    store: TreeStore,
+    pair: DuplicatePair,
+    llm_client: LLMClient,
+    *,
+    cutoff_years: int = 110,
 ) -> DuplicatePair:
-    """Run the LLM judge on a pair (GEN-071).
+    """Run the LLM judge on a pair (GEN-071, guard GEN-153).
 
     Returns a new pair with ``llm_verdict``, ``llm_justification``,
-    and ``prompt_version`` set. A judge failure (endpoint error,
-    bad JSON, bad verdict) never raises and never drops the pair:
-    the pair is returned with ``llm_verdict=None`` and the failure
-    recorded as the justification, so the fuzzy score stands and a
-    human still reviews it.
+    ``prompt_version``, and ``model`` set. If either side — or any
+    relative named in either record — is possibly living, the
+    judge refuses before any prompt is built: no LLM call, fuzzy
+    score stands, ``judge_refused`` set. A judge failure (endpoint
+    error, bad JSON, bad verdict) likewise never raises and never
+    drops the pair.
     """
+    refusal = judge_refusal_reason(store, pair, cutoff_years=cutoff_years)
+    if refusal:
+        logger.info(
+            "duplicate judge refused for %s/%s: possibly living",
+            pair.person_a_id, pair.person_b_id,
+        )
+        return DuplicatePair(
+            person_a_id=pair.person_a_id,
+            person_b_id=pair.person_b_id,
+            score=pair.score,
+            factors=dict(pair.factors),
+            notes=dict(pair.notes),
+            method=pair.method,
+            llm_verdict=None,
+            llm_justification=refusal,
+            prompt_version=None,
+            judge_refused=True,
+            model="",
+        )
     record_a = person_record(store, pair.person_a_id)
     record_b = person_record(store, pair.person_b_id)
     prompt = build_duplicate_judge_prompt(
         record_a, record_b, pair.to_dict()
     )
+    model = llm_model_name(llm_client)
     try:
         raw = llm_client.complete_json(prompt)
         verdict = DuplicateVerdict.model_validate(raw)
@@ -648,6 +772,7 @@ def judge_pair(
             llm_verdict=None,
             llm_justification=f"judge failed ({exc}); fuzzy score stands",
             prompt_version=DUPLICATE_JUDGE_PROMPT_VERSION,
+            model=model,
         )
     return DuplicatePair(
         person_a_id=pair.person_a_id,
@@ -659,6 +784,7 @@ def judge_pair(
         llm_verdict=verdict.verdict,
         llm_justification=verdict.justification,
         prompt_version=DUPLICATE_JUDGE_PROMPT_VERSION,
+        model=model,
     )
 
 
@@ -688,6 +814,7 @@ def detect_duplicates(
     judge_now = llm_client is not None and duplicates.method in ("llm", "both")
     gate_by_threshold = duplicates.method != "llm" or not judge_now
     found: list[DuplicatePair] = []
+    cache = _ScoreCache(store)
     for person_a_id, person_b_id in find_candidate_pairs(
         store, birth_year_window=duplicates.birth_year_window
     ):
@@ -696,6 +823,7 @@ def detect_duplicates(
         pair = score_pair(
             store, person_a_id, person_b_id,
             birth_year_window=duplicates.birth_year_window,
+            _cache=cache,
         )
         pair = DuplicatePair(
             person_a_id=pair.person_a_id,
@@ -711,7 +839,10 @@ def detect_duplicates(
         if gate_by_threshold and pair.score < duplicates.review_threshold:
             continue
         if judge_now and llm_client is not None:
-            pair = judge_pair(store, pair, llm_client)
+            pair = judge_pair(
+                store, pair, llm_client,
+                cutoff_years=config.privacy.living_cutoff_years,
+            )
             if pair.llm_verdict == "different":
                 logger.info(
                     "duplicate judge: %s vs %s are different people "

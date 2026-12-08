@@ -167,16 +167,34 @@ def dfs_visit_index(store: TreeStore, root_id: str) -> dict[str, int]:
     return index
 
 
-def _base_score(store: TreeStore, task: ResearchTask, root_id: str) -> float:
+_DUPLICATE_SCORE_RE = re.compile(r"\(score (\d+)\)")
+
+
+def _base_score(
+    store: TreeStore, task: ResearchTask, root_id: str, config: AppConfig
+) -> float:
     """SPEC §10.1 base score, before decay.
 
     Type weight, plus a closeness bonus (closest generations first)
     and an "easiest wins" bonus (fewest attempts first).
+    ``duplicate_review`` tasks are score-scaled (GEN-155): the
+    fuzzy score is recovered from the due note and mapped through
+    ``queue.duplicate_task_priority``, so a queue of sibling/spouse
+    pairs cannot starve missing-event research. A duplicate task
+    with no recoverable score keeps the flat type weight.
     """
-    try:
-        base = float(queue_module.base_priority(task.type))
-    except ValueError:
-        base = 10.0  # legacy "search" log tasks: plan last
+    base: float | None = None
+    if task.type == "duplicate_review":
+        match = _DUPLICATE_SCORE_RE.search(task.due_note or "")
+        if match is not None:
+            base = queue_module.duplicate_task_priority(
+                int(match.group(1)), config
+            )
+    if base is None:
+        try:
+            base = float(queue_module.base_priority(task.type))
+        except ValueError:
+            base = 10.0  # legacy "search" log tasks: plan last
     if task.person_id is not None:
         depth = person_depth(store, task.person_id, root_id)
         if depth is not None:
@@ -196,7 +214,7 @@ def score_task(
     """
     research = config.research
     root_id = config.tree.root_person_id
-    base = _base_score(store, task, root_id)
+    base = _base_score(store, task, root_id, config)
     if task.person_id is None:
         distance: int | None = 0
     else:

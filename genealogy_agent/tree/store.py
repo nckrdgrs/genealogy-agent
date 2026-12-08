@@ -51,7 +51,7 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import DateTime as SADateTime
-from sqlalchemy import Engine, create_engine, select
+from sqlalchemy import Engine, create_engine, event, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from genealogy_agent.evidence import vault as vault_module
@@ -131,6 +131,20 @@ class TreeStore:
         self.actor = actor
         self.run_id = run_id or get_run_id()
         self._engine: Engine = create_engine(f"sqlite:///{self.db_path}")
+
+        @event.listens_for(self._engine, "connect")
+        def _sqlite_pragmas(dbapi_connection: Any, _record: Any) -> None:
+            # GEN-156 (halftime hardening): enforce the foreign
+            # keys the schema declares, WAL so the web UI and a
+            # worker run do not block each other on reads, and a
+            # busy timeout instead of an instant "database is
+            # locked" when two writers collide.
+            cursor = dbapi_connection.cursor()
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA busy_timeout=5000")
+            cursor.close()
+
         self._sessions: sessionmaker[Session] = sessionmaker(
             bind=self._engine, expire_on_commit=False
         )
@@ -141,6 +155,22 @@ class TreeStore:
     def init_db(self) -> list[str]:
         """Apply pending migrations (001 creates the Sprint 1 schema)."""
         return apply_migrations(self._engine)
+
+    def checkpoint(self) -> None:
+        """Fold the WAL back into ``tree.db`` (GEN-156).
+
+        Backup copies the single ``tree.db`` file; without a
+        checkpoint, recent commits could live only in
+        ``tree.db-wal`` and the copy would be stale.
+        """
+        with self._engine.connect() as connection:
+            connection.execute(text("PRAGMA wal_checkpoint(TRUNCATE)"))
+
+    def pragma(self, name: str) -> str:
+        """One SQLite PRAGMA value on a store connection (tests/status)."""
+        with self._engine.connect() as connection:
+            row = connection.execute(text(f"PRAGMA {name}")).fetchone()
+            return str(row[0]) if row is not None else ""
 
     @contextmanager
     def session(self) -> Iterator[Session]:
@@ -1650,9 +1680,12 @@ class TreeStore:
             snap_external_ids: list[dict[str, Any]] = []
             snap_deleted_external_ids: list[dict[str, Any]] = []
             snap_variants: list[dict[str, Any]] = []
+            snap_events: list[dict[str, Any]] = []
+            snap_tasks: list[dict[str, Any]] = []
             created_aka_variant_id: str | None = None
             moved: dict[str, list[str]] = {
-                "claims": [], "memberships": [], "external_ids": [], "name_variants": []
+                "claims": [], "memberships": [], "external_ids": [],
+                "name_variants": [], "events": [], "research_tasks": [],
             }
             affected_types: set[str] = set()
             for claim in session.scalars(
@@ -1702,6 +1735,21 @@ class TreeStore:
                 snap_variants.append(row_to_dict(variant))
                 variant.person_id = keep_id
                 moved["name_variants"].append(variant.id)
+            # Events and research tasks also reference the person
+            # by FK (GEN-156: foreign_keys=ON exposes this — a
+            # merge used to leave them dangling). Re-point both.
+            for event_row in session.scalars(
+                select(Event).where(Event.person_id == remove_id)
+            ).all():
+                snap_events.append(row_to_dict(event_row))
+                event_row.person_id = keep_id
+                moved["events"].append(event_row.id)
+            for task_row in session.scalars(
+                select(ResearchTask).where(ResearchTask.person_id == remove_id)
+            ).all():
+                snap_tasks.append(row_to_dict(task_row))
+                task_row.person_id = keep_id
+                moved["research_tasks"].append(task_row.id)
             removed_name = (
                 f"{remove.given_names} {remove.surname}".strip()
             )
@@ -1736,6 +1784,8 @@ class TreeStore:
             before["external_ids"] = snap_external_ids
             before["deleted_external_ids"] = snap_deleted_external_ids
             before["name_variants"] = snap_variants
+            before["events"] = snap_events
+            before["research_tasks"] = snap_tasks
             before["created_aka_variant_id"] = created_aka_variant_id
             self._audit(
                 session, action="merge_persons", entity_type="person",
@@ -1899,7 +1949,7 @@ class TreeStore:
         restored: dict[str, int] = {
             "claims": 0, "memberships": 0, "external_ids": 0,
             "name_variants": 0, "deleted_memberships": 0,
-            "deleted_external_ids": 0,
+            "deleted_external_ids": 0, "events": 0, "research_tasks": 0,
         }
         session.add(self._row_from_dict(Person, removed))
         session.flush()
@@ -1944,6 +1994,20 @@ class TreeStore:
                 continue
             variant.person_id = removed_id
             restored["name_variants"] += 1
+        for snapshot in before.get("events") or []:
+            event_row = session.get(Event, str(snapshot.get("id") or ""))
+            if event_row is None:
+                continue
+            event_row.person_id = removed_id
+            restored["events"] += 1
+        for snapshot in before.get("research_tasks") or []:
+            task_row = session.get(
+                ResearchTask, str(snapshot.get("id") or "")
+            )
+            if task_row is None:
+                continue
+            task_row.person_id = removed_id
+            restored["research_tasks"] += 1
         created_aka = before.get("created_aka_variant_id")
         if created_aka:
             aka = session.get(NameVariant, str(created_aka))

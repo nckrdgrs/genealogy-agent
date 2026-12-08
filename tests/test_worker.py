@@ -8,6 +8,7 @@ from genealogy_agent.research import hypotheses as hyp_module
 from genealogy_agent.research import queue as queue_module
 from genealogy_agent.research.adapters import (
     AdapterRateLimited,
+    ClaimCandidate,
     MockAdapter,
     SearchResult,
 )
@@ -35,11 +36,9 @@ class FakeClock:
 def _birth_result():
     return SearchResult(
         title="Birth register — Samuel Hawthorne, 1880, Millbrook",
-        fields={
-            "claim_type": "birth",
-            "date_raw": "1880",
-            "place_raw": "Millbrook",
-        },
+        claim=ClaimCandidate(
+            claim_type="birth", date_raw="1880", place_raw="Millbrook"
+        ),
     )
 
 

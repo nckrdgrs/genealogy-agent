@@ -25,13 +25,20 @@ One task, bounded, resumable, idempotent:
   as a lead; discard (<40) is recorded and logged, never proposed.
   Auto-add stays OFF by default (D9/spec).
 - **Privacy**: a possibly-living person is never sent to an
-  adapter (Sprint 1 guard) — the task is blocked instead.
+  adapter (Sprint 1 guard) — the task is blocked instead. The
+  same guard holds at the LLM boundary (GEN-153): the worker
+  judge refuses, without calling, when the hypothesis or record
+  names a possibly-living relative; the duplicate judge refuses
+  likewise. Refusals are recorded on the finding.
 
 The worker judges each result with the LLM client when one is
-given (``complete_json`` returning ``{"supports", "contradicts",
-"reason"}``). Without a judge, results are recorded as leads and
-nothing is proposed. Real adapters arrive in Sprint 5; until then
-the worker runs against mock adapters.
+given (versioned prompt ``v1``, Pydantic-validated
+``{"supports", "contradicts", "reason"}`` — GEN-160; prompt
+version + model are recorded with each judged finding). Without
+a judge, results are recorded as leads and nothing is proposed.
+Searches are structured :class:`SearchQuery` objects (GEN-154).
+Real adapters arrive in Sprint 5; until then the worker runs
+against mock adapters.
 """
 
 from __future__ import annotations
@@ -41,11 +48,14 @@ import logging
 import re
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any, cast
 
+from pydantic import BaseModel, ConfigDict, StrictBool
+
 from genealogy_agent.config import AppConfig
-from genealogy_agent.llm.client import LLMClient
+from genealogy_agent.llm.client import LLMClient, llm_model_name
 from genealogy_agent.research import duplicates as duplicates_module
 from genealogy_agent.research import hypotheses as hypotheses_module
 from genealogy_agent.research import queue as queue_module
@@ -53,6 +63,7 @@ from genealogy_agent.research.adapters import (
     AdapterBlockedError,
     MockAdapter,
     SearchAdapter,
+    SearchQuery,
     SearchResult,
 )
 from genealogy_agent.research.cache import (
@@ -81,11 +92,68 @@ from genealogy_agent.tree.models import ResearchTask
 from genealogy_agent.tree.schemas import ClaimCreate, FindingCreate, FindingOutcome
 from genealogy_agent.tree.store import TreeStore
 
-__all__ = ["Worker"]
+__all__ = [
+    "WORKER_JUDGE_PROMPT_VERSION",
+    "Worker",
+    "WorkerJudgeVerdict",
+    "build_worker_judge_prompt",
+]
 
 logger = logging.getLogger(__name__)
 
 NEXT_TRY_DAYS = 90
+
+# Versioned worker-judge prompt (GEN-160 / GEN-091), like the
+# duplicate judge's v1. Bump on any wording change; the version
+# and model are recorded with each judged finding.
+WORKER_JUDGE_PROMPT_VERSION = "v1"
+
+
+class WorkerJudgeVerdict(BaseModel):
+    """The worker judge's answer, Pydantic-validated (GEN-160).
+
+    Extra keys are ignored, deliberately: models like to add a
+    ``confidence`` number, and it must never be used — the score
+    comes from the deterministic D6 scorer, never the LLM.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    # StrictBool: "yes"/1 from a sloppy model is a judge failure
+    # (recorded as a lead), never silently coerced to True.
+    supports: StrictBool
+    contradicts: StrictBool
+    reason: str = ""
+
+
+def build_worker_judge_prompt(hypothesis_statement: str, result: SearchResult) -> str:
+    """The versioned worker-judge prompt (GEN-160, prompt v1)."""
+    return (
+        f"Hypothesis: {hypothesis_statement}\n"
+        f"Record: {result.title} — {result.snippet}\n"
+        "Does this record support the hypothesis, contradict it, "
+        "or neither? Reply as JSON: "
+        '{"supports": bool, "contradicts": bool, "reason": "..."}'
+    )
+
+
+@dataclass(frozen=True)
+class _JudgeOutcome:
+    """One judge decision plus its audit metadata (GEN-153/160)."""
+
+    verdict: str  # supports | contradicts | neither
+    note: str
+    prompt_version: str | None = None
+    model: str = ""
+    refused: bool = False
+
+    def breakdown(self) -> dict[str, Any]:
+        return {
+            "verdict": self.verdict,
+            "prompt_version": self.prompt_version,
+            "model": self.model,
+            "refused": self.refused,
+        }
 
 
 def _finding_breakdown(finding: Any) -> dict[str, Any]:
@@ -346,11 +414,8 @@ class Worker:
             "task %s hypothesis %s: %s",
             task.id, hypothesis.id, variants_log_line(variants),
         )
-        queries: list[str | None] = [variant.value for variant in variants]
-        if not queries:
-            queries = [None]
-        for query_or_none in queries:
-            query = query_or_none if query_or_none is not None else hypothesis.statement
+        queries = self._build_queries(task, hypothesis, person, variants)
+        for query in queries:
             parked = self._check_bounds(task, deadline, state)
             if parked is not None:
                 return parked
@@ -376,28 +441,108 @@ class Worker:
                 )
         return None
 
+    def _relative_persons(self, person: Any) -> list[Any]:
+        """Family members of ``person`` (for guards and queries)."""
+        relatives: list[Any] = []
+        if person is None:
+            return relatives
+        for membership in self.store.list_person_families(person.id):
+            for other in self.store.list_family_members(membership.family_id):
+                if other.person_id == person.id:
+                    continue
+                relative = self.store.get_person(other.person_id)
+                if relative is not None and relative.id not in {
+                    r.id for r in relatives
+                }:
+                    relatives.append(relative)
+        return relatives
+
+    def _is_possibly_living(self, person: Any) -> bool:
+        claims = self.store.list_claims(
+            subject_id=person.id, subject_kind="person"
+        )
+        return privacy_module.is_possibly_living(
+            person, claims,
+            cutoff_years=self.config.privacy.living_cutoff_years,
+        )
+
+    def _build_queries(
+        self,
+        task: ResearchTask,
+        hypothesis: Any,
+        person: Any,
+        variants: list[Any],
+    ) -> list[SearchQuery]:
+        """Structured queries for one hypothesis (GEN-154).
+
+        One query per name variant. Relatives are filtered to the
+        not-possibly-living (GEN-153: an adapter never receives
+        living-person data), and keywords carry event terms only,
+        never hypothesis text.
+        """
+        date_range = self._date_range_from(hypothesis.statement)
+        event_type = ""
+        note = task.due_note or ""
+        if note.startswith("missing "):
+            event_type = note[len("missing ") :].split()[0]
+        elif note.startswith("unsourced ") and note.endswith(" claim"):
+            event_type = note[len("unsourced ") : -len(" claim")]
+        relatives = self._relative_persons(person)
+        safe_relatives = tuple(
+            person_display_name(r)
+            for r in relatives
+            if not self._is_possibly_living(r)
+        )
+        # Keywords are event terms only — never the hypothesis
+        # statement, which could name a living relative (GEN-153)
+        # and would make every hypothesis a distinct cache key.
+        keywords = (f"{event_type} record",) if event_type else ()
+        place = ""
+        if person is not None:
+            for claim in self.store.list_claims(
+                subject_id=person.id, subject_kind="person"
+            ):
+                if claim.place_raw:
+                    place = claim.place_raw
+                    break
+        names = (person_display_name(person),) if person is not None else ()
+        variant_values = [v.value for v in variants] or [""]
+        return [
+            SearchQuery(
+                names=names,
+                variants=(value,) if value else (),
+                date_range=date_range,
+                place=place,
+                event_type=event_type,
+                relatives=safe_relatives,
+                keywords=keywords,
+            )
+            for value in variant_values
+        ]
+
     def _search_once(
         self,
         task: ResearchTask,
         hypothesis: Any,
         person: Any,
-        query: str,
+        query: SearchQuery,
         deadline: float,
         state: dict[str, Any],
     ) -> dict[str, Any] | None:
         """One query against every usable adapter. Returns a park summary, or None."""
         store = self.store
-        date_range = self._date_range_from(hypothesis.statement)
+        date_range = query.date_range
+        query_text = query.primary_text or hypothesis.statement
         for adapter in self.adapters:
             if adapter.name in self._blocked_adapters:
                 continue
-            if self._already_searched(hypothesis.id, query, adapter.name):
+            if self._already_searched(hypothesis.id, query_text, adapter.name):
                 continue
             parked = self._check_bounds(task, deadline, state)
             if parked is not None:
                 return parked
             try:
-                results, from_cache = self._cached_search(adapter, query, date_range)
+                results, from_cache = self._cached_search(adapter, query)
             except AdapterBlockedError as exc:
                 logger.warning("adapter %s blocked: %s", adapter.name, exc)
                 self._blocked_adapters.add(adapter.name)
@@ -406,21 +551,21 @@ class Worker:
                 state["searches"] += 1
             if not results:
                 self._write_finding(
-                    store, hypothesis, adapter.name, query, date_range,
+                    store, hypothesis, adapter.name, query_text, date_range,
                     outcome="no_result",
-                    summary=f"[{adapter.name}] {query} ({date_range}): no result",
+                    summary=f"[{adapter.name}] {query_text} ({date_range}): no result",
                     confidence=0,
                 )
                 state["findings"] += 1
                 continue
             for result in results:
-                judged = self._judge(hypothesis, result, state)
+                judged = self._judge(person, hypothesis, result, state)
                 if judged is None:  # LLM bound hit while judging
                     parked = self._check_bounds(task, deadline, state)
                     if parked is not None:
                         return parked
                     continue
-                verdict, note = judged
+                verdict, note = judged.verdict, judged.note
                 scored = self._score_result(
                     task, hypothesis, person, adapter.name, result
                 )
@@ -430,15 +575,18 @@ class Worker:
                     auto_add_enabled=self.config.research.auto_add_enabled,
                 )
                 finding = self._write_finding(
-                    store, hypothesis, adapter.name, query, date_range,
+                    store, hypothesis, adapter.name, query_text, date_range,
                     outcome=outcome,
                     summary=(
-                        f"[{adapter.name}] {query} ({date_range}): "
+                        f"[{adapter.name}] {query_text} ({date_range}): "
                         f"{result.title} — {note} "
                         f"(score {scored.score}, band {scored.band})"
                     ),
                     confidence=scored.score,
-                    score_breakdown={"scoring": scored.breakdown},
+                    score_breakdown={
+                        "scoring": scored.breakdown,
+                        "judge": judged.breakdown(),
+                    },
                 )
                 state["findings"] += 1
                 if outcome == "discarded":
@@ -494,9 +642,15 @@ class Worker:
         person_b = (
             store.get_person(person_b_id) if person_b_id else None
         )
-        if person_a is None or person_b is None:
-            # One side is gone (already merged, or deleted): the pair
-            # is resolved; there is nothing left to work.
+        if (
+            person_a is None
+            or person_b is None
+            or person_a.id == person_b.id
+        ):
+            # One side is gone (already merged, or deleted), or the
+            # merge re-pointed this task at the surviving person so
+            # both sides now resolve to them: the pair is resolved;
+            # there is nothing left to work.
             store.set_task_status(task.id, "done", actor=self.actor)
             state["status"] = "done"
             logger.info(
@@ -542,17 +696,28 @@ class Worker:
             parked = self._check_bounds(task, deadline, state)
             if parked is not None:
                 return parked
-            state["llm_calls"] += 1
+            # GEN-153: a refused judge makes no LLM call, so it
+            # must not consume the LLM bound either.
+            refusal = duplicates_module.judge_refusal_reason(
+                store, pair,
+                cutoff_years=self.config.privacy.living_cutoff_years,
+            )
+            if not refusal:
+                state["llm_calls"] += 1
             pair = duplicates_module.judge_pair(
-                store, pair, self.llm_client
+                store, pair, self.llm_client,
+                cutoff_years=self.config.privacy.living_cutoff_years,
             )
         name_a = person_display_name(person_a)
         name_b = person_display_name(person_b)
-        judge_note = (
-            f"judge: {pair.llm_verdict} ({pair.llm_justification})"
-            if pair.llm_verdict is not None
-            else "judge: not run"
-        )
+        if pair.judge_refused:
+            judge_note = f"judge: refused ({pair.llm_justification})"
+        elif pair.llm_verdict is not None:
+            judge_note = (
+                f"judge: {pair.llm_verdict} ({pair.llm_justification})"
+            )
+        else:
+            judge_note = "judge: not run"
         summary = (
             f"Duplicate: {name_a} vs {name_b} — fuzzy score "
             f"{pair.score} ({pair.method}); {judge_note}"
@@ -746,21 +911,25 @@ class Worker:
     # -- searching helpers -------------------------------------------------
 
     def _cached_search(
-        self, adapter: SearchAdapter, query: str, date_range: str
+        self, adapter: SearchAdapter, query: SearchQuery
     ) -> tuple[list[SearchResult], bool]:
         """Search via the cache. Returns ``(results, from_cache)``.
 
         Only a real adapter call consumes the per-task search
-        budget; a cache hit is free (GEN-049).
+        budget; a cache hit is free (GEN-049). The rate limiter
+        honours the larger of the configured interval and the
+        adapter's own ``rate_limit_seconds()`` (GEN-154).
         """
         cached = self.cache.lookup(query, adapter.name)
         if cached is not None:
-            logger.info("cache hit: %s / %s", adapter.name, query)
+            logger.info("cache hit: %s / %s", adapter.name, query.primary_text)
             return [result_from_dict(item) for item in cached], True
-        self.rate_limiter.acquire(adapter.name)
+        self.rate_limiter.acquire(
+            adapter.name, min_interval_seconds=adapter.rate_limit_seconds()
+        )
         results = call_with_backoff(
             adapter.name,
-            lambda: adapter.search(query, date_range=date_range),
+            lambda: adapter.search(query),
             sleep=self.sleep,
         )
         self.cache.record(query, adapter.name, results)
@@ -793,45 +962,90 @@ class Worker:
 
     def _judge(
         self,
+        person: Any,
         hypothesis: Any,
         result: SearchResult,
         state: dict[str, Any],
-    ) -> tuple[str, str] | None:
+    ) -> _JudgeOutcome | None:
         """Ask the LLM judge whether a result supports the hypothesis.
 
-        Returns ``(verdict, reason)`` with verdict one of
-        ``"supports"``, ``"contradicts"``, ``"neither"``, or ``None``
-        when the LLM-call bound was hit (the caller re-checks
-        bounds). Without a judge, results are leads — never
-        proposals. The judge's verdict is used; its confidence
-        number is not — the score comes from the deterministic D6
-        scorer, never from the LLM (GEN-060–063).
+        Versioned prompt (v1), Pydantic-validated verdict, prompt
+        version + model recorded on the finding (GEN-160). Returns
+        ``None`` when the LLM-call bound was hit (the caller
+        re-checks bounds). Without a judge, results are leads —
+        never proposals.
+
+        Privacy at the boundary (GEN-153): if the subject or any
+        relative named in the hypothesis/record is possibly
+        living, the judge refuses *before* any prompt is sent —
+        no LLM call, no bound consumed, refusal recorded, result
+        kept as a lead. The judge's verdict is used; its
+        confidence number is not — the score comes from the
+        deterministic D6 scorer, never from the LLM (GEN-060–063).
         """
         if self.llm_client is None:
-            return ("neither", "no LLM judge configured; recorded as a lead")
+            return _JudgeOutcome(
+                "neither", "no LLM judge configured; recorded as a lead"
+            )
+        relatives = self._relative_persons(person)
+        named = [person, *relatives] if person is not None else relatives
+        claims_by_person = {
+            p.id: self.store.list_claims(subject_id=p.id, subject_kind="person")
+            for p in named
+        }
+        prompt_text = (
+            f"{hypothesis.statement}\n{result.title}\n{result.snippet}"
+        )
+        living_named = privacy_module.living_names_in_text(
+            prompt_text, named, claims_by_person,
+            cutoff_years=self.config.privacy.living_cutoff_years,
+        )
+        if living_named or (
+            person is not None and self._is_possibly_living(person)
+        ):
+            logger.info(
+                "worker judge refused: possibly-living person named "
+                "in hypothesis/record; no LLM call made"
+            )
+            return _JudgeOutcome(
+                "neither",
+                "judge refused: possibly-living person named in the "
+                "hypothesis or record; no LLM call made, recorded "
+                "as a lead (GEN-153)",
+                prompt_version=None,
+                model="",
+                refused=True,
+            )
         if state["llm_calls"] >= self.config.research.max_llm_calls_per_task:
             return None
         state["llm_calls"] += 1
-        prompt = (
-            f"Hypothesis: {hypothesis.statement}\n"
-            f"Record: {result.title} — {result.snippet}\n"
-            "Does this record support the hypothesis, contradict it, "
-            "or neither? Reply as JSON: "
-            '{"supports": bool, "contradicts": bool, "reason": "..."}'
-        )
+        prompt = build_worker_judge_prompt(hypothesis.statement, result)
+        model = llm_model_name(self.llm_client)
         try:
-            judged = self.llm_client.complete_json(prompt)
+            raw = self.llm_client.complete_json(prompt)
+            judged = WorkerJudgeVerdict.model_validate(raw)
         except Exception as exc:
             logger.warning("LLM judge failed: %s", exc)
-            return ("neither", f"judge failed ({exc}); recorded as a lead")
-        supports = bool(judged.get("supports", False))
-        contradicts = bool(judged.get("contradicts", False))
-        reason = str(judged.get("reason", "") or "")
-        if contradicts:
-            return ("contradicts", reason or "record contradicts it")
-        if supports:
-            return ("supports", reason or "record supports it")
-        return ("neither", reason or "record neither supports nor refutes it")
+            return _JudgeOutcome(
+                "neither",
+                f"judge failed ({exc}); recorded as a lead",
+                prompt_version=WORKER_JUDGE_PROMPT_VERSION,
+                model=model,
+            )
+        if judged.contradicts:
+            verdict, fallback = "contradicts", "record contradicts it"
+        elif judged.supports:
+            verdict, fallback = "supports", "record supports it"
+        else:
+            verdict, fallback = (
+                "neither", "record neither supports nor refutes it"
+            )
+        return _JudgeOutcome(
+            verdict,
+            judged.reason or fallback,
+            prompt_version=WORKER_JUDGE_PROMPT_VERSION,
+            model=model,
+        )
 
     def _write_finding(
         self,
@@ -871,20 +1085,23 @@ class Worker:
         *,
         confidence: int,
     ) -> dict[str, Any] | None:
-        """The ``add_claim`` change a supported result implies, if any."""
-        fields = dict(result.fields)
-        claim_type = str(fields.pop("claim_type", "") or "")
-        if not claim_type or task.person_id is None:
+        """The ``add_claim`` change a supported result implies, if any.
+
+        The typed :class:`ClaimCandidate` is the claim source
+        (GEN-154); there is no untyped fields dict to sniff.
+        """
+        claim = result.claim
+        if claim is None or not claim.claim_type or task.person_id is None:
             return None
         return {
             "action": "add_claim",
             "claim": {
                 "subject_id": task.person_id,
                 "subject_kind": "person",
-                "claim_type": claim_type,
-                "value_raw": str(fields.pop("value_raw", "") or ""),
-                "date_raw": str(fields.pop("date_raw", "") or ""),
-                "place_raw": str(fields.pop("place_raw", "") or ""),
+                "claim_type": claim.claim_type,
+                "value_raw": claim.value_raw,
+                "date_raw": claim.date_raw,
+                "place_raw": claim.place_raw,
                 "status": "proposed",
                 "confidence": confidence,
             },

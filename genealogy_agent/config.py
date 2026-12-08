@@ -10,9 +10,12 @@ Rules:
   error at startup instead of being silently ignored.
 - A missing ``config.yaml`` is not an error: built-in defaults (identical
   to ``config.example.yaml``) are used and the caller is told so.
-- ``.env`` is parsed for secrets only (e.g. ``GENEALOGY_LLM_API_KEY``).
-  Secret *values* are never logged; only the fact that a key is set/unset
-  may be reported.
+- ``.env`` is parsed (via python-dotenv) for secrets only (e.g.
+  ``GENEALOGY_LLM_API_KEY``). Secret *values* are never logged; only
+  the fact that a key is set/unset may be reported.
+- Relative ``paths.*`` values resolve against the directory holding
+  the config file, not the process cwd (GEN-159), so running the CLI
+  from another directory cannot silently open a different tree.
 """
 
 from __future__ import annotations
@@ -23,6 +26,8 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
+from dotenv import dotenv_values
+from dotenv import load_dotenv as _dotenv_load
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 __all__ = [
@@ -41,6 +46,7 @@ __all__ = [
     "find_config_file",
     "load_config",
     "load_dotenv",
+    "resolve_config_paths",
 ]
 
 _QUIET_HOURS_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$")
@@ -166,6 +172,17 @@ class DuplicatesConfig(_StrictModel):
     # people whose birth-year ranges are further apart than this
     # are never even compared.
     birth_year_window: int = Field(default=10, ge=0, le=100)
+    # Duplicate-task priority tuning (GEN-155, halftime hardening):
+    # a duplicate_review task's planner base priority is
+    # ``task_priority_base + task_priority_per_point * fuzzy_score``
+    # (before closeness/attempt bonuses and D10 decay), instead of
+    # the flat SPEC §10.1 type weight of 90. At the defaults a
+    # review-threshold pair (60) bases at 46 and a merge-threshold
+    # pair (85) at 61, so a queue full of sibling/spouse pairs no
+    # longer starves missing-event research (G1), while a
+    # near-certain duplicate still plans early. Owner-correctable.
+    task_priority_base: float = Field(default=10.0, ge=0.0, le=100.0)
+    task_priority_per_point: float = Field(default=0.6, ge=0.0, le=2.0)
 
 
 class ExecutionConfig(_StrictModel):
@@ -198,8 +215,12 @@ class SourcesConfig(_StrictModel):
 
 
 class PrivacyConfig(_StrictModel):
+    # Possibly-living persons are always private (GEN-016/153):
+    # there is deliberately no ``private_by_default`` off-switch
+    # (the dead key was removed in GEN-159 — flipping it used to
+    # do nothing, which was worse than not having it). The cutoff
+    # is the only privacy knob.
     living_cutoff_years: int = Field(default=110, ge=0)
-    private_by_default: bool = True
 
 
 class PathsConfig(_StrictModel):
@@ -289,12 +310,34 @@ def load_config(path: str | Path | None = None) -> tuple[AppConfig, Path | None]
     return config, config_path
 
 
+def resolve_config_paths(
+    config: AppConfig, config_path: Path | None
+) -> AppConfig:
+    """Resolve relative ``paths.*`` against the config file (GEN-159).
+
+    A relative ``data_dir`` used to resolve against the process cwd,
+    so ``genealogy status`` from another directory silently showed a
+    different (empty) tree. Now relative paths anchor at the
+    directory holding ``config.yaml``; with no config file they
+    anchor at the cwd (the built-in defaults' old behaviour).
+    Absolute paths are untouched. Mutates and returns ``config``.
+    """
+    base = config_path.resolve().parent if config_path is not None else Path.cwd()
+    for field in ("data_dir", "evidence_dir", "logs_dir"):
+        value = Path(getattr(config.paths, field))
+        if not value.is_absolute():
+            setattr(config.paths, field, str(base / value))
+    return config
+
+
 def load_dotenv(path: str | Path | None = None) -> dict[str, str]:
     """Load KEY=VALUE pairs from a .env file into os.environ (no overwrite).
 
-    Only sets variables that are not already present in the environment.
-    Returns the variables that were set. Secret values are returned to the
-    caller for use, and must never be logged by the caller.
+    Parsing is python-dotenv's (GEN-159 deleted the hand-rolled
+    parser that duplicated it with different edge cases). Only sets
+    variables that are not already present in the environment.
+    Returns the variables that were set. Secret values are returned
+    to the caller for use, and must never be logged by the caller.
     """
     env_path = Path(path) if path is not None else Path.cwd() / ".env"
     if not env_path.is_file():
@@ -302,17 +345,11 @@ def load_dotenv(path: str | Path | None = None) -> dict[str, str]:
         env_path = repo_env if repo_env.is_file() else env_path
     if not env_path.is_file():
         return {}
-    loaded: dict[str, str] = {}
-    for line in env_path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        key = key.strip()
-        if key.startswith("export "):
-            key = key[len("export ") :].strip()
-        value = value.strip().strip('"').strip("'")
-        if key and key not in os.environ:
-            os.environ[key] = value
-            loaded[key] = value
-    return loaded
+    values = dotenv_values(env_path)
+    before = set(os.environ)
+    _dotenv_load(env_path, override=False)
+    return {
+        key: value
+        for key, value in values.items()
+        if value is not None and key not in before and key in os.environ
+    }

@@ -27,12 +27,12 @@ nothing the second time.
 
 from __future__ import annotations
 
+import json
 import re
 
 from genealogy_agent.config import AppConfig, default_config
 from genealogy_agent.research import duplicates as duplicates_module
 from genealogy_agent.tree import conflicts as conflicts_module
-from genealogy_agent.tree import review as review_module
 from genealogy_agent.tree.models import ResearchTask
 from genealogy_agent.tree.schemas import ResearchTaskCreate
 from genealogy_agent.tree.store import TreeStore
@@ -40,7 +40,9 @@ from genealogy_agent.tree.store import TreeStore
 __all__ = [
     "TASK_STATUSES",
     "TASK_TYPES",
+    "base_priority",
     "create_task",
+    "duplicate_task_priority",
     "list_queue",
     "scan_gaps",
     "set_task_status",
@@ -68,6 +70,12 @@ _LEGACY_TYPES = frozenset({"search"})
 # Base priorities for gap tasks (SPEC §10.1 order, before decay).
 # Conflicts first, then brick walls, then missing events for the
 # closest generations, then unsourced facts, then the rest.
+# ``duplicate_review`` is the exception since GEN-155: its flat 90
+# let every sibling/spouse pair outrank missing-event research
+# (21 such tasks on the golden fixture), so duplicate tasks are
+# score-scaled instead — see duplicate_task_priority(). The 90
+# remains only as the fallback for a duplicate task whose score
+# cannot be recovered from its due note.
 _BASE_PRIORITY = {
     "conflict": 100,
     "duplicate_review": 90,
@@ -84,6 +92,22 @@ def base_priority(task_type: str) -> int:
     if task_type not in _BASE_PRIORITY:
         raise ValueError(f"unknown task type: {task_type!r}")
     return _BASE_PRIORITY[task_type]
+
+
+def duplicate_task_priority(score: int, config: AppConfig) -> float:
+    """Planner base priority for a duplicate pair (GEN-155).
+
+    ``task_priority_base + task_priority_per_point * score`` from
+    config (defaults 10 + 0.6·score): a review-threshold pair (60)
+    bases at 46, the planted distractor (67) at 50.2, a
+    merge-threshold pair (85) at 61 — so missing-event research
+    (base 60) is no longer starved by sibling/spouse pairs, while
+    a near-certain duplicate still plans early. Owner-correctable
+    in config; the planner adds closeness/attempt bonuses and D10
+    decay on top, as for every task.
+    """
+    duplicates = config.duplicates
+    return duplicates.task_priority_base + duplicates.task_priority_per_point * score
 
 
 def create_task(
@@ -139,24 +163,24 @@ def list_queue(
     return store.list_research_tasks(status=status)
 
 
-def _has_live_task(
-    store: TreeStore, task_type: str, person_id: str | None, due_note: str
-) -> bool:
-    """True when a non-done task already covers this gap.
+def _live_task_keys(
+    store: TreeStore,
+) -> set[tuple[str, str | None, str]]:
+    """Keys of every non-done task: (type, person_id, due note).
 
     Parked and blocked tasks count: the gap is already tracked, and
     re-scanning must not open a duplicate for it. (The planner
     appends a ``[parked: ...]`` note to a parked task's due note, so
-    the comparison strips that suffix first.)
+    the comparison strips that suffix first.) Built once per scan
+    (GEN-161): checking per gap by re-listing every task made
+    ``scan_gaps`` quadratic at scale.
     """
-    wanted = re.sub(r" \[parked: [^\]]*\]$", "", due_note)
+    keys: set[tuple[str, str | None, str]] = set()
     for status in ("open", "in_progress", "parked", "blocked"):
         for task in store.list_research_tasks(status=status):
-            if task.type != task_type or task.person_id != person_id:
-                continue
-            if re.sub(r" \[parked: [^\]]*\]$", "", task.due_note) == wanted:
-                return True
-    return False
+            note = re.sub(r" \[parked: [^\]]*\]$", "", task.due_note)
+            keys.add((task.type, task.person_id, note))
+    return keys
 
 
 def _scan_duplicates(
@@ -174,24 +198,27 @@ def _scan_duplicates(
     :func:`detect_duplicates`).
     """
     created = 0
+    live_keys = _live_task_keys(store)
+    pending_merges = {
+        (change.get("keep_person_id"), change.get("remove_person_id"))
+        for proposal in store.list_proposals(status="pending")
+        for change in [json.loads(proposal.change_json)]
+        if change.get("action") == "merge_persons"
+    }
     for pair in duplicates_module.detect_duplicates(store, config):
         keep_id, remove_id = duplicates_module.choose_keep_remove(
             store, pair.person_a_id, pair.person_b_id
         )
-        change = {
-            "action": "merge_persons",
-            "keep_person_id": keep_id,
-            "remove_person_id": remove_id,
-        }
-        if review_module.find_proposal_with_change(
-            store, change, status="pending"
-        ):
+        if (keep_id, remove_id) in pending_merges:
             continue
         note = duplicates_module.format_duplicate_note(pair)
-        if _has_live_task(store, "duplicate_review", pair.person_a_id, note):
+        key = ("duplicate_review", pair.person_a_id, note)
+        if key in live_keys:
             continue
+        live_keys.add(key)
         create_task(
             store, "duplicate_review", person_id=pair.person_a_id,
+            priority=round(duplicate_task_priority(pair.score, config)),
             due_note=note, actor=actor,
         )
         created += 1
@@ -221,6 +248,7 @@ def scan_gaps(
     counts gaps that already have an open (or in-progress) task.
     """
     app_config = config if config is not None else default_config()
+    live_keys = _live_task_keys(store)
     created = 0
     skipped = 0
     for person in store.list_persons():
@@ -228,25 +256,27 @@ def scan_gaps(
         live = [c for c in claims if c.status != "rejected"]
         if not any(c.claim_type == "birth" for c in live):
             note = "missing birth"
-            if _has_live_task(store, "missing_event", person.id, note):
+            if ("missing_event", person.id, note) in live_keys:
                 skipped += 1
             else:
                 create_task(
                     store, "missing_event", person_id=person.id,
                     due_note=note, actor=actor,
                 )
+                live_keys.add(("missing_event", person.id, note))
                 created += 1
         if person.status == "deceased" and not any(
             c.claim_type == "death" for c in live
         ):
             note = "missing death"
-            if _has_live_task(store, "missing_event", person.id, note):
+            if ("missing_event", person.id, note) in live_keys:
                 skipped += 1
             else:
                 create_task(
                     store, "missing_event", person_id=person.id,
                     due_note=note, actor=actor,
                 )
+                live_keys.add(("missing_event", person.id, note))
                 created += 1
         for claim in live:
             if claim.status not in ("approved", "preferred"):
@@ -254,13 +284,14 @@ def scan_gaps(
             if store.list_citations(claim_id=claim.id):
                 continue
             note = f"unsourced {claim.claim_type} claim"
-            if _has_live_task(store, "unsourced_fact", person.id, note):
+            if ("unsourced_fact", person.id, note) in live_keys:
                 skipped += 1
             else:
                 create_task(
                     store, "unsourced_fact", person_id=person.id,
                     due_note=note, actor=actor,
                 )
+                live_keys.add(("unsourced_fact", person.id, note))
                 created += 1
     synced = conflicts_module.sync_conflict_tasks(store)
     duplicates_created = _scan_duplicates(store, app_config, actor=actor)

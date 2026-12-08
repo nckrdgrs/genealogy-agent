@@ -25,6 +25,13 @@ What this module enforces:
   — no living-person data is ever sent to a source adapter (SPEC §14).
   Adapters in later sprints must call this; there is no other path
   to adapter input.
+- :func:`assert_safe_for_llm` / :func:`living_names_in_text` — the
+  same guard at the LLM boundary (GEN-153, halftime blocker): no
+  possibly-living person's data — including relatives named in a
+  judge prompt — ever reaches the configured LLM endpoint, local
+  or remote. Callers at the boundary (duplicate judge, worker
+  judge) must check before building/sending a prompt and record
+  the refusal instead of calling.
 """
 
 from __future__ import annotations
@@ -38,9 +45,11 @@ from genealogy_agent.tree.models import Claim, Person
 __all__ = [
     "PrivacyError",
     "assert_safe_for_adapter",
+    "assert_safe_for_llm",
     "birth_year_from_claims",
     "filter_for_export",
     "is_possibly_living",
+    "living_names_in_text",
     "persons_safe_for_adapter",
 ]
 
@@ -162,6 +171,59 @@ def assert_safe_for_adapter(
             f"person {person.id} is possibly living; "
             "living-person data is never sent to a source adapter"
         )
+
+
+def assert_safe_for_llm(
+    person: Person,
+    claims: list[Claim],
+    *,
+    cutoff_years: int = 110,
+    today: date | None = None,
+) -> None:
+    """Raise :class:`PrivacyError` if this person must not go to the LLM.
+
+    The LLM-boundary guard (GEN-153): identical rule to the adapter
+    guard, enforced where prompts are built/sent — duplicate judge,
+    worker judge, and any future tool — not only at task selection.
+    A remote endpoint must never receive possibly-living data
+    (SPEC §14); a local endpoint gets the same treatment so the
+    behaviour does not change when the model does.
+    """
+    if is_possibly_living(person, claims, cutoff_years=cutoff_years, today=today):
+        raise PrivacyError(
+            f"person {person.id} is possibly living; "
+            "living-person data is never sent to the LLM endpoint"
+        )
+
+
+def living_names_in_text(
+    text: str,
+    persons: list[Person],
+    claims_by_person: dict[str, list[Claim]],
+    *,
+    cutoff_years: int = 110,
+    today: date | None = None,
+) -> list[str]:
+    """Display names of possibly-living persons named in ``text``.
+
+    Catches the relatives case (GEN-153): a hypothesis or prompt
+    about a deceased subject can still name a living spouse/child.
+    Matching is on the full display name (given + surname),
+    case-insensitive — a bare surname shared with deceased
+    ancestors does not block the call.
+    """
+    haystack = text.lower()
+    found: list[str] = []
+    for person in persons:
+        name = f"{person.given_names} {person.surname}".strip()
+        if not name or name.lower() not in haystack:
+            continue
+        if is_possibly_living(
+            person, claims_by_person.get(person.id, []),
+            cutoff_years=cutoff_years, today=today,
+        ):
+            found.append(name)
+    return found
 
 
 def living_status_label(

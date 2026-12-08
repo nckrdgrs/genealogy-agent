@@ -8,7 +8,9 @@ from genealogy_agent.research.adapters import (
     AdapterBlockedError,
     AdapterError,
     AdapterRateLimited,
+    ClaimCandidate,
     MockAdapter,
+    SearchQuery,
     SearchResult,
 )
 from genealogy_agent.research.cache import (
@@ -36,12 +38,15 @@ def test_cache_round_trips_results(tree_store) -> None:
     cache = SearchCacheStore(tree_store)
     cache.record(
         "q", "mock",
-        [SearchResult(title="T", fields={"claim_type": "birth", "date_raw": "1842"})],
+        [SearchResult(
+            title="T",
+            claim=ClaimCandidate(claim_type="birth", date_raw="1842"),
+        )],
         on_date="2026-12-08",
     )
     found = cache.lookup("q", "mock", on_date="2026-12-08")
     assert found is not None and found[0]["title"] == "T"
-    assert found[0]["fields"]["date_raw"] == "1842"
+    assert found[0]["claim"]["date_raw"] == "1842"
 
 
 def test_rate_limiter_waits_per_adapter() -> None:
@@ -110,9 +115,10 @@ def test_mock_adapter_matches_substrings() -> None:
     adapter = MockAdapter(
         {"hawthorne": [_result("Hawthorne record")], "smith": [_result("Smith record")]}
     )
-    assert len(adapter.search("Samuel Hawthorne")) == 1
-    assert adapter.search("Samuel Hawthorne")[0].title == "Hawthorne record"
-    assert adapter.search("Nobody Here") == []
-    assert adapter.calls == [
+    query = SearchQuery(names=("Samuel Hawthorne",))
+    assert len(adapter.search(query)) == 1
+    assert adapter.search(query)[0].title == "Hawthorne record"
+    assert adapter.search(SearchQuery(names=("Nobody Here",))) == []
+    assert [call.primary_text for call in adapter.calls] == [
         "Samuel Hawthorne", "Samuel Hawthorne", "Nobody Here",
     ]

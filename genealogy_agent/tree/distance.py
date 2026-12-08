@@ -26,12 +26,19 @@ __all__ = ["approved_evidence_distance", "decayed_priority", "has_approved_evide
 
 
 def has_approved_evidence(store: TreeStore, person_id: str) -> bool:
-    """True when the person has an approved/preferred claim with ≥1 citation."""
-    cited = {c.claim_id for c in store.list_citations()}
-    return any(
-        claim.status in ("approved", "preferred") and claim.id in cited
-        for claim in store.list_claims(subject_id=person_id, subject_kind="person")
-    )
+    """True when the person has an approved/preferred claim with ≥1 citation.
+
+    Citations are looked up per claim (indexed, GEN-156), not by
+    listing every citation in the tree — the planner calls this
+    per task, and the old all-citations scan made planning
+    quadratic at scale (GEN-161 profiling).
+    """
+    for claim in store.list_claims(subject_id=person_id, subject_kind="person"):
+        if claim.status in ("approved", "preferred") and store.list_citations(
+            claim_id=claim.id
+        ):
+            return True
+    return False
 
 
 def _neighbours(store: TreeStore, person_id: str) -> set[str]:

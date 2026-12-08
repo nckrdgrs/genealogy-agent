@@ -19,3 +19,10 @@ dist/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+
+# Local config (config.example.yaml is the tracked template), milestone
+# zips, validator run artifacts, Kanban board state (GEN-159)
+config.yaml
+*.zip
+.validator-work/
+.kanbn/

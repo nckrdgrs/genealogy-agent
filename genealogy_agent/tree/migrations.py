@@ -1,4 +1,4 @@
-"""Schema migrations (GEN-010, GEN-024, GEN-049/050, GEN-073).
+"""Schema migrations (GEN-010, GEN-024, GEN-049/050, GEN-073, GEN-156).
 
 Migration 001 creates the whole Sprint 1 schema from the SQLAlchemy
 models in ``models.py`` and records itself in ``schema_migrations``.
@@ -6,11 +6,16 @@ Migration 002 adds the ``transcriptions`` table (GEN-024).
 Migration 003 adds the ``search_cache`` table (GEN-049) and the
 ``hypotheses.attempts`` column (GEN-050).
 Migration 004 adds the ``duplicate_decisions`` table (GEN-073).
+Migration 005 adds the secondary indexes on FK/lookup columns
+(GEN-156, halftime hardening) — derived from the model metadata,
+so the migration and ``models.py`` cannot drift apart.
 Each is idempotent: running it twice is a no-op the second time.
 
 This is deliberately not Alembic in v1 — migrations are small
-functions here, no extra dependency. A 005, if ever needed, gets its
-own function and ``apply_migrations`` runs them in order.
+functions here, no extra dependency. The recorded trigger to adopt
+Alembic is the first *non-additive* schema change (a column drop,
+rename, or type change); additive tables/columns/indexes stay
+small functions here. See PROGRESS.md decisions (GEN-157).
 """
 
 from __future__ import annotations
@@ -34,6 +39,7 @@ __all__ = [
     "MIGRATION_002",
     "MIGRATION_003",
     "MIGRATION_004",
+    "MIGRATION_005",
     "apply_migrations",
     "applied_migrations",
 ]
@@ -42,6 +48,7 @@ MIGRATION_001 = "001"
 MIGRATION_002 = "002"
 MIGRATION_003 = "003"
 MIGRATION_004 = "004"
+MIGRATION_005 = "005"
 
 
 def applied_migrations(engine: Engine) -> set[str]:
@@ -104,4 +111,23 @@ def apply_migrations(engine: Engine) -> list[str]:
         )
         _record_migration(engine, MIGRATION_004)
         applied.append(MIGRATION_004)
+    if MIGRATION_005 not in already:
+        # Secondary indexes (GEN-156), derived from model metadata
+        # so this migration can never drift from models.py. On a
+        # fresh DB, migration 001's create_all already made them;
+        # IF NOT EXISTS makes this a no-op there.
+        with engine.begin() as connection:
+            for table in Base.metadata.sorted_tables:
+                for index in table.indexes:
+                    index_columns = ", ".join(
+                        column.name for column in index.columns
+                    )
+                    connection.execute(
+                        text(
+                            f"CREATE INDEX IF NOT EXISTS {index.name} "
+                            f"ON {table.name} ({index_columns})"
+                        )
+                    )
+        _record_migration(engine, MIGRATION_005)
+        applied.append(MIGRATION_005)
     return applied

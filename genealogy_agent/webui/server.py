@@ -23,6 +23,7 @@ def run_webui(
     *,
     port: int = DEFAULT_PORT,
     cutoff_years: int = 110,
+    evidence_dir: str | Path | None = None,
     auto_add_threshold: int = 85,
     propose_threshold: int = 60,
     lead_threshold: int = 40,
@@ -39,6 +40,7 @@ def run_webui(
     app = create_app(
         data_dir,
         cutoff_years=cutoff_years,
+        evidence_dir=evidence_dir,
         auto_add_threshold=auto_add_threshold,
         propose_threshold=propose_threshold,
         lead_threshold=lead_threshold,

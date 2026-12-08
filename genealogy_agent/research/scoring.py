@@ -341,7 +341,14 @@ def _years_in(text: str) -> list[int]:
 
 
 def _infer_source_type(result: SearchResult) -> Literal["primary", "derivative", "authored"]:
-    haystack = f"{result.record_type} {result.title}".lower()
+    """Source type: the adapter's typed value wins (GEN-154).
+
+    Keyword inference over record type / title is only the fallback
+    for adapters that do not know — real adapters state it.
+    """
+    if result.source_type is not None:
+        return result.source_type
+    haystack = f"{result.record_type} {result.title} {result.source}".lower()
     if any(hint in haystack for hint in _AUTHORED_HINTS):
         return "authored"
     if any(hint in haystack for hint in _PRIMARY_HINTS):
@@ -362,21 +369,33 @@ def derive_factors(
 ) -> EvidenceFactors:
     """Infer the six scoring factors for one search result.
 
-    Deterministic and checkable: source type from the record kind,
-    directness from whether the person's name is in the record,
-    consistency from whether the record's date/place conflicts
-    with the hypothesis, corroboration from matching date, place,
-    and relative signals. Unknowns default to the middle, never to
-    the most favourable value.
+    Deterministic and checkable. Typed adapter fields win wherever
+    they exist (GEN-154): ``source_type`` and ``direct`` from the
+    adapter, place/date from the result and its typed claim,
+    relatives from the result's relative list. Inference from
+    title/snippet text is only the fallback: directness from
+    whether the person's name is in the record, consistency from
+    whether the record's date/place conflicts with the hypothesis,
+    corroboration from matching date, place, and relative signals.
+    Unknowns default to the middle, never to the most favourable
+    value.
     """
     text = f"{result.title} {result.snippet}".lower()
     source_type = _infer_source_type(result)
-    if person_name:
+    if result.direct is not None:
+        direct = result.direct
+    elif person_name and result.person_name:
+        direct = result.person_name.lower() == person_name.lower()
+    elif person_name:
         direct = person_name.lower() in text
     else:
-        direct = bool(result.fields.get("claim_type"))
+        direct = result.claim is not None
     statement_years = _years_in(hypothesis_statement)
-    result_years = _years_in(result.date) or _years_in(result.title)
+    result_years = (
+        _years_in(result.date)
+        or _years_in(result.claim.date_raw if result.claim else "")
+        or _years_in(result.title)
+    )
     consistent = True
     date_matches = False
     if statement_years and result_years:
@@ -385,7 +404,9 @@ def derive_factors(
             consistent = False
         else:
             date_matches = True
-    result_place = str(result.fields.get("place_raw", "") or "")
+    result_place = result.place or (
+        result.claim.place_raw if result.claim is not None else ""
+    )
     places = [p for p in (known_places or []) if p]
     place_matches = False
     if result_place and places:
@@ -396,7 +417,11 @@ def derive_factors(
         if not place_matches:
             consistent = False
     relatives = [n for n in (relative_names or []) if n]
-    relative_matches = any(n.lower() in text for n in relatives)
+    if result.relatives:
+        result_relatives = {r.lower() for r in result.relatives}
+        relative_matches = any(n.lower() in result_relatives for n in relatives)
+    else:
+        relative_matches = any(n.lower() in text for n in relatives)
     corroboration = (
         (1 if date_matches else 0)
         + (1 if place_matches else 0)

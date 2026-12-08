@@ -17,7 +17,11 @@ from test_worker import (
 )
 
 from genealogy_agent.llm.client import FakeLLMClient
-from genealogy_agent.research.adapters import MockAdapter, SearchResult
+from genealogy_agent.research.adapters import (
+    ClaimCandidate,
+    MockAdapter,
+    SearchResult,
+)
 from genealogy_agent.tree.schemas import (
     CitationCreate,
     ClaimCreate,
@@ -29,11 +33,13 @@ def _result(
     title: str, snippet: str = "", *, date: str = "1880",
     record_type: str = "", **fields: str,
 ) -> SearchResult:
-    merged = {"claim_type": "birth", "date_raw": date, "place_raw": "Millbrook"}
-    merged.update(fields)
+    claim = {
+        "claim_type": "birth", "date_raw": date, "place_raw": "Millbrook",
+        **fields,
+    }
     return SearchResult(
         title=title, snippet=snippet, date=date,
-        record_type=record_type, fields=merged,
+        record_type=record_type, claim=ClaimCandidate(**claim),
     )
 
 

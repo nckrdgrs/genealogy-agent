@@ -33,6 +33,7 @@ __all__ = [
     "LLMError",
     "OpenAICompatibleClient",
     "build_llm_client",
+    "llm_model_name",
 ]
 
 logger = logging.getLogger("genealogy_agent.llm")
@@ -194,10 +195,18 @@ class OpenAICompatibleClient:
 class FakeLLMClient:
     """Deterministic fake for tests. No network, no real LLM."""
 
-    def __init__(self, text: str = "fake response", json_response: dict[str, Any] | None = None):
+    def __init__(
+        self,
+        text: str = "fake response",
+        json_response: dict[str, Any] | None = None,
+        *,
+        model: str = "fake",
+    ):
         self.text = text
         self.json_response = json_response if json_response is not None else {"ok": True}
         self.calls: list[dict[str, Any]] = []
+        # Recorded with judged findings (GEN-160), like a real model.
+        self.model = model
 
     def complete(
         self, prompt: str, *, system: str | None = None, json_mode: bool = False
@@ -210,6 +219,23 @@ class FakeLLMClient:
     ) -> dict[str, Any]:
         self.calls.append({"prompt": prompt, "system": system, "json_mode": True})
         return dict(self.json_response)
+
+
+def llm_model_name(client: LLMClient) -> str:
+    """The model a client will call, for recording with findings.
+
+    Real clients carry it on their config; the fake carries a
+    ``model`` attribute. Unknown clients record as ``"unknown"``
+    rather than guessing (GEN-160).
+    """
+    model = getattr(client, "model", None)
+    if isinstance(model, str) and model:
+        return model
+    config = getattr(client, "config", None)
+    config_model = getattr(config, "model", None)
+    if isinstance(config_model, str) and config_model:
+        return config_model
+    return "unknown"
 
 
 def build_llm_client(

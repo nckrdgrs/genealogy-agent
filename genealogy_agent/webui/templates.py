@@ -66,13 +66,14 @@ No login: anyone on this machine can reach it, no one else can.</p>
 """
 
 
-def _review_form(proposal_id: str) -> str:
+def _review_form(proposal_id: str, csrf_token: str = "") -> str:
     actions = ["approve", "reject", "approve_with_edit", "merge_duplicate",
                "keep_separate", "defer"]
     options = "".join(
         f'<option value="{a}">{a.replace("_", " ")}</option>' for a in actions
     )
     return f"""<form method="post" action="/proposals/{_esc(proposal_id)}/review">
+<input type="hidden" name="csrf_token" value="{_esc(csrf_token)}">
 <label>Action <select name="action">{options}</select></label>
 <label>Reason (required)
 <input type="text" name="reason" size="60" required></label>
@@ -92,6 +93,7 @@ def render_queue_page(
     min_confidence: int,
     include_living: bool,
     message: str = "",
+    csrf_token: str = "",
 ) -> str:
     """The review queue (GEN-111): proposals + conflicts."""
     filter_form = f"""<form method="get" action="/queue">
@@ -135,7 +137,7 @@ def render_queue_page(
                 else ""
             )
             form_cell = (
-                _review_form(row["id"])
+                _review_form(row["id"], csrf_token)
                 if row["status"] in ("pending", "deferred")
                 else ""
             )
@@ -341,7 +343,9 @@ def render_log_page(
     return page(title, body)
 
 
-def render_audit_page(rows: list[dict[str, Any]]) -> str:
+def render_audit_page(
+    rows: list[dict[str, Any]], *, csrf_token: str = ""
+) -> str:
     """Recent audit-log entries, with Undo where reversible (GEN-113)."""
     if not rows:
         body = "<p>No audit entries yet.</p>"
@@ -353,6 +357,8 @@ def render_audit_page(rows: list[dict[str, Any]]) -> str:
                 undo = (
                     f'<form class="inline" method="post" '
                     f'action="/audit/{_esc(row["id"])}/undo">'
+                    f'<input type="hidden" name="csrf_token" '
+                    f'value="{_esc(csrf_token)}">'
                     '<input type="submit" value="Undo">'
                     "</form>"
                 )

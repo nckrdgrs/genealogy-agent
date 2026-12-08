@@ -5,15 +5,17 @@ local-first. It researches a family tree in the background, proposes
 only well-evidenced findings, and leaves every decision to a human
 reviewer.
 
-**Status: Sprint 2 (P1, part 2) is built.** The repo skeleton, config,
-logging, CLI, and LLM client work (Sprint 0); the fact-centric tree
-store works too (Sprint 1); and now seeding and GEDCOM import work:
-seed from your own facts or a GEDCOM file, import Ancestry exports,
-export back to GEDCOM 7 with a lossless round-trip, import local
-docs/photos/CSVs, and test against the synthetic golden-fixture
-family. Research loop, source adapters, and the D7 experiment come
-in later sprints (see `SCRUM_TODO.md`). The full design is in
-`SPEC.md` (v0.2).
+**Status: Sprints 0–4d are built** — skeleton/config/CLI/LLM client
+(0), fact-centric tree store + hybrid sync (1), seeding + GEDCOM
+import/export + golden fixture (2), citations/research log/web UI
+review queue (3), planner/worker (4a), evidence scoring (4b),
+duplicate detection (4c), and the halftime hardening pass (4d:
+LLM-boundary privacy guard, typed adapter interface, CSRF, SQLite
+pragmas/indexes, config honesty — see `HALFTIME_EVALUATION.md`).
+Real source adapters are Sprint 5; until then the worker runs
+against a mock adapter and `genealogy status` says which sources
+are configured vs implemented. The full design is in `SPEC.md`
+(v0.3); built/verified detail is in `PROGRESS.md`.
 
 ## First run
 
@@ -370,6 +372,15 @@ them). Detection follows `duplicates.method` in config
   `keep_separate` records the pair and the reason, so the pair is
   never re-proposed — by the gap scan, the worker, or a new
   proposal.
+- **Privacy at the judge (GEN-153):** if either side of a pair —
+  or any relative named in either record — is possibly living,
+  the judge refuses before any prompt is built: no LLM call, the
+  fuzzy score stands, and the refusal is recorded. The worker
+  judge refuses the same way when a hypothesis or record names a
+  possibly-living relative. Duplicate tasks are also
+  score-scaled in the planner (GEN-155,
+  `duplicates.task_priority_base` / `task_priority_per_point`)
+  so sibling/spouse pairs cannot starve missing-event research.
 
 ## Golden fixture family (for testing, Sprint 7 / D7)
 
@@ -393,7 +404,6 @@ genealogy-agent/
     cli.py        # `genealogy` entry point
     config.py     # config.yaml loader
     logging_setup.py  # rotating logs/agent.log + logs/runs/<run_id>/
-    audit.py      # audit log hook (logs/audit.jsonl)
     llm/
       config.py   # <-- MODEL + ENDPOINT: env vars (GENEALOGY_LLM_*),
                   #     falling back to the code default (placeholder)
@@ -405,7 +415,8 @@ genealogy-agent/
                   # citations, research log, conflicts, distance,
                   # review service (Sprint 3)
     research/     # Sprint 4a: queue, hypotheses, variants, planner,
-                  # adapters (mock), cache/rate limit, worker;
+                  # adapters (typed interface, mock only until
+                  # Sprint 5), cache/rate limit, worker;
                   # Sprint 4b: scoring; Sprint 4c: duplicates
     webui/        # Sprint 3: FastAPI review UI (localhost only)
     evidence/     # Sprint 1: evidence vault (hash-verified file store)
@@ -429,12 +440,22 @@ turn it on in `config.yaml`.
 ```bash
 pytest            # tests (no network, no real LLM, no real credentials)
 ruff check .      # lint
-mypy .            # strict type checking
+mypy --strict genealogy_agent   # strict type checking (the real gate)
+
+# Scale/perf smoke test (~2,000-person tree, GEN-161; skipped by default):
+GENEALOGY_RUN_PERF=1 pytest tests/test_perf_scale.py -s -q
 ```
 
 ## Privacy
 
 All tree data, evidence, logs, and config live on your machine by
-default. Living persons are private by default. No data leaves the
-machine except to a source adapter you explicitly enable, or to the
-LLM endpoint you configure in code. No secrets in code, logs, or git.
+default. Possibly-living persons are always private — there is no
+off-switch: they are excluded from exports and the UI unless you
+explicitly opt in, never sent to a source adapter, and never sent
+to the LLM endpoint either (the judges refuse, GEN-153), local or
+remote. No data leaves the machine except to a source adapter you
+explicitly enable, or to the LLM endpoint you configure. The web
+UI binds 127.0.0.1 only and its forms carry a per-session CSRF
+token (GEN-158). Audit history lives in the `audit_log` table —
+the one authoritative audit system (GEN-159). No secrets in code,
+logs, or git.

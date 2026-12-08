@@ -16,7 +16,7 @@ from typer.testing import CliRunner
 
 from genealogy_agent.cli import app as cli_app
 from genealogy_agent.config import ScoringConfig, load_config
-from genealogy_agent.research.adapters import SearchResult
+from genealogy_agent.research.adapters import ClaimCandidate, SearchResult
 from genealogy_agent.research.scoring import (
     EvidenceFactors,
     bayesian_score,
@@ -254,9 +254,9 @@ def _birth_register() -> SearchResult:
         snippet="son of Elias Hawthorne",
         date="1880",
         record_type="register",
-        fields={
-            "claim_type": "birth", "date_raw": "1880", "place_raw": "Millbrook",
-        },
+        claim=ClaimCandidate(
+            claim_type="birth", date_raw="1880", place_raw="Millbrook"
+        ),
     )
 
 
@@ -281,7 +281,7 @@ def test_derive_factors_date_conflict() -> None:
         title="Birth register — Samuel Hawthorne, 1920, Millbrook",
         date="1920",
         record_type="register",
-        fields={"claim_type": "birth", "date_raw": "1920"},
+        claim=ClaimCandidate(claim_type="birth", date_raw="1920"),
     )
     factors = derive_factors(
         result,
@@ -296,10 +296,9 @@ def test_derive_factors_place_conflict() -> None:
         title="Birth register — Samuel Hawthorne, 1880, Cedar County",
         date="1880",
         record_type="register",
-        fields={
-            "claim_type": "birth", "date_raw": "1880",
-            "place_raw": "Cedar County",
-        },
+        claim=ClaimCandidate(
+            claim_type="birth", date_raw="1880", place_raw="Cedar County"
+        ),
     )
     factors = derive_factors(
         result,
@@ -315,7 +314,7 @@ def test_derive_factors_authored_and_indirect() -> None:
         title="Hawthorne family tree",
         snippet="an old book of the family",
         record_type="book",
-        fields={"claim_type": "birth"},
+        claim=ClaimCandidate(claim_type="birth"),
     )
     factors = derive_factors(result, person_name="Samuel Hawthorne")
     assert factors.source_type == "authored"
@@ -324,7 +323,10 @@ def test_derive_factors_authored_and_indirect() -> None:
 
 
 def test_derive_factors_unknown_defaults_to_derivative() -> None:
-    result = SearchResult(title="Something, 1880", fields={"claim_type": "birth"})
+    result = SearchResult(
+        title="Something, 1880",
+        claim=ClaimCandidate(claim_type="birth"),
+    )
     factors = derive_factors(result, person_name="Samuel Hawthorne")
     assert factors.source_type == "derivative"
 

@@ -1,12 +1,13 @@
 # Genealogy AI Agent — Detailed Specification Sheet
 
 **Project:** Autonomous Genealogy Researcher & Family Tree Builder
-**Version:** v0.2 — Updated with D1–D10 decisions
-**Date:** 2026-12-07
+**Version:** v0.3 — Light refresh after Sprint 4d halftime hardening
+**Date:** 2026-12-08
+**Changelog v0.3 (GEN-162):** §15 config example synced with the built config; §16 layout replaced with the built flat layout; §20 answered questions marked answered; GEN-046 (planner default), GEN-062 (scoring both-mode), and GEN-072 (duplicate modes) recorded in §21, along with the Sprint 4d hardening decisions (GEN-153–160). No code was changed to match the old spec — the spec was corrected to match the built, verified code.
 **Changelog v0.2:** D1–D10 decided (see §21). G1 is now exactly 4 generations, all lines equally. Review is a local web UI, not CLI-first. Research, duplicate detection, scoring, and execution are all pluggable and config-selectable. D7 (LLM architecture) is test-first, not decided. D10 evidence-distance gradual decay added.
 **Owner:** FigureItOut
-**Status:** Spec only — no code built yet. Build will follow this spec.
-**Workflow (owner instruction 2026-12-07):** Do NOT start coding until the owner asks for a specific aspect. The owner copies artefacts created here into their own local workspace, may make local changes, and will provide those changes back for reference.
+**Status:** Sprints 0–4d built and verified (see `PROGRESS.md`); Sprint 5 (real source adapters) is next, subject to owner decisions Q3/Q4. The halftime evaluation (`HALFTIME_EVALUATION.md`) drove Sprint 4d.
+**Workflow (owner instruction, superseded 2026-12-07/08):** Build one sprint at a time in the workspace, verify it, deliver the whole project as a zip for owner validation, and push the sprint to GitHub. (The original "do not start coding until asked" instruction was superseded by the owner's build instruction.)
 **Distribution:** Clone-able from a GitHub-type repo. A new user clones the repo, sets their starting person, then runs the agent. No owner-specific family data, paths, or credentials in the repo.
 **Priority (owner answer 2026-12-07):** For the owner's family first, reusable later. Build for the owner's use first; keep it generic/clone-able, but do not over-engineer for strangers yet.
 **First win (owner answer 2026-12-07):** Build a verified tree back a few generations — 4 generations, to great-great-grandparents (up to 30 direct ancestors from the starting person, plus spouses), all lines equally. Seed: owner knows their parents and grandparents, and has an existing tree built on Ancestry.com (import path is Ancestry GEDCOM export — Ancestry has no official API for direct sync). How sourced/verified that Ancestry tree already is still to be decided.
@@ -443,10 +444,13 @@ class LLMClient(Protocol):
                       schema: dict | None = None) -> dict: ...
 ```
 
-- All prompts are versioned files under `prompts/` (e.g.
-  `extract_census_v1.txt`, `score_evidence_v1.txt`), not inline
-  strings scattered through code. Each prompt records its version
-  in the research log.
+- All prompts are versioned. As built (GEN-091 via GEN-160),
+  the two judge prompts are versioned constants in code
+  (`DUPLICATE_JUDGE_PROMPT_VERSION`, `WORKER_JUDGE_PROMPT_VERSION`,
+  both `v1`) with Pydantic-validated responses; prompt version +
+  model are recorded with each judged finding. A `prompts/` file
+  loader remains an option for the D7 skills-file architecture
+  (Sprint 7), not a traceability gap.
 - The LLM is used for: hypothesis drafting, name-variant
   generation, evidence extraction (fields from a transcription),
   conflict summarisation, and report drafting.
@@ -482,7 +486,7 @@ class LLMClient(Protocol):
 Breadth-first, priority queue, and depth-first are pluggable
 strategies behind one planner interface:
 `research.strategy: bfs | priority | dfs` in `config.yaml`.
-Default not yet chosen.
+Default decided (GEN-046, Sprint 4a): `priority`.
 
 **D10 — Evidence-distance gradual decay (decided).** The planner
 must be aware of the evidence state behind every hypothesis.
@@ -501,7 +505,12 @@ closer to it.
 
 Priority (highest first, configurable weights, before decay):
 
-1. Conflicts and duplicate candidates (they block correctness).
+1. Conflicts (they block correctness). Duplicate candidates are
+   score-scaled since GEN-155: planner base priority is
+   `duplicates.task_priority_base + duplicates.task_priority_per_point
+   * fuzzy_score` (defaults 10 + 0.6·score), so a queue of
+   sibling/spouse pairs cannot starve missing-event research,
+   while a merge-threshold pair still plans early.
 2. Brick walls the user flagged.
 3. Missing vital events for the closest generations (parents /
    grandparents first, then outward).
@@ -546,6 +555,15 @@ The exact weights are config, but the *factors and the score
 breakdown* must be stored with every finding, so the user can
 audit why something scored 82 and not 64.
 
+Both-mode combination (GEN-062, decided Sprint 4b): the weighted
+score is the auditable base; the Bayesian posterior is the
+corroboration update. The final score is the weighted score,
+unless the Bayesian score is lower by more than
+`scoring.both_mode_divergence` (default 20) — then it caps the
+result, recorded as `bayesian_cap` in the breakdown. Bayesian
+never silently inflates the weighted base. Bands: high ≥85,
+medium ≥60, lead ≥40, discard <40 (thresholds are config).
+
 ---
 
 ## 10.4 Duplicate detection (D5: both, config-selectable)
@@ -556,6 +574,15 @@ In both-mode, fuzzy scoring is the candidate filter (blocking +
 similarity on name, dates, places, relatives) and the LLM judge
 reviews candidate pairs. Every pair keeps its score breakdown +
 LLM justification. Merge thresholds are config values.
+
+Mode semantics (GEN-072, decided Sprint 4c): `fuzzy` lists every
+pair at/above the review threshold; `both` additionally requires
+the judge not to say `different`; `llm` makes the judge the
+decision-maker (fuzzy score recorded, not gating). With no LLM
+client, detection degrades to fuzzy candidates and the worker
+judges later. Privacy (GEN-153): the judge never sees
+possibly-living data — a possibly-living side or named relative
+means refusal before any prompt is built, fuzzy score standing.
 
 ## 11. Source Adapters
 
@@ -572,9 +599,19 @@ class SourceAdapter(Protocol):
 - `SearchQuery`: names (+ variants), date range, place, event
   type, relatives, keywords.
 - `SearchResult`: title, source, date, place, snippet,
-  external_id, url, relevance note.
-- `Evidence`: full transcription / image reference, source
-  citation fields.
+  external_id, url, relevance note — plus typed scoring/claim
+  fields (`source_type`, `direct`, `person_name`, `relatives`,
+  and a typed `ClaimCandidate`). There is no untyped `fields`
+  dict: typed adapter data wins over keyword inference in
+  scoring wherever it exists (GEN-154).
+- `Evidence` (`FetchedEvidence` as built): full transcription /
+  image reference, source citation fields.
+
+As built (GEN-154, GEN-080 pulled forward into Sprint 4d): the
+typed interface above is real, with a mock adapter on it. No real
+adapters yet — Sprint 5 builds them. `genealogy status`
+distinguishes configured sources from implemented ones
+(GEN-159); only the mock is implemented.
 
 v1 adapters (in build order):
 1. `local_files` — user-supplied documents (always available).
@@ -665,10 +702,20 @@ genealogy search "John Smith" --born 1840-1850 --place Ohio
 - **Secrets:** API keys / FamilySearch credentials live in a
   local `.env` or OS keyring, never in code, never in git, never
   in logs. A `.env.example` with dummy values is provided.
-- **Living persons:** private by default, excluded from GEDCOM
-  export and reports unless `--include-living` is passed
-  explicitly. No living-person data is sent to a public source
-  adapter.
+- **Living persons:** always private (no off-switch — the dead
+  `privacy.private_by_default` key was removed in GEN-159),
+  excluded from GEDCOM export, reports, and the web UI unless
+  `--include-living` / `?include_living=1` is passed explicitly.
+  No possibly-living data is sent to a source adapter, and none
+  is sent to the LLM endpoint either (GEN-153): both judges
+  refuse, before building a prompt, when a side or a named
+  relative is possibly living — local endpoint included, so
+  behaviour does not change when the model does.
+- **Web UI:** binds 127.0.0.1 only; every state-changing POST
+  requires a per-session CSRF token, and cross-site
+  `Origin`/`Sec-Fetch-Site` POSTs are rejected (GEN-158).
+- **Audit:** the `audit_log` table is the one authoritative
+  audit system (GEN-159); there is no parallel JSONL audit.
 - **Backups:** the agent must support `genealogy backup` —
   SQLite + `data/` copied to a timestamped folder. The agent
   must never delete the only copy of the tree.
@@ -682,46 +729,160 @@ genealogy search "John Smith" --born 1840-1850 --place Ohio
 
 ## 15. Configuration
 
-All behaviour config in one place: `config.yaml` (checked-in
-example) + `.env` (secrets only). Model/endpoint is *in code*
-(§9), not in `config.yaml` — that separation is intentional.
+All behaviour config in one place: `config.yaml` (the tracked
+template is `config.example.yaml`; `config.yaml` itself is
+git-ignored, GEN-159) + `.env` (secrets only, parsed with
+python-dotenv). Model/endpoint is set by environment variables
+with a code default (§9), not in `config.yaml` — that separation
+is intentional. Relative `paths.*` values resolve against the
+config file's directory, not the cwd (GEN-159). The example
+below is `config.example.yaml` verbatim (GEN-162).
 
 ```yaml
-# config.yaml — example (values are defaults, not decisions)
+# config.example.yaml — example configuration for the genealogy agent.
+# Copy to config.yaml and edit. All behaviour config lives here;
+# the model and endpoint are configured in Python code, in
+# genealogy_agent/llm/config.py (see SPEC.md §9), NOT here.
+# Every key below is validated by genealogy_agent/config.py (Pydantic);
+# an unknown key or an out-of-range value fails fast at startup.
+
 tree:
-  root_person_id: ""          # set by seed
+  # UUID of the root (starting) person. Set by the seed step (Sprint 1).
+  root_person_id: ""
+  # Living persons are excluded from GEDCOM export / reports unless true.
   include_living_in_exports: false
-  generations_target: 4         # G1: to great-great-grandparents
+  # G1: verified tree to exactly this many generations
+  # (to great-great-grandparents).
+  generations_target: 4
+
 research:
-  strategy: priority            # D4: bfs | priority | dfs (default TBD)
-  auto_add_threshold: 85        # OFF by default until user enables it
+  # D4: traversal strategy — bfs | priority | dfs. All three are
+  # implemented (Sprint 4); the active one is chosen here at runtime.
+  # Default, decided in Sprint 4 (GEN-046): priority. SPEC §10.1
+  # already defines the priority order (conflicts first, closest
+  # generations, easiest wins); the agreed D7 test plan fixes
+  # "priority" for the architecture experiment, so the default
+  # matches what that test measures; and G1 "all lines equally" is
+  # served by the priority scorer's generation-closeness weighting
+  # plus D10 decay, while plain BFS would work conflicts and brick
+  # walls last. "bfs" stays available here for an even fill.
+  strategy: priority
+  # Auto-add is OFF by default (auto_add_enabled: false) until the
+  # owner has reviewed at least one batch of proposals and turns it on.
+  auto_add_enabled: false
+  # Score >= auto_add_threshold may auto-add, but only if enabled above.
+  auto_add_threshold: 85
+  # Score >= propose_threshold goes to the review queue.
   propose_threshold: 60
+  # GEN-063 bands: high >= auto_add_threshold (85), medium >=
+  # propose_threshold (60), lead >= lead_threshold (40), discard
+  # below it. Leads are kept, discards are recorded and logged.
+  lead_threshold: 40
+  # Worker bounds (GEN-048): exceeding one parks the task.
   max_searches_per_task: 5
+  max_llm_calls_per_task: 10
+  max_task_minutes: 10
+  # Search variants per task (GEN-042): base + maiden/married +
+  # spelling + initial + phonetic, cut to this many.
+  max_variants_per_task: 8
+  # Rate limit (GEN-049): at most 1 adapter request per this many
+  # seconds, per adapter.
+  rate_limit_seconds: 2.0
   max_tasks_per_sprint: 10
   sprint_minutes: 60
   sprint_interval_hours: 6
+  # No searching during these local hours.
   quiet_hours: "22:00-06:00"
-  max_steps_from_approved_evidence: 3   # D10: step limit
-  evidence_decay_per_step: 0.85         # D10: gradual decay rate
+  # D10: a hypothesis further than this many tree steps from the
+  # nearest user-approved evidence is parked, not deleted.
+  max_steps_from_approved_evidence: 3
+  # D10: gradual decay — priority = base * (decay ^ distance).
+  evidence_decay_per_step: 0.85
   max_attempts_per_hypothesis: 3
+
 scoring:
-  method: weighted              # D6: weighted | bayesian | both
+  # D6: weighted | bayesian | both. Both are implemented (Sprint 4);
+  # the active method is chosen here at runtime.
+  method: weighted
+  # GEN-060 weighted factors (must sum to more than 0; defaults sum
+  # to 100): source type, independence, directness, consistency,
+  # informant quality, corroboration. Each factor is normalised to
+  # 0-100, then combined by these weights.
+  weights:
+    source_type: 25
+    independence: 20
+    directness: 20
+    consistency: 15
+    informant_quality: 10
+    corroboration: 10
+  # GEN-061 Bayesian prior (0-1, exclusive) and likelihood ratios:
+  # one update per independent source that agrees. A contradicting
+  # item uses bayesian_contradiction_lr instead.
+  bayesian_prior: 0.5
+  bayesian_lr_primary: 4.0
+  bayesian_lr_derivative: 2.0
+  bayesian_lr_authored: 1.5
+  bayesian_direct_multiplier: 1.5
+  bayesian_indirect_multiplier: 0.75
+  bayesian_contradiction_lr: 0.25
+  # GEN-062 both-mode: the weighted score is the auditable base; the
+  # Bayesian posterior is the corroboration update. The final score
+  # is the weighted score, unless the Bayesian score is lower by
+  # more than this many points — then it caps the result (recorded
+  # as bayesian_cap in the breakdown). Both breakdowns are stored.
+  both_mode_divergence: 20
+
 duplicates:
-  method: both                  # D5: fuzzy | llm | both
+  # D5: fuzzy | llm | both. In both-mode fuzzy is the candidate filter
+  # and the LLM judge reviews candidate pairs.
+  method: both
   merge_threshold: 85
   review_threshold: 60
+  # Birth-year window for blocking (GEN-070): same-name people
+  # further apart than this in birth year are never compared.
+  birth_year_window: 10
+  # Duplicate-task priority (GEN-155): planner base priority is
+  # task_priority_base + task_priority_per_point * fuzzy score, so
+  # sibling/spouse pairs (60-79) no longer starve missing-event
+  # research (base 60), while a merge-threshold pair (85) still
+  # plans early. Owner-correctable.
+  task_priority_base: 10.0
+  task_priority_per_point: 0.6
+
 execution:
-  mode: daemon                  # D8: daemon | cron | manual
+  # D8: daemon | cron | manual. All three share the same runner
+  # (Sprint 6); the active mode is chosen here at runtime.
+  mode: daemon
+
 llm:
-  architecture: test            # D7: test-first, TBD after testing
+  # D7: test-first — the architecture (tool-calling | pipeline |
+  # hybrid) is decided by testing in Sprint 7, not on paper.
+  # "test" means: undecided, run the D7 test harness first.
+  architecture: test
+
+webui:
+  # Port for `genealogy webui`. The host is NOT configurable:
+  # the UI binds 127.0.0.1 by construction, never 0.0.0.0.
+  port: 8000
+
 sources:
+  # Configured != implemented (GEN-159): these toggles configure
+  # adapters that arrive in Sprint 5. Until then only the mock
+  # adapter exists, and `genealogy status` says so.
   familysearch: { enabled: false }
   local_files: { enabled: true }
   public_archives: { enabled: true }
+
 privacy:
+  # A person with no death date and born less than this many years ago
+  # is treated as possibly living. Possibly-living persons are always
+  # private — there is no off-switch (the dead private_by_default key
+  # was removed in GEN-159; delete it from older config files).
   living_cutoff_years: 110
-  private_by_default: true
+
 paths:
+  # Relative paths resolve against this config file's directory,
+  # not the cwd you run the CLI from (GEN-159).
   data_dir: "data"
   evidence_dir: "data/evidence"
   logs_dir: "logs"
@@ -729,92 +890,72 @@ paths:
 
 ---
 
-## 16. Project Layout (proposed)
+## 16. Project Layout (as built, GEN-162)
 
 ```
 genealogy-agent/
-  SPEC.md                  # this file
-  README.md
-  pyproject.toml           # Python 3.12+, dependencies, CLI entry point
-  config.yaml
-  config.example.yaml
-  .env.example
+  SPEC.md / SCRUM_TODO.md / PROGRESS.md     # design, backlog, built record
+  D7_TEST_PLAN.md / HALFTIME_EVALUATION.md  # D7 plan, halftime findings
+  README.md / pyproject.toml / ms-validator.sh
+  config.example.yaml                       # tracked config template
+  config.yaml                               # local config (git-ignored)
+  .env.example                              # secrets template (dummy values)
   genealogy_agent/
-    __init__.py
-    __main__.py
-    cli.py
-    config.py              # loads config.yaml + .env
+    __init__.py / __main__.py
+    cli.py                # `genealogy` entry point
+    config.py             # config.yaml loader (Pydantic, fail-fast)
+    logging_setup.py      # rotating logs + run ids, secret redaction
     llm/
-      config.py            # <-- MODEL + ENDPOINT configured here
-      client.py            # LLMClient interface + adapters
-      prompts/             # versioned prompt files
-    skills/
-      genealogy-research/SKILL.md  # D7: skills file (procedures, tools)
-    tools/                 # D7: tools the agent can call
-      search_source.py
-      fetch_evidence.py
-      extract_fields.py
-      score_evidence.py
-      propose_claim.py
-      check_duplicate.py
-    tree/
-      models.py            # Pydantic models
-      store.py             # SQLite / SQLAlchemy store
-      gedcom_io.py
-      privacy.py
-    research/
-      planner.py           # D4 strategies + D10 decay
-      strategies/
-        bfs.py
-        priority.py
-        dfs.py
-      worker.py
-      hypotheses.py
-      scoring/             # D6: weighted.py, bayesian.py
-      duplicates/          # D5: fuzzy.py, llm_judge.py
-      queue.py
-    sources/
-      base.py              # SourceAdapter protocol
-      local_files.py
-      familysearch.py
-      public_archives.py
+      config.py           # model + endpoint (env vars, code default)
+      client.py           # LLMClient protocol + OpenAI-compatible adapter
+    tree/                 # fact-centric store and everything tree-shaped
+      models.py           # SQLAlchemy models (+ secondary indexes, GEN-156)
+      store.py            # TreeStore: mutations, audit, merge/undo
+      migrations.py       # additive migrations 001–005 (Alembic trigger:
+                          # first non-additive change, GEN-157)
+      sync.py             # hybrid SQLite + canonical files (D1)
+      schemas.py          # Pydantic create/update schemas
+      gedcom_parse.py / gedcom_io.py / gedcom_import.py
+      seed.py / file_import.py / fixture.py   # golden fixture (GEN-140)
+      privacy.py          # possibly-living rule + adapter/LLM guards
+      citations.py / conflicts.py / research_log.py / review.py
+      distance.py         # D10 evidence distance
+      dates.py / places.py
+    research/             # flat modules, no sub-packages (as built)
+      queue.py            # task queue + gap scan
+      planner.py          # D4 strategies + D10 decay (one file)
+      hypotheses.py / variants.py
+      adapters.py         # SourceAdapter protocol + typed query/result
+                          # + MockAdapter (real adapters: Sprint 5)
+      cache.py            # search cache + rate limiter + back-off
+      scoring.py          # D6 weighted + Bayesian (one file)
+      duplicates.py       # D5 fuzzy + LLM judge (one file)
+      worker.py           # bounded worker, versioned judge (GEN-160)
     evidence/
-      vault.py
-      citations.py
-    review/
-      queue.py
-      reports.py
-    webui/                 # D9: local web UI review queue
-      app.py
-      templates/
-    runner/                # D8: shared runner for daemon/cron/manual
-      runner.py
-      scheduler.py
-  tests/
-    test_models.py
-    test_gedcom.py
-    test_scoring.py
-    test_planner.py
-    test_adapters_mock.py
-    fixtures/              # small synthetic GEDCOM + census fixtures
-  data/                    # git-ignored: tree.db, evidence/, logs/
-  docs/
-    RESEARCH_LOG_TEMPLATE.md
-    SOURCE_GUIDE.md
+      vault.py            # hash-verified evidence file store
+    webui/                # D9 local review UI (127.0.0.1, CSRF GEN-158)
+      app.py / server.py / templates.py   # templates are a module
+  tests/                  # pytest suite (mock LLM/adapters only)
+  tests/fixtures/         # golden fixture GEDCOM (GEN-140)
+  data/ logs/             # runtime data, git-ignored
 ```
 
-Tech stack (v1, to be confirmed at build start):
+Not built (future sprints): `skills/` + `tools/` (D7, Sprint 7),
+real adapters under `research/` (Sprint 5), runner/scheduler
+(D8 execution modes, Sprint 6).
+
+Tech stack (as built):
 - Python 3.12+
-- SQLite + SQLAlchemy, Pydantic v2
-- Typer or Click for CLI, Rich for readable CLI output
-- `python-gedcom` or a small GEDCOM 7 parser/writer written
-  for this project (decision at build: prefer a maintained
-  library if it supports GEDCOM 7 citations; otherwise a
-  focused in-house parser with tests)
-- `httpx` for adapters, `tenacity` for retries
-- `pytest` for tests
-- Local web UI in v1 (D9): a small local web framework
-  (e.g. FastAPI / Flask, localhost-only) — not a hosted app
+- SQLite (WAL, foreign_keys=ON, busy_timeout — GEN-156) +
+  SQLAlchemy, Pydantic v2
+- Typer for CLI, Rich for readable CLI output
+- In-house GEDCOM 7 / 5.5.1 parser+writer (no GEDCOM library:
+  `gedcom7` is 7-only/strict, `python-gedcom` is 5.5.1-only and
+  lacks GEDCOM 7 citations)
+- `httpx` for the LLM client; adapters get their own HTTP in
+  Sprint 5 (back-off is hand-rolled in `research/cache.py`)
+- `pytest`, `ruff`, `mypy --strict genealogy_agent`
+- FastAPI + uvicorn web UI, localhost-only (D9)
 
 ---
 
@@ -878,12 +1019,12 @@ written note on what changed in the spec (if anything).
 
 | # | Risk / question | Impact | Decision needed from owner |
 |---|-----------------|--------|----------------------------|
-| Q1 | Seed method — A, B, or C in §6.1? | Determines P1 work | Owner picks one |
-| Q2 | Which model / endpoint first? (Ollama local? LM Studio? remote?) | Determines P0 LLM adapter | Owner names model + base_url in code at build start |
-| Q3 | FamilySearch account — does the owner have one, and is API use approved? | Determines P4 scope | Owner confirms / creates account |
-| Q4 | Geography / time period of the family? (US? UK? Europe? 1800s? 1900s?) | Determines which adapters matter | Owner states focus |
-| Q5 | How much autonomy at first? Auto-add OFF, or ON at 85+? | Determines safety posture | Owner decides; default is OFF |
-| Q6 | Existing tree / GEDCOM / documents to import? | Determines seed effort | Owner supplies file(s) or "none yet" |
+| Q1 | Seed method — A, B, or C in §6.1? | Determines P1 work | **ANSWERED 2026-12-07:** known parents/grandparents + existing Ancestry tree via GEDCOM export |
+| Q2 | Which model / endpoint first? (Ollama local? LM Studio? remote?) | Determines P0 LLM adapter | **ANSWERED 2026-12-07:** first model is local Ollama (owner's local config; repo keeps the `change-me` placeholder) |
+| Q3 | FamilySearch account — does the owner have one, and is API use approved? | Determines P4 scope | Owner confirms / creates account — **still open, Sprint 5 blocker** |
+| Q4 | Geography / time period of the family? (US? UK? Europe? 1800s? 1900s?) | Determines which adapters matter | Owner states focus — **still open, Sprint 5 blocker** |
+| Q5 | How much autonomy at first? Auto-add OFF, or ON at 85+? | Determines safety posture | **ANSWERED:** auto-add OFF by default; explicit config enable only |
+| Q6 | Existing tree / GEDCOM / documents to import? | Determines seed effort | **PARTLY ANSWERED:** Ancestry tree exists; file not yet supplied, how sourced still to be decided |
 | Q7 | Machine it will run on? (same machine as Muse? a home server? laptop?) | Determines daemon / scheduler choice | Owner states host + OS |
 | Q8 | Budget for remote LLM / source subscriptions? | Determines whether remote model is viable | Owner states $0 local-only, or a budget |
 
@@ -896,7 +1037,7 @@ by §3.2).
 
 ---
 
-## 21. Software Design Decisions — Decided (updated 2026-12-07, v0.2)
+## 21. Software Design Decisions — Decided (updated 2026-12-08, v0.3)
 
 Summary: D1 hybrid SQLite+files, D2 fact-centric, D3 full
 provenance, D4 all three traversals config-selectable, D5 fuzzy
@@ -938,9 +1079,8 @@ is confirmed here.
   pluggable traversal strategies behind one planner interface,
   with the active strategy chosen in a config file used at
   runtime (e.g. `research.strategy: bfs | priority | dfs`).
-  Default strategy not yet chosen. Hypothesis generation,
-  search-variant generation, and stopping rules are still
-  open sub-decisions.
+  Default decided GEN-046 (Sprint 4a): `priority`. Duplicate
+  tasks are score-scaled in the planner (GEN-155, §10.1).
 - **D5 — Entity resolution / duplicate detection: DECIDED
   2026-12-07 — Implement BOTH fuzzy scoring AND LLM judge,
   config-selectable at runtime.** Config chooses fuzzy only,
@@ -954,8 +1094,9 @@ is confirmed here.
   Implement BOTH weighted rules AND Bayesian update,
   config-selectable at runtime.** Config chooses weighted,
   Bayesian, or both (e.g. weighted as the auditable base score,
-  Bayesian as the corroboration update — exact combination is
-  a sub-decision). LLM-assigned scoring is not the driver.
+  Bayesian as the corroboration update — exact combination
+  decided GEN-062, §10.3). LLM-assigned scoring is not the
+  driver.
   Every finding keeps its score breakdown, so a 0–100 score
   can be audited factor by factor.
 - **D7 — LLM architecture: UNDECIDED — TEST FIRST (2026-12-07).**
@@ -995,6 +1136,18 @@ is confirmed here.
   confidence, and conflicts shown. CLI / file-based review
   are not the primary interface. Undo is via the audit log /
   proposal revert, details still open.
+- **Sprint 4d hardening decisions (2026-12-08, GEN-153–160):**
+  possibly-living guard enforced at the LLM boundary itself
+  (GEN-153); adapter interface reshaped to the typed §11 form
+  before real adapters exist (GEN-154); duplicate-task priority
+  score-scaled (GEN-155); SQLite foreign_keys/WAL/busy_timeout +
+  secondary indexes, migration 005 (GEN-156); Alembic adoption
+  trigger recorded as the first non-additive schema change
+  (GEN-157); web UI CSRF token + cross-site rejection (GEN-158);
+  dead config deleted, status distinguishes configured vs
+  implemented, `audit_log` table is the one audit system
+  (GEN-159); both judges versioned `v1` with prompt version +
+  model recorded per finding (GEN-160, closing GEN-091).
 - **D10 — Evidence-distance priority decay: RULE ADDED
   2026-12-07.** The agent must track the state of the data /
   evidence a hypothesis depends on. Priority of investigating
@@ -1024,6 +1177,6 @@ is confirmed here.
 
 ---
 
-*End of spec v0.2. Next step: build starts only when the owner
-asks for a specific aspect (P0, or a named sprint in
-SCRUM_TODO.md). D7 is decided by testing, not on paper.*
+*End of spec v0.3. Next step: owner validation of Sprint 4d,
+then Sprint 5 (real adapters) once Q3/Q4 are answered. D7 is
+decided by testing, not on paper.*

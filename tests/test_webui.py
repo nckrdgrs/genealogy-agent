@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -28,6 +29,15 @@ def app_client(tmp_path: Path):
     result = build_golden_fixture(store)
     client = TestClient(create_app(tmp_path / "data"))
     return client, store, result
+
+
+def _csrf(client: TestClient, page: str = "/queue") -> str:
+    """The per-session CSRF token from a rendered form (GEN-158)."""
+    match = re.search(
+        r'name="csrf_token" value="([^"]+)"', client.get(page).text
+    )
+    assert match is not None, "no CSRF token rendered"
+    return match.group(1)
 
 
 def _add_proposal(store: TreeStore, person_id: str, date_raw: str = "1842"):
@@ -142,7 +152,10 @@ def test_review_post_approves_and_rejects(app_client) -> None:
     proposal = _add_proposal(store, person.id)
     response = client.post(
         f"/proposals/{proposal.id}/review",
-        data={"action": "approve", "reason": "looks right", "reviewed_by": "owner"},
+        data={
+            "action": "approve", "reason": "looks right",
+            "reviewed_by": "owner", "csrf_token": _csrf(client),
+        },
         follow_redirects=False,
     )
     assert response.status_code == 303
@@ -152,7 +165,10 @@ def test_review_post_approves_and_rejects(app_client) -> None:
     proposal2 = _add_proposal(store, person.id, date_raw="1843")
     response = client.post(
         f"/proposals/{proposal2.id}/review",
-        data={"action": "reject", "reason": "wrong year"},
+        data={
+            "action": "reject", "reason": "wrong year",
+            "csrf_token": _csrf(client),
+        },
         follow_redirects=False,
     )
     assert response.status_code == 303
@@ -163,7 +179,10 @@ def test_review_post_approves_and_rejects(app_client) -> None:
     proposal3 = _add_proposal(store, person.id, date_raw="1844")
     response = client.post(
         f"/proposals/{proposal3.id}/review",
-        data={"action": "approve", "reason": "   "},
+        data={
+            "action": "approve", "reason": "   ",
+            "csrf_token": _csrf(client),
+        },
         follow_redirects=False,
     )
     assert response.status_code == 400
@@ -193,7 +212,10 @@ def test_review_post_merge_and_keep_separate(app_client) -> None:
     )
     response = client.post(
         f"/proposals/{proposal.id}/review",
-        data={"action": "merge_duplicate", "reason": "same person"},
+        data={
+            "action": "merge_duplicate", "reason": "same person",
+            "csrf_token": _csrf(client),
+        },
         follow_redirects=False,
     )
     assert response.status_code == 303
@@ -262,10 +284,18 @@ def test_audit_page_and_undo_button(app_client) -> None:
         row for row in store.list_audit(limit=1000)
         if row.action == "add_claim" and row.entity_id == claim.id
     )
-    response = client.post(f"/audit/{entry.id}/undo", follow_redirects=False)
+    response = client.post(
+        f"/audit/{entry.id}/undo",
+        data={"csrf_token": _csrf(client, "/audit")},
+        follow_redirects=False,
+    )
     assert response.status_code == 303
     assert store.get_claim(claim.id) is None
-    assert client.post("/audit/nope/undo", follow_redirects=False).status_code == 400
+    assert client.post(
+        "/audit/nope/undo",
+        data={"csrf_token": _csrf(client, "/audit")},
+        follow_redirects=False,
+    ).status_code == 400
 
 
 def test_living_person_hidden_in_ui_by_default(app_client) -> None:
