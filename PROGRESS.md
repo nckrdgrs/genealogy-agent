@@ -4,7 +4,7 @@ A record of what has been built and verified in this project. It is a
 log of delivered work only — not a todo list, not a plan, and not a
 place for upcoming work. Anything not listed here has not been built.
 
-Last updated: 2026-12-08 (Sprint 4d delivered).
+Last updated: 2026-12-08 (Sprint 5a delivered).
 
 ## Status
 
@@ -17,6 +17,10 @@ Last updated: 2026-12-08 (Sprint 4d delivered).
 - Sprint 4c — delivered 2026-12-08, awaiting the owner's validation.
 - Sprint 4d — halftime hardening (GEN-153–162), delivered
   2026-12-08, awaiting the owner's validation.
+- Sprint 5a — real source adapters (GEN-081/083/084/130/132/163),
+  delivered 2026-12-08, awaiting the owner's validation. Built in
+  parallel with the owner's Sprint 4d validation, at their
+  direction. FamilySearch GEN-082 remains deferred.
 
 ## Sprint 0 — Repo skeleton, config, logging, CLI, LLM client (GEN-001/002/003/004/090)
 
@@ -732,6 +736,132 @@ TTL.
   by luck. Fixed: the worker treats same-person resolution as
   already-resolved (done); the test now forces the crashing
   orientation deterministically and passes 8/8 repeat runs.
+
+
+## Sprint 5a — Real source adapters (GEN-081/083/084/130/132/163)
+
+Delivered 2026-12-08. Owner direction recorded in
+`SPRINT5_DECISION_PACKET.md`: FamilySearch GEN-082 deferred
+(compatibility review for a registered business, no historical
+-record search in the API, content may not be used with AI);
+WikiTree confirmed in; family focus primarily US, past ~120
+years, so Chronicling America included; providers are to be
+aggregated over time, each enable/disable/configurable.
+
+- **GEN-084 many-provider registry** (`research/registry.py`):
+  `sources.*` config is now dict-backed for N providers. Each
+  provider block carries `enabled`, `rate_limit_seconds`,
+  `timeout_seconds`, `cache_ttl_days`, `credential_env` (the NAME
+  of the env var holding its secret, validated as an env-var
+  name, never a value), and provider `options`. Known providers
+  missing from the file keep defaults; a partial block merges
+  field-by-field over defaults; unknown/future provider blocks
+  parse. The registry builds enabled providers in search order
+  (local files, WikiTree, public archives, others, mock last);
+  disabled providers are never constructed or queried; enabled
+  providers with no adapter (familysearch, future names) are
+  logged and skipped; unknown option keys fail fast. Adding a
+  provider is an adapter class + registry entry + config block —
+  no worker changes. The worker and `genealogy run-once` now use
+  registry adapters by default (mock only when explicitly
+  enabled); `genealogy status` reports configured vs implemented
+  for every provider.
+- **GEN-081 local-files adapter** (`research/local_files.py`):
+  searches the evidence vault / imported documents (source
+  title/type, filename, extracted text, transcriptions) by
+  name/date/place/relatives, ranked, snippet around the match,
+  no network. Results carry the exact `evidence_id`/`source_id`;
+  findings point at the vault evidence; an approved proposal
+  lands cited to the stored, hash-verified file. A claim
+  candidate is inferred only when the query event type and a
+  year both appear in the matched snippet (heuristic — judge,
+  scoring, and human review remain the gates).
+- **GEN-163 WikiTree adapter** (`research/wikitree.py`):
+  read-only `searchPerson` by name/dates/locations plus labelled
+  father/mother names (worker populates them from non-living
+  parents only), `getProfile` fetch, `getAncestors` /
+  `getRelatives` traversal. Public profiles only: Id-only
+  (non-public) matches and living profiles are skipped, never
+  fetched. Partial dates (`1853-11-00`) normalise to `1853-11`,
+  never to January 1. Results are typed secondary evidence
+  (`source_type=authored`, `direct=False`, relevance note says
+  contributor tree) so scoring and the review UI label them.
+  `appId` is a self-chosen identifier, not a secret: config
+  option, overridable via `GENEALOGY_WIKITREE_APP_ID` or a
+  configured `credential_env`; ≥2 s pacing, 7-day cache,
+  `Retry-After` honoured.
+- **GEN-083 public-archives adapter** (`research/chronicling.py`):
+  Chronicling America via the loc.gov JSON API
+  (`/collections/chronicling-america/?fo=json`, `qs=` phrase,
+  `ops=PHRASE`, `dl=page`, `at=results,pagination` payload trim,
+  date range capped at the collection end 1963, `location_state`
+  only when a US state actually parses from the place). A search
+  entirely after 1963 never queries. Results are typed
+  secondary/newspaper evidence (`source_type=derivative`,
+  `direct=False`) and carry **no claim candidate** — a newspaper
+  mention corroborates, it does not prove a birth/death. ≥3 s
+  pacing (reported 20 requests/minute JSON limit), 7-day cache.
+- **Shared HTTP discipline** (`research/http_adapter.py`, the
+  only module besides `llm/client.py` allowed to import httpx —
+  guardrail test updated): per-call timeout (default 20 s),
+  `trust_env=False`, 8 MiB response cap, 429 → rate-limited with
+  `Retry-After`, other ≥400 → typed error, transport failure →
+  503, non-JSON → 502. Errors and logs carry adapter + status
+  only, never the query string (names/credentials cannot leak).
+  The worker logs and skips a provider that errors
+  non-retryably for the rest of the run instead of crashing the
+  task; other providers still search.
+- **GEN-132 terms & pacing**: per-provider terms/rate-limit
+  checklist in the registry metadata and the README provider
+  table; pacing and cache TTL enforced in code. Cache decision:
+  remote providers reuse a cached answer for `cache_ttl_days`
+  (default 7, the halftime report's same-week TTL); local files
+  stay same-day (imports change the vault). The persistent cache
+  key now includes the date range (real adapters narrow by it);
+  within one task, hypotheses share results ignoring date range
+  via an in-task memo, so the 5-search bound is not burned
+  re-asking the same names/place under a different framing.
+- **GEN-130 secrets**: credentials env-only via `credential_env`
+  references; `.env.example` documents `GENEALOGY_WIKITREE_APP_ID`
+  and the future-provider pattern (stale FamilySearch
+  username/password placeholders removed). Log redaction now
+  covers the value of ANY env var whose name looks like a
+  credential (`*API_KEY*`, `*PASSWORD*`, `*SECRET*`, `*TOKEN*`,
+  `*CREDENTIAL*`), so a future provider is covered without a
+  code change. A test scans package code + example configs for
+  secret-shaped literals.
+- **Citations land with facts**: a worker proposal carries its
+  citation (source title/type/URL/external id, vault evidence
+  id, quote); approval (or auto-add) attaches it, find-or-create
+  source. Citation identity is not change identity — the same
+  fact from another source is the same change, and a human
+  rejection blocks it regardless of source. The review diff
+  shows `[source: …]`.
+- Tests 421 → **449 passed + 1 skipped** (28 new in
+  `tests/test_adapters_5a.py`, recorded-shape `httpx`
+  MockTransport only — the suite never touches the live
+  network; no real family data). Ruff clean; mypy --strict
+  clean on 49 source files. Existing tests adjusted only where
+  behaviour legitimately changed: dict-backed `sources` access,
+  cache-key date-range identity, status implemented flags, the
+  httpx guardrail allowlist, and the CLI run-once test config
+  (network providers disabled, mock only).
+- Bugs found and fixed during the sprint: (1) date-range cache
+  identity made each hypothesis re-search every variant,
+  parking tasks on the 5-search bound — fixed with the in-task
+  memo above; (2) the memo key initially omitted `variants`
+  (the variant is not in `names`), which swallowed the
+  crash-resume test's crashing variant — caught by that test.
+- **Not verified live** (no live calls made from the build
+  environment, by instruction): the loc.gov JSON shape and
+  availability — the 2026-12-08 spike got 403/503 from loc.gov,
+  so result/item field names are defensive-parsed assumptions;
+  WikiTree `getRelatives` response nesting (defensive parse);
+  the reported loc.gov 20/minute limit. WikiTree `searchPerson`
+  shape was verified live in the spike. Owner smoke test still
+  needed: one `genealogy run-once` (or a single search) from
+  their machine to confirm loc.gov answers and the field
+  mapping, before trusting newspaper results.
 
 
 ## GitHub repository

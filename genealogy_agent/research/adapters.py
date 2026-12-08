@@ -19,12 +19,12 @@ public archives) are built on it:
   minimum interval between calls; the worker's limiter honours the
   larger of this and ``research.rate_limit_seconds``.
 
-Real adapters arrive in Sprint 5. Until then the worker runs
-against :class:`MockAdapter`, which returns canned results — the
-worker, its bounds, the cache, and the rate limiter are all real;
-only the source is fake. :data:`IMPLEMENTED_SOURCES` says which
-configured sources actually exist, so ``genealogy status`` can
-distinguish configured from implemented (GEN-159).
+Real adapters arrived in Sprint 5a (local files, WikiTree,
+Chronicling America via loc.gov — see ``research/registry.py``).
+:class:`MockAdapter` remains for tests. :data:`IMPLEMENTED_SOURCES`
+says which configured sources actually exist, so ``genealogy
+status`` can distinguish configured from implemented (GEN-159);
+the registry is the authoritative version of that map.
 """
 
 from __future__ import annotations
@@ -50,15 +50,14 @@ __all__ = [
 
 SourceType = Literal["primary", "derivative", "authored"]
 
-# Which configured sources have a real adapter behind them.
-# ``mock`` is the only implemented source until Sprint 5; the
-# config toggles (familysearch / local_files / public_archives)
-# are configuration for adapters that do not exist yet, and status
-# output must say so (GEN-159).
+# Which configured sources have a real adapter behind them
+# (GEN-159). FamilySearch is deferred (SPRINT5_DECISION_PACKET.md)
+# and has no adapter; enabling it in config only logs a warning.
 IMPLEMENTED_SOURCES: dict[str, bool] = {
     "familysearch": False,
-    "local_files": False,
-    "public_archives": False,
+    "local_files": True,
+    "public_archives": True,
+    "wikitree": True,
     "mock": True,
 }
 
@@ -83,6 +82,12 @@ class SearchQuery:
     event_type: str = ""
     relatives: tuple[str, ...] = ()
     keywords: tuple[str, ...] = ()
+    # Labelled parents (GEN-163): WikiTree searchPerson wants
+    # father/mother separately, which an unlabelled relatives
+    # tuple cannot express. Filtered to not-possibly-living by
+    # the worker, like ``relatives`` (GEN-153).
+    father_name: str = ""
+    mother_name: str = ""
 
     @property
     def primary_text(self) -> str:
@@ -97,23 +102,28 @@ class SearchQuery:
         """Stable serialisation for the search cache key (GEN-049).
 
         The structured identity of the search — names, variants,
-        place, event type, relatives, keywords — so two searches
-        that differ in those do not collide. ``date_range`` is
-        deliberately excluded: it is derived per hypothesis, and
-        keying on it would make every hypothesis re-search the
-        same name variants and burn the per-task search bound
-        (pre-4d behaviour: the cache key was the variant string,
-        date range was never keyed). Sprint 5 real adapters may
-        revisit this if a source's results truly differ by range.
+        date range, place, event type, relatives, keywords — so
+        two searches that differ in those do not collide.
+        ``date_range`` was excluded in Sprint 4d (derived per
+        hypothesis; keying on it risked burning the search bound),
+        but Sprint 5a real adapters genuinely narrow by it
+        (WikiTree BirthDate + dateSpread, loc.gov start/end
+        dates), so a cached answer for one range is not an answer
+        for another. It is keyed now; within one hypothesis the
+        range is constant across variants, so the bound cost is
+        unchanged where it matters.
         """
         return json.dumps(
             {
                 "names": list(self.names),
                 "variants": list(self.variants),
+                "date_range": self.date_range,
                 "place": self.place,
                 "event_type": self.event_type,
                 "relatives": list(self.relatives),
                 "keywords": list(self.keywords),
+                "father_name": self.father_name,
+                "mother_name": self.mother_name,
             },
             sort_keys=True,
         )
@@ -187,6 +197,11 @@ class SearchResult:
     person_name: str = ""
     relatives: tuple[str, ...] = ()
     claim: ClaimCandidate | None = None
+    # Vault linkage (GEN-081): when the result IS a stored evidence
+    # file / source row, these ids let the finding and the eventual
+    # citation point at the exact bytes, not just a title.
+    evidence_id: str = ""
+    source_id: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         """Serialisable form for the search cache."""
@@ -205,6 +220,8 @@ class SearchResult:
             "person_name": self.person_name,
             "relatives": list(self.relatives),
             "claim": self.claim.to_dict() if self.claim is not None else None,
+            "evidence_id": self.evidence_id,
+            "source_id": self.source_id,
         }
 
     @classmethod
@@ -245,6 +262,8 @@ class SearchResult:
             person_name=str(data.get("person_name", "")),
             relatives=tuple(str(r) for r in data.get("relatives") or ()),
             claim=claim,
+            evidence_id=str(data.get("evidence_id", "") or ""),
+            source_id=str(data.get("source_id", "") or ""),
         )
 
 
@@ -277,10 +296,22 @@ class AdapterError(Exception):
 
 
 class AdapterRateLimited(AdapterError):
-    """The adapter answered 429 — back off, do not hammer it."""
+    """The adapter answered 429 — back off, do not hammer it.
 
-    def __init__(self, adapter: str, message: str = "rate limited"):
+    ``retry_after_seconds`` carries the provider's ``Retry-After``
+    when it sent one; the back-off honours it (capped) instead of
+    guessing (GEN-132).
+    """
+
+    def __init__(
+        self,
+        adapter: str,
+        message: str = "rate limited",
+        *,
+        retry_after_seconds: float | None = None,
+    ):
         super().__init__(adapter, message, status=429)
+        self.retry_after_seconds = retry_after_seconds
 
 
 class AdapterBlockedError(AdapterError):
@@ -294,6 +325,10 @@ class SourceAdapter(Protocol):
     """One searchable source (SPEC §11)."""
 
     name: str
+    # Days a cached response may be reused (GEN-132); 0 = same-day
+    # only. Remote providers cache for a week to save quota; local
+    # files never reuse across days because imports change them.
+    cache_ttl_days: int
 
     def search(self, query: SearchQuery) -> list[SearchResult]:
         """Search; may raise :class:`AdapterError` (429 / 5xx)."""
@@ -326,6 +361,7 @@ class MockAdapter:
     fail_on: dict[str, Exception] = field(default_factory=dict)
     min_interval_seconds: float = 0.0
     name: str = "mock"
+    cache_ttl_days: int = 0
     calls: list[SearchQuery] = field(default_factory=list)
 
     def __init__(

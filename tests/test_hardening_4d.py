@@ -241,8 +241,9 @@ def test_search_query_cache_key_identity() -> None:
         names=("John Smith",), place="Millbrook", date_range="1840–1850"
     )
     assert base.cache_key_text() != other_place.cache_key_text()
-    # Date range is per-hypothesis and not part of cache identity.
-    assert base.cache_key_text() == other_range.cache_key_text()
+    # Sprint 5a: real adapters narrow by date range (WikiTree
+    # dateSpread, loc.gov start/end), so it IS cache identity now.
+    assert base.cache_key_text() != other_range.cache_key_text()
 
 
 # --------------------------------------------------------------- GEN-155
@@ -457,8 +458,9 @@ def test_status_distinguishes_configured_from_implemented(
     assert result.exit_code == 0, result.output
     payload = json.loads(result.output)
     assert payload["sources"]["local_files"] == {
-        "configured": True, "implemented": False,
+        "configured": True, "implemented": True,
     }
+    assert payload["sources"]["wikitree"]["implemented"] is True
     assert payload["sources"]["familysearch"]["implemented"] is False
 
 

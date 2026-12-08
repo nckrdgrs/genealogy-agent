@@ -37,8 +37,10 @@ Commands:
   the planner's order for the queue with distance + decayed
   priority (GEN-043–047).
   ``genealogy run-once [--max-tasks N]`` — work tasks with the
-  bounded worker (GEN-048/050). Adapters are mock until Sprint 5;
-  the LLM judge is used only when a real model is configured.
+  bounded worker (GEN-048/050) against the enabled source
+  providers in ``sources.*`` config (Sprint 5a: local files,
+  WikiTree, Chronicling America); the LLM judge is used only
+  when a real model is configured.
 
 ``genealogy --json`` on its own runs ``status`` in JSON mode.
 ``genealogy --help`` prints help.
@@ -68,13 +70,13 @@ from genealogy_agent.llm import LLMError, build_llm_client, get_llm_config
 from genealogy_agent.logging_setup import setup_logging
 from genealogy_agent.research import duplicates as duplicates_module
 from genealogy_agent.research import queue as queue_module
-from genealogy_agent.research.adapters import IMPLEMENTED_SOURCES, MockAdapter
 from genealogy_agent.research.planner import (
     explain_pick,
     plan_tasks,
     planner_for_strategy,
     reprioritise,
 )
+from genealogy_agent.research.registry import implemented_sources
 from genealogy_agent.research.scoring import confidence_band
 from genealogy_agent.research.worker import Worker
 from genealogy_agent.tree import citations as citations_module
@@ -163,15 +165,18 @@ def _status_payload(
         "llm_base_url": llm.base_url,
         "llm_model": llm.model,
         "llm_model_is_placeholder": llm.is_placeholder_model,
-        # Configured vs implemented (GEN-159): a source can be
-        # enabled in config before its adapter exists (Sprint 5);
-        # status must not imply it works.
+        # Configured vs implemented (GEN-159/084): every provider
+        # in sources.* config, plus registered providers missing
+        # from the file; an enabled provider with no adapter
+        # (familysearch, deferred) must not imply it works.
         "sources": {
             name: {
-                "configured": getattr(config.sources, name).enabled,
-                "implemented": IMPLEMENTED_SOURCES.get(name, False),
+                "configured": config.sources.get(name).enabled,
+                "implemented": implemented_sources().get(name, False),
             }
-            for name in ("familysearch", "local_files", "public_archives")
+            for name in sorted(
+                set(config.sources.names()) | set(implemented_sources())
+            )
         },
         "config_file": str(config_path) if config_path else None,
         "run_id": run_id,
@@ -237,7 +242,7 @@ def _print_status(payload: dict[str, Any], as_json: bool) -> None:
     for name, info in payload["sources"].items():
         state = "configured" if info["configured"] else "disabled"
         if not info["implemented"]:
-            state += ", not implemented yet (Sprint 5)"
+            state += ", not implemented (deferred/no adapter)"
         source_bits.append(f"{name} ({state})")
     console.print("Sources: " + "; ".join(source_bits))
     console.print(f"Runs recorded: {payload['runs_recorded']}  run_id: {payload['run_id']}")
@@ -932,11 +937,12 @@ def run_once(
     """Work queue tasks with the bounded worker (GEN-048/050).
 
     Scans for gaps, plans with the configured strategy, and works
-    up to ``--max-tasks`` tasks. Adapters are mock until Sprint 5,
-    so results are canned; the LLM judge is used only when a real
-    model is configured (otherwise results are recorded as leads).
-    Findings go to the review queue as proposals — nothing is
-    auto-added.
+    up to ``--max-tasks`` tasks against the enabled source
+    providers in ``sources.*`` config (local files, WikiTree,
+    Chronicling America; disabled providers are never queried).
+    The LLM judge is used only when a real model is configured
+    (otherwise results are recorded as leads). Findings go to the
+    review queue as proposals — nothing is auto-added.
     """
     obj = ctx.obj or {}
     app_config = _load_app_config(obj.get("config"))
@@ -951,12 +957,11 @@ def run_once(
             llm_client = build_llm_client(llm)
         except LLMError as exc:
             console.print(f"[yellow]LLM judge unavailable: {exc}[/yellow]")
-    worker = Worker(
-        store, app_config, adapters=[MockAdapter()], llm_client=llm_client,
-    )
+    worker = Worker(store, app_config, llm_client=llm_client)
     try:
         summary = worker.run_once(max_tasks=max_tasks)
     finally:
+        worker.close()
         if llm_client is not None:
             llm_client.close()
     console.print(

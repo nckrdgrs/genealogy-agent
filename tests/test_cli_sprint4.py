@@ -17,6 +17,13 @@ def _write_config(tmp_path: Path) -> Path:
     config = tmp_path / "config.yaml"
     config.write_text(
         "tree:\n  generations_target: 4\n"
+        # Sprint 5a: run-once uses registry adapters; tests must
+        # never hit the network, so only the mock is enabled here.
+        "sources:\n"
+        "  local_files: {enabled: false}\n"
+        "  wikitree: {enabled: false}\n"
+        "  public_archives: {enabled: false}\n"
+        "  mock: {enabled: true}\n"
         "paths:\n"
         f"  data_dir: {tmp_path / 'data'}\n"
         f"  logs_dir: {tmp_path / 'logs'}\n",

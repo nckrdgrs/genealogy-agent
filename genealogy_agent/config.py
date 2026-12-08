@@ -40,6 +40,7 @@ __all__ = [
     "PrivacyConfig",
     "ResearchConfig",
     "ScoringConfig",
+    "SourceConfig",
     "SourcesConfig",
     "TreeConfig",
     "default_config",
@@ -204,14 +205,133 @@ class WebUIConfig(_StrictModel):
     port: int = Field(default=8000, ge=1, le=65535)
 
 
-class SourceToggle(_StrictModel):
+class SourceConfig(_StrictModel):
+    """One data provider's config block (GEN-084).
+
+    The end state is aggregating many providers, each
+    enable/disable/configurable here: ``enabled`` gates querying,
+    ``rate_limit_seconds`` / ``timeout_seconds`` / ``cache_ttl_days``
+    pace and cache it, ``credential_env`` names the environment
+    variable holding its secret (the value itself is never in
+    config, code, or logs — GEN-130), and ``options`` carries
+    provider-specific settings (validated by the adapter that
+    consumes them, so an unknown option fails fast at startup).
+    """
+
     enabled: bool = False
+    rate_limit_seconds: float | None = Field(default=None, ge=0.0)
+    timeout_seconds: float = Field(default=20.0, ge=1.0, le=120.0)
+    cache_ttl_days: int = Field(default=0, ge=0, le=365)
+    credential_env: str = ""
+    options: dict[str, str | int | float | bool] = Field(default_factory=dict)
+
+    @field_validator("credential_env")
+    @classmethod
+    def _check_credential_env(cls, value: str) -> str:
+        if value and not re.fullmatch(r"[A-Z][A-Z0-9_]*", value):
+            raise ValueError(
+                "credential_env must be an environment variable NAME "
+                "(e.g. WIKITREE_APP_ID), never the secret value itself"
+            )
+        return value
+
+
+# Built-in providers and their defaults. A provider block in
+# config.yaml overrides these field by field; a known provider
+# missing from the file keeps its defaults (disable it explicitly
+# with ``enabled: false``). Unknown provider names are allowed in
+# config — that is how a future provider is added — but the
+# registry reports them as not implemented and never queries them
+# until an adapter class is registered (GEN-084).
+def _default_sources() -> dict[str, SourceConfig]:
+    return {
+        # Own evidence first (GEN-081): no network, no pacing, no
+        # cache TTL — local documents change when the owner imports.
+        "local_files": SourceConfig(enabled=True, rate_limit_seconds=0.0),
+        # WikiTree (GEN-163): keyless public profiles; appId is a
+        # self-chosen identifier, not a secret (GEN-130). Paced at
+        # 2 s and cached for a week to stay well inside its limits.
+        "wikitree": SourceConfig(
+            enabled=True,
+            rate_limit_seconds=2.0,
+            cache_ttl_days=7,
+            options={"app_id": "genealogy-agent", "max_results": 10},
+        ),
+        # Chronicling America via loc.gov (GEN-083): keyless,
+        # reported 20 requests/minute — 3 s pacing fits that with
+        # headroom; week-long cache saves quota (GEN-132).
+        "public_archives": SourceConfig(
+            enabled=True,
+            rate_limit_seconds=3.0,
+            cache_ttl_days=7,
+            options={"max_results": 10},
+        ),
+        # Deferred 2026-12-08 (SPRINT5_DECISION_PACKET.md): no
+        # adapter exists; enabling it only logs a warning.
+        "familysearch": SourceConfig(enabled=False),
+        # Canned adapter for tests/demos; never on by default.
+        "mock": SourceConfig(enabled=False, rate_limit_seconds=0.0),
+    }
 
 
 class SourcesConfig(_StrictModel):
-    familysearch: SourceToggle = SourceToggle(enabled=False)
-    local_files: SourceToggle = SourceToggle(enabled=True)
-    public_archives: SourceToggle = SourceToggle(enabled=True)
+    """All configured providers, keyed by provider name (GEN-084).
+
+    Dict-backed so the provider set is open-ended: adding a
+    provider is a new adapter class registered in
+    ``research/registry.py`` plus a block here — no schema or
+    worker changes.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    def __init__(self, **data: object) -> None:
+        providers: dict[str, SourceConfig] = {}
+        defaults = _default_sources()
+        for name, value in data.items():
+            if not re.fullmatch(r"[a-z][a-z0-9_]*", name):
+                raise ValueError(
+                    f"source provider name {name!r} must be lowercase "
+                    "letters/digits/underscores, starting with a letter"
+                )
+            cfg = (
+                value
+                if isinstance(value, SourceConfig)
+                else SourceConfig.model_validate(value)
+            )
+            default = defaults.get(name)
+            if default is not None:
+                # Field-by-field merge over the provider defaults:
+                # ``wikitree: {enabled: false}`` keeps its pacing,
+                # cache TTL, and options.
+                merged = default.model_dump()
+                merged.update(cfg.model_dump(exclude_unset=True))
+                if "options" in cfg.model_fields_set:
+                    options = dict(default.options)
+                    options.update(cfg.options)
+                    merged["options"] = options
+                cfg = SourceConfig.model_validate(merged)
+            providers[name] = cfg
+        for name, default in defaults.items():
+            providers.setdefault(name, default)
+        super().__init__(**providers)
+
+    def get(self, name: str) -> SourceConfig:
+        """Config for one provider (disabled default if unconfigured)."""
+        value = self.__pydantic_extra__.get(name) if self.__pydantic_extra__ else None
+        return value if isinstance(value, SourceConfig) else SourceConfig()
+
+    def items(self) -> list[tuple[str, SourceConfig]]:
+        """(name, config) pairs, sorted by provider name."""
+        extra = self.__pydantic_extra__ or {}
+        return sorted(
+            (name, cfg)
+            for name, cfg in extra.items()
+            if isinstance(cfg, SourceConfig)
+        )
+
+    def names(self) -> list[str]:
+        return [name for name, _ in self.items()]
 
 
 class PrivacyConfig(_StrictModel):

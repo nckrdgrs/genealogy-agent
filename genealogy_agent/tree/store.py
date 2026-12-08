@@ -1333,6 +1333,29 @@ class TreeStore:
             ).first()
             return row.response_json if row is not None else None
 
+    def lookup_search_cache_since(
+        self, query: str, adapter: str, earliest_day: str
+    ) -> str | None:
+        """Most recent cached response on/after ``earliest_day`` (GEN-132).
+
+        Backs the per-provider cache TTL: a remote provider's answer
+        from earlier this week is reused instead of spending quota
+        re-asking the identical question.
+        """
+        from genealogy_agent.tree.models import SearchCache
+
+        with self.session() as session:
+            row = session.scalars(
+                select(SearchCache)
+                .where(
+                    SearchCache.query == query,
+                    SearchCache.adapter == adapter,
+                    SearchCache.date >= earliest_day,
+                )
+                .order_by(SearchCache.date.desc())
+            ).first()
+            return row.response_json if row is not None else None
+
     def record_search_cache(
         self, query: str, adapter: str, day: str, response_json: str
     ) -> None:

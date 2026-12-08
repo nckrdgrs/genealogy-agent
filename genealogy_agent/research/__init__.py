@@ -6,7 +6,12 @@ The autonomous loop, in pieces:
 - ``hypotheses`` — testable hypotheses, logged before searching (GEN-041).
 - ``variants`` — name/search variants, bounded and logged (GEN-042).
 - ``planner`` — BFS / priority / DFS strategies + D10 decay (GEN-043–047).
-- ``adapters`` — the search-adapter protocol and mock adapters (GEN-048).
+- ``adapters`` — the typed search-adapter protocol + mock (GEN-154).
+- ``registry`` — provider registry: many providers, config-driven
+  enable/disable/options (GEN-084).
+- ``local_files`` / ``wikitree`` / ``chronicling`` — the Sprint 5a
+  real adapters (GEN-081/163/083); ``http_adapter`` is their shared
+  HTTP discipline (timeouts, status mapping, no query logging).
 - ``cache`` — search cache, rate limiting, back-off (GEN-049).
 - ``worker`` — the bounded, resumable, idempotent worker (GEN-048/050).
 - ``scoring`` — D6 evidence scoring: weighted rules, Bayesian
@@ -18,10 +23,9 @@ The autonomous loop, in pieces:
   config-selectable interface (GEN-070–072). Merging itself lives
   in the review workflow (GEN-073).
 
-Real source adapters arrive in Sprint 5; real LLM research in
-Sprint 7 (D7). The worker runs against mock adapters and the
-FakeLLMClient until then, with the same bounds the real worker
-will use.
+Real LLM research architecture is Sprint 7 (D7, test-first); the
+worker judges with the configured LLM client when a real model is
+set, and records leads otherwise.
 """
 
 from __future__ import annotations

@@ -5,17 +5,18 @@ local-first. It researches a family tree in the background, proposes
 only well-evidenced findings, and leaves every decision to a human
 reviewer.
 
-**Status: Sprints 0–4d are built** — skeleton/config/CLI/LLM client
+**Status: Sprints 0–5a are built** — skeleton/config/CLI/LLM client
 (0), fact-centric tree store + hybrid sync (1), seeding + GEDCOM
 import/export + golden fixture (2), citations/research log/web UI
 review queue (3), planner/worker (4a), evidence scoring (4b),
-duplicate detection (4c), and the halftime hardening pass (4d:
+duplicate detection (4c), the halftime hardening pass (4d:
 LLM-boundary privacy guard, typed adapter interface, CSRF, SQLite
-pragmas/indexes, config honesty — see `HALFTIME_EVALUATION.md`).
-Real source adapters are Sprint 5; until then the worker runs
-against a mock adapter and `genealogy status` says which sources
-are configured vs implemented. The full design is in `SPEC.md`
-(v0.3); built/verified detail is in `PROGRESS.md`.
+pragmas/indexes, config honesty — see `HALFTIME_EVALUATION.md`),
+and real source adapters (5a: local files, WikiTree, Chronicling
+America, behind a many-provider registry; FamilySearch deferred —
+see `SPRINT5_DECISION_PACKET.md`). `genealogy status` says which
+sources are configured vs implemented. The full design is in
+`SPEC.md` (v0.3); built/verified detail is in `PROGRESS.md`.
 
 ## First run
 
@@ -283,13 +284,44 @@ task(s) with the bounded worker.
   proposals, high auto-adds only when auto-add is explicitly
   enabled (OFF by default). The worker never sends living-person
   data to an adapter.
-- **Cache & rate limiting (GEN-049):** cache key is query + adapter
-  + date; at most 1 request per 2 s per adapter, with exponential
-  back-off on 429/5xx; a blocked adapter is logged and skipped.
+- **Cache & rate limiting (GEN-049/132):** cache key is the full
+  structured query (including date range) + adapter; remote
+  providers reuse a cached answer for `cache_ttl_days` (default
+  7), local files never (imports change the vault). Requests are
+  paced per provider (`rate_limit_seconds`), with exponential
+  back-off on 429/5xx honouring `Retry-After`; a blocked or
+  erroring provider is logged and skipped for the run, never
+  retried aggressively.
 
-Adapters are mock until Sprint 5, so `run-once` searches canned
-results; the LLM judge runs only when a real model is configured,
-otherwise results are recorded as leads.
+`run-once` searches the enabled providers below; the LLM judge
+runs only when a real model is configured, otherwise results are
+recorded as leads. Approved proposals land with their citation
+attached (source, URL, quote — and the exact vault evidence for
+local documents).
+
+## Source providers (Sprint 5a)
+
+Providers are config-driven and aggregable: `sources.<name>` in
+`config.yaml` carries `enabled`, `rate_limit_seconds`,
+`timeout_seconds`, `cache_ttl_days`, `credential_env` (the NAME
+of the env var holding a secret — never the value; GEN-130), and
+provider `options`. A disabled provider is never queried. Adding
+a provider is a new adapter class + a config block; the worker
+does not change. Built-in providers, in search order:
+
+| Provider | What | Terms / pacing (GEN-132 checklist) |
+|---|---|---|
+| `local_files` | Your evidence vault / imported documents, searched by name/date/place | No network, no pacing, same-day cache only; citations point at the stored, hash-verified file |
+| `wikitree` | WikiTree shared tree, `searchPerson` + profile/ancestors/relatives | Read-only, keyless, public profiles only; self-chosen `appId` identifier (config or `GENEALOGY_WIKITREE_APP_ID`), ≥2 s pacing, 7-day cache; **secondary evidence** (contributor tree, not records) in scoring and UI |
+| `public_archives` | Chronicling America newspapers via the loc.gov JSON API (through 1963) | Keyless; reported 20 requests/minute JSON limit, so ≥3 s pacing + 7-day cache + trimmed payloads; 403/429/503 = logged and skipped; **secondary/newspaper evidence**, a mention corroborates, it does not prove an event |
+| `familysearch` | — | **Deferred** (2026-12-08): production access needs compatibility review for a registered business, the API has no historical-record search, and its content may not be used with AI. See `SPRINT5_DECISION_PACKET.md`. Enabling it only logs a warning |
+| `mock` | Canned adapter for tests/demos | Local only, never on by default |
+
+Privacy: adapters are never queried about possibly-living
+persons, and queries carry only non-living names/relatives
+(including the labelled father/mother names WikiTree can search
+by). Credentials are env-only, never logged, and log redaction
+covers any env var whose name looks like a credential.
 
 ## Evidence scoring (Sprint 4b, D6)
 
@@ -415,9 +447,9 @@ genealogy-agent/
                   # citations, research log, conflicts, distance,
                   # review service (Sprint 3)
     research/     # Sprint 4a: queue, hypotheses, variants, planner,
-                  # adapters (typed interface, mock only until
-                  # Sprint 5), cache/rate limit, worker;
-                  # Sprint 4b: scoring; Sprint 4c: duplicates
+                  # adapters (typed interface), cache/rate limit,
+                  # worker; 4b scoring; 4c duplicates; 5a registry
+                  # + local_files/wikitree/chronicling adapters
     webui/        # Sprint 3: FastAPI review UI (localhost only)
     evidence/     # Sprint 1: evidence vault (hash-verified file store)
   tests/          # pytest suite (mock LLM + mock HTTP only)

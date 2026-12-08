@@ -37,8 +37,9 @@ given (versioned prompt ``v1``, Pydantic-validated
 version + model are recorded with each judged finding). Without
 a judge, results are recorded as leads and nothing is proposed.
 Searches are structured :class:`SearchQuery` objects (GEN-154).
-Real adapters arrive in Sprint 5; until then the worker runs
-against mock adapters.
+Adapters come from the registry (GEN-084): every enabled provider
+in ``sources.*`` config, local files first. Tests inject adapters
+explicitly; the mock is never on by default.
 """
 
 from __future__ import annotations
@@ -61,7 +62,7 @@ from genealogy_agent.research import hypotheses as hypotheses_module
 from genealogy_agent.research import queue as queue_module
 from genealogy_agent.research.adapters import (
     AdapterBlockedError,
-    MockAdapter,
+    AdapterError,
     SearchAdapter,
     SearchQuery,
     SearchResult,
@@ -180,7 +181,13 @@ class Worker:
     ) -> None:
         self.store = store
         self.config = config
-        self.adapters = adapters if adapters is not None else [MockAdapter()]
+        if adapters is None:
+            # Registry-built from sources.* config (GEN-084):
+            # enabled providers only, local files first.
+            from genealogy_agent.research.registry import build_adapters
+
+            adapters = build_adapters(config, store)
+        self.adapters = adapters
         self.llm_client = llm_client
         self.clock = clock
         self.sleep = sleep
@@ -192,6 +199,20 @@ class Worker:
             sleep=sleep,
         )
         self._blocked_adapters: set[str] = set()
+        # In-task search memo, keyed ignoring date_range: the
+        # hypotheses of one task are alternative framings of the
+        # same fact, so re-asking a provider the same names/place
+        # with a different range must not burn the search bound.
+        # The persistent cache key stays range-exact (Sprint 5a),
+        # so a later task with a different range re-queries.
+        self._task_memo: dict[str, list[SearchResult]] = {}
+
+    def close(self) -> None:
+        """Close adapter HTTP clients, if any."""
+        for adapter in self.adapters:
+            close = getattr(adapter, "close", None)
+            if callable(close):
+                close()
 
     # -- entry points ----------------------------------------------------
 
@@ -250,6 +271,7 @@ class Worker:
     def run_task(self, task: ResearchTask) -> dict[str, Any]:
         """Work one task within its bounds. Returns a result summary."""
         store = self.store
+        self._task_memo = {}
         task = store.get_research_task(task.id) or task
         if task.status in ("done", "parked", "blocked"):
             return {"task_id": task.id, "status": task.status, "skipped": True}
@@ -457,6 +479,33 @@ class Worker:
                     relatives.append(relative)
         return relatives
 
+    def _parent_names(self, person: Any) -> tuple[str, str]:
+        """(father, mother) display names for labelled search (GEN-163).
+
+        Parents are the spouses in a family where the person is a
+        child, split by recorded sex. Possibly-living parents are
+        never named to an adapter (GEN-153), exactly like the
+        unlabelled relatives list.
+        """
+        father = ""
+        mother = ""
+        if person is None:
+            return father, mother
+        for membership in self.store.list_person_families(person.id):
+            if membership.role != "child":
+                continue
+            for other in self.store.list_family_members(membership.family_id):
+                if other.role != "spouse" or other.person_id == person.id:
+                    continue
+                parent = self.store.get_person(other.person_id)
+                if parent is None or self._is_possibly_living(parent):
+                    continue
+                if parent.sex == "M" and not father:
+                    father = person_display_name(parent)
+                elif parent.sex == "F" and not mother:
+                    mother = person_display_name(parent)
+        return father, mother
+
     def _is_possibly_living(self, person: Any) -> bool:
         claims = self.store.list_claims(
             subject_id=person.id, subject_kind="person"
@@ -493,6 +542,7 @@ class Worker:
             for r in relatives
             if not self._is_possibly_living(r)
         )
+        father_name, mother_name = self._parent_names(person)
         # Keywords are event terms only — never the hypothesis
         # statement, which could name a living relative (GEN-153)
         # and would make every hypothesis a distinct cache key.
@@ -516,6 +566,8 @@ class Worker:
                 event_type=event_type,
                 relatives=safe_relatives,
                 keywords=keywords,
+                father_name=father_name,
+                mother_name=mother_name,
             )
             for value in variant_values
         ]
@@ -545,6 +597,17 @@ class Worker:
                 results, from_cache = self._cached_search(adapter, query)
             except AdapterBlockedError as exc:
                 logger.warning("adapter %s blocked: %s", adapter.name, exc)
+                self._blocked_adapters.add(adapter.name)
+                continue
+            except AdapterError as exc:
+                # A provider that errors non-retryably (403, bad
+                # shape, ...) is logged and skipped for the rest of
+                # the run (GEN-084) — one broken source must not
+                # crash research on the others.
+                logger.warning(
+                    "adapter %s error, skipping for this run: %s",
+                    adapter.name, exc,
+                )
                 self._blocked_adapters.add(adapter.name)
                 continue
             if not from_cache:
@@ -577,6 +640,7 @@ class Worker:
                 finding = self._write_finding(
                     store, hypothesis, adapter.name, query_text, date_range,
                     outcome=outcome,
+                    evidence_id=result.evidence_id or None,
                     summary=(
                         f"[{adapter.name}] {query_text} ({date_range}): "
                         f"{result.title} — {note} "
@@ -920,10 +984,28 @@ class Worker:
         honours the larger of the configured interval and the
         adapter's own ``rate_limit_seconds()`` (GEN-154).
         """
-        cached = self.cache.lookup(query, adapter.name)
+        memo_key = "|".join([
+            adapter.name,
+            ",".join(query.names),
+            ",".join(query.variants),
+            query.place,
+            query.event_type,
+            ",".join(query.relatives),
+            ",".join(query.keywords),
+            query.father_name,
+            query.mother_name,
+        ])
+        if memo_key in self._task_memo:
+            return list(self._task_memo[memo_key]), True
+        cached = self.cache.lookup(
+            query, adapter.name,
+            ttl_days=getattr(adapter, "cache_ttl_days", 0) or 0,
+        )
         if cached is not None:
             logger.info("cache hit: %s / %s", adapter.name, query.primary_text)
-            return [result_from_dict(item) for item in cached], True
+            results = [result_from_dict(item) for item in cached]
+            self._task_memo[memo_key] = results
+            return results, True
         self.rate_limiter.acquire(
             adapter.name, min_interval_seconds=adapter.rate_limit_seconds()
         )
@@ -933,6 +1015,7 @@ class Worker:
             sleep=self.sleep,
         )
         self.cache.record(query, adapter.name, results)
+        self._task_memo[memo_key] = results
         return results, False
 
     def _already_searched(
@@ -1059,6 +1142,7 @@ class Worker:
         summary: str,
         confidence: int,
         score_breakdown: dict[str, Any] | None = None,
+        evidence_id: str | None = None,
     ) -> Any:
         breakdown: dict[str, Any] = {
             "query": query,
@@ -1069,7 +1153,7 @@ class Worker:
         return store.add_finding(
             FindingCreate(
                 hypothesis_id=hypothesis.id,
-                evidence_id=None,
+                evidence_id=evidence_id,
                 confidence=max(0, min(100, confidence)),
                 outcome=cast(FindingOutcome, outcome),
                 summary=summary,
@@ -1093,7 +1177,7 @@ class Worker:
         claim = result.claim
         if claim is None or not claim.claim_type or task.person_id is None:
             return None
-        return {
+        change: dict[str, Any] = {
             "action": "add_claim",
             "claim": {
                 "subject_id": task.person_id,
@@ -1106,6 +1190,23 @@ class Worker:
                 "confidence": confidence,
             },
         }
+        # The citation travels with the proposal so approval lands
+        # the fact cited (Sprint 5a), including the exact vault
+        # evidence for local documents (GEN-081).
+        if result.source or result.title or result.evidence_id:
+            change["citation"] = {
+                "source_title": result.source or result.title,
+                "source_type": result.source_type or "unknown",
+                "repository": "",
+                "url_or_path": result.url,
+                "external_id": result.external_id,
+                "source_id": result.source_id,
+                "evidence_id": result.evidence_id,
+                "page": "",
+                "quote": result.snippet[:500],
+                "notes": result.relevance_note,
+            }
+        return change
 
     def _claim_already_approved(
         self, task: ResearchTask, change: dict[str, Any]
@@ -1182,7 +1283,10 @@ class Worker:
             return  # already in the tree — never duplicate it
         claim_data = dict(change["claim"])
         claim_data["status"] = "approved"
-        store.add_claim(ClaimCreate(**claim_data), actor=self.actor)
+        added = store.add_claim(ClaimCreate(**claim_data), actor=self.actor)
+        review_module.attach_citation(
+            store, added.id, change.get("citation"), actor=self.actor
+        )
         # A pending proposal for this same change (opened by an
         # earlier hypothesis in this run) is now redundant: the
         # claim is in the tree. Close it as approved by the worker

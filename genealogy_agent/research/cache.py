@@ -1,10 +1,13 @@
 """Search cache & rate limiting (GEN-049, SPEC §10.2).
 
 - **Cache**: key = ``query + adapter + date`` (the date is the day
-  the search ran, so a new day re-queries). A hit never re-queries
-  the adapter and does not consume the worker's per-task search
-  budget — the budget limits external calls, and a cached answer
-  costs none.
+  the search ran). A provider may declare a cache TTL in days
+  (GEN-132: remote providers default to a week, so an identical
+  search earlier this week is reused instead of spending quota;
+  local files use 0 — same-day only, imports change them). A hit
+  never re-queries the adapter and does not consume the worker's
+  per-task search budget — the budget limits external calls, and
+  a cached answer costs none.
 - **Rate limiting**: at most 1 request per
   ``research.rate_limit_seconds`` (default 2 s) per adapter.
 - **Back-off**: on 429 / 5xx the call is retried with exponential
@@ -20,7 +23,7 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 from genealogy_agent.research.adapters import (
@@ -61,11 +64,31 @@ class SearchCacheStore:
     store: TreeStore
 
     def lookup(
-        self, query: str | SearchQuery, adapter: str, *, on_date: str | None = None
+        self,
+        query: str | SearchQuery,
+        adapter: str,
+        *,
+        on_date: str | None = None,
+        ttl_days: int = 0,
     ) -> list[dict[str, Any]] | None:
-        """Cached results for this key, or ``None`` on a miss."""
+        """Cached results for this key, or ``None`` on a miss.
+
+        ``ttl_days`` > 0 reuses the most recent entry whose age is
+        at most that many days (GEN-132); 0 is the original
+        same-day-only behaviour.
+        """
         day = on_date or date.today().isoformat()
-        payload = self.store.lookup_search_cache(_query_text(query), adapter, day)
+        if ttl_days > 0:
+            earliest = (
+                date.fromisoformat(day) - timedelta(days=ttl_days)
+            ).isoformat()
+            payload = self.store.lookup_search_cache_since(
+                _query_text(query), adapter, earliest
+            )
+        else:
+            payload = self.store.lookup_search_cache(
+                _query_text(query), adapter, day
+            )
         if payload is None:
             return None
         return list(json.loads(payload))
@@ -158,7 +181,14 @@ def call_with_backoff(
                 adapter, exc, attempt + 1, max_attempts,
             )
             if attempt + 1 < max_attempts:
-                sleep(base_delay_seconds * (2**attempt))
+                delay = base_delay_seconds * (2**attempt)
+                # Honour the provider's Retry-After when it sent
+                # one (GEN-132), capped so a hostile/buggy header
+                # cannot park the worker for hours.
+                retry_after = getattr(exc, "retry_after_seconds", None)
+                if retry_after:
+                    delay = max(delay, min(float(retry_after), 60.0))
+                sleep(delay)
     assert last_error is not None  # max_attempts >= 1 by construction
     raise AdapterBlockedError(
         adapter,

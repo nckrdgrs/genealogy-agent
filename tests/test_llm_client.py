@@ -180,11 +180,17 @@ def test_client_construction_ignores_proxy_env(
 
 
 def test_no_module_outside_llm_client_talks_to_an_llm() -> None:
-    """Guardrail: only genealogy_agent/llm/client.py may import httpx."""
+    """Guardrail: httpx only in the two HTTP seams.
+
+    llm/client.py talks to the LLM; research/http_adapter.py
+    (Sprint 5a) talks to source providers. Nothing else may
+    import httpx, so no module can quietly make network calls.
+    """
     repo = Path(__file__).resolve().parent.parent / "genealogy_agent"
+    allowed = {("llm", "client.py"), ("research", "http_adapter.py")}
     offenders = []
     for path in repo.rglob("*.py"):
-        if path.name == "client.py" and path.parent.name == "llm":
+        if (path.parent.name, path.name) in allowed:
             continue
         text = path.read_text(encoding="utf-8")
         if "import httpx" in text or "from httpx" in text:

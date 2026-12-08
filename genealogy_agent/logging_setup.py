@@ -35,7 +35,14 @@ _SECRET_PATTERNS = (
     re.compile(r"(?i)(password\s*[:=]\s*['\"]?)([^'\"\s,}]+)"),
 )
 
-_SECRET_ENV_VARS = ("GENEALOGY_LLM_API_KEY", "FAMILYSEARCH_PASSWORD")
+_SECRET_ENV_VARS = ("GENEALOGY_LLM_API_KEY",)
+# Any env var whose NAME looks like a credential is redacted by
+# value too (GEN-130): future providers name their secret via
+# sources.<name>.credential_env, and the redactor must cover it
+# without a code change per provider.
+_SECRET_ENV_NAME_RE = re.compile(
+    r"(?i)(api[_-]?key|password|passwd|secret|token|credential)"
+)
 
 
 def new_run_id() -> str:
@@ -67,10 +74,12 @@ class _SecretRedactingFilter(logging.Filter):
         redacted = message
         for pattern in _SECRET_PATTERNS:
             redacted = pattern.sub(r"\1***", redacted)
-        for var in _SECRET_ENV_VARS:
-            value = os.environ.get(var)
-            if value and value in redacted:
-                redacted = redacted.replace(value, "***")
+        for var, value in os.environ.items():
+            if not value or len(value) < 4:
+                continue
+            if var in _SECRET_ENV_VARS or _SECRET_ENV_NAME_RE.search(var):
+                if value in redacted:
+                    redacted = redacted.replace(value, "***")
         if redacted != message:
             record.msg = redacted
             record.args = ()

@@ -470,7 +470,9 @@ Ancestry GEDCOM export.*
   by name/date/place; always available, no network.
   Tasks: local adapter; tests.
 
-- **GEN-082 — FamilySearch adapter (official API, read-first) [8]**
+- **GEN-082 — FamilySearch adapter (official API, read-first) [8]
+  — DEFERRED 2026-12-08 (owner chose Option A, see
+  SPRINT5_DECISION_PACKET.md)**
   As a researcher, I want FamilySearch records, so that census
   and vital records can be found.
   Acceptance: person search + record search via official API,
@@ -478,8 +480,15 @@ Ancestry GEDCOM export.*
   is a citation only (no auto-attach to FamilySearch in v1);
   rate limits respected; errors logged.
   Tasks: API client; search/fetch; credential handling; tests
-  with mock API. *Blocked on: owner confirms FamilySearch
-  account / API use (SPEC §20 Q3).*
+  with mock API.
+  *Deferred because, per FamilySearch's developer pages checked
+  2026-12-08: production keys require a business compatibility
+  review this personal/open-source/read-only project would
+  likely fail; the API provides no searchability of historical
+  records, so this story as written cannot be delivered through
+  it; and FamilySearch content may not be used in connection
+  with AI. Revisit only if those terms change. Candidate
+  replacement: GEN-163 (WikiTree), pending owner decision.*
 
 - **GEN-083 — Public-archives adapter [5]**
   As a researcher, I want one or two no-login public sources,
@@ -492,8 +501,31 @@ Ancestry GEDCOM export.*
   As a user, I want to enable/disable sources in config.
   Acceptance: `sources.<name>.enabled` works; a disabled source
   is never queried; an enabled source that blocks is logged
-  and skipped.
+  and skipped. *Owner direction 2026-12-08: the end state is
+  aggregating many data providers, each enable/disable/
+  configurable in the config file — so the registry and the
+  `sources.*` config schema must be designed for N providers
+  from the start (per-provider enabled flag, rate limit,
+  credential env-var references, and room for provider-specific
+  options), not hard-coded to the first three adapters. Adding
+  a provider later should be a new adapter class + a config
+  block, no worker changes.*
   Tasks: registry; config wiring; tests.
+
+- **GEN-163 — WikiTree adapter (GEN-082 replacement) [5]**
+  *Confirmed in Sprint 5a by owner 2026-12-08.*
+  As a researcher, I want person search against WikiTree's
+  shared tree, so that candidate relatives and their sourced
+  profiles can seed hypotheses.
+  Acceptance: read-only adapter on the typed interface;
+  `searchPerson` by name/dates/locations/parents plus
+  ancestors/relatives traversal; public profiles only
+  unauthenticated; app id + pacing per GEN-132 terms checklist;
+  results labelled secondary evidence (contributor tree, not
+  records) in scoring and UI; rate limits respected; errors
+  logged; tests with recorded/mock API responses, no live
+  network in the suite.
+  Tasks: API client; search/fetch; app-id config; tests.
 
 ### Epic E9 — LLM layer, skills file, tools & D7 test (D7)
 *Spec §9. D7 is test-first — do not lock the architecture on paper.*
@@ -990,12 +1022,24 @@ versioned and validated everywhere; scale cliffs are measured
 with a recorded verdict; SPEC is v0.3. Full suite green, ruff +
 mypy --strict clean, zip delivered, pushed to GitHub.
 
-### Sprint 5 — Real source adapters
+### Sprint 5a — Real source adapters (unblocked half)
 *Goal: real searches return real evidence, cached, cited.*
-Stories: GEN-081 (3), GEN-082 (8), GEN-083 (5),
-GEN-084 (2), GEN-130 (2), GEN-132 (2). (GEN-080 moved to
-Sprint 4d as GEN-154.)
-Total: 22 points. *Blocked on: FamilySearch account (SPEC §20 Q3).*
+Stories: GEN-081 (3), GEN-083 (5), GEN-084 (2), GEN-130 (2),
+GEN-132 (2), GEN-163 (5). (GEN-080 moved to Sprint 4d as
+GEN-154.)
+Total: 19 points.
+*Split decided 2026-12-08 (owner chose Option A,
+SPRINT5_DECISION_PACKET.md): GEN-082 FamilySearch deferred —
+production API access is a business compatibility programme,
+the API does not search historical records, and its content
+may not be used with AI. GEN-163 WikiTree confirmed in by
+owner 2026-12-08 as the person-search replacement. Q4 answered
+2026-12-08: family primarily US, past ~120 years, so
+Chronicling America (US newspapers to 1963, via keyless
+loc.gov JSON API) stays in. Owner direction: aggregate many
+data providers over time, each enable/disable/configurable in
+config — GEN-084 registry designed for N providers. Starts
+after owner validates Sprint 4d.*
 Done when: real searches work, rate limits respected. (SPEC P4)
 
 ### Sprint 6 — Execution modes, reports & backup

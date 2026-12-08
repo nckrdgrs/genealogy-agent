@@ -125,12 +125,35 @@ webui:
   port: 8000
 
 sources:
-  # Configured != implemented (GEN-159): these toggles configure
-  # adapters that arrive in Sprint 5. Until then only the mock
-  # adapter exists, and `genealogy status` says so.
+  # Data providers (GEN-084): aggregate many providers over time,
+  # each enable/disable/configurable here. A disabled provider is
+  # never queried. Per provider: enabled, rate_limit_seconds
+  # (minimum seconds between calls), timeout_seconds,
+  # cache_ttl_days (reuse a cached answer this many days),
+  # credential_env (NAME of the env var holding its secret —
+  # never the value itself), and provider-specific options.
+  # Adding a provider = new adapter class + a block like these.
+  # Own evidence first: local documents, no network.
+  local_files: { enabled: true, rate_limit_seconds: 0.0, cache_ttl_days: 0 }
+  # WikiTree shared tree, public profiles (secondary evidence).
+  # app_id is a self-chosen identifier, not a secret; override
+  # with GENEALOGY_WIKITREE_APP_ID in .env if you prefer.
+  wikitree:
+    enabled: true
+    rate_limit_seconds: 2.0
+    cache_ttl_days: 7
+    options: { app_id: "genealogy-agent", max_results: 10 }
+  # Chronicling America newspapers via loc.gov (through 1963).
+  public_archives:
+    enabled: true
+    rate_limit_seconds: 3.0
+    cache_ttl_days: 7
+    options: { max_results: 10 }
+  # Deferred 2026-12-08 (see SPRINT5_DECISION_PACKET.md): no
+  # adapter exists; enabling this only logs a warning.
   familysearch: { enabled: false }
-  local_files: { enabled: true }
-  public_archives: { enabled: true }
+  # Canned adapter for tests/demos; never on by default.
+  mock: { enabled: false }
 
 privacy:
   # A person with no death date and born less than this many years ago

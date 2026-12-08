@@ -31,8 +31,10 @@ def test_example_config_loads_with_spec_defaults(example_config_text: str, tmp_p
     assert config.duplicates.method == "both"
     assert config.execution.mode == "daemon"
     assert config.llm.architecture == "test"
-    assert config.sources.familysearch.enabled is False
-    assert config.sources.local_files.enabled is True
+    # Sources are dict-backed for N providers (GEN-084).
+    assert config.sources.get("familysearch").enabled is False
+    assert config.sources.get("local_files").enabled is True
+    assert config.sources.get("wikitree").enabled is True
 
 
 def test_empty_config_uses_defaults(tmp_path: Path) -> None:

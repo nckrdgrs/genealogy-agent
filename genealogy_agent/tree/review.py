@@ -6,7 +6,13 @@ the rules cannot drift between interfaces.
 
 Proposal ``change_json`` schema (exact diff, one of):
 
-- ``{"action": "add_claim", "claim": {ClaimCreate fields}}``
+- ``{"action": "add_claim", "claim": {ClaimCreate fields},
+  "citation": {...}}`` — the citation (source title/type/url,
+  external id, vault evidence id, quote) is attached to the claim
+  when the proposal is approved, so a researched fact lands cited,
+  not unsourced (Sprint 5a). Citation identity is not part of the
+  change identity: the same fact from another source is the same
+  change, and a human rejection blocks it regardless of source.
 - ``{"action": "update_claim", "claim_id": "...", "fields": {...}}``
 - ``{"action": "merge_persons", "keep_person_id": "...",
   "remove_person_id": "..."}``
@@ -41,12 +47,18 @@ from typing import Any
 from genealogy_agent.tree import conflicts as conflicts_module
 from genealogy_agent.tree.distance import person_display_name
 from genealogy_agent.tree.models import Proposal
-from genealogy_agent.tree.schemas import ClaimCreate, ProposalCreate
+from genealogy_agent.tree.schemas import (
+    CitationCreate,
+    ClaimCreate,
+    ProposalCreate,
+    SourceCreate,
+)
 from genealogy_agent.tree.store import TreeStore
 
 __all__ = [
     "REVIEW_ACTIONS",
     "apply_proposal_change",
+    "attach_citation",
     "find_proposal_with_change",
     "force_propose_on_conflict",
     "is_change_rejected",
@@ -78,6 +90,10 @@ def _canonical(change: dict[str, Any]) -> str:
     score decides the band, not what the change *is*).
     """
     copy = json.loads(json.dumps(change))
+    # The citation is evidence for the change, not the change
+    # itself: the same fact proposed from WikiTree and from a
+    # newspaper is one change, and rejecting it blocks both.
+    copy.pop("citation", None)
     claim = copy.get("claim")
     if isinstance(claim, dict):
         claim.pop("confidence", None)
@@ -176,6 +192,65 @@ def propose_change(
     )
 
 
+def attach_citation(
+    store: TreeStore,
+    claim_id: str,
+    citation: dict[str, Any] | None,
+    *,
+    actor: str | None = None,
+) -> dict[str, Any] | None:
+    """Attach a proposal's citation to its applied claim (Sprint 5a).
+
+    Find-or-create the source row (by stored source id, else by
+    external id + URL, else by title + URL) and link claim →
+    source → vault evidence. Returns the ids, or ``None`` when the
+    change carried no citation. A citation pointing at evidence
+    that no longer exists degrades to source-only rather than
+    failing the approval the human just made.
+    """
+    if not citation:
+        return None
+    source_id = str(citation.get("source_id") or "")
+    source = store.get_source(source_id) if source_id else None
+    if source is None:
+        external_id = str(citation.get("external_id") or "")
+        url = str(citation.get("url_or_path") or "")
+        title = str(citation.get("source_title") or "Research source")
+        for existing in store.list_sources():
+            if external_id and existing.external_id == external_id:
+                source = existing
+                break
+            if existing.title == title and existing.url_or_path == url:
+                source = existing
+                break
+        if source is None:
+            source = store.add_source(
+                SourceCreate(
+                    title=title,
+                    type=str(citation.get("source_type") or "unknown"),
+                    repository=str(citation.get("repository") or ""),
+                    url_or_path=url,
+                    external_id=external_id,
+                    notes=str(citation.get("notes") or ""),
+                ),
+                actor=actor,
+            )
+    evidence_id = str(citation.get("evidence_id") or "") or None
+    if evidence_id is not None and store.get_evidence(evidence_id) is None:
+        evidence_id = None
+    row = store.add_citation(
+        CitationCreate(
+            claim_id=claim_id,
+            source_id=source.id,
+            evidence_id=evidence_id,
+            page=str(citation.get("page") or ""),
+            quote=str(citation.get("quote") or "")[:1000],
+        ),
+        actor=actor,
+    )
+    return {"source_id": source.id, "citation_id": row.id}
+
+
 def apply_proposal_change(
     store: TreeStore,
     proposal: Proposal,
@@ -198,7 +273,13 @@ def apply_proposal_change(
         claim_data.update(edits or {})
         claim_data["status"] = "approved"
         claim = store.add_claim(ClaimCreate(**claim_data), actor=actor)
-        return {"applied": "add_claim", "claim_id": claim.id}
+        attached = attach_citation(
+            store, claim.id, change.get("citation"), actor=actor
+        )
+        result: dict[str, Any] = {"applied": "add_claim", "claim_id": claim.id}
+        if attached:
+            result.update(attached)
+        return result
     if action == "update_claim":
         fields = dict(change.get("fields") or {})
         fields.update(edits or {})
@@ -387,7 +468,11 @@ def proposal_diff(store: TreeStore, proposal: Proposal) -> str:
             bits.append(str(claim["date_raw"]))
         if claim.get("place_raw"):
             bits.append(str(claim["place_raw"]))
-        return f"Add {who}: {' — '.join(bits)}"
+        diff = f"Add {who}: {' — '.join(bits)}"
+        citation = change.get("citation") or {}
+        if citation.get("source_title"):
+            diff += f" [source: {citation['source_title']}]"
+        return diff
     if action == "update_claim":
         claim = store.get_claim(str(change.get("claim_id") or ""))
         who = "?"
