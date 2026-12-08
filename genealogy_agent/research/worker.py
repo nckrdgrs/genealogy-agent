@@ -40,6 +40,14 @@ Searches are structured :class:`SearchQuery` objects (GEN-154).
 Adapters come from the registry (GEN-084): every enabled provider
 in ``sources.*`` config, local files first. Tests inject adapters
 explicitly; the mock is never on by default.
+
+D7 architectures (Sprint 7a): ``llm.architecture: test`` (the
+shipped default until the Sprint 7b experiment picks one) is this
+legacy worker, unchanged. ``pipeline`` dispatches each task to
+the structured pipeline behind the shared architecture seam
+(skills file + guarded tools); ``tool-calling`` / ``hybrid``
+fail clearly as not yet implemented (Sprint 7b) rather than
+silently falling back.
 """
 
 from __future__ import annotations
@@ -51,10 +59,18 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Any, cast
 
 from pydantic import BaseModel, ConfigDict, StrictBool
 
+from genealogy_agent.architectures.base import (
+    ArchitectureContext,
+    ArchitectureNotImplementedError,
+    TaskBudget,
+    get_architecture,
+)
+from genealogy_agent.architectures.skills import LoadedSkill, load_skill
 from genealogy_agent.config import AppConfig
 from genealogy_agent.llm.client import LLMClient, llm_model_name
 from genealogy_agent.research import duplicates as duplicates_module
@@ -86,10 +102,16 @@ from genealogy_agent.research.variants import (
     generate_variants,
     variants_log_line,
 )
+from genealogy_agent.tools.registry import ToolContext, ToolRegistry
 from genealogy_agent.tree import privacy as privacy_module
 from genealogy_agent.tree import review as review_module
 from genealogy_agent.tree.distance import person_display_name
-from genealogy_agent.tree.models import ResearchTask
+from genealogy_agent.tree.models import (
+    Finding,
+    Hypothesis,
+    Person,
+    ResearchTask,
+)
 from genealogy_agent.tree.schemas import ClaimCreate, FindingCreate, FindingOutcome
 from genealogy_agent.tree.store import TreeStore
 
@@ -165,6 +187,64 @@ def _finding_breakdown(finding: Any) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+class _WorkerTaskServices:
+    """TaskServices (D7 seam) backed by the worker's own helpers.
+
+    Parking, finishing, finding rows, and query construction stay
+    in one place so every architecture reports identically.
+    """
+
+    def __init__(self, worker: Worker) -> None:
+        self._worker = worker
+
+    def park(
+        self, task: ResearchTask, reason: str, state: dict[str, Any]
+    ) -> dict[str, Any]:
+        return self._worker._park(task, reason, state)
+
+    def finish(self, task: ResearchTask, state: dict[str, Any]) -> None:
+        self._worker._finish_task(task, state)
+
+    def write_finding(
+        self,
+        hypothesis: Hypothesis,
+        adapter: str,
+        query: str,
+        date_range: str,
+        *,
+        outcome: str,
+        summary: str,
+        confidence: int,
+        score_breakdown: dict[str, Any] | None = None,
+        evidence_id: str | None = None,
+    ) -> Finding:
+        return cast(Finding, self._worker._write_finding(
+            self._worker.store, hypothesis, adapter, query, date_range,
+            outcome=outcome, summary=summary, confidence=confidence,
+            score_breakdown=score_breakdown, evidence_id=evidence_id,
+        ))
+
+    def build_queries(
+        self,
+        task: ResearchTask,
+        hypothesis: Hypothesis,
+        person: Person | None,
+        variants: list[Any],
+    ) -> list[SearchQuery]:
+        return self._worker._build_queries(task, hypothesis, person, variants)
+
+    def already_searched(
+        self, hypothesis_id: str, query: str, adapter: str
+    ) -> bool:
+        return self._worker._already_searched(hypothesis_id, query, adapter)
+
+    def relative_persons(self, person: Person | None) -> list[Person]:
+        return cast(list[Person], self._worker._relative_persons(person))
+
+    def is_possibly_living(self, person: Person) -> bool:
+        return self._worker._is_possibly_living(person)
+
+
 class Worker:
     """Runs queued research tasks, one at a time, within bounds."""
 
@@ -178,6 +258,7 @@ class Worker:
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
         actor: str = "worker",
+        skill_path: str | Path | None = None,
     ) -> None:
         self.store = store
         self.config = config
@@ -209,6 +290,17 @@ class Worker:
         # The persistent cache key stays range-exact (Sprint 5a),
         # so a later task with a different range re-queries.
         self._task_memo: dict[str, list[SearchResult]] = {}
+        # D7 architecture selection (Sprint 7a): validate now so a
+        # not-yet-implemented architecture fails clearly at runner
+        # start, not mid-task. The skills file loads only for the
+        # pipeline, so the legacy default never depends on it.
+        self.architecture_name = config.llm.architecture
+        self.skill: LoadedSkill | None = None
+        if self.architecture_name == "pipeline":
+            get_architecture(self.architecture_name)
+            self.skill = load_skill(skill_path)
+        elif self.architecture_name != "test":
+            get_architecture(self.architecture_name)  # raises clearly
 
     def close(self) -> None:
         """Close adapter HTTP clients, if any."""
@@ -367,6 +459,10 @@ class Worker:
             "auto_added": 0,
         }
         try:
+            if self.architecture_name == "pipeline":
+                return self._run_pipeline_task(task, deadline)
+            if self.architecture_name != "test":
+                get_architecture(self.architecture_name)  # raises clearly
             if task.type == "duplicate_review":
                 return self._work_duplicate_task(task, deadline, state)
             # Hypotheses are logged BEFORE any searching (GEN-041).
@@ -406,10 +502,56 @@ class Worker:
                     return parked
             self._finish_task(task, state)
             return state
+        except ArchitectureNotImplementedError:
+            raise
         except Exception as exc:  # crash mid-task: leave it resumable
             logger.exception("task %s crashed: %s", task.id, exc)
             state["error"] = str(exc)
             return state
+
+    def _run_pipeline_task(
+        self, task: ResearchTask, deadline: float
+    ) -> dict[str, Any]:
+        """Dispatch one task to the structured pipeline (GEN-094)."""
+        assert self.skill is not None  # loaded in __init__ for pipeline
+        research = self.config.research
+        budget = TaskBudget(
+            max_searches=research.max_searches_per_task,
+            max_llm_calls=research.max_llm_calls_per_task,
+            deadline=deadline,
+            clock=self.clock,
+            max_task_minutes=research.max_task_minutes,
+        )
+        tools = ToolRegistry(ToolContext(
+            store=self.store,
+            config=self.config,
+            adapters=self.adapters,
+            llm_client=self.llm_client,
+            budget=budget,
+            skill=self.skill,
+            actor=self.actor,
+            clock=self.clock,
+            sleep=self.sleep,
+            cache=self.cache,
+            rate_limiter=self.rate_limiter,
+            blocked_adapters=self._blocked_adapters,
+            architecture="pipeline",
+        ))
+        context = ArchitectureContext(
+            store=self.store,
+            config=self.config,
+            adapters=self.adapters,
+            llm_client=self.llm_client,
+            actor=self.actor,
+            clock=self.clock,
+            sleep=self.sleep,
+            skill=self.skill,
+            budget=budget,
+            tools=tools,
+            services=_WorkerTaskServices(self),
+            architecture="pipeline",
+        )
+        return get_architecture("pipeline").run_task(task, context)
 
     # -- one hypothesis ---------------------------------------------------
 

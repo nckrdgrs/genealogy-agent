@@ -1,8 +1,11 @@
 # Skills files (D7)
 
-The skills file the agent loads at start lives here (GEN-092, Sprint 7),
-e.g. `genealogy-research/SKILL.md` — procedures, prompts, tool
-descriptions, and research rules.
+The shipped skills file lives at the project root:
+`skills/genealogy-research/SKILL.md` (GEN-092, Sprint 7a) —
+procedures, tool descriptions, evidence/conflict rules, and
+stopping rules, versioned in its frontmatter and loaded by
+`genealogy_agent/architectures/skills.py`.
 
-This directory is intentionally empty in Sprint 0. D7 (LLM architecture)
-is decided by testing, not on paper; see D7_TEST_PLAN.md.
+This package directory is only a fallback search location for
+the loader; do not add a second copy here (two skills files
+would drift).

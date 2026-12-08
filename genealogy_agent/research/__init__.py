@@ -23,9 +23,12 @@ The autonomous loop, in pieces:
   config-selectable interface (GEN-070–072). Merging itself lives
   in the review workflow (GEN-073).
 
-Real LLM research architecture is Sprint 7 (D7, test-first); the
-worker judges with the configured LLM client when a real model is
-set, and records leads otherwise.
+D7 LLM architectures live in ``genealogy_agent/architectures/``
+with shared guarded tools in ``genealogy_agent/tools/`` (Sprint
+7a: pipeline; 7b: tool-calling + hybrid + harness). The legacy
+worker (``llm.architecture: test``, the default until 7b) judges
+with the configured LLM client when a real model is set, and
+records leads otherwise.
 """
 
 from __future__ import annotations

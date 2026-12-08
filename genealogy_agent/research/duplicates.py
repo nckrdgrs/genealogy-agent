@@ -720,6 +720,7 @@ def judge_pair(
     llm_client: LLMClient,
     *,
     cutoff_years: int = 110,
+    system_prompt: str | None = None,
 ) -> DuplicatePair:
     """Run the LLM judge on a pair (GEN-071, guard GEN-153).
 
@@ -729,7 +730,9 @@ def judge_pair(
     judge refuses before any prompt is built: no LLM call, fuzzy
     score stands, ``judge_refused`` set. A judge failure (endpoint
     error, bad JSON, bad verdict) likewise never raises and never
-    drops the pair.
+    drops the pair. ``system_prompt`` carries the loaded skills
+    file when called through the D7 tools (GEN-092/093); the
+    judge prompt itself stays versioned ``v1`` either way.
     """
     refusal = judge_refusal_reason(store, pair, cutoff_years=cutoff_years)
     if refusal:
@@ -757,7 +760,7 @@ def judge_pair(
     )
     model = llm_model_name(llm_client)
     try:
-        raw = llm_client.complete_json(prompt)
+        raw = llm_client.complete_json(prompt, system=system_prompt)
         verdict = DuplicateVerdict.model_validate(raw)
     except Exception as exc:  # LLM error, bad JSON, or bad verdict
         logger.warning("duplicate judge failed for %s/%s: %s",

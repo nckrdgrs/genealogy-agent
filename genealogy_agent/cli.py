@@ -70,6 +70,7 @@ import typer
 from rich.console import Console
 
 from genealogy_agent import __version__
+from genealogy_agent.architectures.base import architecture_status
 from genealogy_agent.config import (
     AppConfig,
     ConfigError,
@@ -221,6 +222,7 @@ def _status_payload(
         # wins over logging.console_level from config.
         "console_log_level": _effective_console_level(config),
         "llm_architecture": config.llm.architecture,
+        "llm_architecture_status": architecture_status(config.llm.architecture),
         "llm_provider": llm.provider,
         "llm_base_url": llm.base_url,
         "llm_model": llm.model,
@@ -297,7 +299,10 @@ def _print_status(payload: dict[str, Any], as_json: bool) -> None:
             else "",
         )
     )
-    console.print(f"LLM architecture (D7): {payload['llm_architecture']} (test-first, undecided)")
+    console.print(
+        f"LLM architecture (D7): {payload['llm_architecture']} "
+        f"({payload.get('llm_architecture_status', '')})"
+    )
     source_bits = []
     for name, info in payload["sources"].items():
         state = "configured" if info["configured"] else "disabled"

@@ -417,22 +417,41 @@ a UI.**
   OpenAI-compatible endpoint. Other providers are adapters on
   the same interface.
 
-### 9.2 LLM architecture — D7: TEST FIRST, not decided
+### 9.2 LLM architecture — D7: ALL THREE, CONFIG-SELECTABLE
 
-Initial hypothesis (owner): an AI agent with a **skills file**
-and **tools built for it to use**. That means:
+Decided 2026-12-08 (supersedes test-first; see §21 D7): the
+tool-calling agent, the structured-output pipeline, and the
+hybrid are **all implemented behind one shared interface** and
+selected at runtime via `llm.architecture` — the same pattern as
+D4/D5/D6. The experiment (`D7_TEST_PLAN.md`, Sprint 7b) picks
+the **default** and documents trade-offs; it does not eliminate
+the others. Architecture quality is model-dependent, so the
+choice follows the configured model.
 
-- `skills/` — a skills file (procedures, prompts, tool
-  descriptions, research rules) the agent loads at start, e.g.
-  `skills/genealogy-research/SKILL.md`.
-- `genealogy_agent/tools/` — Python tools the agent can call:
-  `search_source`, `fetch_evidence`, `extract_fields`,
+As built in Sprint 7a:
+
+- `skills/genealogy-research/SKILL.md` — versioned skills file
+  (research loop, tool descriptions, evidence/conflict/stopping
+  rules), loaded as the system prompt (GEN-092). Changing the
+  file changes behaviour without code changes.
+- `genealogy_agent/tools/` — the eight shared tools
+  (`search_source`, `fetch_evidence`, `extract_fields`,
   `score_evidence`, `propose_claim`, `check_duplicate`,
-  `get_person`, `get_evidence_state`.
-- The agent loop, the pipeline, and the hybrid are all to be
-  *tested* on the same fixture family and same tasks before D7
-  is decided (see §17). If more than one proves viable, the
-  active architecture is config-selectable like D4–D6.
+  `get_person`, `get_evidence_state`) with Pydantic schemas and
+  guardrails in the shared layer: living-person block, per-task
+  budgets, propose-only writes, audit logging of every call
+  (GEN-093). No architecture may bypass them.
+- `genealogy_agent/architectures/` — the seam
+  (`ResearchArchitecture.run_task(task, context)` → the legacy
+  result dict), the skills loader, the GEN-098 verifier, and
+  the structured pipeline (GEN-094: fixed steps, JSON per step,
+  invalid → retry once → log failure, never guess).
+- `llm.architecture: test` (shipped default until 7b) is the
+  pre-D7 legacy worker, unchanged — it is not the harness.
+  `tool-calling` / `hybrid` fail with a clear
+  not-yet-implemented error until Sprint 7b. D7 architectures
+  are propose-only: they never auto-add or auto-merge, even
+  when `research.auto_add_enabled` is on.
 
 ### 9.3 LLM interface (to be implemented)
 
@@ -859,9 +878,11 @@ execution:
   daemon_poll_seconds: 1.0
 
 llm:
-  # D7: test-first — the architecture (tool-calling | pipeline |
-  # hybrid) is decided by testing in Sprint 7, not on paper.
-  # "test" means: undecided, run the D7 test harness first.
+  # D7 decided 2026-12-08: all three architectures behind one
+  # interface, selected here; the Sprint 7b experiment picks the
+  # default. "test" = legacy worker (default until 7b);
+  # "pipeline" = Sprint 7a; tool-calling/hybrid land in 7b and
+  # fail clearly until then.
   architecture: test
 
 webui:
@@ -944,7 +965,10 @@ genealogy-agent/
   data/ logs/             # runtime data, git-ignored
 ```
 
-Not built (future sprints): `skills/` + `tools/` (D7, Sprint 7),
+Built in Sprint 7a: `skills/genealogy-research/SKILL.md`,
+`genealogy_agent/tools/`, `genealogy_agent/architectures/`
+(pipeline). Not built yet: tool-calling + hybrid + harness
+(Sprint 7b),
 real adapters under `research/` (Sprint 5), runner/scheduler
 (D8 execution modes, Sprint 6).
 
@@ -1103,13 +1127,19 @@ is confirmed here.
   driver.
   Every finding keeps its score breakdown, so a 0–100 score
   can be audited factor by factor.
-- **D7 — LLM architecture: UNDECIDED — TEST FIRST (2026-12-07).**
-  Tool-calling agent vs structured-output pipeline vs hybrid
-  is NOT decided on paper. Owner wants to test the options.
-  Initial hypothesis: an AI agent with a skills file and
-  tools built for it to use — i.e. a skills file (procedures,
-  prompts, tool descriptions) the agent loads, plus Python
-  tools (search, fetch, extract, score, propose) it can call.
+- **D7 — LLM architecture: ALL THREE, CONFIG-SELECTABLE
+  (decided 2026-12-08, supersedes test-first 2026-12-07).**
+  Owner decision: implement tool-calling agent, structured-
+  output pipeline, and hybrid behind one shared interface
+  (same tools, prompts, bounds, guardrails), selected at
+  runtime via `llm.architecture` in config — same pattern
+  as D4/D5/D6. Rationale: the experiment requires building
+  all three anyway, and architecture quality is model-
+  dependent, so the choice should follow the configured
+  model. The D7 experiment (`D7_TEST_PLAN.md`) still runs:
+  its results pick the **default** architecture and document
+  trade-offs, rather than eliminating the others. Initial
+  hypothesis remains a skills file + tools.
   Test plan: `D7_TEST_PLAN.md` (2026-12-07, design only, no
   code). Same golden fixture (GEN-140, with the planted
   same-name wrong-county distractor) and same 8 tasks T1–T8

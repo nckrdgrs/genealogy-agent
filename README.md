@@ -5,18 +5,21 @@ local-first. It researches a family tree in the background, proposes
 only well-evidenced findings, and leaves every decision to a human
 reviewer.
 
-**Status: Sprints 0–5a are built** — skeleton/config/CLI/LLM client
+**Status: Sprints 0–7a are built** — skeleton/config/CLI/LLM client
 (0), fact-centric tree store + hybrid sync (1), seeding + GEDCOM
 import/export + golden fixture (2), citations/research log/web UI
 review queue (3), planner/worker (4a), evidence scoring (4b),
 duplicate detection (4c), the halftime hardening pass (4d:
 LLM-boundary privacy guard, typed adapter interface, CSRF, SQLite
 pragmas/indexes, config honesty — see `HALFTIME_EVALUATION.md`),
-and real source adapters (5a: local files, WikiTree, Chronicling
+real source adapters (5a: local files, WikiTree, Chronicling
 America, behind a many-provider registry; FamilySearch deferred —
-see `SPRINT5_DECISION_PACKET.md`). `genealogy status` says which
-sources are configured vs implemented. The full design is in
-`SPEC.md` (v0.3); built/verified detail is in `PROGRESS.md`.
+see `SPRINT5_DECISION_PACKET.md`), terminal logging verbosity
+(5a.2), execution modes/reports/backup (6), and the D7
+architecture seam + skills file + guarded tools + structured
+pipeline (7a). `genealogy status` says which sources and which
+LLM architecture are configured vs implemented. The full design
+is in `SPEC.md` (v0.3); built/verified detail is in `PROGRESS.md`.
 
 ## First run
 
@@ -434,6 +437,41 @@ with the real Thomas (born 1842, Millbrook). Build it in code with
 `genealogy_agent.tree.fixture.build_golden_fixture(store)`; the D7
 test plan (`D7_TEST_PLAN.md`) runs its tasks against it.
 
+## LLM architectures (D7, Sprint 7a)
+
+D7 was decided 2026-12-08: **all three** LLM architectures —
+tool-calling, structured pipeline, hybrid — behind one shared
+interface, selected at runtime by `llm.architecture` in
+`config.yaml` (the same pattern as traversal/scoring/duplicates).
+The Sprint 7b experiment on the golden fixture picks the
+*default*; until then the shipped default stays `test`.
+
+- `test` — the legacy worker (deterministic search + LLM judge),
+  unchanged. This is the default.
+- `pipeline` — Sprint 7a structured pipeline: fixed steps, code
+  controls flow, the LLM returns Pydantic-validated JSON at the
+  extraction step (invalid → retry once → lead, never a guess).
+- `tool-calling` / `hybrid` — Sprint 7b. Selecting either now
+  fails with a clear not-yet-implemented error in the run report;
+  there is no silent fallback.
+
+All architectures share the skills file
+(`skills/genealogy-research/SKILL.md`, versioned, loaded as the
+system prompt — edit it to change procedure without code) and
+the same eight guarded tools (`search_source`, `fetch_evidence`,
+`extract_fields`, `score_evidence`, `propose_claim`,
+`check_duplicate`, `get_person`, `get_evidence_state`). The
+guardrails live in the tool layer, so no architecture can bypass
+them: possibly-living people are blocked/redacted, per-task
+search/LLM/wall-clock budgets are enforced, every tool call is
+audit-logged, scores come only from the deterministic scorer,
+and `propose_claim` only ever opens a human-review proposal for
+a claim that cites a fetched source document and verifies
+against it (the LLM is never a source of fact, GEN-098). The
+pipeline never auto-adds or auto-merges, even if
+`research.auto_add_enabled` is on; the legacy `test` worker
+keeps the old auto-add behaviour.
+
 ## Execution modes, reports & backup (Sprint 6)
 
 Daemon, cron, and manual all call one shared runner (GEN-100):
@@ -532,6 +570,7 @@ genealogy-agent/
   SPEC.md / SCRUM_TODO.md / D7_TEST_PLAN.md   # design + backlog + D7 test plan
   config.yaml / config.example.yaml          # behaviour config (Pydantic-validated)
   .env.example                                # secrets template (dummy values only)
+  skills/genealogy-research/SKILL.md  # versioned skills file (GEN-092)
   genealogy_agent/
     cli.py        # `genealogy` entry point
     config.py     # config.yaml loader
@@ -541,8 +580,9 @@ genealogy-agent/
       config.py   # <-- MODEL + ENDPOINT: env vars (GENEALOGY_LLM_*),
                   #     falling back to the code default (placeholder)
       client.py   # LLMClient protocol + OpenAI-compatible adapter
-      prompts/    # versioned prompt files (Sprint 7)
-    skills/       # D7 skills file (Sprint 7)
+    architectures/  # Sprint 7a: D7 seam, skills loader, verifier,
+                    # structured pipeline (7b: tool-calling/hybrid)
+    tools/        # Sprint 7a: eight shared guarded tools (GEN-093)
     tree/         # store, sync, GEDCOM, privacy, dates, seed, import,
                   # file import, golden fixture (Sprints 1–2);
                   # citations, research log, conflicts, distance,

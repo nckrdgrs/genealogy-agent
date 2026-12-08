@@ -123,9 +123,14 @@ execution:
   daemon_poll_seconds: 1.0
 
 llm:
-  # D7: test-first — the architecture (tool-calling | pipeline |
-  # hybrid) is decided by testing in Sprint 7, not on paper.
-  # "test" means: undecided, run the D7 test harness first.
+  # D7 decided 2026-12-08: all three architectures behind one
+  # interface, selected here (like D4/D5/D6). The Sprint 7b
+  # experiment picks the default; until then the shipped default
+  # stays "test".
+  #   test         = legacy worker (deterministic search + judge)
+  #   pipeline     = structured pipeline (Sprint 7a, skills + tools)
+  #   tool-calling = Sprint 7b (selecting it now fails clearly)
+  #   hybrid       = Sprint 7b (selecting it now fails clearly)
   architecture: test
 
 webui:

@@ -101,31 +101,45 @@ class SharedRunner:
             "next_tasks": [], "scanned": {},
         }
         note = ""
-        worker = Worker(
-            self.store, self.config,
-            adapters=self.adapters, llm_client=self.llm_client,
-            clock=self.clock, sleep=self.sleep,
-            actor=f"runner:{mode}",
-        )
+        worker: Worker | None = None
         try:
+            # Construction validates llm.architecture (Sprint 7a):
+            # a not-yet-implemented architecture must land in the
+            # run report as a clear error, not crash the mode.
+            try:
+                worker = Worker(
+                    self.store, self.config,
+                    adapters=self.adapters, llm_client=self.llm_client,
+                    clock=self.clock, sleep=self.sleep,
+                    actor=f"runner:{mode}",
+                )
+            except Exception as exc:
+                logger.exception("sprint %s could not start: %s", run_id, exc)
+                summary["errors"] = int(summary.get("errors", 0)) + 1
+                summary["task_results"] = [{
+                    "task_id": task_id or "", "status": "error",
+                    "error": str(exc),
+                }]
+                note = f"sprint could not start: {exc}"
             with self.store.coalesce_canonical_writes():
                 self.store.start_run(RunCreate(run_id=run_id))
-                deadline = self.clock() + (
-                    execution.effective_max_sprint_minutes * 60.0
-                )
-                try:
-                    summary = worker.run_once(
-                        max_tasks=cap, task_id=task_id,
-                        deadline_monotonic=deadline,
+                if worker is not None:
+                    deadline = self.clock() + (
+                        execution.effective_max_sprint_minutes * 60.0
                     )
-                except Exception as exc:  # report, don't crash the mode
-                    logger.exception("sprint %s crashed: %s", run_id, exc)
-                    summary["errors"] = int(summary.get("errors", 0)) + 1
-                    summary["task_results"] = list(
-                        summary.get("task_results") or []
-                    ) + [{"task_id": task_id or "", "status": "error",
-                          "error": str(exc)}]
-                    note = f"sprint raised: {exc}"
+                    try:
+                        summary = worker.run_once(
+                            max_tasks=cap, task_id=task_id,
+                            deadline_monotonic=deadline,
+                        )
+                    except Exception as exc:  # report, don't crash the mode
+                        logger.exception("sprint %s crashed: %s", run_id, exc)
+                        summary["errors"] = int(summary.get("errors", 0)) + 1
+                        summary["task_results"] = list(
+                            summary.get("task_results") or []
+                        ) + [{"task_id": task_id or "", "status": "error",
+                              "error": str(exc)}]
+                        note = f"sprint raised: {exc}"
                 ended = self.now()
                 report = render_run_report(
                     self.store, run_id=run_id, mode=mode,
@@ -144,7 +158,8 @@ class SharedRunner:
                     report_path=str(report_path),
                 )
         finally:
-            worker.close()
+            if worker is not None:
+                worker.close()
             set_run_id(previous_run_id)
             self.store.run_id = previous_store_run_id
         logger.info(

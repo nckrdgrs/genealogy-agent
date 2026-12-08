@@ -1,0 +1,3 @@
+include README.md SPEC.md SCRUM_TODO.md PROGRESS.md D7_TEST_PLAN.md
+include config.example.yaml .env.example
+recursive-include skills *.md

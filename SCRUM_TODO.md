@@ -74,7 +74,7 @@ all lines equally, for the owner's family first, reusable later
 | D4 | All 3 traversals (BFS / priority / DFS), config-selectable | E5 |
 | D5 | Fuzzy scoring + LLM judge, config-selectable (fuzzy / llm / both) | E7 |
 | D6 | Weighted rules + Bayesian update, config-selectable | E6 |
-| D7 | LLM architecture TEST FIRST — skills file + tools, test tool-calling vs pipeline vs hybrid | E9 |
+| D7 | All 3 LLM architectures (tool-calling / pipeline / hybrid), config-selectable; experiment picks default (decided 2026-12-08) | E9 |
 | D8 | All execution modes — daemon + cron/run-once + manual, shared runner | E10 |
 | D9 | Local web UI review queue (localhost-only) | E11 |
 | D10 | Evidence-distance gradual decay, config step limit + decay rate | E5 |
@@ -527,8 +527,10 @@ Ancestry GEDCOM export.*
   network in the suite.
   Tasks: API client; search/fetch; app-id config; tests.
 
-### Epic E9 — LLM layer, skills file, tools & D7 test (D7)
-*Spec §9. D7 is test-first — do not lock the architecture on paper.*
+### Epic E9 — LLM layer, skills file, tools & D7 architectures (D7)
+*Spec §9. D7 decided 2026-12-08: all three architectures behind
+one interface, config-selectable; the Sprint 7b experiment picks
+the default. Sprint 7a (GEN-092/093/094/098) built 2026-12-08.*
 
 - **GEN-090 — LLM client: model + endpoint in Python code [5]**
   As the owner, I want model and endpoint configured in Python
@@ -557,7 +559,7 @@ Ancestry GEDCOM export.*
   files — the file-based loader remains a Sprint 7 (D7) option,
   not a gap in traceability.
 
-- **GEN-092 — Skills file (D7 hypothesis) [5]**
+- **GEN-092 — Skills file (D7 hypothesis) [5] — DONE (Sprint 7a)**
   As the agent, I want a skills file, so that procedures, tool
   descriptions, and research rules are loaded, not hard-coded.
   Acceptance: `skills/genealogy-research/SKILL.md` with:
@@ -566,8 +568,13 @@ Ancestry GEDCOM export.*
   the skills file changes agent behaviour without code changes
   (test).
   Tasks: skills file; loader; tests.
+  Done Sprint 7a: `skills/genealogy-research/SKILL.md` (v1,
+  frontmatter-versioned + content hash), loader in
+  `architectures/skills.py`, injected as system prompt; a test
+  proves editing the file changes the prompt. Skill version +
+  hash recorded with findings and tool audit rows.
 
-- **GEN-093 — Tools the agent can call (D7) [8]**
+- **GEN-093 — Tools the agent can call (D7) [8] — DONE (Sprint 7a)**
   As the agent, I want Python tools, so that I can search, fetch,
   extract, score, propose, and check duplicates.
   Acceptance: tools `search_source`, `fetch_evidence`,
@@ -576,14 +583,25 @@ Ancestry GEDCOM export.*
   each tool has a schema, validates input/output with Pydantic,
   and logs its calls; a tool failure is logged, not guessed.
   Tasks: tool registry; each tool + tests (mock LLM/adapters).
+  Done Sprint 7a: `genealogy_agent/tools/registry.py` — all
+  eight tools, strict Pydantic in/out, JSON schemas for 7b,
+  guardrails in the shared layer (living block, budgets,
+  propose-only writes, registry-issued scores, fetched-document
+  citations, audit row per call).
 
-- **GEN-094 — Structured-output pipeline implementation [8]**
+- **GEN-094 — Structured-output pipeline implementation [8] — DONE (Sprint 7a)**
   As a tester, I want a pipeline implementation, so that D7 can
   be compared fairly.
   Acceptance: fixed steps, LLM returns JSON at each step,
   code controls flow; invalid JSON → retry once → log failure,
   do not guess.
   Tasks: pipeline runner; JSON validation; tests.
+  Done Sprint 7a: `architectures/pipeline.py` behind the shared
+  seam, wired through worker + shared runner when
+  `llm.architecture: pipeline`. Propose-only (never auto-adds/
+  merges, even with auto-add enabled — judgment call, see
+  PROGRESS). `test` remains the legacy default until 7b;
+  tool-calling/hybrid fail clearly as not yet implemented.
 
 - **GEN-095 — Tool-calling agent implementation [8]**
   As a tester, I want a tool-calling implementation, so that D7
@@ -602,27 +620,34 @@ Ancestry GEDCOM export.*
   logging as GEN-094/095.
   Tasks: hybrid runner; tests.
 
-- **GEN-097 — D7 test harness & decision [5]**
-  As the owner, I want D7 decided from test results, so that
-  the choice is evidence, not opinion.
+- **GEN-097 — D7 test harness & default selection [5]**
+  As the owner, I want the default architecture chosen from
+  test results, so that the shipped default is evidence, not
+  opinion. (D7 decided 2026-12-08: all three implemented,
+  config-selectable; the harness picks the default.)
   Acceptance: same fixture family + same tasks run through
   all three architectures; report compares correct facts,
   false merges, auditability, LLM calls/cost, failure modes;
-  owner picks the winner (or config-selectable set) from the
-  report; decision is recorded in SPEC §21 with date.
+  default architecture chosen from the report and recorded
+  in SPEC §21 with date; all three remain selectable via
+  `llm.architecture`.
   Test design is `D7_TEST_PLAN.md` (§9 resolved 2026-12-07:
   3 repeats after a 1-repeat smoke run; D4 fixed to
   `priority`; no added task unless the owner adds one before
   the fixture freezes).
   Tasks: harness; fixture tasks; comparison report; decision log.
 
-- **GEN-098 — LLM never invents facts (guardrail) [3]**
+- **GEN-098 — LLM never invents facts (guardrail) [3] — DONE (Sprint 7a)**
   As a researcher, I want the LLM never to be a source of fact.
   Acceptance: the LLM is never asked for a date/name without a
   source document in the prompt; any LLM output without a
   citation is rejected by the verifier; a test with a
   hallucinated date fails verification.
   Tasks: verifier guard; hallucination test.
+  Done Sprint 7a: `architectures/verifier.py`, enforced in
+  `extract_fields` and `propose_claim`; hallucinated-date,
+  uncited, and misquoted claims fail verification in tests,
+  including end-to-end through the pipeline.
 
 ### Epic E10 — Background execution (D8)
 *Spec §12.*
@@ -1111,21 +1136,32 @@ GEN-104 (3), GEN-120 (5), GEN-121 (2), GEN-122 (3).
 Total: 26 points.
 Done when: agent runs unattended for a week, report per sprint,
 no duplicates, backup works. (SPEC P5)
+*Deferred by owner 2026-12-08: GEDCOM import tag warnings
+(547 warnings importing a real 5.5.1 file after the Sprint 6.1
+BOM fix) — summarise warning types and decide which tags to
+support later, likely Sprint 8 hardening.*
 *Built 2026-12-08 (see PROGRESS.md Sprint 6): shared runner,
 cross-platform daemon, run/family reports, verified backup,
 queue/person/search CLI. The unattended-week soak is the owner's
 validation, not yet run.*
 
-### Sprint 7 — D7 experiment: LLM architecture
-*Goal: D7 decided from test results, not on paper.*
+### Sprint 7 — D7: all three LLM architectures, config-selectable
+*Goal: tool-calling, pipeline, and hybrid all implemented
+behind one interface, selected via `llm.architecture` config;
+experiment picks the default. D7 decided 2026-12-08 (owner):
+implement all three, runtime choice is the user's — same
+pattern as D4/D5/D6. Supersedes test-first.*
 Stories: GEN-092 (5), GEN-093 (8), GEN-094 (8), GEN-095 (8),
 GEN-096 (5), GEN-097 (5), GEN-098 (3), GEN-141 (5), GEN-142 (5),
 GEN-143 (3).
-Total: 55 points — split 7a (skills + tools + pipeline) /
-7b (tool-calling + hybrid + harness).
-Done when: same fixture/tasks run through all three
-architectures, comparison report delivered, owner picks the
-winner. (SPEC P6)
+Total: 55 points — split 7a (skills + tools + pipeline,
+GEN-092/093/094/098, 24 points — DONE 2026-12-08, see
+PROGRESS.md Sprint 7a) / 7b (tool-calling + hybrid + harness,
+GEN-095/096/097 + GEN-141/142/143).
+Done when: all three architectures run the same fixture/tasks
+through the shared runner, config switch proven, comparison
+report delivered, default architecture chosen from results
+and recorded. (SPEC P6)
 
 ### Sprint 8 — Hardening & v1.0 release
 *Goal: G1–G7 pass on a real owner-seeded tree.*

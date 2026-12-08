@@ -4,7 +4,7 @@ A record of what has been built and verified in this project. It is a
 log of delivered work only — not a todo list, not a plan, and not a
 place for upcoming work. Anything not listed here has not been built.
 
-Last updated: 2026-12-08 (Sprint 6 delivered).
+Last updated: 2026-12-08 (Sprint 7a delivered).
 
 ## Status
 
@@ -32,6 +32,11 @@ Last updated: 2026-12-08 (Sprint 6 delivered).
   '\ufeff0 HEAD'` importing a Windows-saved .ged file. Parser
   strips a leading BOM; import reads `utf-8-sig`. Two
   regression tests; suite 494 passed + 1 skipped.
+- Sprint 7a — D7 seam, skills file, guarded tools, structured
+  pipeline, verifier (GEN-092/093/094/098), delivered
+  2026-12-08, awaiting the owner's validation. D7 decided
+  2026-12-08: all three architectures config-selectable; 7b
+  (tool-calling + hybrid + harness) picks the default.
 
 ## Sprint 0 — Repo skeleton, config, logging, CLI, LLM client (GEN-001/002/003/004/090)
 
@@ -1010,6 +1015,99 @@ Built and verified 2026-12-08.
   migration test now expects migration 006 (and drops
   `provider_rate_limits` in its rollback) — behaviour change is
   the new table, nothing else.
+
+## Sprint 7a — D7 seam, skills, tools, pipeline, verifier (GEN-092/093/094/098)
+
+Built and verified 2026-12-08. D7 decided by the owner
+2026-12-08 (supersedes test-first): implement all three LLM
+architectures behind one shared interface, selected at runtime
+via `llm.architecture` (same pattern as D4/D5/D6); the Sprint
+7b experiment picks the default. Sprint 7 split 7a/7b; this is
+7a only (24 of 55 points). Tool-calling, hybrid, and the
+harness are not built.
+
+- **Architecture seam** (`genealogy_agent/architectures/base.py`):
+  `ResearchArchitecture.run_task(task, context)` returns the
+  legacy worker result dict, so runner/reports/bounds cannot
+  drift. `ArchitectureContext` carries store/config/adapters/
+  LLM/skills/per-task `TaskBudget`/guarded tools/deterministic
+  task-lifecycle services (park/finish/finding/query building,
+  supplied by the worker). `llm.architecture: test` — the
+  shipped default, unchanged until 7b — is the pre-D7 legacy
+  worker, not the harness. `tool-calling`/`hybrid` fail with a
+  clear not-yet-implemented (Sprint 7b) error at worker
+  construction; the shared runner records it in the run report
+  instead of crashing the mode. No silent fallback.
+- **GEN-092 skills file**: `skills/genealogy-research/SKILL.md`
+  (v1; research loop, tool list, evidence/conflict/stopping
+  rules), frontmatter-versioned with a content hash, loaded by
+  `architectures/skills.py` and injected as the system prompt
+  for extraction and duplicate judging. Skill version + hash
+  are recorded with findings and tool audit rows. A test proves
+  editing the file changes the prompt (custom version + rule
+  marker reach the LLM call and the task result).
+- **GEN-093 tools** (`genealogy_agent/tools/registry.py`): all
+  eight tools — `search_source`, `fetch_evidence`,
+  `extract_fields`, `score_evidence`, `propose_claim`,
+  `check_duplicate`, `get_person`, `get_evidence_state` — one
+  shared implementation, strict Pydantic in/out, JSON schemas
+  exposed for the 7b tool-calling loop. Guardrails in the
+  shared layer: possibly-living people redacted/refused (search
+  queries naming them are refused before any provider call;
+  records naming them return blocked); per-task search/LLM/
+  wall-clock budgets enforced (cache hits free; fetch is paced
+  but does not consume the search budget — judgment call);
+  `propose_claim` is the only claim-writing tool and only opens
+  a human-review proposal, requiring a registry-issued score
+  (caller-invented scores refused) and a citation to a document
+  `fetch_evidence` returned this task (caller-invented
+  citations refused); every call writes a sanitised
+  `audit_log` row (`tool:<name>`, ids/counts/scores only).
+- **GEN-094 pipeline** (`architectures/pipeline.py`), wired
+  through worker + shared runner when
+  `llm.architecture: pipeline`: get_person/evidence_state →
+  hypotheses logged before searching → variants/queries →
+  search per provider → fetch → extract (skills system prompt,
+  source document in prompt, versioned `v1` prompt,
+  Pydantic-validated JSON, invalid → retry once → lead, never
+  guessed) → deterministic D6 score → code band decision →
+  propose. Duplicate tasks go through `check_duplicate`
+  (judge "different" → no merge proposed; otherwise a merge
+  proposal). Without an LLM, typed candidates are recorded as
+  leads and nothing is proposed.
+- **GEN-098 verifier** (`architectures/verifier.py`), enforced
+  in both `extract_fields` and `propose_claim`: citation with
+  exact quote required, quote must appear in the source
+  document, every extracted date/place/value token must appear
+  in the document. Hallucinated-date, uncited, and misquoted
+  claims fail in unit tests and end-to-end through the pipeline
+  (supports=true with an invented year proposes nothing).
+- **Judgment calls**: (1) D7 architectures are propose-only —
+  the pipeline never auto-adds or auto-merges even when
+  `research.auto_add_enabled` is on; the legacy `test` worker
+  keeps the old auto-add behaviour. (2) `test` means legacy
+  worker until 7b picks a default; shipped default unchanged.
+  (3) Fetch does not consume the search budget (paced +
+  registry-cached; wall-clock still bounds it). (4) Extraction
+  and judging are one structured step (`extract_fields`
+  returns supports/contradicts + fields + quote), so pipeline
+  LLM-call counts stay comparable to the legacy judge.
+  (5) Skills file lives at the project root per the D7 test
+  plan; the loader also checks cwd and a package-relative
+  fallback, and `MANIFEST.in` ships it in sdists.
+- Tests 494 → **517 passed + 1 skipped** (23 new in
+  `tests/test_sprint7a.py`: skills load/version/edit-changes-
+  prompt, verifier accept/hallucinated/uncited/misquoted, tool
+  schemas, full search→fetch→extract→score→propose flow with
+  audit rows, invented score/source refusal, living guards
+  incl. audit non-leakage, search/LLM/wall-clock budgets,
+  evidence state, pipeline propose-never-auto-add, invalid-JSON
+  retry-then-lead and retry-recovers, hallucinated date
+  end-to-end, no-LLM leads, duplicate judge-different,
+  legacy-default unchanged, unimplemented architectures fail
+  clearly in worker and runner report). Ruff clean; mypy
+  --strict clean on 60 source files (was 53). No existing tests
+  adjusted.
 
 ## GitHub repository
 
