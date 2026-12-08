@@ -852,16 +852,28 @@ aggregated over time, each enable/disable/configurable.
   memo above; (2) the memo key initially omitted `variants`
   (the variant is not in `names`), which swallowed the
   crash-resume test's crashing variant — caught by that test.
-- **Not verified live** (no live calls made from the build
-  environment, by instruction): the loc.gov JSON shape and
-  availability — the 2026-12-08 spike got 403/503 from loc.gov,
-  so result/item field names are defensive-parsed assumptions;
-  WikiTree `getRelatives` response nesting (defensive parse);
-  the reported loc.gov 20/minute limit. WikiTree `searchPerson`
-  shape was verified live in the spike. Owner smoke test still
-  needed: one `genealogy run-once` (or a single search) from
-  their machine to confirm loc.gov answers and the field
-  mapping, before trusting newspaper results.
+- **Live verification + Sprint 5a.1 hotfix (2026-12-08):** a
+  read-only live check (generic historical queries only:
+  WikiTree Clemens-1; Chronicling phrase "Abraham Lincoln",
+  1860–1865) found two bugs the mock-based tests could not:
+  (1) the Chronicling adapter was unfiltered as shipped —
+  without `searchType=advanced`, loc.gov silently ignores
+  `qs`/`ops`/dates (live pagination total 6,645,837 unrelated
+  pages vs 830 filtered, correctly dated, phrase in OCR
+  `description`); the rest of the parser verified against the
+  live shape. Fixed: `searchType=advanced` + full
+  `YYYY-MM-DD` dates. (2) WikiTree `relatives()` sent singular
+  `key=` (returns empty items) and parsed the wrong nesting;
+  live shape is plural `keys=` with relatives in
+  `items[].person.{Parents,Children,Siblings,Spouses}` as
+  dicts keyed by numeric user-id strings. Fixed: `keys=` +
+  live-shape parsing, starting profile excluded. Both test
+  mocks replaced with the live shapes. Still unverified: the
+  reported loc.gov 20/minute limit (pacing is conservative
+  regardless); bare-year dates with `searchType=advanced` in
+  isolation (full dates are the documented form either way).
+  Owner `run-once` smoke test now confirms rather than debugs.
+  Zip rebuilt as `genealogy-agent-sprint5a.1.zip`.
 
 
 ## GitHub repository

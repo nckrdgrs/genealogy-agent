@@ -201,8 +201,12 @@ def test_wikitree_search_maps_query_and_labels_secondary() -> None:
 
 
 def test_wikitree_fetch_ancestors_relatives() -> None:
+    seen = {}
+
     def handler(request: httpx.Request) -> httpx.Response:
         action = request.url.params.get("action")
+        if action == "getRelatives":
+            seen.update(dict(request.url.params))
         if action == "getProfile":
             return _json_response([{
                 "status": 0,
@@ -223,12 +227,61 @@ def test_wikitree_fetch_ancestors_relatives() -> None:
                 }],
             }])
         if action == "getRelatives":
+            # Live shape (verified 2026-12-08, Clemens-1):
+            # items[].person holds Parents/Children/Siblings/
+            # Spouses as dicts keyed by numeric user-id strings;
+            # spouse entries merge profile + marriage fields flat.
             return _json_response([{
                 "status": 0,
-                "items": [{"parents": [{
-                    "Name": "Lampton-1", "FirstName": "Jane",
-                    "LastNameCurrent": "Lampton", "IsLiving": 0,
-                }]}],
+                "items": [{
+                    "person": {
+                        "Name": "Clemens-1", "FirstName": "Samuel",
+                        "LastNameCurrent": "Clemens", "IsLiving": 0,
+                        "Parents": {
+                            "101": {
+                                "Name": "Clemens-2",
+                                "FirstName": "John",
+                                "LastNameCurrent": "Clemens",
+                                "IsLiving": 0,
+                            },
+                            "102": {
+                                "Name": "Lampton-1",
+                                "FirstName": "Jane",
+                                "LastNameCurrent": "Lampton",
+                                "IsLiving": 0,
+                            },
+                        },
+                        "Children": {
+                            "201": {
+                                "Name": "Clemens-3",
+                                "FirstName": "Susy",
+                                "LastNameCurrent": "Clemens",
+                                "IsLiving": 0,
+                            },
+                        },
+                        "Siblings": {
+                            "301": {
+                                "Name": "Clemens-4",
+                                "FirstName": "Orion",
+                                "LastNameCurrent": "Clemens",
+                                "IsLiving": 0,
+                            },
+                        },
+                        "Spouses": {
+                            "401": {
+                                "Name": "Langdon-1",
+                                "FirstName": "Olivia",
+                                "LastNameCurrent": "Langdon",
+                                "IsLiving": 0,
+                                "marriage_date": "1870-02-02",
+                                "marriage_location": "Elmira, New York",
+                                "marriage_end_date": "1904-06-05",
+                                "do_not_display": 0,
+                                "data_status": {},
+                            },
+                        },
+                    },
+                }],
             }])
         return _json_response({"status": 1}, status=400)
 
@@ -237,7 +290,19 @@ def test_wikitree_fetch_ancestors_relatives() -> None:
     assert "1835-11-30" in fetched.transcription
     assert "secondary" in fetched.repository
     assert [r.external_id for r in adapter.ancestors("Clemens-1")] == ["Clemens-2"]
-    assert [r.external_id for r in adapter.relatives("Clemens-1")] == ["Lampton-1"]
+    relatives = adapter.relatives("Clemens-1")
+    # Plural keys= is the documented parameter (singular key=
+    # returns empty items, live-verified 2026-12-08).
+    assert seen["keys"] == "Clemens-1"
+    assert "key" not in seen
+    relative_ids = [r.external_id for r in relatives]
+    # Parents, child, sibling, and spouse all surface; the
+    # starting profile itself does not.
+    assert set(relative_ids) == {
+        "Clemens-2", "Lampton-1", "Clemens-3", "Clemens-4",
+        "Langdon-1",
+    }
+    assert "Clemens-1" not in relative_ids
 
 
 def test_wikitree_rate_limited_carries_retry_after() -> None:
@@ -285,10 +350,13 @@ def test_chronicling_search_maps_query_and_labels_secondary() -> None:
         )
     )
     assert seen["fo"] == "json"
+    # Without searchType=advanced loc.gov silently ignores the
+    # phrase/date filters (live-verified 2026-12-08).
+    assert seen["searchType"] == "advanced"
     assert seen["qs"] == "Samuel+Hawthorne"
     assert seen["ops"] == "PHRASE"
-    assert seen["start_date"] == "1895"
-    assert seen["end_date"] == "1905"
+    assert seen["start_date"] == "1895-01-01"
+    assert seen["end_date"] == "1905-12-31"
     assert seen["location_state"] == "ohio"
     assert len(results) == 1
     result = results[0]

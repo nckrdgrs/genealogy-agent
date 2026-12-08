@@ -337,10 +337,13 @@ class WikiTreeAdapter:
     def relatives(self, key: str) -> list[SearchResult]:
         """Parent/spouse/sibling/child profiles of ``key``.
 
-        The getRelatives response shape was not live-verified in
-        the spike; parsing is defensive (collect any nested
-        profile-shaped dicts) and a shape change degrades to
-        fewer results, never a crash.
+        Live-verified 2026-12-08 (Clemens-1): the parameter is
+        ``keys`` (plural — singular ``key`` returns empty items),
+        and relatives are nested in ``items[].person`` as dicts
+        keyed by numeric user-id strings under ``Parents`` /
+        ``Children`` / ``Siblings`` / ``Spouses``. Spouse entries
+        merge profile fields flat with marriage fields. The
+        starting profile itself is excluded.
         """
         payload = _first_item(
             self._http.get_json(
@@ -348,7 +351,7 @@ class WikiTreeAdapter:
                 {
                     "action": "getRelatives",
                     "appId": self.app_id,
-                    "key": key,
+                    "keys": key,
                     "getParents": 1,
                     "getChildren": 1,
                     "getSiblings": 1,
@@ -359,18 +362,32 @@ class WikiTreeAdapter:
         )
         _check_status(payload, self.name)
         people: list[Any] = []
-        items = payload.get("items") or payload.get("relatives") or []
+        seen_names: set[str] = set()
+        items = payload.get("items") or []
         if isinstance(items, list):
             for item in items:
-                if isinstance(item, dict):
-                    for value in item.values():
-                        if isinstance(value, dict) and value.get("Name"):
-                            people.append(value)
-                        elif isinstance(value, list):
-                            people.extend(
-                                v for v in value
-                                if isinstance(v, dict) and v.get("Name")
-                            )
+                if not isinstance(item, dict):
+                    continue
+                person = item.get("person")
+                if not isinstance(person, dict):
+                    continue
+                for group in (
+                    "Parents", "Children", "Siblings", "Spouses",
+                ):
+                    members = person.get(group)
+                    if not isinstance(members, dict):
+                        continue
+                    for member in members.values():
+                        if not isinstance(member, dict):
+                            continue
+                        name = member.get("Name")
+                        if (
+                            name
+                            and name != key
+                            and name not in seen_names
+                        ):
+                            seen_names.add(str(name))
+                            people.append(member)
         return self._results_from_people(people)
 
     def _results_from_people(self, people: Any) -> list[SearchResult]:

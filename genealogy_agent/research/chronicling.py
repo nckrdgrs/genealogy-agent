@@ -153,8 +153,14 @@ class ChroniclingAmericaAdapter:
                 query.date_range, COLLECTION_END_YEAR,
             )
             return []
+        # searchType=advanced is required: without it loc.gov
+        # silently ignores qs/ops/dates and returns the whole
+        # collection (live-verified 2026-12-08: 6.6M unfiltered
+        # results vs 830 filtered). Dates use the documented
+        # full YYYY-MM-DD form.
         params: dict[str, str | int] = {
             "fo": "json",
+            "searchType": "advanced",
             "c": self.max_results,
             "at": "results,pagination",
             "dl": "page",
@@ -162,8 +168,10 @@ class ChroniclingAmericaAdapter:
             "ops": "PHRASE",
         }
         if years:
-            params["start_date"] = str(min(years))
-            params["end_date"] = str(min(max(years), COLLECTION_END_YEAR))
+            params["start_date"] = f"{min(years)}-01-01"
+            params["end_date"] = (
+                f"{min(max(years), COLLECTION_END_YEAR)}-12-31"
+            )
         state = us_state_from_place(query.place)
         if state:
             params["location_state"] = state
