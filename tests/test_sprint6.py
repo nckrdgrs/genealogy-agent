@@ -68,6 +68,9 @@ def _tree(store: TreeStore) -> tuple[Any, Any]:
 
 def _config(root_id: str = "") -> AppConfig:
     config = AppConfig()
+    # Sprint 8: shipped default is hybrid; these runner tests use
+    # a JSON-only fake, so pin the legacy worker they were built on.
+    config.llm.architecture = "test"
     config.tree.root_person_id = root_id
     config.research.rate_limit_seconds = 0.0
     return config

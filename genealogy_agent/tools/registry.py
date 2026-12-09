@@ -505,7 +505,9 @@ class ToolRegistry:
         self._scores: dict[str, _ScoreRecord] = {}
         self._extractions: dict[str, dict[str, Any]] = {}
         self._memo: dict[str, list[SearchResult]] = {}
-        self._living_names: set[str] | None = None
+        self._privacy_cache: tuple[
+            list[Person], dict[str, list[Any]], dict[str, list[str]]
+        ] | None = None
         self.call_count = 0
         self._definitions: dict[str, ToolDefinition] = {
             "search_source": ToolDefinition(
@@ -593,7 +595,7 @@ class ToolRegistry:
             else:
                 validated = definition.input_model.model_validate(payload)
         except Exception as exc:
-            self._audit(name, "validation_failed", {"error": str(exc)[:300]})
+            self._audit(name, "validation_failed", {"error": type(exc).__name__})
             raise ToolValidationError(f"{name} input invalid: {exc}") from exc
         try:
             self.context.budget.check_wall_clock()
@@ -603,11 +605,16 @@ class ToolRegistry:
             self._audit(name, "budget_exceeded", {"kind": exc.kind})
             raise
         except ToolError as exc:
-            self._audit(name, "refused", {"error": str(exc)[:300]})
+            self._audit(name, "refused", {"error": type(exc).__name__})
             raise
         except Exception as exc:
-            self._audit(name, "failed", {"error": str(exc)[:300]})
-            raise ToolError(f"{name} failed: {exc}") from exc
+            self._audit(name, "failed", {"error": type(exc).__name__})
+            raise ToolError(f"{name} failed: {type(exc).__name__}") from exc
+        # GEN-131 choke point: no tool output may carry a living
+        # name form to the LLM, whatever field it hides in.
+        checked = definition.output_model.model_validate_json(
+            self._redact_text(checked.model_dump_json())
+        )
         if isinstance(checked, ExtractFieldsOutput):
             # Remember extraction provenance so propose_claim can
             # record prompt/model/skill even when the caller (a
@@ -763,37 +770,47 @@ class ToolRegistry:
             )
         return person
 
-    def _living_name_set(self) -> set[str]:
-        """Full display names of possibly-living people, cached."""
-        if self._living_names is None:
+    def _privacy_context(
+        self,
+    ) -> tuple[list[Person], dict[str, list[Any]], dict[str, list[str]]]:
+        cached = self._privacy_cache
+        if cached is None:
             store = self.context.store
             claims_by_person: dict[str, list[Any]] = {}
             for claim in store.list_claims(subject_kind="person"):
                 claims_by_person.setdefault(claim.subject_id, []).append(claim)
-            names: set[str] = set()
-            for person in store.list_persons():
-                if privacy_module.is_possibly_living(
-                    person,
-                    claims_by_person.get(person.id, []),
-                    cutoff_years=self._cutoff,
-                ):
-                    name = person_display_name(person).strip().lower()
-                    if name and name != person.id.lower():
-                        names.add(name)
-            self._living_names = names
-        return self._living_names
+            variants_by_person: dict[str, list[str]] = {}
+            for variant in store.list_all_name_variants():
+                variants_by_person.setdefault(variant.person_id, []).append(
+                    variant.value_raw
+                )
+            cached = (store.list_persons(), claims_by_person, variants_by_person)
+            self._privacy_cache = cached
+        return cached
 
     def _text_names_living(self, text: str) -> bool:
-        haystack = f" {text.lower()} "
-        return any(name in haystack for name in self._living_name_set())
+        persons, claims, variants = self._privacy_context()
+        return bool(privacy_module.living_names_in_text(
+            text, persons, claims, cutoff_years=self._cutoff,
+            variants_by_person=variants,
+        ))
+
+    def _redact_text(self, text: str) -> str:
+        persons, claims, variants = self._privacy_context()
+        return privacy_module.redact_living_names(
+            text, persons, claims, cutoff_years=self._cutoff,
+            variants_by_person=variants,
+        )
 
     def _guard_query_text(self, *texts: str) -> None:
-        for text in texts:
-            if text and self._text_names_living(text):
-                raise ToolPrivacyError(
-                    "search query names a possibly-living person; refused "
-                    "before any provider was called"
-                )
+        # Joined, not per-field: a name split across fields
+        # (names=["Living"], keywords=["Relative"]) must refuse.
+        joined = " ".join(text for text in texts if text)
+        if joined and self._text_names_living(joined):
+            raise ToolPrivacyError(
+                "search query names a possibly-living person; refused "
+                "before any provider was called"
+            )
 
     # -- search_source ---------------------------------------------------------
 
@@ -810,11 +827,9 @@ class ToolRegistry:
             json.dumps(result.to_dict(), sort_keys=True).encode("utf-8")
         ).hexdigest()[:16]
         ref = f"{provider}:{digest}"
-        text = " ".join([
-            result.title, result.snippet, result.person_name,
-            " ".join(result.relatives),
-            result.claim.value_raw if result.claim else "",
-        ])
+        # Full serialised result: source/place/url/notes can name
+        # a living person just as title/snippet can (GEN-131).
+        text = json.dumps(result.to_dict(), sort_keys=True, default=str)
         blocked = self._text_names_living(text)
         self._results[ref] = _ResultRecord(
             ref=ref, provider=provider, result=result, query=query,
@@ -892,6 +907,7 @@ class ToolRegistry:
         self._guard_query_text(
             *payload.names, *payload.variants, *payload.relatives,
             *payload.keywords, payload.father_name, payload.mother_name,
+            payload.place, payload.date_range, payload.event_type,
         )
         query = SearchQuery(
             names=tuple(payload.names),
@@ -932,7 +948,7 @@ class ToolRegistry:
                     adapter.name, exc,
                 )
                 self.context.blocked_adapters.add(adapter.name)
-                output.provider_errors[adapter.name] = str(exc)
+                output.provider_errors[adapter.name] = type(exc).__name__
                 continue
             output.providers_searched.append(adapter.name)
             for result in results:
@@ -1010,10 +1026,11 @@ class ToolRegistry:
             except BudgetExceeded:
                 raise
             except Exception as exc:  # adapter fetch failure: snippet or fail
-                fetch_error = str(exc)
+                fetch_error = type(exc).__name__
                 if not result.snippet:
                     raise ToolError(
-                        f"fetch_evidence failed for {record.provider}: {exc}"
+                        f"fetch_evidence failed for {record.provider}: "
+                        f"{type(exc).__name__}"
                     ) from exc
                 fallback = True
                 logger.warning(
@@ -1202,9 +1219,8 @@ class ToolRegistry:
             output.task = {
                 "id": task.id, "type": task.type, "status": task.status,
                 "priority": task.priority, "attempts": task.attempts,
-                # due_note can name a duplicate candidate id only;
-                # it is planner text, not living-person data.
-                "due_note": task.due_note,
+                # due_note is free text; redact living names.
+                "due_note": self._redact_text(task.due_note),
             }
             findings: dict[str, int] = {}
             for hypothesis in hypotheses:

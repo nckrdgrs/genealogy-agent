@@ -4,7 +4,7 @@ A record of what has been built and verified in this project. It is a
 log of delivered work only — not a todo list, not a plan, and not a
 place for upcoming work. Anything not listed here has not been built.
 
-Last updated: 2026-12-08 (Sprint 7b delivered).
+Last updated: 2026-12-08 (Sprint 8 delivered).
 
 ## Status
 
@@ -37,11 +37,13 @@ Last updated: 2026-12-08 (Sprint 7b delivered).
   2026-12-08, awaiting the owner's validation. D7 decided
   2026-12-08: all three architectures config-selectable.
 - Sprint 7b — tool-calling, hybrid, D7 harness
-  (GEN-095/096/097 + GEN-141/142/143), delivered 2026-12-08,
-  awaiting the owner's validation. **Default architecture not
-  yet chosen**: shipped default stays `test` (legacy) until
-  the owner runs `genealogy d7-harness` against their
-  configured model.
+  (GEN-095/096/097 + GEN-141/142/143), delivered 2026-12-08.
+- Sprint 8 — hardening & v1.0 prep (GEN-131/150/151/152 +
+  GEDCOM tag warnings), delivered 2026-12-08, awaiting the
+  owner's validation. **Default architecture is `hybrid`** —
+  the owner chose it directly 2026-12-08, not from harness
+  evidence. Version 1.0.0; SPEC §19 real-tree criteria are
+  explicitly pending owner validation (see Sprint 8 section).
 
 ## Sprint 0 — Repo skeleton, config, logging, CLI, LLM client (GEN-001/002/003/004/090)
 
@@ -1272,6 +1274,92 @@ fake-model numbers were used to pick anything.
   into SPEC §21 and GEN-097: 3 repeats after a 1-repeat smoke run, D4
   fixed to `priority` for the test, no added task (second distractor
   deferred). The test itself runs in Sprint 7.
+
+## Sprint 8 — Hardening & v1.0 prep (GEN-131/150/151/152)
+
+Built and verified 2026-12-08.
+
+- **Default architecture = hybrid.** Owner chose it directly
+  2026-12-08, not from harness evidence and without a
+  real-model harness run; recorded that way in config
+  comments, README, SPEC §9.2/§15/§21, status strings, and
+  code docstrings. `test` (legacy worker) remains selectable;
+  harness `--apply-default` behaviour unchanged. Tests
+  asserting the old default updated (test_config,
+  test_sprint7b default test renamed); legacy-judge and
+  Sprint 6 runner tests now pin `architecture: test`
+  explicitly, since they exercise the legacy path with a
+  JSON-only fake.
+- **GEN-131 privacy audit.** Systematic trace + synthetic
+  canary probes of every living-person path: LLM endpoint
+  (all architectures + legacy + duplicate judge), adapter
+  queries, reports, exports, logs, audit rows, web UI, CLI,
+  backup. Core guards were real but name-exact and
+  subject-centric; indirect leaks were found and fixed:
+  (1) hybrid/tool-calling planner prompt carried due_note +
+  hypothesis statements verbatim — now redacted (this was
+  the shipped-default path; a 4d test caught it);
+  (2) expanded living name forms (maiden/birth surname,
+  reversed, first-given, name variants, diacritic/punct
+  normalised) shared by privacy/tools/reports/web/CLI;
+  (3) search guard joins all fields incl. place/date_range
+  (split-field evasion refused); tool outputs swept at one
+  choke point; full search-result dict checked;
+  (4) legacy + duplicate judges sweep against ALL living
+  persons (obituary survivors), failure errors sanitised;
+  (5) JSON export refuses without `--include-living` (it is
+  unfiltered canonical); GEDCOM exports only sources cited
+  by included subjects, suppresses family events/notes when
+  a spouse is hidden, redaction sweep, RESN import/export;
+  (6) web `/log` gated, queue checks both merge sides,
+  evidence text/filename checked, private person name hidden;
+  (7) CLI queue/duplicates/unsourced/conflicts/citations/
+  log/review/score/person/run-once-JSON redacted;
+  (8) run/family reports post-render sweep;
+  (9) tool audit/log errors carry category only, never input
+  echo; search-cache retention purge >30 days;
+  (10) `living_cutoff_years` floor 90 (not an off-switch),
+  deceased status no longer overrides a recent birth year,
+  birth year is max across approved/preferred claims;
+  backup prints a sensitivity warning and chmods dest 0700.
+  Audit script `scripts/privacy_audit.py` (canary tree,
+  checks exports/reports/log) + `tests/test_sprint8.py`.
+  Known residual: canonical `tree.json`/backup are full
+  copies by design (documented, warned); log lines can still
+  contain deceased subjects' names (local files, by design).
+- **GEDCOM tag warnings** (deferred 547-warning item).
+  Synthetic Ancestry-style 5.5.1 file: 67 warnings for 3
+  people before. Now: warnings aggregated by tag/record type
+  with counts + examples; no cascade into dropped/metadata
+  subtrees; metadata (CHAN/RIN/_TREE/_ENCR/_COLOR/AGE/MAP/
+  GIVN/SURN/SPFX/SUBM/SUBN) counted in one summary line;
+  data-bearing unmapped tags (OBJE/FILE/ASSO/SSN, unknown
+  custom) warn as dropped, aggregated; shared NOTE records
+  no longer falsely warned; false "imported best-effort"
+  wording removed. Newly supported: `_FSFTID`/`REFN`
+  external ids, `ALIA`/`NICK` aka variants, `_MILT` and
+  `EVEN`/`FACT` TYPE synonyms (reviewed list; unmapped TYPE
+  still warns), `RESN` privacy flag. Manifest keeps the
+  (now aggregated) warning list; summary carries count.
+- **GEN-150 README/first-run:** status, Windows activation,
+  hybrid default, GEDCOM warning behaviour, docs links,
+  JSON-export flag; first-run steps followed in the
+  fresh-extract smoke.
+- **GEN-151 docs:** `docs/SOURCE_GUIDE.md` (per-provider
+  capability/pacing/evidence/terms + adding a provider),
+  `docs/RESEARCH_LOG_TEMPLATE.md`.
+- **GEN-152 v1.0 checklist:** SPEC §19 run and annotated.
+  Passing here: GEDCOM round-trip, no uncited agent facts,
+  review queue, shared runner/reports, D4/D5/D6/D7 switches,
+  D10 decay, pytest/ruff/mypy/no-secrets, README. **Pending
+  owner (not claimed):** G1–G7 on a real seeded tree with
+  their model, daemon first run on Windows, unattended-week
+  soak. Version bumped to **1.0.0** on that basis; SPEC is
+  v1.0 draft pending the owner gate. No git tag (snapshot
+  push cannot tag; owner tags manually after validation).
+- Tests 541 → **552 passed + 1 skipped** (9 canary/audit in
+  test_sprint8, 2 GEDCOM), ruff clean, mypy --strict clean
+  (64 files), privacy audit script passes.
 
 ## Decisions recorded (conventions the owner may correct)
 

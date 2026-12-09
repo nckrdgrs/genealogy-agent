@@ -55,7 +55,12 @@ from genealogy_agent.tree import conflicts as conflicts_module
 from genealogy_agent.tree import research_log as research_log_module
 from genealogy_agent.tree import review as review_module
 from genealogy_agent.tree.distance import approved_evidence_distance, person_display_name
-from genealogy_agent.tree.privacy import filter_for_export, is_possibly_living
+from genealogy_agent.tree.privacy import (
+    filter_for_export,
+    is_possibly_living,
+    living_names_in_text,
+    redact_living_names,
+)
 from genealogy_agent.tree.store import TreeStore
 from genealogy_agent.webui import templates
 
@@ -153,6 +158,19 @@ def create_app(
         return filter_for_export(
             store.list_persons(), grouped,
             include_living=include_living, cutoff_years=cutoff_years,
+        )
+
+    def clean(text: object, include_living: bool = False) -> str:
+        """Redact living name forms unless explicitly included."""
+        value = str(text)
+        if include_living:
+            return value
+        variants: dict[str, list[str]] = {}
+        for variant in store.list_all_name_variants():
+            variants.setdefault(variant.person_id, []).append(variant.value_raw)
+        return redact_living_names(
+            value, store.list_persons(), claims_by_person(),
+            cutoff_years=cutoff_years, variants_by_person=variants,
         )
 
     def person_name(person_id: str | None) -> str:
@@ -261,7 +279,8 @@ def create_app(
         rows: list[dict[str, Any]] = []
         for proposal in proposals:
             person_id = review_module.proposal_person_id(store, proposal)
-            if person_id is not None and person_id in living and not include_living:
+            touched = review_module.proposal_person_ids(store, proposal)
+            if not include_living and any(pid in living for pid in touched):
                 continue
             name = person_name(person_id)
             if person and person.lower() not in name.lower():
@@ -279,15 +298,18 @@ def create_app(
                     "id": proposal.id,
                     "person_id": person_id,
                     "person_name": name,
-                    "diff": review_module.proposal_diff(store, proposal),
+                    "diff": clean(review_module.proposal_diff(store, proposal), include_living),
                     "evidence_ids": evidence_ids,
                     "confidence": confidence,
                     "band": band,
-                    "score_breakdown": breakdown,
+                    "score_breakdown": {
+                        k: clean(v, include_living) if isinstance(v, str) else v
+                        for k, v in breakdown.items()
+                    },
                     "has_conflict": person_id in conflict_persons,
                     "distance": distance,
                     "status": proposal.status,
-                    "review_note": proposal.review_note,
+                    "review_note": clean(proposal.review_note, include_living),
                 }
             )
         conflict_rows = [
@@ -295,8 +317,8 @@ def create_app(
                 "person_id": c.subject_id,
                 "person_name": person_name(c.subject_id),
                 "claim_type": c.claim_type,
-                "description": c.describe(),
-                "sources": "; ".join(
+                "description": clean(c.describe(), include_living),
+                "sources": clean("; ".join(
                     sorted(
                         {
                             title
@@ -306,7 +328,7 @@ def create_app(
                             for title in titles
                         }
                     )
-                ),
+                ), include_living),
             }
             for c in conflicts
             if c.subject_kind == "person"
@@ -381,9 +403,9 @@ def create_app(
             claim_rows.append(
                 {
                     "claim_type": claim.claim_type,
-                    "value_raw": claim.value_raw,
+                    "value_raw": clean(claim.value_raw, include_living),
                     "date_raw": claim.date_raw,
-                    "place_raw": claim.place_raw,
+                    "place_raw": clean(claim.place_raw, include_living),
                     "status": claim.status,
                     "confidence": claim.confidence,
                     "sources": sources,
@@ -406,7 +428,10 @@ def create_app(
         return templates.render_person_page(
             {
                 "id": person.id,
-                "name": person_display_name(person),
+                "name": (
+                    "[possibly living — private]" if private
+                    else person_display_name(person)
+                ),
                 "sex": person.sex,
                 "status": person.status,
             },
@@ -487,15 +512,37 @@ def create_app(
         person: str | None = None,
         claim: str | None = None,
         format: str = "html",
+        include_living: bool = False,
     ) -> Any:
+        # GEN-131: /log had no living gate at all.
+        if not include_living:
+            living = living_person_ids()
+            if person is not None and person in living:
+                raise HTTPException(
+                    status_code=403,
+                    detail="possibly living person; pass ?include_living=1",
+                )
+            if claim is not None:
+                row = store.get_claim(claim)
+                if (
+                    row is not None and row.subject_kind == "person"
+                    and row.subject_id in living
+                ):
+                    raise HTTPException(
+                        status_code=403,
+                        detail="claim about a possibly living person; "
+                        "pass ?include_living=1",
+                    )
         if format == "md":
             text = research_log_module.export_log_markdown(
                 store, person_id=person, claim_id=claim
             )
-            return PlainTextResponse(text, media_type="text/markdown")
+            return PlainTextResponse(
+                clean(text, include_living), media_type="text/markdown"
+            )
         if person is not None:
             entries = research_log_module.person_log(store, person)
-            title = f"Research log — {person_name(person)}"
+            title = clean(f"Research log — {person_name(person)}", include_living)
             href = f"/log?person={person}&format=md"
         elif claim is not None:
             entries = research_log_module.fact_log(store, claim)
@@ -508,7 +555,8 @@ def create_app(
         return templates.render_log_page(
             title,
             [
-                {"kind": e.kind, "text": e.text, "created_at": e.created_at}
+                {"kind": e.kind, "text": clean(e.text, include_living),
+                 "created_at": e.created_at}
                 for e in entries
             ],
             markdown_href=href,
@@ -537,6 +585,24 @@ def create_app(
                         detail="evidence is linked to a possibly living person; "
                         "pass ?include_living=1",
                     )
+        if not include_living:
+            texts = [row.original_filename or "", row.extracted_text or ""]
+            texts += [
+                tr.text or tr.normalised_text or ""
+                for tr in store.list_transcriptions(evidence_id)
+            ]
+            variants: dict[str, list[str]] = {}
+            for variant in store.list_all_name_variants():
+                variants.setdefault(variant.person_id, []).append(variant.value_raw)
+            if living_names_in_text(
+                "\n".join(texts), store.list_persons(), claims_by_person(),
+                cutoff_years=cutoff_years, variants_by_person=variants,
+            ):
+                raise HTTPException(
+                    status_code=403,
+                    detail="evidence names a possibly living person; "
+                    "pass ?include_living=1",
+                )
         if not store.verify_evidence(evidence_id):
             raise HTTPException(
                 status_code=409, detail="evidence file failed its hash check"

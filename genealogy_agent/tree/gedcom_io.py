@@ -58,7 +58,7 @@ from genealogy_agent.tree.models import (
     PersonFamily,
     Source,
 )
-from genealogy_agent.tree.privacy import filter_for_export
+from genealogy_agent.tree.privacy import filter_for_export, redact_living_names
 
 __all__ = ["export_gedcom", "gedcom_date"]
 
@@ -188,12 +188,24 @@ def export_gedcom(
         if spouses:
             kept_families.append(family)
     family_xref = {f.id: f"@F{i + 1}@" for i, f in enumerate(kept_families)}
+    if not include_living:
+        # GEN-131: export only sources cited by included subjects;
+        # a source cited only by a hidden person (title/notes/path
+        # may name them) stays out.
+        visible_subjects = included_ids | {f.id for f in kept_families}
+        cited_source_ids = {
+            citation.source_id
+            for claim in claims
+            if claim.subject_id in visible_subjects
+            for citation in citations_by_claim.get(claim.id, [])
+        }
+        sources = [s for s in sources if s.id in cited_source_ids]
     source_xref = {s.id: f"@S{i + 1}@" for i, s in enumerate(sources)}
 
     lines: list[str] = [
         "0 HEAD",
         "1 SOUR genealogy-agent",
-        "2 VERS 0.1.0",
+        "2 VERS 1.0.0",
         "1 GEDC",
         "2 VERS 7.0",
         "1 CHAR UTF-8",
@@ -270,6 +282,8 @@ def export_gedcom(
             lines.append(f"2 TYPE {variant.variant_type}")
         sex = {"M": "M", "F": "F"}.get(person.sex, "U")
         lines.append(f"1 SEX {sex}")
+        if person.privacy_flag:
+            lines.append("1 RESN privacy")
         if person.notes:
             lines.extend(_note_lines(person.notes, 1))
         for membership in families_by_person.get(person.id, []):
@@ -299,8 +313,17 @@ def export_gedcom(
                 lines.append(f"1 {'HUSB' if person.sex == 'M' else 'WIFE'} {xref}")
             else:
                 lines.append(f"1 CHIL {xref}")
-        if family.notes:
+        spouse_ids = [
+            m.person_id for m in members_by_family.get(family.id, [])
+            if m.role == "spouse"
+        ]
+        spouse_hidden = any(sid not in included_ids for sid in spouse_ids)
+        if family.notes and not spouse_hidden:
             lines.extend(_note_lines(family.notes, 1))
+        if spouse_hidden:
+            # Marriage/divorce date+place would identify the
+            # hidden spouse's event (GEN-131).
+            continue
         for claim_type, tag in _FAMILY_EVENT_TAGS:
             event_claim = preferred_claim(family.id, claim_type)
             if event_claim is not None:
@@ -319,7 +342,17 @@ def export_gedcom(
             lines.extend(_note_lines(source.notes, 1))
 
     lines.append("0 TRLR")
-    return "\n".join(lines) + "\n"
+    rendered = "\n".join(lines) + "\n"
+    if include_living:
+        return rendered
+    variants_map: dict[str, list[str]] = {}
+    for variant in session.query(NameVariant).all():
+        variants_map.setdefault(variant.person_id, []).append(variant.value_raw)
+    return redact_living_names(
+        rendered, persons, claims_by_person,
+        cutoff_years=cutoff_years, today=today,
+        variants_by_person=variants_map,
+    )
 
 
 def _note_lines(text: str, level: int, *, tag: str = "NOTE") -> list[str]:

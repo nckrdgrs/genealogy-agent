@@ -109,6 +109,10 @@ class SearchCacheStore:
         day = on_date or date.today().isoformat()
         payload = json.dumps([r.to_dict() for r in results], sort_keys=True)
         self.store.record_search_cache(_query_text(query), adapter, day, payload)
+        # GEN-131 retention: cached queries/results are plaintext
+        # names; purge beyond 30 days (TTL max is 7 by default).
+        earliest = (date.fromisoformat(day) - timedelta(days=30)).isoformat()
+        self.store.purge_search_cache_before(earliest)
 
 
 def result_from_dict(data: dict[str, Any]) -> SearchResult:

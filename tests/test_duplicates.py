@@ -467,6 +467,9 @@ def test_worker_duplicate_auto_merges_when_enabled(tree_store) -> None:
     task = _john_task(tree_store, john_a.id, john_b.id)
     config = default_config()
     config.research.auto_add_enabled = True
+    # Auto-merge is legacy-worker behaviour; D7 architectures
+    # are propose-only (Sprint 8 default is hybrid).
+    config.llm.architecture = "test"
     worker = Worker(tree_store, config)
     result = worker.run_task(task)
     assert result["status"] == "done"

@@ -125,15 +125,16 @@ execution:
 llm:
   # D7 decided 2026-12-08: all three architectures behind one
   # interface, selected here (like D4/D5/D6). All three are
-  # implemented (Sprint 7b). The shipped default stays "test"
-  # until you run `genealogy d7-harness` against your configured
-  # model and pick a default from the report (or re-run with
-  # --apply-default after a real-model run).
-  #   test         = legacy worker (deterministic search + judge)
+  # implemented (Sprint 7b). Default "hybrid": the owner chose
+  # it directly on 2026-12-08 (Sprint 8), not from harness
+  # evidence. `genealogy d7-harness` can still compare all three
+  # against your configured model (--apply-default writes its
+  # recommendation here, only after a real-model run).
+  #   hybrid       = LLM planning + pipeline extraction (default)
   #   pipeline     = structured pipeline (Sprint 7a, skills + tools)
   #   tool-calling = LLM decides each tool call (Sprint 7b)
-  #   hybrid       = LLM planning + pipeline extraction (Sprint 7b)
-  architecture: test
+  #   test         = legacy worker (deterministic search + judge)
+  architecture: hybrid
 
 webui:
   # Port for `genealogy webui`. The host is NOT configurable:

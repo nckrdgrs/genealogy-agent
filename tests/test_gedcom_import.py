@@ -229,3 +229,30 @@ def test_import_tolerates_utf8_bom_file(tmp_path: Path) -> None:
     result = import_gedcom(store, path)
     assert result.persons_created == 2
     assert result.families_created == 1
+
+
+def test_import_sprint8_tag_support(tmp_path: Path) -> None:
+    """_FSFTID/REFN external ids, ALIA/NICK variants, _MILT, EVEN synonym."""
+    text = (
+        "0 HEAD\n1 GEDC\n2 VERS 5.5.1\n"
+        "0 @I1@ INDI\n1 NAME John /Smith/\n2 NICK Johnny\n"
+        "1 ALIA Jack Smith\n1 _FSFTID ABCD-123\n1 REFN R-42\n"
+        "1 _MILT\n2 DATE 1917\n2 PLAC France\n"
+        "1 EVEN\n2 TYPE Military Service\n2 DATE 1918\n"
+        "1 FACT\n2 TYPE Something Novel\n2 DATE 1920\n"
+        "0 TRLR\n"
+    )
+    store = TreeStore(tmp_path / "data")
+    result = import_gedcom(store, _write(tmp_path, "tags.ged", text))
+    person = store.list_persons()[0]
+    providers = {
+        (e.provider, e.external_id) for e in store.list_external_ids(person.id)
+    }
+    assert ("familysearch", "ABCD-123") in providers
+    assert ("gedcom_refn", "R-42") in providers
+    variants = {v.value_raw for v in store.list_name_variants(person.id)}
+    assert {"Johnny", "Jack Smith"} <= variants
+    military = store.list_claims(claim_type="military")
+    assert {c.date_raw for c in military} == {"1917", "1918"}
+    # Unmapped TYPE still warns (never silently mints a claim type).
+    assert any("something novel" in w for w in result.warnings)

@@ -758,13 +758,23 @@ def judge_pair(
     prompt = build_duplicate_judge_prompt(
         record_a, record_b, pair.to_dict()
     )
-    model = llm_model_name(llm_client)
-    try:
-        raw = llm_client.complete_json(prompt, system=system_prompt)
-        verdict = DuplicateVerdict.model_validate(raw)
-    except Exception as exc:  # LLM error, bad JSON, or bad verdict
-        logger.warning("duplicate judge failed for %s/%s: %s",
-                       pair.person_a_id, pair.person_b_id, exc)
+    # GEN-131: free text in records (source titles, variants,
+    # places) can name a living non-relative. Sweep the whole
+    # prompt against every possibly-living person before sending.
+    persons = store.list_persons()
+    claims_by_person = {
+        p.id: store.list_claims(subject_id=p.id, subject_kind="person")
+        for p in persons
+    }
+    variants_by_person: dict[str, list[str]] = {}
+    for variant in store.list_all_name_variants():
+        variants_by_person.setdefault(variant.person_id, []).append(
+            variant.value_raw
+        )
+    if privacy_module.living_names_in_text(
+        prompt, persons, claims_by_person, cutoff_years=cutoff_years,
+        variants_by_person=variants_by_person,
+    ):
         return DuplicatePair(
             person_a_id=pair.person_a_id,
             person_b_id=pair.person_b_id,
@@ -773,7 +783,31 @@ def judge_pair(
             notes=dict(pair.notes),
             method=pair.method,
             llm_verdict=None,
-            llm_justification=f"judge failed ({exc}); fuzzy score stands",
+            llm_justification=(
+                "judge refused: record text names a possibly-living "
+                "person; no LLM call made, fuzzy score stands (GEN-131)"
+            ),
+            prompt_version=None,
+            judge_refused=True,
+            model="",
+        )
+    model = llm_model_name(llm_client)
+    try:
+        raw = llm_client.complete_json(prompt, system=system_prompt)
+        verdict = DuplicateVerdict.model_validate(raw)
+    except Exception as exc:  # LLM error, bad JSON, or bad verdict
+        logger.warning("duplicate judge failed for %s/%s: %s",
+                       pair.person_a_id, pair.person_b_id,
+                       type(exc).__name__)
+        return DuplicatePair(
+            person_a_id=pair.person_a_id,
+            person_b_id=pair.person_b_id,
+            score=pair.score,
+            factors=dict(pair.factors),
+            notes=dict(pair.notes),
+            method=pair.method,
+            llm_verdict=None,
+            llm_justification="judge failed (endpoint/parse error); fuzzy score stands",
             prompt_version=DUPLICATE_JUDGE_PROMPT_VERSION,
             model=model,
         )

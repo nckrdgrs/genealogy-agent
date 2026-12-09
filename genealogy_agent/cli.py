@@ -113,7 +113,7 @@ from genealogy_agent.tree.distance import person_display_name
 from genealogy_agent.tree.file_import import import_local_file
 from genealogy_agent.tree.gedcom_import import import_gedcom, undo_import_run
 from genealogy_agent.tree.places import normalise_name, normalise_place
-from genealogy_agent.tree.privacy import is_possibly_living
+from genealogy_agent.tree.privacy import is_possibly_living, redact_living_names
 from genealogy_agent.tree.seed import (
     SeedFile,
     interactive_seed_data,
@@ -153,6 +153,27 @@ def _setup_logging(
     return setup_logging(
         app_config.paths.logs_dir,
         console_level=_effective_console_level(app_config),
+    )
+
+
+def _clean(
+    store: TreeStore, app_config: AppConfig, text: object,
+    *, include_living: bool = False,
+) -> str:
+    """Redact living name forms from CLI output (GEN-131)."""
+    value = str(text)
+    if include_living:
+        return value
+    claims: dict[str, list[Any]] = {}
+    for claim in store.list_claims(subject_kind="person"):
+        claims.setdefault(claim.subject_id, []).append(claim)
+    variants: dict[str, list[str]] = {}
+    for variant in store.list_all_name_variants():
+        variants.setdefault(variant.person_id, []).append(variant.value_raw)
+    return redact_living_names(
+        value, store.list_persons(), claims,
+        cutoff_years=app_config.privacy.living_cutoff_years,
+        variants_by_person=variants,
     )
 
 
@@ -468,6 +489,10 @@ def backup(
     store.write_files()
     store.checkpoint()
     dest.mkdir(parents=True, exist_ok=True)
+    try:
+        dest.chmod(0o700)  # backup holds living-person data
+    except OSError:
+        pass
     # Copy the whole data dir (GEN-121: SQLite + data/), except
     # previous backups, WAL sidecars (checkpointed above), and
     # the canonical-write lock. Copy-only: nothing is deleted.
@@ -517,6 +542,11 @@ def backup(
         encoding="utf-8",
     )
     console.print(
+        "[yellow]warning:[/yellow] this backup contains the full "
+        "tree, including possibly-living persons — store it like "
+        "the data itself (encrypted/offline if it leaves this machine)."
+    )
+    console.print(
         f"Backup written to {dest} "
         f"({len(manifest_files)} files, hashes verified). "
         "Restore: stop the daemon/web UI, copy the backup folder's "
@@ -560,6 +590,22 @@ def export(
         console.print("[red]No tree to export yet[/red] (no tree.db — seed step is Sprint 2).")
         raise typer.Exit(code=1)
     include = bool(include_living or app_config.tree.include_living_in_exports)
+    if format_ == "json" and not include:
+        # GEN-131: JSON is the FULL canonical copy (living persons,
+        # audit, evidence text). Refuse rather than mislead with
+        # an include_living=False label on an unfiltered file.
+        console.print(
+            "[red]JSON export is the full canonical copy and always "
+            "includes living persons.[/red] Re-run with "
+            "--include-living to confirm you want that file, or "
+            "use --format gedcom for the privacy-filtered view."
+        )
+        raise typer.Exit(code=2)
+    if include and not include_living:
+        console.print(
+            "[yellow]warning:[/yellow] include_living_in_exports is "
+            "on in config; living persons are included."
+        )
     store = TreeStore(
         data_dir, auto_sync=False, evidence_dir=app_config.paths.evidence_dir
     )
@@ -914,7 +960,9 @@ def _run_sprint_cli(
             "proposals": summary.get("proposals", 0),
             "auto_added": summary.get("auto_added", 0),
             "errors": summary.get("errors", 0),
-            "next_tasks": summary.get("next_tasks", []),
+            "next_tasks": json.loads(_clean(
+                store, app_config, json.dumps(summary.get("next_tasks", []))
+            )),
         }))
     else:
         console.print(
@@ -967,7 +1015,12 @@ def person(
     if as_json:
         payload: dict[str, Any] = {
             "id": row.id,
-            "name": person_display_name(row),
+            "name": (
+                "[possibly living — private]" if private else _clean(
+                    store, app_config, person_display_name(row),
+                    include_living=include_living,
+                )
+            ),
             "sex": row.sex,
             "status": row.status,
             "private": private,
@@ -998,7 +1051,7 @@ def person(
         return
     if private:
         console.print(
-            f"{person_display_name(row)} — [yellow]possibly living, private.[/yellow]\n"
+            "[possibly living — private] — [yellow]possibly living, private.[/yellow]\n"
             "Pass --include-living to show this person's facts."
         )
         return
@@ -1064,7 +1117,7 @@ def queue(
                 "due_note": task.due_note,
                 "attempts": task.attempts,
             })
-        console.print_json(json.dumps(rows))
+        console.print_json(_clean(store, app_config, json.dumps(rows)))
         return
     if not tasks:
         console.print(f"No {status} research tasks.")
@@ -1074,10 +1127,10 @@ def queue(
         if task.person_id:
             person_row = store.get_person(task.person_id)
             who = f" — {person_display_name(person_row)}" if person_row else ""
-        console.print(
+        console.print(_clean(store, app_config,
             f"  ({task.type}) {task.status} priority {task.priority}{who}: "
             f"{task.due_note or task.id}"
-        )
+        ))
 
 
 @app.command()
@@ -1272,13 +1325,13 @@ def duplicates(
                 else ""
 
         )
-        console.print(
+        console.print(_clean(store, app_config,
             f"  {name_a} vs {name_b}: score {pair.score}{verdict} "
             f"(name {pair.factors.get('name')} "
             f"dates {pair.factors.get('dates')} "
             f"places {pair.factors.get('places')} "
             f"relatives {pair.factors.get('relatives')})"
-        )
+        ))
 
 
 @app.command()
@@ -1413,8 +1466,8 @@ def d7_harness(
     report applying the pre-registered decision rule. Uses the
     configured model (genealogy_agent/llm/config.py) unless
     --fake is given. The shipped default (llm.architecture:
-    test, legacy worker) is unchanged unless --apply-default
-    is explicitly passed after a real-model run.
+    hybrid, owner-chosen 2026-12-08) is unchanged unless
+    --apply-default is explicitly passed after a real-model run.
     """
     from genealogy_agent.architectures.harness import run_harness
 
@@ -1639,6 +1692,7 @@ def report(
         store, include_living=include,
         cutoff_years=app_config.privacy.living_cutoff_years,
     )
+    text = _clean(store, app_config, text)
     if out is not None:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(text, encoding="utf-8")
@@ -1669,7 +1723,7 @@ def citations(
         console.print(f"Claim {claim_id} is unsourced (0 citations).")
         return
     for detail in details:
-        console.print(
+        console.print(_clean(store, app_config,
             f"  {detail.source.title}"
             + (f" p. {detail.citation.page}" if detail.citation.page else "")
             + (f": {detail.citation.quote!r}" if detail.citation.quote else "")
@@ -1678,7 +1732,7 @@ def citations(
                 if detail.evidence is not None
                 else ""
             )
-        )
+        ))
 
 
 @app.command()
@@ -1699,10 +1753,10 @@ def unsourced(ctx: typer.Context) -> None:
         if claim.subject_kind == "person":
             person = store.get_person(claim.subject_id)
             who = person_display_name(person) if person is not None else ""
-        console.print(
+        console.print(_clean(store, app_config,
             f"  {claim.id} [{claim.claim_type}] {who}: "
             f"{claim.value_raw or claim.date_raw} {claim.place_raw}"
-        )
+        ))
 
 
 @app.command()
@@ -1731,6 +1785,7 @@ def log(
     except ValueError as exc:
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(code=1) from exc
+    text = _clean(store, app_config, text)
     if out is not None:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(text, encoding="utf-8")
@@ -1758,10 +1813,13 @@ def conflicts(ctx: typer.Context) -> None:
         if conflict.subject_kind == "person":
             person = store.get_person(conflict.subject_id)
             who = person_display_name(person) if person is not None else ""
-        console.print(f"  {who}: {conflict.describe()}")
+        console.print(_clean(store, app_config, f"  {who}: {conflict.describe()}"))
         sources = conflicts_module.conflict_sources(store, conflict)
         for claim_id, titles in sources.items():
-            console.print(f"    claim {claim_id}: {'; '.join(titles) or 'unsourced'}")
+            console.print(_clean(
+                store, app_config,
+                f"    claim {claim_id}: {'; '.join(titles) or 'unsourced'}",
+            ))
     console.print(
         f"Conflict tasks synced: {synced['created']} created, "
         f"{synced['resolved']} resolved."
@@ -1818,10 +1876,10 @@ def _review_list(ctx: typer.Context) -> None:
         if person_id:
             person = store.get_person(person_id)
             who = person_display_name(person) if person is not None else ""
-        console.print(
+        console.print(_clean(store, app_config,
             f"  {proposal.id} {who}: "
             f"{review_module.proposal_diff(store, proposal)}"
-        )
+        ))
 
 
 def _review_action_cmd(action: str) -> Any:
@@ -1917,7 +1975,7 @@ def score(
     if isinstance(scoring, dict):
         console.print(f"Method: {scoring.get('method', '')}")
     console.print("Breakdown:")
-    console.print(json.dumps(breakdown, indent=2, sort_keys=True))
+    console.print(_clean(store, app_config, json.dumps(breakdown, indent=2, sort_keys=True)))
 
 
 @app.command()

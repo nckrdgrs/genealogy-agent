@@ -30,6 +30,12 @@ fact-centric store. Rules, decided here (the owner may correct them):
   those rows (reverse dependency order), skipping anything already
   gone and refusing to delete a person/family/source that later work
   has attached new facts to.
+- **Sprint 8 tag handling:** ``_FSFTID`` / ``REFN`` are kept as
+  external ids, ``ALIA`` and ``NAME/NICK`` as aka name variants,
+  ``_MILT`` and ``EVEN``/``FACT`` with a recognised TYPE synonym
+  (e.g. "military service") as claims. Metadata tags are counted,
+  data-bearing unmapped tags warn aggregated (see
+  ``gedcom_parse.py``); the manifest keeps the warning list.
 - **Unparseable dates** (5.5.1 ``CAL``/``EST`` prefixes, ``FROM…TO``,
   …) are kept verbatim in ``date_raw`` with an empty ``date_norm``
   and a warning — never guessed, never dropped.
@@ -46,7 +52,7 @@ import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from genealogy_agent.evidence.vault import hash_file
 from genealogy_agent.tree.dates import DateParseError
@@ -88,6 +94,16 @@ _EVENT_TAG_TO_CLAIM: dict[str, ClaimType] = {
     "OCCU": "occupation",
     "RESI": "residence",
     "IMMI": "immigration",
+}
+
+# EVEN/FACT TYPE synonyms (Ancestry/FTM free text) mapped onto claim
+# types. Reviewed list only: an unmapped TYPE still warns, so a
+# novel exporter value can never silently mint a wrong claim type.
+_EVENT_TYPE_SYNONYMS: dict[str, ClaimType] = {
+    "military": "military",
+    "military service": "military",
+    "military_service": "military",
+    "relationship": "relationship",
 }
 
 # Name TYPE values (GEDCOM 7) mapped onto our variant types.
@@ -132,6 +148,7 @@ class ImportResult:
             "citations_created": self.citations_created,
             "sources_created": self.sources_created,
             "warnings": self.warnings,
+            "warning_count": len(self.warnings),
         }
 
 
@@ -313,12 +330,13 @@ class _Importer:
         for child in record.children:
             claim_type: ClaimType | None = _EVENT_TAG_TO_CLAIM.get(child.tag)
             if claim_type is None:
-                if child.tag == "EVEN":
+                if child.tag == "_MILT":
+                    claim_type = "military"
+                elif child.tag in ("EVEN", "FACT"):
                     # Generic event: the TYPE child says what it is.
                     type_value = child.value_of("TYPE").strip().lower()
-                    if type_value in ("military", "relationship"):
-                        claim_type = cast(ClaimType, type_value)
-                    else:
+                    claim_type = _EVENT_TYPE_SYNONYMS.get(type_value)
+                    if claim_type is None:
                         self.warnings.append(
                             f"generic event with unknown TYPE "
                             f"{type_value!r} ignored"
@@ -326,7 +344,11 @@ class _Importer:
                         continue
                 else:
                     continue
-            value_raw = child.value.strip() if child.tag in ("OCCU", "RESI") else ""
+            value_raw = (
+                child.value.strip()
+                if child.tag in ("OCCU", "RESI", "EVEN", "FACT", "_MILT")
+                else ""
+            )
             claims.append(
                 self._add_claim(
                     subject_id,
@@ -418,6 +440,8 @@ class _Importer:
         if sex not in ("M", "F", "X", "U"):
             sex = "U"
         has_death = record.find("DEAT") is not None
+        resn = record.value_of("RESN").strip().lower()
+        privacy_flag = resn in ("privacy", "confidential", "locked")
         notes: list[str] = []
         for note_node in record.find_all("NOTE"):
             notes.append(self._resolve_note(note_node.value))
@@ -427,6 +451,7 @@ class _Importer:
                 surname=surname,
                 sex=sex,  # type: ignore[arg-type]
                 status="deceased" if has_death else "unknown",
+                privacy_flag=privacy_flag,
                 notes="\n".join(notes),
             )
         )
@@ -438,7 +463,12 @@ class _Importer:
                 ExternalIdCreate(provider="gedcom", external_id=record.xref),
             )
             self.created["external_ids"].append(ext.id)
-        for tag, provider in (("_UID", "gedcom_uid"), ("_APID", "ancestry")):
+        for tag, provider in (
+            ("_UID", "gedcom_uid"),
+            ("_APID", "ancestry"),
+            ("_FSFTID", "familysearch"),
+            ("REFN", "gedcom_refn"),
+        ):
             for node in record.find_all(tag):
                 if not node.value.strip():
                     continue
@@ -473,6 +503,22 @@ class _Importer:
                     value_raw=node.value,
                     notes=f"given={given_v} surname={surname_v}",
                 ),
+            )
+            self.created["name_variants"].append(variant.id)
+        # ALIA (alias) and NAME/NICK become aka name variants.
+        alias_values = [n.value.strip() for n in record.find_all("ALIA")]
+        alias_values += [
+            n.value.strip()
+            for name_node in name_nodes
+            for n in name_node.find_all("NICK")
+        ]
+        alias_values += [
+            n.value.strip() for n in record.find_all("NICK")
+        ]
+        for alias in dict.fromkeys(v for v in alias_values if v):
+            variant = self.store.add_name_variant(
+                person.id,
+                NameVariantCreate(variant_type="aka", value_raw=alias),
             )
             self.created["name_variants"].append(variant.id)
         # Record-level SOUR cites the name claim (or first claim).
@@ -561,6 +607,7 @@ class _Importer:
             "ancestry": self.ancestry,
             "created": self.created,
             "warnings": self.warnings,
+            "warning_count": len(self.warnings),
         }
         self.store.record_audit(
             action="gedcom_import",

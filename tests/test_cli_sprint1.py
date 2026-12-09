@@ -124,8 +124,15 @@ def test_export_json_is_full_canonical_copy(isolated: Path) -> None:
     config = _write_config(isolated)
     _seed_tree(isolated / "data")
     out = isolated / "tree.json"
-    result = runner.invoke(
+    # GEN-131: JSON is unfiltered, so it refuses without the flag.
+    refused = runner.invoke(
         app, ["--config", str(config), "export", "--format", "json", "--out", str(out)]
+    )
+    assert refused.exit_code == 2
+    assert not out.exists()
+    result = runner.invoke(
+        app, ["--config", str(config), "export", "--format", "json",
+              "--include-living", "--out", str(out)]
     )
     assert result.exit_code == 0, result.output
     canonical = json.loads(out.read_text(encoding="utf-8"))

@@ -29,9 +29,10 @@ The seam, deliberately small:
   :class:`BudgetExceeded`; the architecture parks the task with
   the reason recorded (SPEC §10.2).
 
-``llm.architecture: test`` (the shipped default until the owner
-runs the 7b harness against their configured model and picks a
-default from the report) means the pre-D7 legacy worker:
+``llm.architecture: hybrid`` is the shipped default (owner
+chose it directly 2026-12-08, Sprint 8 — not from harness
+evidence). ``llm.architecture: test`` means the pre-D7 legacy
+worker:
 deterministic search + LLM judge, unchanged. It is *not* the
 harness. All three D7 architectures are implemented (7b); an
 unknown name fails clearly rather than silently falling back.
@@ -96,15 +97,15 @@ def architecture_status(name: str) -> str:
     """One-line status for `genealogy status` / reports."""
     if name == "test":
         return (
-            "legacy worker (shipped default until the owner runs "
-            "the D7 harness and picks a default)"
+            "legacy worker (selectable; shipped default is "
+            "hybrid, owner-chosen 2026-12-08)"
         )
     if name == "pipeline":
         return "structured pipeline (Sprint 7a)"
     if name == "tool-calling":
         return "tool-calling agent (Sprint 7b)"
     if name == "hybrid":
-        return "hybrid: LLM planning + pipeline extraction (Sprint 7b)"
+        return "hybrid: LLM planning + pipeline extraction (shipped default)"
     return "unknown"
 
 

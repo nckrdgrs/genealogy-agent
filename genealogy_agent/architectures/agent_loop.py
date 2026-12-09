@@ -36,6 +36,7 @@ from genealogy_agent.architectures.base import (
 from genealogy_agent.llm.client import LLMToolCall
 from genealogy_agent.research import duplicates as duplicates_module
 from genealogy_agent.tools.registry import ToolError
+from genealogy_agent.tree import privacy as privacy_module
 from genealogy_agent.tree.distance import person_display_name
 from genealogy_agent.tree.models import Hypothesis, Person, ResearchTask
 
@@ -114,8 +115,29 @@ def build_task_prompt(
     blocks a possibly-living task subject; a duplicate candidate
     on the other side is named only when safe).
     """
+    # GEN-131: due_note / hypothesis statements are free text and
+    # can name possibly-living relatives — redact every living
+    # name form before anything reaches the LLM endpoint.
+    persons = context.store.list_persons()
+    claims_by_person = {
+        p.id: context.store.list_claims(subject_id=p.id, subject_kind="person")
+        for p in persons
+    }
+    variants_by_person: dict[str, list[str]] = {}
+    for variant in context.store.list_all_name_variants():
+        variants_by_person.setdefault(variant.person_id, []).append(
+            variant.value_raw
+        )
+
+    def safe(text: str) -> str:
+        return privacy_module.redact_living_names(
+            text, persons, claims_by_person,
+            cutoff_years=context.config.privacy.living_cutoff_years,
+            variants_by_person=variants_by_person,
+        )
+
     lines = [
-        f"Task: {task.id} type={task.type} due_note={task.due_note}",
+        f"Task: {task.id} type={task.type} due_note={safe(task.due_note)}",
     ]
     if person is not None:
         name = _safe_name(context, person)
@@ -136,7 +158,7 @@ def build_task_prompt(
     lines.append("Hypotheses (logged before searching):")
     for hypothesis in hypotheses:
         lines.append(
-            f"- id={hypothesis.id} statement={hypothesis.statement}"
+            f"- id={hypothesis.id} statement={safe(hypothesis.statement)}"
         )
     providers = [adapter.name for adapter in context.adapters]
     lines.append(f"Providers: {', '.join(providers) or 'none'}")

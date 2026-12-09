@@ -80,6 +80,9 @@ def _setup_tree(store):
 
 def _config(root_id, **overrides):
     config = AppConfig()
+    # Sprint 8: shipped default is hybrid; these tests exercise
+    # the legacy worker judge with a JSON-only fake.
+    config.llm.architecture = "test"
     config.tree.root_person_id = root_id
     for key, value in overrides.items():
         setattr(config.research, key, value)

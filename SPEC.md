@@ -1,12 +1,13 @@
 # Genealogy AI Agent — Detailed Specification Sheet
 
 **Project:** Autonomous Genealogy Researcher & Family Tree Builder
-**Version:** v0.3 — Light refresh after Sprint 4d halftime hardening
+**Version:** v1.0 draft — Sprint 8 hardening; final v1.0 acceptance pending owner validation on a real seeded tree (see §19)
 **Date:** 2026-12-08
+**Changelog v1.0 draft (Sprint 8, 2026-12-08):** default LLM architecture is `hybrid` (owner chose it directly, not from harness evidence); privacy audit (GEN-131); GEDCOM import warnings aggregated with metadata counted and more tags supported; README first-run guide + `docs/SOURCE_GUIDE.md` + `docs/RESEARCH_LOG_TEMPLATE.md`; §19 checklist run — criteria verifiable without a real tree/model pass, real-tree criteria explicitly pending owner validation. No git tag (snapshot push cannot tag).
 **Changelog v0.3 (GEN-162):** §15 config example synced with the built config; §16 layout replaced with the built flat layout; §20 answered questions marked answered; GEN-046 (planner default), GEN-062 (scoring both-mode), and GEN-072 (duplicate modes) recorded in §21, along with the Sprint 4d hardening decisions (GEN-153–160). No code was changed to match the old spec — the spec was corrected to match the built, verified code.
 **Changelog v0.2:** D1–D10 decided (see §21). G1 is now exactly 4 generations, all lines equally. Review is a local web UI, not CLI-first. Research, duplicate detection, scoring, and execution are all pluggable and config-selectable. D7 (LLM architecture) is test-first, not decided. D10 evidence-distance gradual decay added.
 **Owner:** FigureItOut
-**Status:** Sprints 0–4d built and verified (see `PROGRESS.md`); Sprint 5 (real source adapters) is next, subject to owner decisions Q3/Q4. The halftime evaluation (`HALFTIME_EVALUATION.md`) drove Sprint 4d.
+**Status:** Sprints 0–8 built and verified (see `PROGRESS.md`). Remaining for v1.0: owner validation on a real seeded tree with their configured model (§19 pending items), incl. the unattended-week soak and daemon-on-Windows first run.
 **Workflow (owner instruction, superseded 2026-12-07/08):** Build one sprint at a time in the workspace, verify it, deliver the whole project as a zip for owner validation, and push the sprint to GitHub. (The original "do not start coding until asked" instruction was superseded by the owner's build instruction.)
 **Distribution:** Clone-able from a GitHub-type repo. A new user clones the repo, sets their starting person, then runs the agent. No owner-specific family data, paths, or credentials in the repo.
 **Priority (owner answer 2026-12-07):** For the owner's family first, reusable later. Build for the owner's use first; keep it generic/clone-able, but do not over-engineer for strangers yet.
@@ -446,11 +447,11 @@ As built in Sprint 7a:
   result dict), the skills loader, the GEN-098 verifier, and
   the structured pipeline (GEN-094: fixed steps, JSON per step,
   invalid → retry once → log failure, never guess).
-- `llm.architecture: test` (shipped default) is the pre-D7
-  legacy worker, unchanged — it is not the harness. It is
-  retained as a fourth selectable option until the owner runs
-  the harness against their configured model and picks a
-  default (owner-correctable).
+- `llm.architecture: hybrid` is the shipped default (owner
+  chose it directly 2026-12-08, Sprint 8 — not from harness
+  evidence). `llm.architecture: test` is the pre-D7 legacy
+  worker, unchanged — it is not the harness — retained as a
+  fourth selectable option.
 
 As built in Sprint 7b:
 
@@ -902,11 +903,10 @@ execution:
 
 llm:
   # D7 decided 2026-12-08: all three architectures behind one
-  # interface, selected here; the Sprint 7b experiment picks the
-  # default. "test" = legacy worker (default until 7b);
-  # "pipeline" = Sprint 7a; tool-calling/hybrid land in 7b and
-  # fail clearly until then.
-  architecture: test
+  # interface, selected here. Default "hybrid" (owner chose it
+  # directly 2026-12-08, Sprint 8 — not harness evidence);
+  # "test" = legacy worker, still selectable.
+  architecture: hybrid
 
 webui:
   # Port for `genealogy webui`. The host is NOT configurable:
@@ -1052,17 +1052,43 @@ written note on what changed in the spec (if anything).
 
 ## 19. Acceptance Criteria (v1.0)
 
-- [ ] G1–G7 in §4 pass on a real seeded tree.
-- [ ] GEDCOM round-trip: import → export → import loses no
-  persons, families, events, or citations (test on fixture).
-- [ ] No agent-added fact lacks a citation.
-- [ ] Review queue works in the local web UI: approve / reject / defer, with reasons kept.
-- [ ] Daemon / cron / manual runs all work from the same runner and write a report.
-- [ ] D4/D5/D6 choices are config-selectable and actually switch behaviour.
-- [ ] D10 decay is observable: a hypothesis far from approved evidence is deprioritised, and is re-prioritised when closer evidence is approved.
-- [ ] `pytest` passes; `ruff` clean; no secrets in repo or logs.
-- [ ] README explains: install, seed, configure the model in
-  code, run the daemon, review findings, back up, export.
+Checklist run Sprint 8 (2026-12-08). Criteria that can pass
+without a real owner-seeded tree / owner's model were run
+here; the rest are the owner's final gate and are **not**
+claimed as passing.
+
+- [ ] **PENDING OWNER:** G1–G7 in §4 pass on a real seeded
+  tree (owner's ~100-person GEDCOM + configured model).
+- [x] GEDCOM round-trip: import → export → import loses no
+  persons, families, events, or citations (fixture tests).
+- [x] No agent-added fact lacks a citation (propose-only tool
+  layer requires registry-issued score + fetched-document
+  citation; verifier GEN-098; tests).
+- [x] Review queue works in the local web UI: approve / reject
+  / defer, with reasons kept (tests; owner UI validation on
+  their machine still welcome).
+- [x] Daemon / cron / manual runs all work from the same
+  runner and write a report (tests + daemon smoke;
+  **PENDING OWNER:** daemon first run on Windows and the
+  unattended-week soak).
+- [x] D4/D5/D6 choices are config-selectable and actually
+  switch behaviour (switch tests GEN-143). D7 likewise;
+  default `hybrid` owner-chosen 2026-12-08.
+- [x] D10 decay is observable: a hypothesis far from approved
+  evidence is deprioritised, and is re-prioritised when closer
+  evidence is approved (planner tests).
+- [x] `pytest` passes; `ruff` + `mypy --strict` clean; no
+  secrets in repo or logs (secret scan + redaction tests;
+  model stays `change-me`, no real `.env` shipped).
+- [x] README explains: install, seed, configure the model
+  (env vars / code default), run the daemon, review findings,
+  back up, export (fresh-extract first-run smoke, Sprint 8).
+
+Version: bumped to 1.0.0 in Sprint 8 on the basis above —
+everything verifiable here passes, and the pending items are
+listed as the owner's final gate. No git tag exists (the
+snapshot push path cannot create tags); tagging v1.0.0 is a
+manual step for the owner after real-tree validation.
 
 ---
 
@@ -1160,10 +1186,12 @@ is confirmed here.
   as D4/D5/D6. Rationale: the experiment requires building
   all three anyway, and architecture quality is model-
   dependent, so the choice should follow the configured
-  model. The D7 experiment (`D7_TEST_PLAN.md`) still runs:
-  its results pick the **default** architecture and document
-  trade-offs, rather than eliminating the others. Initial
-  hypothesis remains a skills file + tools.
+  model. **Default: `hybrid` — the owner chose it directly
+  on 2026-12-08 (Sprint 8), not from harness evidence.**
+  The D7 harness remains available to compare architectures
+  against a configured model and document trade-offs; it
+  does not eliminate the others. Initial hypothesis remains
+  a skills file + tools.
   Test plan: `D7_TEST_PLAN.md` (2026-12-07, design only, no
   code). Same golden fixture (GEN-140, with the planted
   same-name wrong-county distractor) and same 8 tasks T1–T8
@@ -1180,12 +1208,12 @@ is confirmed here.
   Decision after testing, recorded here with the date; the
   D7 result is conditional on the `priority` strategy and
   the configured model. Sprint 7b built all three
-  architectures + the harness (2026-12-08); the default is
-  **not yet chosen** — the shipped default stays `test`
-  (legacy worker, retained as a fourth selectable option)
-  until the owner runs `genealogy d7-harness` against their
-  configured model. Fake-model harness numbers must never
-  pick the default. (§9 resolved 2026-12-07: 3 repeats
+  architectures + the harness (2026-12-08). Sprint 8
+  (2026-12-08): the owner chose **`hybrid` as the shipped
+  default directly**, not from harness evidence and without
+  a real-model harness run; `test` (legacy worker) is
+  retained as a fourth selectable option. Fake-model harness
+  numbers must never pick the default. (§9 resolved 2026-12-07: 3 repeats
   after a 1-repeat smoke run; D4 fixed to `priority`; no
   added task — second distractor deferred.)
 - **D8 — Background execution: DECIDED 2026-12-07 — Implement

@@ -784,7 +784,7 @@ the default. Sprint 7a (GEN-092/093/094/098) built 2026-12-08.*
   no secret values in logs.
   Tasks: secret scan; `.env.example`; tests.
 
-- **GEN-131 — Privacy audit [3]**
+- **GEN-131 — Privacy audit [3] — DONE (Sprint 8)**
   As a user, I want a privacy audit, so that living persons
   are not leaked.
   Acceptance: audit script checks exports, reports, and
@@ -835,7 +835,7 @@ the default. Sprint 7a (GEN-092/093/094/098) built 2026-12-08.*
 ### Epic E15 — Docs & release v1.0
 *Spec §19.*
 
-- **GEN-150 — README & first-run guide [3]**
+- **GEN-150 — README & first-run guide [3] — DONE (Sprint 8)**
   As a new user, I want a README that gets me running.
   Acceptance: install, seed (starting person), configure
   model in code, run the daemon/cron/manual, review in the
@@ -843,14 +843,14 @@ the default. Sprint 7a (GEN-092/093/094/098) built 2026-12-08.*
   fresh clone.
   Tasks: README; fresh-clone test.
 
-- **GEN-151 — Source guide & research-log template [2]**
+- **GEN-151 — Source guide & research-log template [2] — DONE (Sprint 8)**
   As a researcher, I want a source guide, so that I know
   what each adapter can and cannot do.
   Acceptance: `docs/SOURCE_GUIDE.md`,
   `docs/RESEARCH_LOG_TEMPLATE.md`.
   Tasks: docs; review.
 
-- **GEN-152 — v1.0 release checklist [3]**
+- **GEN-152 — v1.0 release checklist [3] — DONE (Sprint 8; real-tree criteria pending owner)**
   As the owner, I want a v1.0 checklist, so that release is
   a decision, not an accident.
   Acceptance: SPEC §19 acceptance criteria all pass on a
@@ -1150,10 +1150,9 @@ GEN-104 (3), GEN-120 (5), GEN-121 (2), GEN-122 (3).
 Total: 26 points.
 Done when: agent runs unattended for a week, report per sprint,
 no duplicates, backup works. (SPEC P5)
-*Deferred by owner 2026-12-08: GEDCOM import tag warnings
-(547 warnings importing a real 5.5.1 file after the Sprint 6.1
-BOM fix) — summarise warning types and decide which tags to
-support later, likely Sprint 8 hardening.*
+*GEDCOM import tag warnings (547 on a real 5.5.1 file):
+addressed Sprint 8 — aggregated warnings, metadata counted,
+more tags supported (see PROGRESS Sprint 8).*
 *Built 2026-12-08 (see PROGRESS.md Sprint 6): shared runner,
 cross-platform daemon, run/family reports, verified backup,
 queue/person/search CLI. The unattended-week soak is the owner's
@@ -1183,11 +1182,14 @@ fake-model numbers must not pick it.
 ### Sprint 8 — Hardening & v1.0 release
 *Goal: G1–G7 pass on a real owner-seeded tree.*
 Stories: GEN-131 (3), GEN-150 (3), GEN-151 (2), GEN-152 (3),
-plus any hardening from Sprint Reviews (undo, conflict UI,
-privacy audit).
+plus GEDCOM tag warnings and hybrid default (owner-chosen
+2026-12-08, not harness evidence).
 Total: 11 points + hardening backlog.
-Done when: SPEC §19 acceptance criteria pass, spec is v1.0,
-release is tagged. (SPEC P7)
+*Built 2026-12-08 (see PROGRESS Sprint 8): privacy audit with
+fixes, aggregated GEDCOM warnings, docs, §19 checklist,
+version 1.0.0. Done-when remainder is the owner's gate:
+G1–G7 on their real tree/model, daemon-on-Windows, soak,
+manual v1.0.0 tag (snapshot push cannot tag).*
 
 **Backlog total (counted stories): ~285 points, excluding
 hardening found during sprints. That is a planning total, not

@@ -15,14 +15,17 @@ redacted in run reports.
 
 from __future__ import annotations
 
-import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from genealogy_agent.tree import citations as citations_module
 from genealogy_agent.tree.distance import person_display_name
-from genealogy_agent.tree.privacy import filter_for_export, is_possibly_living
+from genealogy_agent.tree.privacy import (
+    filter_for_export,
+    is_possibly_living,
+    redact_living_names,
+)
 from genealogy_agent.tree.store import TreeStore
 
 __all__ = [
@@ -61,24 +64,16 @@ def _claims_by_person(store: TreeStore) -> dict[str, list[Any]]:
     return grouped
 
 
-def _living_names(store: TreeStore, cutoff_years: int) -> list[str]:
-    grouped = _claims_by_person(store)
-    names = []
-    for person in store.list_persons():
-        if is_possibly_living(
-            person, grouped.get(person.id, []), cutoff_years=cutoff_years
-        ):
-            name = f"{person.given_names} {person.surname}".strip()
-            if name:
-                names.append(name)
-    return names
-
-
-def _redact_living(text: str, living_names: list[str]) -> str:
-    out = text
-    for name in living_names:
-        out = re.sub(re.escape(name), _PRIVATE, out, flags=re.IGNORECASE)
-    return out
+def _redact_all(store: TreeStore, text: str, cutoff_years: int) -> str:
+    """Post-render sweep: every living name form (GEN-131)."""
+    variants: dict[str, list[str]] = {}
+    for variant in store.list_all_name_variants():
+        variants.setdefault(variant.person_id, []).append(variant.value_raw)
+    return redact_living_names(
+        text, store.list_persons(), _claims_by_person(store),
+        cutoff_years=cutoff_years, variants_by_person=variants,
+        replacement=_PRIVATE,
+    )
 
 
 def render_run_report(
@@ -93,10 +88,8 @@ def render_run_report(
     note: str = "",
 ) -> str:
     """Markdown report for one shared-runner sprint (GEN-104)."""
-    living = _living_names(store, cutoff_years)
-
     def clean(value: object) -> str:
-        return _redact_living(str(value), living)
+        return _redact_all(store, str(value), cutoff_years)
 
     lines = [
         f"# Run report — {run_id}",
@@ -182,7 +175,7 @@ def render_run_report(
             f" {clean(item.get('due_note') or '')}"
         )
     lines.append("")
-    return "\n".join(lines)
+    return _redact_all(store, "\n".join(lines), cutoff_years)
 
 
 def write_run_report(
@@ -297,9 +290,8 @@ def family_report_markdown(
             + (f" — report: {last.report_path}" if last.report_path else "")
             + "."
         )
-    living = [] if include_living else _living_names(store, cutoff_years)
     for task in tasks[:50]:
-        note = _redact_living(task.due_note or task.id, living)
+        note = task.due_note or task.id
         lines.append(
             f"- Task ({task.type}, {task.status},"
             f" priority {task.priority}): {note}"
@@ -316,4 +308,9 @@ def family_report_markdown(
             bits.append(source.url_or_path)
         lines.append(f"- **{source.title}** ({'; '.join(bits)})")
     lines.append("")
-    return "\n".join(lines)
+    rendered = "\n".join(lines)
+    # GEN-131: claim values, source titles/paths, task notes can
+    # name living people indirectly — sweep the whole report.
+    return rendered if include_living else _redact_all(
+        store, rendered, cutoff_years
+    )

@@ -162,6 +162,9 @@ def test_worker_judge_refuses_hypothesis_naming_living_relative(
         }
     )
     config = AppConfig()
+    # Sprint 8: shipped default is hybrid; this test pins the
+    # legacy worker judge specifically.
+    config.llm.architecture = "test"
     config.tree.root_person_id = samuel.id
     config.research.rate_limit_seconds = 0
     worker = Worker(
@@ -540,6 +543,7 @@ def _worker_setup(tree_store, llm):
     )
     adapter = MockAdapter({"samuel hawthorne": [result]})
     config = AppConfig()
+    config.llm.architecture = "test"  # legacy judge (Sprint 8 default: hybrid)
     config.tree.root_person_id = samuel.id
     config.research.rate_limit_seconds = 0
     worker = Worker(

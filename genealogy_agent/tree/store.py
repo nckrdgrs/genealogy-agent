@@ -752,6 +752,11 @@ class TreeStore:
                 ).all()
             )
 
+    def list_all_name_variants(self) -> list[NameVariant]:
+        """Every name variant (privacy name-form matching, GEN-131)."""
+        with self.session() as session:
+            return list(session.scalars(select(NameVariant)).all())
+
     def delete_name_variant(
         self, variant_id: str, *, actor: str | None = None
     ) -> bool:
@@ -1483,6 +1488,18 @@ class TreeStore:
                         response_json=response_json,
                     )
                 )
+
+    def purge_search_cache_before(self, earliest_day: str) -> int:
+        """Delete cache rows older than a day (GEN-131 retention)."""
+        from sqlalchemy import delete
+
+        from genealogy_agent.tree.models import SearchCache
+
+        with self._write_tx() as session:
+            result = session.execute(
+                delete(SearchCache).where(SearchCache.date < earliest_day)
+            )
+            return int(getattr(result, "rowcount", 0) or 0)
 
     def list_hypotheses(self, task_id: str) -> list[Hypothesis]:
         """Hypotheses of one task, oldest first (GEN-041)."""

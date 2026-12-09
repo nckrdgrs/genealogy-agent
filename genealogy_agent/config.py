@@ -252,7 +252,9 @@ class ExecutionConfig(_StrictModel):
 
 
 class LLMArchitectureConfig(_StrictModel):
-    architecture: Literal["test", "tool-calling", "pipeline", "hybrid"] = "test"
+    # Default hybrid: owner chose it directly 2026-12-08
+    # (Sprint 8), not from harness evidence. "test" = legacy.
+    architecture: Literal["test", "tool-calling", "pipeline", "hybrid"] = "hybrid"
 
 
 class WebUIConfig(_StrictModel):
@@ -401,7 +403,9 @@ class PrivacyConfig(_StrictModel):
     # (the dead key was removed in GEN-159 — flipping it used to
     # do nothing, which was worse than not having it). The cutoff
     # is the only privacy knob.
-    living_cutoff_years: int = Field(default=110, ge=0)
+    # Floor 90: the cutoff must not become an off-switch
+    # for living-person privacy (GEN-131 audit, SPEC §14).
+    living_cutoff_years: int = Field(default=110, ge=90)
 
 
 class PathsConfig(_StrictModel):

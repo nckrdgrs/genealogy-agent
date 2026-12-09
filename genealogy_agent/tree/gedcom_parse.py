@@ -21,16 +21,21 @@ What it parses:
 - GEDCOM 7.0 and 5.5.1 files (version read from ``HEAD / GEDC /
   VERS``; missing or unknown versions are treated as 5.5.1
   best-effort, with a warning).
-- Records: ``INDI``, ``FAM``, ``SOUR``, ``NOTE``. ``HEAD`` (for the
-  version and the Ancestry signal) and ``TRLR`` are handled; ``SUBM``
-  / ``SUBN`` and anything else at level 0 is ignored with a warning.
+- Records: ``INDI``, ``FAM``, ``SOUR``, ``NOTE`` (shared notes are
+  resolved by the importer). ``HEAD`` (for the version and the
+  Ancestry signal) and ``TRLR`` are handled; ``SUBM`` / ``SUBN`` are
+  submitter metadata, counted and not imported; anything else at
+  level 0 is dropped with an aggregated warning.
 - ``CONT`` (newline + text) and ``CONC`` (text appended directly)
   continuations are folded into the parent line's value.
 - Anything it does not map is collected in ``warnings`` — never
-  silently dropped. A 5.5.1 file additionally warns that fields with
-  no GEDCOM 7 equivalent (``OBJE`` / ``FILE`` links, ``CHAN``,
-  ``RIN``, ``ASSO``, ``REFN``) are imported best-effort and may lose
-  detail.
+  silently dropped, but aggregated by tag/record type with counts
+  and examples (Sprint 8: one warning per occurrence produced 547
+  lines on a real 5.5.1 file). Metadata carrying no claim data
+  (``CHAN``, ``RIN``, ``_TREE`` …) is accepted with a single counted
+  summary; data-bearing tags we do not map (``OBJE`` media links,
+  ``ASSO``, unknown custom tags …) warn as dropped, aggregated.
+  Children of a dropped/metadata subtree are not warned separately.
 
 The parser only builds a record tree; ``gedcom_import.py`` maps
 that tree into the store.
@@ -40,6 +45,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from typing import Any
 
 __all__ = [
     "GedcomDocument",
@@ -55,15 +61,28 @@ _LINE_RE = re.compile(r"^(\d+) (?:(@[^@\s]+@) )?(\S+)(?: (.*))?$")
 _KNOWN_INDI_TAGS = {
     "NAME", "SEX", "BIRT", "DEAT", "BURI", "BAPM", "MARR", "DIV",
     "OCCU", "RESI", "IMMI", "FAMC", "FAMS", "NOTE", "SOUR", "REFN",
-    "_UID", "_APID",
+    "EVEN", "FACT", "_MILT", "ALIA", "NICK", "RESN",
+    "_UID", "_APID", "_FSFTID",
 }
 _KNOWN_FAM_TAGS = {
     "HUSB", "WIFE", "CHIL", "MARR", "DIV", "NOTE", "SOUR", "REFN",
+    "EVEN", "FACT",
 }
 _KNOWN_SOUR_TAGS = {"TITL", "AUTH", "PUBL", "REPO", "NOTE", "TEXT", "DATA"}
 _KNOWN_EVENT_TAGS = {"DATE", "PLAC", "SOUR", "NOTE", "TYPE", "PAGE", "DATA", "TEXT"}
-# 5.5.1 fields with no clean GEDCOM 7 equivalent: best-effort, warned.
-_LOSSY_TAGS = {"OBJE", "FILE", "CHAN", "RIN", "ASSO", "ALIA", "SUBM", "SUBN"}
+# Metadata with no claim data: accepted, counted once in a summary
+# warning, subtree not descended into (Sprint 8). GIVN/SURN/SPFX are
+# redundant with the NAME value; MAP is place coordinates (no
+# structured place model yet); AGE is derived from dates.
+_METADATA_TAGS = {
+    "CHAN", "RIN", "_TREE", "_ENCR", "_COLOR", "AGE", "MAP",
+    "GIVN", "SURN", "SPFX", "SUBM", "SUBN",
+}
+# Data-bearing tags the importer does not map: dropped, warned
+# (aggregated). OBJE media links are not opened or stored (paths
+# would leak local filesystem layout); ASSO associations and SSN
+# (privacy-sensitive) are deliberately not imported in v1.
+_DROPPED_TAGS = {"OBJE", "FILE", "ASSO", "SSN"}
 
 
 class GedcomParseError(ValueError):
@@ -239,28 +258,63 @@ def parse_gedcom(text: str) -> GedcomDocument:
         "FAM": _KNOWN_FAM_TAGS,
         "SOUR": _KNOWN_SOUR_TAGS,
     }
+    # Aggregated warning buckets: (kind, tag, record type) ->
+    # [count, example xrefs]. One line per bucket, not per node.
+    buckets: dict[tuple[str, str, str], list[Any]] = {}
+    metadata_counts: dict[str, int] = {}
+
+    def bucket(kind: str, tag: str, record: GedcomNode) -> None:
+        entry = buckets.setdefault((kind, tag, record.tag), [0, []])
+        entry[0] += 1
+        if record.xref and len(entry[1]) < 3 and record.xref not in entry[1]:
+            entry[1].append(record.xref)
+
+    def walk(node: GedcomNode, record: GedcomNode, known: set[str]) -> None:
+        for child in node.children:
+            if child.tag in _METADATA_TAGS:
+                metadata_counts[child.tag] = metadata_counts.get(child.tag, 0) + 1
+                continue  # subtree counted once, not descended into
+            if child.tag in _DROPPED_TAGS:
+                bucket("dropped", child.tag, record)
+                continue
+            if child.tag not in known and child.tag not in _KNOWN_EVENT_TAGS:
+                bucket("unmapped", child.tag, record)
+                continue  # no cascade warnings for its children
+            walk(child, record, known)
+
     for record in records:
-        if record.tag in ("HEAD", "TRLR"):
+        if record.tag in ("HEAD", "TRLR", "NOTE"):
+            continue  # NOTE = shared note, resolved by the importer
+        if record.tag in ("SUBM", "SUBN"):
+            metadata_counts[record.tag] = metadata_counts.get(record.tag, 0) + 1
             continue
         known = known_by_record.get(record.tag)
         if known is None:
-            warnings.append(
-                f"unmapped top-level record {record.tag} "
-                f"{record.xref or ''} ignored".strip()
-            )
+            bucket("record", record.tag, record)
             continue
-        for node in _walk(record):
-            if node is record:
-                continue
-            if node.tag in _LOSSY_TAGS:
-                warnings.append(
-                    f"lossy field {node.tag} in {record.tag} "
-                    f"{record.xref or ''}: imported best-effort, detail "
-                    "may be lost"
-                )
-            elif node.tag not in known and node.tag not in _KNOWN_EVENT_TAGS:
-                warnings.append(
-                    f"unmapped tag {node.tag} in {record.tag} "
-                    f"{record.xref or ''} ignored".strip()
-                )
+        walk(record, record, known)
+
+    if metadata_counts:
+        detail = ", ".join(
+            f"{tag} x{count}" for tag, count in sorted(metadata_counts.items())
+        )
+        warnings.append(
+            f"ignored metadata (no claim data, counted not imported): {detail}"
+        )
+    for (kind, tag, record_tag), (count, examples) in sorted(buckets.items()):
+        where = f" (e.g. {', '.join(examples)})" if examples else ""
+        if kind == "record":
+            warnings.append(
+                f"unmapped top-level record {tag} x{count} dropped{where}"
+            )
+        elif kind == "dropped":
+            warnings.append(
+                f"dropped field {tag} x{count} in {record_tag} records: "
+                f"not imported in v1{where}"
+            )
+        else:
+            warnings.append(
+                f"unmapped tag {tag} x{count} in {record_tag} records "
+                f"dropped{where}"
+            )
     return GedcomDocument(version=version, records=records, warnings=warnings)

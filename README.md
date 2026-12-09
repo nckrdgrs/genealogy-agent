@@ -5,7 +5,7 @@ local-first. It researches a family tree in the background, proposes
 only well-evidenced findings, and leaves every decision to a human
 reviewer.
 
-**Status: Sprints 0–7a are built** — skeleton/config/CLI/LLM client
+**Status: Sprints 0–8 are built** (v1.0 prep; final acceptance on a real owner-seeded tree is the owner's gate — see `PROGRESS.md`) — skeleton/config/CLI/LLM client
 (0), fact-centric tree store + hybrid sync (1), seeding + GEDCOM
 import/export + golden fixture (2), citations/research log/web UI
 review queue (3), planner/worker (4a), evidence scoring (4b),
@@ -17,10 +17,11 @@ America, behind a many-provider registry; FamilySearch deferred —
 see `SPRINT5_DECISION_PACKET.md`), terminal logging verbosity
 (5a.2), execution modes/reports/backup (6), and the D7
 architecture seam + skills file + guarded tools + structured
-pipeline (7a), and tool-calling + hybrid + the D7 comparison
-harness (7b). `genealogy status` says which sources and which
+pipeline (7a), tool-calling + hybrid + the D7 comparison
+harness (7b), and hardening (8: hybrid default, privacy audit,
+GEDCOM warning aggregation, docs). `genealogy status` says which sources and which
 LLM architecture are configured vs implemented. The full design
-is in `SPEC.md` (v0.3); built/verified detail is in `PROGRESS.md`.
+is in `SPEC.md` (v1.0 draft); built/verified detail is in `PROGRESS.md`.
 
 ## First run
 
@@ -29,18 +30,19 @@ git clone <your-repo-url> genealogy-agent
 cd genealogy-agent
 
 python3.12 -m venv .venv
-source .venv/bin/activate
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
 
 cp config.example.yaml config.yaml   # edit thresholds / strategy if you like
 cp .env.example .env                 # only if you need a remote LLM key
+# Windows: copy config.example.yaml config.yaml  (and .env likewise)
 
 genealogy status
 ```
 
 Expected: `Tree: no tree seeded yet`, plus the configured strategy,
-scoring, and LLM settings. That is the correct result before seeding
-— the seed step is Sprint 2 (see below).
+scoring, sources, and LLM architecture (`hybrid`, the shipped
+default). That is the correct result before seeding (see below).
 
 ## Configure the model (environment variables, not in config)
 
@@ -120,7 +122,7 @@ genealogy backup                    # timestamped copy under data/backups/
 genealogy backup --out /path/to/dir
 genealogy export --format gedcom --out tree.ged            # living excluded
 genealogy export --format gedcom --out tree.ged --include-living
-genealogy export --format json --out tree.json             # full canonical copy
+genealogy export --format json --include-living --out tree.json  # full canonical copy (unfiltered; flag required)
 genealogy status                    # tree stats, queue depth, sync status
 ```
 
@@ -180,8 +182,15 @@ genealogy undo-import <run_id>      # reverses that one import
 genealogy import-files note.txt census.csv scan.jpg   # local evidence
 ```
 
-GEDCOM 7 imports fully; GEDCOM 5.5.1 imports best-effort with a
-warning for lossy fields. Imported facts start as **proposed**
+GEDCOM 7 imports fully; GEDCOM 5.5.1 imports best-effort.
+Import warnings are aggregated by tag with counts (Sprint 8):
+metadata with no claim data (`CHAN`, `RIN`, `_TREE`, submitter
+records…) is counted in one summary line; data-bearing tags the
+importer does not map (`OBJE` media links, `ASSO`, unknown custom
+tags) warn as dropped, also aggregated — never one line per
+occurrence. `_UID`/`_APID`/`_FSFTID`/`REFN` are kept as external
+ids, `ALIA`/`NICK` as name variants, `_MILT` and recognised
+`EVEN`/`FACT` types as claims. A UTF-8 BOM is tolerated. Imported facts start as **proposed**
 claims (confidence 50, "imported, unverified") — including Ancestry
 facts — and are always cited, so their origin is traceable. They
 become tree facts only when approved. Re-importing the same file
@@ -314,6 +323,11 @@ local documents).
 
 ## Source providers (Sprint 5a)
 
+Full per-provider detail (capabilities, pacing, evidence
+strength, how to add one): [`docs/SOURCE_GUIDE.md`](docs/SOURCE_GUIDE.md).
+For your own manual research alongside the agent's log:
+[`docs/RESEARCH_LOG_TEMPLATE.md`](docs/RESEARCH_LOG_TEMPLATE.md).
+
 Providers are config-driven and aggregable: `sources.<name>` in
 `config.yaml` carries `enabled`, `rate_limit_seconds`,
 `timeout_seconds`, `cache_ttl_days`, `credential_env` (the NAME
@@ -444,15 +458,15 @@ D7 was decided 2026-12-08: **all three** LLM architectures —
 tool-calling, structured pipeline, hybrid — behind one shared
 interface, selected at runtime by `llm.architecture` in
 `config.yaml` (the same pattern as traversal/scoring/duplicates).
-All three are implemented (7b). The shipped default stays
-`test` until the owner runs the comparison harness against
-their configured model and picks a default from the report —
-architecture quality is model-dependent, so no default is
-baked in from fake-model runs.
+All three are implemented (7b). The shipped default is
+`hybrid` — the owner chose it directly on 2026-12-08
+(Sprint 8), not from harness evidence. Architecture quality
+is model-dependent, so the comparison harness remains
+available to re-check the choice against your configured
+model; no default was ever baked in from fake-model runs.
 
 - `test` — the legacy worker (deterministic search + LLM judge),
-  unchanged. This is the shipped default, retained as a fourth
-  selectable option (owner-correctable).
+  unchanged, retained as a fourth selectable option.
 - `pipeline` — structured pipeline: fixed steps, code controls
   flow, the LLM returns Pydantic-validated JSON at the
   extraction step (invalid → retry once → lead, never a guess).
@@ -460,11 +474,11 @@ baked in from fake-model runs.
   loop (skills file as system prompt; malformed/unknown calls
   are reported back to the model; repeated identical calls
   stop the loop and park the task).
-- `hybrid` — tool-calling only for planning the next research
+- `hybrid` (**default**) — tool-calling only for planning the next research
   step (inspect/search/duplicate-check); extraction, scoring,
   and proposing are the pipeline's fixed steps.
 
-Picking the default (GEN-097):
+Comparing architectures (GEN-097):
 
 ```bash
 genealogy d7-harness --fake --repeats 1 --no-smoke   # smoke only
@@ -598,6 +612,7 @@ genealogy-agent/
   config.yaml / config.example.yaml          # behaviour config (Pydantic-validated)
   .env.example                                # secrets template (dummy values only)
   skills/genealogy-research/SKILL.md  # versioned skills file (GEN-092)
+  docs/           # SOURCE_GUIDE.md + RESEARCH_LOG_TEMPLATE.md (GEN-151)
   genealogy_agent/
     cli.py        # `genealogy` entry point
     config.py     # config.yaml loader
@@ -630,7 +645,8 @@ Behaviour (thresholds, strategy, schedule, sources) is configured in
 `config.yaml`; the model is configured with environment variables
 (see above). That separation is intentional (SPEC §9, §15).
 
-Key defaults: research strategy `priority`, scoring `weighted`,
+Key defaults: LLM architecture `hybrid` (owner-chosen 2026-12-08),
+research strategy `priority`, scoring `weighted`,
 duplicates `both` (fuzzy filter + LLM judge), execution `daemon`,
 4 generations (G1), D10 decay 0.85/step with a 3-step limit, and
 **auto-add OFF** until you have reviewed a batch of proposals and

@@ -4,8 +4,9 @@ All three architectures (tool-calling, pipeline, hybrid) sit
 behind :class:`ResearchArchitecture` and are selected via
 ``llm.architecture`` config. The 7b harness
 (``genealogy d7-harness``) compares them on the golden fixture;
-the shipped default stays ``test`` (legacy worker) until the
-owner runs it against their configured model.
+the shipped default is ``hybrid`` (owner chose it directly
+2026-12-08, Sprint 8 — not from harness evidence); ``test``
+remains selectable as the legacy worker.
 """
 
 from genealogy_agent.architectures.base import (

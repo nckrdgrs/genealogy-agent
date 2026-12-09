@@ -18,9 +18,11 @@ randomised per repeat, 1-repeat smoke before the scored repeats
 The harness never changes the shipped default. With
 ``--fake`` it runs the scripted :class:`FakeD7LLM` so the whole
 path can be smoke-tested without a model — those numbers say
-nothing about any real model and the report says so. The owner
-runs it against their configured model and then sets
-``llm.architecture`` in config to the recommended default.
+nothing about any real model and the report says so. The
+shipped default is ``hybrid`` (owner chose it directly
+2026-12-08, Sprint 8 — not from harness evidence); the owner
+may still run the harness against their configured model and
+set ``llm.architecture`` to its recommendation.
 """
 
 from __future__ import annotations
@@ -933,7 +935,7 @@ def render_report(result: HarnessResult) -> str:
             "three stay config-selectable."
         )
     else:
-        lines.append("- Result: no survivor; keep the legacy default.")
+        lines.append("- Result: no survivor; keep the current default.")
     recommended = decision["recommended_default"]
     if recommended:
         lines.append(

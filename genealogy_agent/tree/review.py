@@ -64,6 +64,7 @@ __all__ = [
     "is_change_rejected",
     "proposal_diff",
     "proposal_person_id",
+    "proposal_person_ids",
     "propose_change",
     "review_action",
 ]
@@ -451,6 +452,20 @@ def proposal_person_id(store: TreeStore, proposal: Proposal) -> str | None:
                 if task is not None:
                     return task.person_id
     return None
+
+
+def proposal_person_ids(store: TreeStore, proposal: Proposal) -> list[str]:
+    """Every person a proposal touches (both merge sides, GEN-131)."""
+    change = json.loads(proposal.change_json)
+    ids: list[str] = []
+    for key in ("keep_person_id", "remove_person_id",
+                "person_a_id", "person_b_id"):
+        if change.get(key):
+            ids.append(str(change[key]))
+    primary = proposal_person_id(store, proposal)
+    if primary and primary not in ids:
+        ids.append(primary)
+    return ids
 
 
 def proposal_diff(store: TreeStore, proposal: Proposal) -> str:

@@ -643,6 +643,7 @@ def test_worker_adapter_error_skips_to_next_adapter(tree_store) -> None:
         )]
     })
     config = AppConfig()
+    config.llm.architecture = "test"  # legacy worker (Sprint 8 default is hybrid)
     worker = Worker(
         tree_store, config,
         adapters=[broken, working],
@@ -669,6 +670,7 @@ def test_proposal_approval_attaches_vault_citation(tree_store, tmp_path) -> None
         text="Samuel Hawthorne was born in 1880 in Millbrook, Ohio.",
     )
     config = AppConfig()
+    config.llm.architecture = "test"  # legacy worker (Sprint 8 default is hybrid)
     worker = Worker(
         tree_store, config,
         adapters=[LocalFilesAdapter(tree_store)],

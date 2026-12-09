@@ -126,3 +126,29 @@ def test_parse_tolerates_utf8_bom() -> None:
     doc = parse_gedcom("\ufeff" + GEDCOM_7)
     assert doc.version == "7.0"
     assert any(r.tag == "INDI" for r in doc.records)
+
+
+def test_parse_warnings_aggregated_no_cascade() -> None:
+    """Sprint 8: 547-warning fix — aggregate, count metadata, no cascade."""
+    persons = "".join(
+        f"0 @I{i}@ INDI\n1 NAME Person{i} /Smith/\n"
+        "1 CHAN\n2 DATE 1 JAN 2020\n3 TIME 10:00\n"
+        "1 OBJE\n2 FILE photo.jpg\n2 FORM jpg\n2 TITL Portrait\n"
+        "1 _CUSTOM xyz\n2 _SUB abc\n"
+        for i in range(5)
+    )
+    doc = parse_gedcom(
+        "0 HEAD\n1 GEDC\n2 VERS 5.5.1\n" + persons
+        + "0 @N1@ NOTE shared note text\n0 @S1@ SUBM\n1 NAME Submitter\n0 TRLR\n"
+    )
+    # 5 persons x (CHAN+OBJE+custom) would be 15+ lines unaggregated.
+    assert len(doc.warnings) <= 5
+    joined = "\n".join(doc.warnings)
+    assert "CHAN x5" in joined and "SUBM x1" in joined
+    assert "OBJE x5" in joined
+    assert "_CUSTOM x5" in joined
+    # No cascade: children of dropped/metadata subtrees don't warn.
+    assert "FILE" not in joined and "FORM" not in joined
+    assert "_SUB" not in joined and "TIME" not in joined
+    # Shared NOTE record is used, not warned as ignored.
+    assert "NOTE" not in joined

@@ -36,6 +36,8 @@ What this module enforces:
 
 from __future__ import annotations
 
+import re
+import unicodedata
 from datetime import date
 from typing import Literal
 
@@ -49,8 +51,10 @@ __all__ = [
     "birth_year_from_claims",
     "filter_for_export",
     "is_possibly_living",
+    "living_name_forms",
     "living_names_in_text",
     "persons_safe_for_adapter",
+    "redact_living_names",
 ]
 
 
@@ -74,17 +78,20 @@ def birth_year_from_claims(claims: list[Claim]) -> int | None:
     ]
     if not births:
         return None
-    births.sort(
-        key=lambda c: (0 if c.status == "preferred" else 1, -c.confidence)
-    )
-    claim = births[0]
-    if not claim.date_norm:
-        return None
-    try:
-        parsed = parse_date(claim.date_norm)
-    except ValueError:
-        return None
-    return parsed.end_year
+    # Conservative (Sprint 8 audit): the latest end-year across ALL
+    # approved/preferred birth claims — a preferred old claim must
+    # not mask a conflicting approved recent one.
+    years: list[int] = []
+    for claim in births:
+        if not claim.date_norm:
+            continue
+        try:
+            end_year = parse_date(claim.date_norm).end_year
+        except ValueError:
+            continue
+        if end_year is not None:
+            years.append(end_year)
+    return max(years) if years else None
 
 
 def has_death_claim(claims: list[Claim]) -> bool:
@@ -107,10 +114,18 @@ def is_possibly_living(
         return True
     if person.status == "living":
         return True
-    if person.status == "deceased" or has_death_claim(claims):
+    if has_death_claim(claims):
         return False
     today = today or date.today()
     birth_year = birth_year_from_claims(claims)
+    if person.status == "deceased":
+        # Sprint 8 audit: a bare deceased status must not override
+        # a recent birth year with no death claim (bad import /
+        # manual edit) — that person stays possibly living.
+        return (
+            birth_year is not None
+            and birth_year > today.year - cutoff_years
+        )
     if birth_year is None:
         return True
     return birth_year > today.year - cutoff_years
@@ -196,6 +211,60 @@ def assert_safe_for_llm(
         )
 
 
+def _normalise(text: str) -> str:
+    """Lowercase, strip diacritics/punctuation, collapse spaces."""
+    decomposed = unicodedata.normalize("NFKD", text)
+    plain = "".join(c for c in decomposed if not unicodedata.combining(c))
+    return re.sub(r"[^a-z0-9]+", " ", plain.lower()).strip()
+
+
+def living_name_forms(
+    person: Person, variant_values: list[str] | None = None
+) -> list[str]:
+    """Name forms that identify this person in free text (GEN-131).
+
+    Display name, birth-surname (maiden) combination, reversed
+    "Surname, Given", first-given-token + surname, and every
+    name-variant value. Exact-full-name-only matching was the
+    root cause of the Sprint 8 audit's indirect leaks.
+    """
+    forms: set[str] = set()
+    givens = [person.given_names.strip()]
+    first = person.given_names.strip().split()
+    if first:
+        givens.append(first[0])
+    surnames = [person.surname.strip()]
+    if person.birth_surname:
+        surnames.append(person.birth_surname.strip())
+    for given in givens:
+        for surname in surnames:
+            if given and surname:
+                forms.add(f"{given} {surname}")
+                forms.add(f"{surname}, {given}")
+                forms.add(f"{surname} {given}")
+    for value in variant_values or []:
+        cleaned = value.replace("/", " ").strip()
+        if cleaned:
+            forms.add(cleaned)
+    return sorted(forms, key=len, reverse=True)
+
+
+def _living_persons(
+    persons: list[Person],
+    claims_by_person: dict[str, list[Claim]],
+    *,
+    cutoff_years: int,
+    today: date | None,
+) -> list[Person]:
+    return [
+        p for p in persons
+        if is_possibly_living(
+            p, claims_by_person.get(p.id, []),
+            cutoff_years=cutoff_years, today=today,
+        )
+    ]
+
+
 def living_names_in_text(
     text: str,
     persons: list[Person],
@@ -203,27 +272,60 @@ def living_names_in_text(
     *,
     cutoff_years: int = 110,
     today: date | None = None,
+    variants_by_person: dict[str, list[str]] | None = None,
 ) -> list[str]:
     """Display names of possibly-living persons named in ``text``.
 
-    Catches the relatives case (GEN-153): a hypothesis or prompt
-    about a deceased subject can still name a living spouse/child.
-    Matching is on the full display name (given + surname),
-    case-insensitive — a bare surname shared with deceased
-    ancestors does not block the call.
+    Catches the relatives case (GEN-153) and, since Sprint 8,
+    maiden/birth-surname, reversed, first-name-only-given, and
+    name-variant forms, normalised for case/diacritics/
+    punctuation. A bare surname shared with deceased ancestors
+    still does not block.
     """
-    haystack = text.lower()
+    haystack = f" {_normalise(text)} "
     found: list[str] = []
-    for person in persons:
-        name = f"{person.given_names} {person.surname}".strip()
-        if not name or name.lower() not in haystack:
-            continue
-        if is_possibly_living(
-            person, claims_by_person.get(person.id, []),
-            cutoff_years=cutoff_years, today=today,
+    for person in _living_persons(
+        persons, claims_by_person, cutoff_years=cutoff_years, today=today
+    ):
+        variants = (variants_by_person or {}).get(person.id)
+        if any(
+            f" {_normalise(form)} " in haystack
+            for form in living_name_forms(person, variants)
+            if _normalise(form)
         ):
-            found.append(name)
+            name = f"{person.given_names} {person.surname}".strip()
+            found.append(name or person.id)
     return found
+
+
+def redact_living_names(
+    text: str,
+    persons: list[Person],
+    claims_by_person: dict[str, list[Claim]],
+    *,
+    cutoff_years: int = 110,
+    today: date | None = None,
+    variants_by_person: dict[str, list[str]] | None = None,
+    replacement: str = "[possibly living — private]",
+) -> str:
+    """Replace every living name form in ``text`` (GEN-131).
+
+    Normalised matching with original-text replacement: each
+    form is matched case/diacritic-insensitively via a regex
+    over its normalised tokens.
+    """
+    out = text
+    for person in _living_persons(
+        persons, claims_by_person, cutoff_years=cutoff_years, today=today
+    ):
+        variants = (variants_by_person or {}).get(person.id)
+        for form in living_name_forms(person, variants):
+            tokens = _normalise(form).split()
+            if not tokens:
+                continue
+            pattern = r"[^A-Za-z0-9]+".join(re.escape(tok) for tok in tokens)
+            out = re.sub(pattern, replacement, out, flags=re.IGNORECASE)
+    return out
 
 
 def living_status_label(

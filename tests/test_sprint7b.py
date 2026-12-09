@@ -382,8 +382,9 @@ def test_all_architectures_implemented_and_status() -> None:
         get_architecture("nonsense")
 
 
-def test_default_architecture_still_legacy_test() -> None:
-    assert AppConfig().llm.architecture == "test"
+def test_default_architecture_is_hybrid_owner_chosen() -> None:
+    # Sprint 8: owner chose hybrid directly, not from harness evidence.
+    assert AppConfig().llm.architecture == "hybrid"
 
 
 # -- GEN-097 harness --------------------------------------------------------------------

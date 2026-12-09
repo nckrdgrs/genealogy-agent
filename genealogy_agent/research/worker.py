@@ -41,9 +41,10 @@ Adapters come from the registry (GEN-084): every enabled provider
 in ``sources.*`` config, local files first. Tests inject adapters
 explicitly; the mock is never on by default.
 
-D7 architectures: ``llm.architecture: test`` (the shipped
-default until the owner runs the D7 harness and picks one) is
-this legacy worker, unchanged. ``tool-calling`` / ``pipeline`` /
+D7 architectures: ``llm.architecture: hybrid`` is the shipped
+default (owner chose it directly 2026-12-08, Sprint 8 — not
+from harness evidence); ``llm.architecture: test`` is this
+legacy worker, unchanged and still selectable. ``tool-calling`` / ``pipeline`` /
 ``hybrid`` dispatch each task behind the shared architecture
 seam (skills file + guarded tools, Sprint 7a/7b); an unknown
 name fails clearly rather than silently falling back.
@@ -1269,18 +1270,26 @@ class Worker:
             return _JudgeOutcome(
                 "neither", "no LLM judge configured; recorded as a lead"
             )
-        relatives = self._relative_persons(person)
-        named = [person, *relatives] if person is not None else relatives
+        # GEN-131: check ALL possibly-living persons, not only
+        # relatives — obituaries name living survivors/informants
+        # who may not be in the subject's family.
+        named = self.store.list_persons()
         claims_by_person = {
             p.id: self.store.list_claims(subject_id=p.id, subject_kind="person")
             for p in named
         }
+        variants_by_person: dict[str, list[str]] = {}
+        for variant in self.store.list_all_name_variants():
+            variants_by_person.setdefault(variant.person_id, []).append(
+                variant.value_raw
+            )
         prompt_text = (
             f"{hypothesis.statement}\n{result.title}\n{result.snippet}"
         )
         living_named = privacy_module.living_names_in_text(
             prompt_text, named, claims_by_person,
             cutoff_years=self.config.privacy.living_cutoff_years,
+            variants_by_person=variants_by_person,
         )
         if living_named or (
             person is not None and self._is_possibly_living(person)
@@ -1307,10 +1316,10 @@ class Worker:
             raw = self.llm_client.complete_json(prompt)
             judged = WorkerJudgeVerdict.model_validate(raw)
         except Exception as exc:
-            logger.warning("LLM judge failed: %s", exc)
+            logger.warning("LLM judge failed: %s", type(exc).__name__)
             return _JudgeOutcome(
                 "neither",
-                f"judge failed ({exc}); recorded as a lead",
+                "judge failed (endpoint/parse error); recorded as a lead",
                 prompt_version=WORKER_JUDGE_PROMPT_VERSION,
                 model=model,
             )
