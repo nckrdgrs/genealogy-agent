@@ -99,7 +99,7 @@ Tip: use a scratch copy of the project for destructive tests
   - Expected: refusal with clear message; tree unchanged.
 - [ ] **GEDCOM import (your real file)**
   - Test: real 5.5.1 import incl. BOM tolerance.
-  - How: `genealogy import-gedcom yourfile.ged`
+  - How: `genealogy import-gedcom --file yourfile.ged`
   - Expected: imports without error; persons/families/claims
     counts printed; warnings aggregated by tag (short list, not
     hundreds of lines). Imported claims are *proposed* at
