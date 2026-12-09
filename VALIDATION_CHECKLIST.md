@@ -192,8 +192,8 @@ Tip: use a scratch copy of the project for destructive tests
     no duplicates. Queue listed by priority.
 - [ ] **Planner strategies (D4)**
   - Test: BFS / priority / DFS selectable.
-  - How: set `research.traversal` (check config key) to each
-    value in turn; `genealogy plan` each time.
+  - How: set `research.strategy` to each value in turn
+    (`bfs` / `priority` / `dfs`); `genealogy plan` each time.
   - Expected: task order changes per strategy; `priority` is
     the default; D10 decay visible for far-from-approved tasks.
 - [ ] **Queue JSON**
@@ -266,7 +266,8 @@ Tip: use a scratch copy of the project for destructive tests
     to proposals, living/non-public profiles skipped.
 - [ ] **Chronicling America**
   - Test: newspaper search actually filters.
-  - How: enable `sources.chronicling_america`, run a sprint.
+  - How: confirm `sources.public_archives` is enabled
+    (Chronicling America; default-on), run a sprint.
   - Expected: results match name + date range (not millions of
     unfiltered hits); mentions corroborate only, no claim
     proposed from a newspaper mention alone.
