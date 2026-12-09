@@ -89,13 +89,14 @@ Tip: use a scratch copy of the project for destructive tests
 
 - [ ] **Seed starting person**
   - Test: seed from user facts.
-  - How: `genealogy seed` with your starting-person facts
-    (per README), then `genealogy status`.
+  - How: `genealogy seed --interactive` (or `--file seed.json`)
+    with your starting-person facts (per README), then
+    `genealogy status`.
   - Expected: tree seeded, root person set, facts approved at
     confidence 100.
 - [ ] **Seed refuses non-empty tree**
   - Test: no accidental overwrite.
-  - How: run `genealogy seed` again.
+  - How: run `genealogy seed --interactive` again.
   - Expected: refusal with clear message; tree unchanged.
 - [ ] **GEDCOM import (your real file)**
   - Test: real 5.5.1 import incl. BOM tolerance.
@@ -140,7 +141,7 @@ Tip: use a scratch copy of the project for destructive tests
   - Expected: matching local people only; works offline.
 - [ ] **Citations list**
   - Test: citations for one claim.
-  - How: `genealogy citations <claim-id>`
+  - How: `genealogy citations --claim <claim-id>`
   - Expected: source, page/quote, evidence link listed.
 - [ ] **Unsourced claims**
   - Test: find facts with no citation.
@@ -164,14 +165,14 @@ Tip: use a scratch copy of the project for destructive tests
 
 - [ ] **GEDCOM export**
   - Test: round-trip export with living filter.
-  - How: `genealogy export --format gedcom` (check `--help`),
+  - How: `genealogy export --format gedcom --out tree.ged`,
     open the file; re-import into a scratch copy.
   - Expected: valid GEDCOM; possibly-living people excluded or
     name-only by default; re-import succeeds.
 - [ ] **JSON export privacy gate**
   - Test: canonical JSON cannot leak living data silently.
-  - How: `genealogy export --format json`, then with
-    `--include-living`.
+  - How: `genealogy export --format json --out tree.json`, then
+    with `--include-living` added.
   - Expected: refuses without the flag (clear message); succeeds
     with it.
 - [ ] **Backup**
@@ -298,7 +299,8 @@ Tip: use a scratch copy of the project for destructive tests
     audit-logged; rejected proposals never reappear.
 - [ ] **CLI review**
   - Test: `genealogy review approve|reject|defer|merge|
-    keep-separate|edit` mirror the UI.
+    keep-separate|edit <proposal-id> --note "<reason>"`
+    mirror the UI (proposal id + `--note` required).
 - [ ] **Undo audit**
   - Test: `genealogy undo-audit <entry-id>` reverts an action
     (including a merge) to the prior state.
