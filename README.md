@@ -29,7 +29,7 @@ is in `SPEC.md` (v1.0 draft); built/verified detail is in `PROGRESS.md`.
 git clone <your-repo-url> genealogy-agent
 cd genealogy-agent
 
-python3.12 -m venv .venv
+python3 -m venv .venv   # Python 3.11+
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
 

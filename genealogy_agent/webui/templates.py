@@ -150,12 +150,13 @@ def render_queue_page(
             )
             band = row.get("band") or ""
             band_html = f" ({_esc(band)})" if band else ""
+            evidence_cell = evidence_links or '<span class="muted">—</span>'
             cells.append(
                 "<tr>"
                 f"<td><code>{_esc(row['id'])}</code></td>"
                 f"<td>{person_cell}</td>"
                 f"<td>{_esc(row['diff'])} {conflict_html}</td>"
-                f"<td>{evidence_links or '<span class=\"muted\">—</span>'}</td>"
+                f"<td>{evidence_cell}</td>"
                 f"<td>{row['confidence']}{band_html}<br>{breakdown_html}</td>"
                 f"<td>{distance_html}</td>"
                 f"<td><span class=\"badge {_esc(row['status'])}\">"
@@ -227,6 +228,7 @@ def render_person_page(
                 else _esc(title)
                 for title, eid in claim["sources"]
             )
+            sources_cell = sources or '<span class="muted">unsourced</span>'
             rows.append(
                 "<tr>"
                 f"<td>{_esc(claim['claim_type'])}</td>"
@@ -236,7 +238,7 @@ def render_person_page(
                 f"<td><span class=\"badge {_esc(claim['status'])}\">"
                 f"{_esc(claim['status'])}</span></td>"
                 f"<td>{claim['confidence']}</td>"
-                f"<td>{sources or '<span class=\"muted\">unsourced</span>'}</td>"
+                f"<td>{sources_cell}</td>"
                 "</tr>"
             )
         claim_html = (
