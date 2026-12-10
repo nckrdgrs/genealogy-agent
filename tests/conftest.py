@@ -9,23 +9,29 @@ from pathlib import Path
 
 import pytest
 
-_LLM_ENV_VARS = (
-    "GENEALOGY_LLM_PROVIDER",
-    "GENEALOGY_LLM_BASE_URL",
-    "GENEALOGY_LLM_MODEL",
-    "GENEALOGY_LLM_TEMPERATURE",
-    "GENEALOGY_LLM_MAX_TOKENS",
-    "GENEALOGY_LLM_TIMEOUT_SECONDS",
-    "GENEALOGY_LLM_MAX_RETRIES",
-    "GENEALOGY_WIKITREE_APP_ID",
-)
+# Pin LLM settings to the code defaults. Deleting the variables is
+# not enough: the CLI reloads .env (override=False) on every
+# invocation, which refills them from the owner's real .env and
+# would point tests at his live model. Values already present in
+# the environment win over .env, so pinning is hermetic. Tests
+# that need specific values setenv over these.
+_LLM_ENV_PINS = {
+    "GENEALOGY_LLM_PROVIDER": "ollama",
+    "GENEALOGY_LLM_BASE_URL": "http://localhost:11434/v1",
+    "GENEALOGY_LLM_MODEL": "change-me",
+    "GENEALOGY_LLM_TEMPERATURE": "0.2",
+    "GENEALOGY_LLM_MAX_TOKENS": "1024",
+    "GENEALOGY_LLM_TIMEOUT_SECONDS": "60",
+    "GENEALOGY_LLM_MAX_RETRIES": "2",
+}
 
 
 @pytest.fixture(autouse=True)
 def _clear_llm_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """Tests must not inherit LLM settings from the ambient environment."""
-    for var in _LLM_ENV_VARS:
-        monkeypatch.delenv(var, raising=False)
+    """Tests must not inherit LLM settings from env or .env."""
+    for var, value in _LLM_ENV_PINS.items():
+        monkeypatch.setenv(var, value)
+    monkeypatch.delenv("GENEALOGY_WIKITREE_APP_ID", raising=False)
     yield
 
 

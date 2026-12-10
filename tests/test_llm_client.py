@@ -162,6 +162,18 @@ def test_build_client_uses_code_config(monkeypatch: pytest.MonkeyPatch) -> None:
     # is still in place (the owner may have set a real model).
     sentinel = LLMConfig(model="test-model", base_url="http://localhost:11434/v1")
     monkeypatch.setattr(llm_config, "DEFAULT_LLM_CONFIG", sentinel)
+    # conftest pins GENEALOGY_LLM_* for hermeticity; env would
+    # override the sentinel, so unpin for this identity check.
+    for var in (
+        "GENEALOGY_LLM_PROVIDER",
+        "GENEALOGY_LLM_BASE_URL",
+        "GENEALOGY_LLM_MODEL",
+        "GENEALOGY_LLM_TEMPERATURE",
+        "GENEALOGY_LLM_MAX_TOKENS",
+        "GENEALOGY_LLM_TIMEOUT_SECONDS",
+        "GENEALOGY_LLM_MAX_RETRIES",
+    ):
+        monkeypatch.delenv(var, raising=False)
     client = build_llm_client()
     assert client.config is sentinel
     client.close()
