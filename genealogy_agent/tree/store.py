@@ -118,6 +118,7 @@ class TreeStore:
         *,
         auto_sync: bool = True,
         cutoff_years: int = 110,
+        include_living: bool = False,
         evidence_dir: str | Path | None = None,
         actor: str = "user",
         run_id: str | None = None,
@@ -135,6 +136,10 @@ class TreeStore:
         self._coalesce_depth = 0
         self._canonical_lock = threading.RLock()
         self.cutoff_years = cutoff_years
+        # Sprint 9: privacy.include_living (config default True).
+        # Library default stays False so direct construction in
+        # tests keeps Sprint 8 behaviour unless opted in.
+        self.include_living = include_living
         self.actor = actor
         self.run_id = run_id or get_run_id()
         self._engine: Engine = create_engine(f"sqlite:///{self.db_path}")
@@ -211,6 +216,7 @@ class TreeStore:
                     self._engine, self.data_dir,
                     actor=self.actor, run_id=self.run_id,
                     cutoff_years=self.cutoff_years,
+                    include_living=self.include_living,
                 )
             self._coalesce_depth += 1
         try:
@@ -230,7 +236,8 @@ class TreeStore:
             if not force and not self._canonical_dirty:
                 return None
             paths = sync_module.write_canonical_files(
-                self._engine, self.data_dir, cutoff_years=self.cutoff_years
+                self._engine, self.data_dir, cutoff_years=self.cutoff_years,
+                include_living=self.include_living,
             )
             self._canonical_dirty = False
             return paths
@@ -292,6 +299,7 @@ class TreeStore:
                 self._engine, self.data_dir,
                 actor=self.actor, run_id=self.run_id,
                 cutoff_years=self.cutoff_years,
+                include_living=self.include_living,
             )
         session = self._sessions()
         try:
@@ -309,6 +317,7 @@ class TreeStore:
                 sync_module.write_canonical_files(
                     self._engine, self.data_dir,
                     cutoff_years=self.cutoff_years,
+                    include_living=self.include_living,
                 )
                 self._canonical_dirty = False
 
@@ -2362,6 +2371,7 @@ class TreeStore:
             self._engine, self.data_dir,
             actor=self.actor, run_id=self.run_id,
             cutoff_years=self.cutoff_years,
+            include_living=self.include_living,
         )
 
     def write_files(self) -> tuple[Path, Path]:
@@ -2376,12 +2386,21 @@ class TreeStore:
             self._engine, self.data_dir, actor=self.actor, run_id=self.run_id
         )
 
-    def export_gedcom_text(self, *, include_living: bool = False) -> str:
-        """GEDCOM 7 export text (privacy-filtered, GEN-016)."""
+    def export_gedcom_text(
+        self, *, include_living: bool | None = None
+    ) -> str:
+        """GEDCOM 7 export text.
+
+        ``include_living=None`` follows the store's
+        ``privacy.include_living`` setting (Sprint 9).
+        """
         with self.session() as session:
             return gedcom_io.export_gedcom(
                 session,
-                include_living=include_living,
+                include_living=(
+                    self.include_living
+                    if include_living is None else include_living
+                ),
                 cutoff_years=self.cutoff_years,
             )
 

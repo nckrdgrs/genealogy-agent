@@ -398,13 +398,17 @@ class SourcesConfig(_StrictModel):
 
 
 class PrivacyConfig(_StrictModel):
-    # Possibly-living persons are always private (GEN-016/153):
-    # there is deliberately no ``private_by_default`` off-switch
-    # (the dead key was removed in GEN-159 — flipping it used to
-    # do nothing, which was worse than not having it). The cutoff
-    # is the only privacy knob.
-    # Floor 90: the cutoff must not become an off-switch
-    # for living-person privacy (GEN-131 audit, SPEC §14).
+    # Owner decision 2026-12-13 (Sprint 9): living-person
+    # guardrails are controlled by ``include_living`` and default
+    # ON (True) — this is the owner's own tree on his own machine
+    # with a local model, and the guards prevented him seeing or
+    # operating on living relatives at all. Set it to false to
+    # restore the Sprint 8 behaviour everywhere: possibly-living
+    # persons are then hidden/redacted in views, reports and
+    # exports, and blocked at adapter/LLM/tool boundaries.
+    include_living: bool = True
+    # Floor 90: when include_living is false, the cutoff must not
+    # become a back-door off-switch (GEN-131 audit, SPEC §14).
     living_cutoff_years: int = Field(default=110, ge=90)
 
 

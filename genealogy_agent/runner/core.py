@@ -145,6 +145,7 @@ class SharedRunner:
                     self.store, run_id=run_id, mode=mode,
                     summary=summary, started_at=started, ended_at=ended,
                     cutoff_years=self.config.privacy.living_cutoff_years,
+                    include_living=self.config.privacy.include_living,
                     note=note,
                 )
                 report_path = write_run_report(

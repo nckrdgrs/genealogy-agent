@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""GEN-131 privacy audit script (Sprint 8).
+"""GEN-131 privacy audit script (Sprint 8; Sprint 9 flag).
+
+Tests the ``privacy.include_living: false`` mode explicitly:
+since Sprint 9 the config default is true (no guardrails), so
+this audit pins false everywhere it checks a surface.
 
 Seeds a synthetic canary tree (living person with a maiden name,
 living spouse, source titled with their name) in a temp store and
@@ -41,7 +45,7 @@ CANARY_FORMS = ("Living Relative", "Living Maidenname",
 def main() -> int:
     failures: list[str] = []
     with tempfile.TemporaryDirectory() as tmp:
-        store = TreeStore(Path(tmp) / "data")
+        store = TreeStore(Path(tmp) / "data", include_living=False)
         dead = store.create_person(PersonCreate(
             given_names="Samuel", surname="Hawthorne", status="deceased"))
         living = store.create_person(PersonCreate(
@@ -67,8 +71,8 @@ def main() -> int:
             CitationCreate(claim_id=marriage.id, source_id=source.id))
 
         surfaces = {
-            "gedcom export": store.export_gedcom_text(),
-            "family report": family_report_markdown(store),
+            "gedcom export": store.export_gedcom_text(include_living=False),
+            "family report": family_report_markdown(store, include_living=False),
             "run report": render_run_report(
                 store, run_id="audit", mode="manual",
                 summary={"next_tasks": [{
@@ -77,6 +81,7 @@ def main() -> int:
                     "due_note": "ask Living Maidenname",
                 }]},
                 started_at=datetime.now(UTC), ended_at=datetime.now(UTC),
+                include_living=False,
             ),
             "research log": log_module.export_log_markdown(
                 store, person_id=dead.id),
@@ -87,13 +92,18 @@ def main() -> int:
                     failures.append(f"{name}: canary {form!r} present")
         if "1999" in surfaces["gedcom export"]:
             failures.append("gedcom export: hidden-spouse marriage date present")
-        _ = AppConfig()  # config defaults load (hybrid, cutoff floor)
+        config = AppConfig()
+        if config.privacy.include_living is not True:
+            failures.append(
+                "config default privacy.include_living is not True "
+                "(Sprint 9 owner decision)"
+            )
     if failures:
         print("PRIVACY AUDIT FAILED")
         for failure in failures:
             print(f" - {failure}")
         return 1
-    print("PRIVACY AUDIT PASSED (canary absent from all surfaces)")
+    print("PRIVACY AUDIT PASSED (include_living=false: canary absent)")
     return 0
 
 

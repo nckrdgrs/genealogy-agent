@@ -1,4 +1,10 @@
-"""Privacy: living persons are private by default (GEN-016, SPEC §14).
+"""Privacy: living-person guardrails (GEN-016, SPEC §14).
+
+Owner decision 2026-12-13 (Sprint 9): guardrails are governed by
+``privacy.include_living`` in config, default True (no redaction
+or blocking — the owner's own tree, local model). Every guard
+function here takes ``include_living``; when True it is a no-op.
+When False, the Sprint 8 behaviour below applies in full.
 
 Rule (SPEC §7.1 FR-T6 / §15 ``privacy.living_cutoff_years``):
 
@@ -162,8 +168,15 @@ def persons_safe_for_adapter(
     *,
     cutoff_years: int = 110,
     today: date | None = None,
+    include_living: bool = False,
 ) -> list[Person]:
-    """Only non-living persons may be sent to a source adapter."""
+    """Only non-living persons may be sent to a source adapter.
+
+    With ``include_living`` (config ``privacy.include_living``,
+    default True since Sprint 9) everyone is safe to send.
+    """
+    if include_living:
+        return list(persons)
     return [
         p for p in persons
         if not is_possibly_living(
@@ -179,12 +192,16 @@ def assert_safe_for_adapter(
     *,
     cutoff_years: int = 110,
     today: date | None = None,
+    include_living: bool = False,
 ) -> None:
     """Raise :class:`PrivacyError` if this person must not go to an adapter."""
+    if include_living:
+        return
     if is_possibly_living(person, claims, cutoff_years=cutoff_years, today=today):
         raise PrivacyError(
             f"person {person.id} is possibly living; "
-            "living-person data is never sent to a source adapter"
+            "living-person data is never sent to a source adapter "
+            "(set privacy.include_living: true to allow it)"
         )
 
 
@@ -194,6 +211,7 @@ def assert_safe_for_llm(
     *,
     cutoff_years: int = 110,
     today: date | None = None,
+    include_living: bool = False,
 ) -> None:
     """Raise :class:`PrivacyError` if this person must not go to the LLM.
 
@@ -204,10 +222,13 @@ def assert_safe_for_llm(
     (SPEC §14); a local endpoint gets the same treatment so the
     behaviour does not change when the model does.
     """
+    if include_living:
+        return
     if is_possibly_living(person, claims, cutoff_years=cutoff_years, today=today):
         raise PrivacyError(
             f"person {person.id} is possibly living; "
-            "living-person data is never sent to the LLM endpoint"
+            "living-person data is never sent to the LLM endpoint "
+            "(set privacy.include_living: true to allow it)"
         )
 
 
@@ -255,7 +276,10 @@ def _living_persons(
     *,
     cutoff_years: int,
     today: date | None,
+    include_living: bool = False,
 ) -> list[Person]:
+    if include_living:
+        return []
     return [
         p for p in persons
         if is_possibly_living(
@@ -273,6 +297,7 @@ def living_names_in_text(
     cutoff_years: int = 110,
     today: date | None = None,
     variants_by_person: dict[str, list[str]] | None = None,
+    include_living: bool = False,
 ) -> list[str]:
     """Display names of possibly-living persons named in ``text``.
 
@@ -285,7 +310,8 @@ def living_names_in_text(
     haystack = f" {_normalise(text)} "
     found: list[str] = []
     for person in _living_persons(
-        persons, claims_by_person, cutoff_years=cutoff_years, today=today
+        persons, claims_by_person, cutoff_years=cutoff_years, today=today,
+        include_living=include_living,
     ):
         variants = (variants_by_person or {}).get(person.id)
         if any(
@@ -307,6 +333,7 @@ def redact_living_names(
     today: date | None = None,
     variants_by_person: dict[str, list[str]] | None = None,
     replacement: str = "[possibly living — private]",
+    include_living: bool = False,
 ) -> str:
     """Replace every living name form in ``text`` (GEN-131).
 
@@ -314,9 +341,12 @@ def redact_living_names(
     form is matched case/diacritic-insensitively via a regex
     over its normalised tokens.
     """
+    if include_living:
+        return text
     out = text
     for person in _living_persons(
-        persons, claims_by_person, cutoff_years=cutoff_years, today=today
+        persons, claims_by_person, cutoff_years=cutoff_years, today=today,
+        include_living=include_living,
     ):
         variants = (variants_by_person or {}).get(person.id)
         for form in living_name_forms(person, variants):

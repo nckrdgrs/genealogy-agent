@@ -115,6 +115,8 @@ def _setup_tree(store):  # type: ignore[no-untyped-def]
 
 def _config(root_id: str, architecture: str = "pipeline") -> AppConfig:
     config = AppConfig()
+    # Sprint 9: guardrail tests pin include_living=false.
+    config.privacy.include_living = False
     config.tree.root_person_id = root_id
     config.llm.architecture = architecture  # type: ignore[assignment]
     config.research.rate_limit_seconds = 0

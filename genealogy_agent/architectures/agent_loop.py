@@ -134,6 +134,7 @@ def build_task_prompt(
             text, persons, claims_by_person,
             cutoff_years=context.config.privacy.living_cutoff_years,
             variants_by_person=variants_by_person,
+            include_living=context.config.privacy.include_living,
         )
 
     lines = [

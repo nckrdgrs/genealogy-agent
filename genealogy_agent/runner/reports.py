@@ -6,11 +6,10 @@
 - Family report: readable Markdown — people + preferred facts,
   families, research log summary, source list.
 
-Privacy: possibly-living persons are excluded from both reports
-unless ``include_living`` is passed explicitly (family report
-only; run reports never include them). Names of living persons
-appearing inside free text (task notes, finding summaries) are
-redacted in run reports.
+Privacy (Sprint 9): ``privacy.include_living`` defaults True, so
+living persons appear in both reports. With it false (or
+``include_living=False`` here) possibly-living persons are
+excluded/redacted as in Sprint 8.
 """
 
 from __future__ import annotations
@@ -64,7 +63,10 @@ def _claims_by_person(store: TreeStore) -> dict[str, list[Any]]:
     return grouped
 
 
-def _redact_all(store: TreeStore, text: str, cutoff_years: int) -> str:
+def _redact_all(
+    store: TreeStore, text: str, cutoff_years: int,
+    include_living: bool = False,
+) -> str:
     """Post-render sweep: every living name form (GEN-131)."""
     variants: dict[str, list[str]] = {}
     for variant in store.list_all_name_variants():
@@ -72,7 +74,7 @@ def _redact_all(store: TreeStore, text: str, cutoff_years: int) -> str:
     return redact_living_names(
         text, store.list_persons(), _claims_by_person(store),
         cutoff_years=cutoff_years, variants_by_person=variants,
-        replacement=_PRIVATE,
+        replacement=_PRIVATE, include_living=include_living,
     )
 
 
@@ -86,10 +88,14 @@ def render_run_report(
     ended_at: datetime,
     cutoff_years: int = 110,
     note: str = "",
+    include_living: bool = False,
 ) -> str:
     """Markdown report for one shared-runner sprint (GEN-104)."""
     def clean(value: object) -> str:
-        return _redact_all(store, str(value), cutoff_years)
+        return _redact_all(
+            store, str(value), cutoff_years,
+            include_living=include_living,
+        )
 
     lines = [
         f"# Run report — {run_id}",
@@ -135,7 +141,7 @@ def render_run_report(
                 grouped = _claims_by_person(store)
                 who = (
                     f" — {_PRIVATE}"
-                    if is_possibly_living(
+                    if not include_living and is_possibly_living(
                         person, grouped.get(person.id, []),
                         cutoff_years=cutoff_years,
                     )
@@ -175,7 +181,10 @@ def render_run_report(
             f" {clean(item.get('due_note') or '')}"
         )
     lines.append("")
-    return _redact_all(store, "\n".join(lines), cutoff_years)
+    return _redact_all(
+        store, "\n".join(lines), cutoff_years,
+        include_living=include_living,
+    )
 
 
 def write_run_report(
@@ -312,5 +321,5 @@ def family_report_markdown(
     # GEN-131: claim values, source titles/paths, task notes can
     # name living people indirectly — sweep the whole report.
     return rendered if include_living else _redact_all(
-        store, rendered, cutoff_years
+        store, rendered, cutoff_years, include_living=include_living
     )

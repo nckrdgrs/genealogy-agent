@@ -113,6 +113,7 @@ def test_gedcom_and_family_report_canary_absent(tree_store) -> None:
 def test_search_guard_split_fields_and_place(tree_store) -> None:
     dead, _living = _canary(tree_store)
     config = AppConfig()
+    config.privacy.include_living = False  # Sprint 9 guardrail mode
     config.tree.root_person_id = dead.id
     adapter = MockAdapter({})
     tools = ToolRegistry(ToolContext(
@@ -143,6 +144,7 @@ def test_hybrid_planner_prompt_redacts_living_relative(tree_store) -> None:
         task_id=task.id,
         statement="Samuel Hawthorne, husband of Living Relative, b. 1880"))
     config = AppConfig()  # hybrid default
+    config.privacy.include_living = False  # Sprint 9 guardrail mode
     config.tree.root_person_id = dead.id
     config.research.rate_limit_seconds = 0
     fake = FakeLLMClient(json_response={

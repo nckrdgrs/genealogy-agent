@@ -8,7 +8,8 @@
 tree:
   # UUID of the root (starting) person. Set by the seed step (Sprint 1).
   root_person_id: ""
-  # Living persons are excluded from GEDCOM export / reports unless true.
+  # Legacy export-only opt-in. Superseded by privacy.include_living
+  # below (default true); kept so older configs keep working.
   include_living_in_exports: false
   # G1: verified tree to exactly this many generations
   # (to great-great-grandparents).
@@ -173,10 +174,19 @@ sources:
   mock: { enabled: false }
 
 privacy:
-  # A person with no death date and born less than this many years ago
-  # is treated as possibly living. Possibly-living persons are always
-  # private — there is no off-switch (the dead private_by_default key
-  # was removed in GEN-159; delete it from older config files).
+  # Living-person guardrails (owner decision 2026-12-13, Sprint 9).
+  # true (default): no living-person redaction or blocking anywhere —
+  # person views, search, queue, reports, exports, web UI, LLM
+  # prompts, adapter queries and the duplicate judge all see living
+  # persons. This is your tree on your machine with a local model.
+  # false: possibly-living persons are hidden/redacted in views,
+  # reports and exports and blocked at adapter/LLM/tool boundaries
+  # (the pre-Sprint-9 behaviour). Set false before pointing the
+  # agent at a remote LLM endpoint or sharing exports.
+  include_living: true
+  # When include_living is false: a person with no death date and
+  # born less than this many years ago is treated as possibly
+  # living (minimum 90).
   living_cutoff_years: 110
 
 logging:

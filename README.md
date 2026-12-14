@@ -110,19 +110,25 @@ and documented in those modules' docstrings (the owner may correct them):
 - **Evidence vault:** files are copied into `data/evidence/` (never
   modified), stored content-addressed by SHA-256, and hash-verified on
   every read.
-- **Privacy:** born <110 years ago with no death date (or no known
-  birth year at all) = possibly living = private. Living persons are
-  excluded from GEDCOM exports and reports unless `--include-living`,
-  and are never sent to a source adapter.
+- **Privacy:** `privacy.include_living` in config defaults to
+  **true** (owner decision 2026-12-13): living persons are shown,
+  exported, researched, and sent to adapters/the LLM like anyone
+  else — your tree, your machine, your local model. Set it to
+  `false` to restore the guardrails: born <110 years ago with no
+  death date (or no known birth year) = possibly living = private,
+  excluded from exports/reports/UI and never sent to an adapter
+  or the LLM. Do that before using a remote LLM endpoint or
+  sharing exports.
 
 ## Back up and export
 
 ```bash
 genealogy backup                    # timestamped copy under data/backups/
 genealogy backup --out /path/to/dir
-genealogy export --format gedcom --out tree.ged            # living excluded
-genealogy export --format gedcom --out tree.ged --include-living
-genealogy export --format json --include-living --out tree.json  # full canonical copy (unfiltered; flag required)
+genealogy export --format gedcom --out tree.ged   # living included (config default)
+genealogy export --format json --out tree.json    # full canonical copy
+# With privacy.include_living: false, GEDCOM excludes living persons
+# and JSON export refuses unless --include-living is passed.
 genealogy status                    # tree stats, queue depth, sync status
 ```
 
@@ -259,13 +265,15 @@ Pages:
 The same review actions exist on the CLI: `genealogy review`
 lists pending proposals, `genealogy review approve|reject|defer|
 merge|keep-separate|edit <id> --note "..."`, `genealogy person <id>`,
-`genealogy queue`, `genealogy conflicts`, `genealogy citations
---claim <id>`, `genealogy unsourced`, `genealogy log --person <id>
-| --claim <id>`, `genealogy undo-audit <audit_id>`.
+`genealogy queue`, `genealogy conflicts`, `genealogy claims
+[--person <id>] [--status S] [--type T] [--json]` (list claims
+with ids — the discovery step for citations), `genealogy
+citations --claim <id>`, `genealogy unsourced`, `genealogy log
+--person <id> | --claim <id>`, `genealogy undo-audit <audit_id>`.
 
-Living-person privacy applies in the UI exactly as in exports:
-possibly living persons are hidden unless `?include_living=1` is
-passed explicitly — the same opt-in as `--include-living`.
+Living persons are shown in the UI by default
+(`privacy.include_living: true`). With it false, possibly-living
+persons are hidden unless `?include_living=1` is passed.
 
 ## Research engine — planner & worker (Sprint 4a)
 
@@ -304,8 +312,8 @@ task(s) with the bounded worker.
   with a "next try when…" note. Findings are scored (see below)
   and acted on by band: medium/high go to the review queue as
   proposals, high auto-adds only when auto-add is explicitly
-  enabled (OFF by default). The worker never sends living-person
-  data to an adapter.
+  enabled (OFF by default). With `privacy.include_living: false`
+  the worker never sends living-person data to an adapter.
 - **Cache & rate limiting (GEN-049/132):** cache key is the full
   structured query (including date range) + adapter; remote
   providers reuse a cached answer for `cache_ttl_days` (default
@@ -344,11 +352,14 @@ does not change. Built-in providers, in search order:
 | `familysearch` | — | **Deferred** (2026-12-08): production access needs compatibility review for a registered business, the API has no historical-record search, and its content may not be used with AI. See `SPRINT5_DECISION_PACKET.md`. Enabling it only logs a warning |
 | `mock` | Canned adapter for tests/demos | Local only, never on by default |
 
-Privacy: adapters are never queried about possibly-living
-persons, and queries carry only non-living names/relatives
-(including the labelled father/mother names WikiTree can search
-by). Credentials are env-only, never logged, and log redaction
-covers any env var whose name looks like a credential.
+Privacy: with `privacy.include_living: false`, adapters are
+never queried about possibly-living persons and queries carry
+only non-living names/relatives. With the default true, living
+relatives may be named in queries — that data leaves the machine
+to the enabled providers, so disable providers or set the flag
+false if that matters. Credentials are env-only, never logged,
+and log redaction covers any env var whose name looks like a
+credential.
 
 ## Evidence scoring (Sprint 4b, D6)
 
@@ -431,12 +442,11 @@ them). Detection follows `duplicates.method` in config
   `keep_separate` records the pair and the reason, so the pair is
   never re-proposed — by the gap scan, the worker, or a new
   proposal.
-- **Privacy at the judge (GEN-153):** if either side of a pair —
-  or any relative named in either record — is possibly living,
-  the judge refuses before any prompt is built: no LLM call, the
-  fuzzy score stands, and the refusal is recorded. The worker
-  judge refuses the same way when a hypothesis or record names a
-  possibly-living relative. Duplicate tasks are also
+- **Privacy at the judge (GEN-153):** with
+  `privacy.include_living: false`, if either side of a pair — or
+  any relative named in either record — is possibly living, the
+  judge refuses before any prompt is built. With the default
+  true, living pairs are judged like any other. Duplicate tasks are also
   score-scaled in the planner (GEN-155,
   `duplicates.task_priority_base` / `task_priority_per_point`)
   so sibling/spouse pairs cannot starve missing-event research.
@@ -503,7 +513,8 @@ the same eight guarded tools (`search_source`, `fetch_evidence`,
 `extract_fields`, `score_evidence`, `propose_claim`,
 `check_duplicate`, `get_person`, `get_evidence_state`). The
 guardrails live in the tool layer, so no architecture can bypass
-them: possibly-living people are blocked/redacted, per-task
+them: possibly-living people are blocked/redacted when
+`privacy.include_living` is false, per-task
 search/LLM/wall-clock budgets are enforced, every tool call is
 audit-logged, scores come only from the deterministic scorer,
 and `propose_claim` only ever opens a human-review proposal for
@@ -526,9 +537,14 @@ auto-adds, errors, next tasks) — also listed at `/runs` in the
 web UI, where a sprint can be triggered manually.
 
 ```bash
+genealogy daemon install   # Linux/systemd: write user unit (no enable/start)
+genealogy daemon enable    # Linux/systemd: autostart at login (no start now)
+genealogy daemon disable   # Linux/systemd: no autostart (does not stop it)
+genealogy daemon uninstall # Linux/systemd: stop+disable, remove unit
 genealogy daemon start     # detached, single-instance (lockfile)
-genealogy daemon status    # running? pid? (stale pidfiles reported)
+genealogy daemon status    # running? pid? service installed/enabled?
 genealogy daemon stop      # graceful stop-file, then signal
+genealogy claims [--person <id>] [--status S] [--type T] [--json]
 genealogy run-once [--max-tasks N] [--task ID] [--json]   # cron entry
 genealogy manual [--max-tasks N] [--task ID] [--json]     # by hand
 genealogy report [--out family.md] [--include-living]     # family report
@@ -539,14 +555,24 @@ genealogy search "Thomas Hawthorne" --born 1840-1850 --place Millbrook [--json]
 
 Daemon schedule is config: `execution.interval_hours` (default
 6), `execution.quiet_hours` (default `22:00-06:00` local, `"off"`
-disables), sprint caps above. It works on Windows and POSIX
-without systemd: `start` spawns a detached
+disables), sprint caps above. `start` spawns a detached
 `python -m genealogy_agent daemon run` holding
 `logs/daemon.lock`, publishing `logs/daemon.pid`, logging to
 `logs/daemon.log`. A crashed daemon's stale pidfile is detected
-and replaced on the next start; in-progress tasks resume. There
-is no auto-restart after a machine reboot — use the scheduler
-examples below if you want that.
+and replaced on the next start; in-progress tasks resume.
+
+**Service management is Linux/systemd-only** (owner decision
+2026-12-13; no Windows Task Scheduler / launchd support — on
+other platforms install/enable/disable/uninstall say so clearly,
+and manual/cron `run-once` remains available). On Linux,
+`daemon install` writes
+`~/.config/systemd/user/genealogy-agent.service` (idempotent,
+does not enable or start), `daemon enable`/`disable` toggle
+autostart at login without starting/stopping now, and
+`daemon uninstall` stops, disables, and removes the unit. A
+user service runs while you are logged in; for start-at-boot
+without login, run `loginctl enable-linger $USER` yourself.
+Without the service there is no auto-restart after a reboot.
 
 Scheduler examples (run-once instead of the daemon):
 
@@ -573,8 +599,9 @@ ExecStart=/path/to/genealogy-agent/.venv/bin/genealogy -q run-once
 ```
 
 The family report is Markdown (people + approved facts,
-families, research-log summary, source list); possibly-living
-persons are excluded unless `--include-living`. No PDF in v1.
+families, research-log summary, source list); living persons
+are included unless `privacy.include_living` is false (then
+`--include-living` opts back in). No PDF in v1.
 
 ## Terminal logging verbosity (Sprint 5a.2)
 
@@ -629,7 +656,7 @@ genealogy-agent/
                   # file import, golden fixture (Sprints 1–2);
                   # citations, research log, conflicts, distance,
                   # review service (Sprint 3)
-    runner/       # Sprint 6: shared runner, daemon, run/family reports
+    runner/       # shared runner, daemon + systemd service, reports
     research/     # Sprint 4a: queue, hypotheses, variants, planner,
                   # adapters (typed interface), cache/rate limit,
                   # worker; 4b scoring; 4c duplicates; 5a registry
@@ -666,12 +693,16 @@ GENEALOGY_RUN_PERF=1 pytest tests/test_perf_scale.py -s -q
 ## Privacy
 
 All tree data, evidence, logs, and config live on your machine by
-default. Possibly-living persons are always private — there is no
-off-switch: they are excluded from exports and the UI unless you
-explicitly opt in, never sent to a source adapter, and never sent
-to the LLM endpoint either (the judges refuse, GEN-153), local or
-remote. No data leaves the machine except to a source adapter you
-explicitly enable, or to the LLM endpoint you configure. The web
+default. `privacy.include_living` defaults to **true** (owner
+decision 2026-12-13): living persons are visible and operable
+everywhere, including adapter queries and LLM prompts. Set it to
+`false` and possibly-living persons become private again —
+excluded from exports and the UI unless you explicitly opt in,
+never sent to a source adapter, and never sent to the LLM
+endpoint (the judges refuse, GEN-153). No data leaves the machine
+except to a source adapter you explicitly enable, or to the LLM
+endpoint you configure — with include_living true, that data can
+include living relatives, so choose providers/model accordingly. The web
 UI binds 127.0.0.1 only and its forms carry a per-session CSRF
 token (GEN-158). Audit history lives in the `audit_log` table —
 the one authoritative audit system (GEN-159). No secrets in code,

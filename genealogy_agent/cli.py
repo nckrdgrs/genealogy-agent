@@ -24,8 +24,9 @@ Commands:
   review a proposal from the CLI (GEN-112).
 - ``genealogy person <id>`` — show one person + facts + sources
   (GEN-114). ``genealogy queue`` — open research tasks by priority.
-- ``genealogy citations --claim <id>`` / ``genealogy unsourced`` —
-  citation workflow (GEN-030).
+- ``genealogy claims [--person ID] [--status S] [--type T]`` —
+  list claims with ids; ``genealogy citations --claim <id>`` /
+  ``genealogy unsourced`` — citation workflow (GEN-030).
 - ``genealogy log --person <id> | --claim <id> [--out FILE]`` —
   research log, Markdown export (GEN-031).
 - ``genealogy conflicts`` — direct contradictions (GEN-032).
@@ -98,11 +99,17 @@ from genealogy_agent.research.scoring import confidence_band
 from genealogy_agent.runner import (
     DaemonAlreadyRunning,
     DaemonLoop,
+    ServiceError,
     SharedRunner,
+    daemon_service_status,
     daemon_status,
+    disable_daemon_service,
+    enable_daemon_service,
     family_report_markdown,
+    install_daemon_service,
     start_daemon,
     stop_daemon,
+    uninstall_daemon_service,
 )
 from genealogy_agent.tree import citations as citations_module
 from genealogy_agent.tree import conflicts as conflicts_module
@@ -156,13 +163,31 @@ def _setup_logging(
     )
 
 
+def _include_living(
+    app_config: AppConfig, flag: bool = False
+) -> bool:
+    """Effective include-living: CLI flag OR config (Sprint 9).
+
+    ``privacy.include_living`` defaults True; the legacy
+    ``tree.include_living_in_exports`` also counts for exports.
+    """
+    return bool(
+        flag
+        or app_config.privacy.include_living
+        or app_config.tree.include_living_in_exports
+    )
+
+
 def _clean(
     store: TreeStore, app_config: AppConfig, text: object,
     *, include_living: bool = False,
 ) -> str:
-    """Redact living name forms from CLI output (GEN-131)."""
+    """Redact living name forms from CLI output (GEN-131).
+
+    No-op when include-living is effective (config default).
+    """
     value = str(text)
-    if include_living:
+    if _include_living(app_config, include_living):
         return value
     claims: dict[str, list[Any]] = {}
     for claim in store.list_claims(subject_kind="person"):
@@ -174,6 +199,7 @@ def _clean(
         value, store.list_persons(), claims,
         cutoff_years=app_config.privacy.living_cutoff_years,
         variants_by_person=variants,
+        include_living=_include_living(app_config, include_living),
     )
 
 
@@ -213,6 +239,8 @@ def _status_payload(
     if tree_db.is_file():
         store = TreeStore(
             data_dir, auto_sync=False,
+            cutoff_years=config.privacy.living_cutoff_years,
+            include_living=config.privacy.include_living,
             evidence_dir=config.paths.evidence_dir,
         )
         tree_stats = store.stats()
@@ -246,6 +274,7 @@ def _status_payload(
         # Effective terminal verbosity (GEN-165): -v/-q override
         # wins over logging.console_level from config.
         "console_log_level": _effective_console_level(config),
+        "include_living": config.privacy.include_living,
         "llm_architecture": config.llm.architecture,
         "llm_architecture_status": architecture_status(config.llm.architecture),
         "llm_provider": llm.provider,
@@ -475,7 +504,10 @@ def backup(
         console.print("[red]No tree to back up yet[/red] (no tree.db — seed step is Sprint 2).")
         raise typer.Exit(code=1)
     store = TreeStore(
-        data_dir, auto_sync=False, evidence_dir=app_config.paths.evidence_dir
+        data_dir, auto_sync=False,
+        cutoff_years=app_config.privacy.living_cutoff_years,
+        include_living=app_config.privacy.include_living,
+        evidence_dir=app_config.paths.evidence_dir,
     )
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     dest = out or (data_dir / "backups" / stamp)
@@ -571,7 +603,7 @@ def export(
     include_living: bool = typer.Option(
         False,
         "--include-living",
-        help="Include living persons (default: excluded).",
+        help="Include living persons (default: privacy.include_living config, true).",
     ),
 ) -> None:
     """Export the tree (GEN-015/016).
@@ -589,7 +621,7 @@ def export(
     if not (data_dir / "tree.db").is_file():
         console.print("[red]No tree to export yet[/red] (no tree.db — seed step is Sprint 2).")
         raise typer.Exit(code=1)
-    include = bool(include_living or app_config.tree.include_living_in_exports)
+    include = _include_living(app_config, include_living)
     if format_ == "json" and not include:
         # GEN-131: JSON is the FULL canonical copy (living persons,
         # audit, evidence text). Refuse rather than mislead with
@@ -601,13 +633,16 @@ def export(
             "use --format gedcom for the privacy-filtered view."
         )
         raise typer.Exit(code=2)
-    if include and not include_living:
+    if include and not include_living and not app_config.privacy.include_living:
         console.print(
             "[yellow]warning:[/yellow] include_living_in_exports is "
             "on in config; living persons are included."
         )
     store = TreeStore(
-        data_dir, auto_sync=False, evidence_dir=app_config.paths.evidence_dir
+        data_dir, auto_sync=False,
+        cutoff_years=app_config.privacy.living_cutoff_years,
+        include_living=app_config.privacy.include_living,
+        evidence_dir=app_config.paths.evidence_dir,
     )
     if format_ == "gedcom":
         text = store.export_gedcom_text(include_living=include)
@@ -660,6 +695,20 @@ def seed(
     app_config = _load_app_config(obj.get("config"))
     _, run_id, _run_dir = _setup_logging(app_config)
     data_dir = Path(app_config.paths.data_dir)
+    # Refuse BEFORE prompting/parsing (Sprint 9 validation fix):
+    # the refusal used to arrive only after every interactive
+    # question had been answered, which read as "fails to refuse".
+    if (data_dir / "tree.db").is_file():
+        existing = _open_store(app_config)
+        persons = existing.stats()["persons"]
+        if persons > 0:
+            console.print(
+                f"[red]Seed refused:[/red] tree at {data_dir} already "
+                f"has {persons} person(s) — seed only into an empty "
+                "tree; use 'genealogy import-gedcom' to add to an "
+                "existing tree."
+            )
+            raise typer.Exit(code=1)
     if interactive:
         data = interactive_seed_data()
     else:
@@ -672,6 +721,8 @@ def seed(
             raise typer.Exit(code=2) from exc
     store = TreeStore(
         data_dir, auto_sync=False, actor="user",
+        cutoff_years=app_config.privacy.living_cutoff_years,
+        include_living=app_config.privacy.include_living,
         evidence_dir=app_config.paths.evidence_dir,
     )
     try:
@@ -727,6 +778,8 @@ def import_gedcom_cmd(
     data_dir = Path(app_config.paths.data_dir)
     store = TreeStore(
         data_dir, auto_sync=False, actor="import",
+        cutoff_years=app_config.privacy.living_cutoff_years,
+        include_living=app_config.privacy.include_living,
         evidence_dir=app_config.paths.evidence_dir,
     )
     try:
@@ -772,6 +825,8 @@ def undo_import_cmd(
     data_dir = Path(app_config.paths.data_dir)
     store = TreeStore(
         data_dir, auto_sync=False, actor="user",
+        cutoff_years=app_config.privacy.living_cutoff_years,
+        include_living=app_config.privacy.include_living,
         evidence_dir=app_config.paths.evidence_dir,
     )
     try:
@@ -809,6 +864,8 @@ def import_files_cmd(
     data_dir = Path(app_config.paths.data_dir)
     store = TreeStore(
         data_dir, auto_sync=False, actor="import",
+        cutoff_years=app_config.privacy.living_cutoff_years,
+        include_living=app_config.privacy.include_living,
         evidence_dir=app_config.paths.evidence_dir,
     )
     failed = 0
@@ -880,6 +937,7 @@ def webui(
         data_dir,
         port=port or app_config.webui.port,
         cutoff_years=app_config.privacy.living_cutoff_years,
+        include_living=app_config.privacy.include_living,
         evidence_dir=app_config.paths.evidence_dir,
         auto_add_threshold=app_config.research.auto_add_threshold,
         propose_threshold=app_config.research.propose_threshold,
@@ -897,6 +955,7 @@ def _open_store(app_config: AppConfig, *, auto_sync: bool = False) -> TreeStore:
         Path(app_config.paths.data_dir),
         auto_sync=auto_sync,
         cutoff_years=app_config.privacy.living_cutoff_years,
+        include_living=app_config.privacy.include_living,
         evidence_dir=app_config.paths.evidence_dir,
         actor="user",
     )
@@ -1011,7 +1070,7 @@ def person(
     claims = store.list_claims(subject_id=person_id, subject_kind="person")
     private = is_possibly_living(
         row, claims, cutoff_years=app_config.privacy.living_cutoff_years
-    ) and not include_living
+    ) and not _include_living(app_config, include_living)
     if as_json:
         payload: dict[str, Any] = {
             "id": row.id,
@@ -1178,7 +1237,7 @@ def search(
         claims = store.list_claims(
             subject_id=person_row.id, subject_kind="person"
         )
-        if not include_living and is_possibly_living(
+        if not _include_living(app_config, include_living) and is_possibly_living(
             person_row, claims,
             cutoff_years=app_config.privacy.living_cutoff_years,
         ):
@@ -1561,7 +1620,9 @@ def d7_harness(
 
 
 daemon_app = typer.Typer(
-    help="Daemon mode (GEN-101): sprints on the configured interval."
+    help="Daemon mode (GEN-101): sprints on the configured interval. "
+    "Service management (install/enable/disable/uninstall) is "
+    "Linux/systemd-only (Sprint 9)."
 )
 app.add_typer(daemon_app, name="daemon")
 
@@ -1621,10 +1682,18 @@ def daemon_status_cmd(
     app_config = _load_app_config(obj.get("config"))
     _setup_logging(app_config)
     status = daemon_status(app_config.paths.logs_dir)
+    service = daemon_service_status()
     if as_json:
         console.print_json(json.dumps({
             "running": status.running, "pid": status.pid,
             "started_at": status.started_at, "stale": status.stale,
+            "service": {
+                "platform": service.platform,
+                "installed": service.installed,
+                "enabled": service.enabled,
+                "active": service.active,
+                "unit_path": service.unit_path,
+            },
         }))
         return
     if status.running:
@@ -1638,6 +1707,91 @@ def daemon_status_cmd(
         )
     else:
         console.print("Daemon not running.")
+    if service.platform == "Linux":
+        if service.installed:
+            console.print(
+                f"Service: installed ({service.unit_path}), "
+                f"autostart {'enabled' if service.enabled else 'disabled'}, "
+                f"{'active' if service.active else 'inactive'}."
+            )
+        else:
+            console.print(
+                "Service: not installed "
+                "(`genealogy daemon install` for systemd autostart)."
+            )
+    else:
+        console.print(
+            f"Service: unsupported on {service.platform} "
+            "(Linux/systemd-only)."
+        )
+
+
+def _daemon_service_cmd(ctx: typer.Context, action: str) -> None:
+    """install/enable/disable/uninstall (Linux/systemd only)."""
+    obj = ctx.obj or {}
+    app_config = _load_app_config(obj.get("config"))
+    _setup_logging(app_config)
+    config_path = obj.get("config") or find_config_file()
+    try:
+        if action == "install":
+            path = install_daemon_service(
+                config_path=(
+                    Path(config_path).resolve() if config_path else None
+                )
+            )
+            console.print(
+                f"Daemon service installed: {path}\n"
+                "Autostart is not enabled yet: "
+                "`genealogy daemon enable` (start at login), then "
+                "`genealogy daemon start` or "
+                "`systemctl --user start genealogy-agent`."
+            )
+        elif action == "enable":
+            enable_daemon_service()
+            console.print(
+                "Daemon autostart enabled (starts at login; "
+                "not started now)."
+            )
+        elif action == "disable":
+            disable_daemon_service()
+            console.print(
+                "Daemon autostart disabled (a running daemon "
+                "keeps running; `genealogy daemon stop` to stop it)."
+            )
+        else:  # uninstall
+            path = uninstall_daemon_service()
+            console.print(f"Daemon service uninstalled ({path} removed).")
+    except ServiceError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
+
+@daemon_app.command("install")
+def daemon_install(ctx: typer.Context) -> None:
+    """Install the systemd user service (Linux only).
+
+    Writes ~/.config/systemd/user/genealogy-agent.service and
+    reloads systemd. Does not enable autostart or start it.
+    """
+    _daemon_service_cmd(ctx, "install")
+
+
+@daemon_app.command("uninstall")
+def daemon_uninstall(ctx: typer.Context) -> None:
+    """Stop, disable, and remove the systemd user service (Linux only)."""
+    _daemon_service_cmd(ctx, "uninstall")
+
+
+@daemon_app.command("enable")
+def daemon_enable(ctx: typer.Context) -> None:
+    """Enable daemon autostart at login (Linux only; does not start now)."""
+    _daemon_service_cmd(ctx, "enable")
+
+
+@daemon_app.command("disable")
+def daemon_disable(ctx: typer.Context) -> None:
+    """Disable daemon autostart at login (Linux only; does not stop it)."""
+    _daemon_service_cmd(ctx, "disable")
 
 
 @daemon_app.command("run", hidden=True)
@@ -1685,14 +1839,12 @@ def report(
     _setup_logging(app_config)
     _require_tree(Path(app_config.paths.data_dir))
     store = _open_store(app_config)
-    include = bool(
-        include_living or app_config.tree.include_living_in_exports
-    )
+    include = _include_living(app_config, include_living)
     text = family_report_markdown(
         store, include_living=include,
         cutoff_years=app_config.privacy.living_cutoff_years,
     )
-    text = _clean(store, app_config, text)
+    text = _clean(store, app_config, text, include_living=include)
     if out is not None:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(text, encoding="utf-8")
@@ -1700,6 +1852,112 @@ def report(
     else:
         # Plain print: Rich would interpret Markdown brackets.
         typer.echo(text)
+
+
+@app.command()
+def claims(
+    ctx: typer.Context,
+    person_id: str | None = typer.Option(
+        None, "--person", help="Only claims about this person UUID.",
+    ),
+    status: str | None = typer.Option(
+        None, "--status",
+        help="Only claims with this status "
+        "(proposed|approved|preferred|rejected|...).",
+    ),
+    claim_type: str | None = typer.Option(
+        None, "--type", help="Only claims of this type (birth|death|name|...).",
+    ),
+    limit: int = typer.Option(
+        100, "--limit", min=1, help="Maximum claims to list.",
+    ),
+    include_living: bool = typer.Option(
+        False, "--include-living",
+        help="Include living persons' claims "
+        "(default: privacy.include_living config, true).",
+    ),
+    as_json: bool = typer.Option(
+        False, "--json", help="Machine-readable JSON output.",
+    ),
+) -> None:
+    """List claims with ids (Sprint 9).
+
+    The discovery step for ``genealogy citations --claim <id>``:
+    find the claim id here, then inspect its citations.
+    """
+    obj = ctx.obj or {}
+    app_config = _load_app_config(obj.get("config"))
+    _, _run_id, _run_dir = _setup_logging(app_config)
+    data_dir = Path(app_config.paths.data_dir)
+    _require_tree(data_dir)
+    store = _open_store(app_config)
+    include = _include_living(app_config, include_living)
+    rows = store.list_claims(
+        subject_id=person_id,
+        subject_kind="person" if person_id else None,
+        claim_type=claim_type,
+        status=status,
+    )
+    citation_counts: dict[str, int] = {}
+    for citation in store.list_citations():
+        citation_counts[citation.claim_id] = (
+            citation_counts.get(citation.claim_id, 0) + 1
+        )
+    persons = {person.id: person for person in store.list_persons()}
+    claims_by_person: dict[str, list[Any]] = {}
+    for claim in store.list_claims(subject_kind="person"):
+        claims_by_person.setdefault(claim.subject_id, []).append(claim)
+    out: list[dict[str, Any]] = []
+    for claim in rows:
+        person = (
+            persons.get(claim.subject_id)
+            if claim.subject_kind == "person" else None
+        )
+        if (
+            not include and person is not None
+            and is_possibly_living(
+                person, claims_by_person.get(person.id, []),
+                cutoff_years=app_config.privacy.living_cutoff_years,
+            )
+        ):
+            continue
+        out.append({
+            "id": claim.id,
+            "person_id": claim.subject_id if person else None,
+            "person_name": (
+                person_display_name(person) if person else None
+            ),
+            "subject_kind": claim.subject_kind,
+            "claim_type": claim.claim_type,
+            "value": claim.value_raw,
+            "date": claim.date_raw,
+            "place": claim.place_raw,
+            "status": claim.status,
+            "confidence": claim.confidence,
+            "citations": citation_counts.get(claim.id, 0),
+        })
+        if len(out) >= limit:
+            break
+    if as_json:
+        console.print_json(_clean(
+            store, app_config, json.dumps(out), include_living=include,
+        ))
+        return
+    if not out:
+        console.print("No claims match.")
+        return
+    for row in out:
+        console.print(_clean(store, app_config,
+            f"  {row['id']} [{row['status']}] {row['claim_type']}: "
+            f"{row['person_name'] or row['subject_kind']} — "
+            f"{row['value'] or row['date']} {row['place']} "
+            f"(confidence {row['confidence']}, "
+            f"{row['citations']} citation(s))",
+            include_living=include,
+        ))
+    console.print(
+        "Inspect citations with: genealogy citations --claim <id>"
+    )
 
 
 @app.command()

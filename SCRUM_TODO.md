@@ -1232,3 +1232,14 @@ a schedule — re-estimate at each Sprint Review.**
 
 *End of Scrum TODO v1.0 (2026-12-07). Companion: `SPEC.md` v0.2.
 Next step: owner asks for a specific sprint / story to start.*
+
+## Sprint 9 — Validation fixes (owner feedback 2026-12-13, done)
+
+- GEN-167 daemon service commands install/uninstall/enable/
+  disable — Linux/systemd user service only (owner decision
+  2026-12-13; no Windows/launchd).
+- GEN-168 remove ms-validator.sh from the shipped project.
+- GEN-169 seed refuses non-empty tree immediately (both modes).
+- GEN-170 `privacy.include_living` flag, default true; false
+  restores Sprint 8 living-person guardrails.
+- GEN-171 `genealogy claims` listing (discovery for citations).

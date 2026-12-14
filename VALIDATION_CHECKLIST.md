@@ -8,7 +8,8 @@ happen. Check items off as you verify them on your machine.
 `config.example.yaml`, model configured in `.env` (or
 `genealogy_agent/llm/config.py`). Items marked **[model]** need
 your Ollama running. **[network]** items query real providers.
-**[Windows]** items are first-run-on-Windows checks.
+Daemon service management is Linux/systemd-only (owner
+decision 2026-12-13).
 
 Tip: use a scratch copy of the project for destructive tests
 (undo, merge, daemon) and your real tree only where noted.
@@ -35,12 +36,7 @@ Tip: use a scratch copy of the project for destructive tests
 - [ ] **Full test suite**
   - Test: shipped tests pass on your machine.
   - How: `python -m pytest -q`
-  - Expected: 552 passed, 1 skipped (perf test), 1 warning.
-- [ ] **Validator script**
-  - Test: your ms-validator passes.
-  - How: `./ms-validator.sh` (or `--all`)
-  - Expected: PASS status / PASS pytest / llm-smoke PASS with
-    your model configured (SKIP only if placeholder).
+  - Expected: all passed (564 + 1 skipped perf test at Sprint 9).
 
 ## 2. Configuration
 
@@ -96,8 +92,10 @@ Tip: use a scratch copy of the project for destructive tests
     confidence 100.
 - [ ] **Seed refuses non-empty tree**
   - Test: no accidental overwrite.
-  - How: run `genealogy seed --interactive` again.
-  - Expected: refusal with clear message; tree unchanged.
+  - How: run `genealogy seed --interactive` again (and
+    `genealogy seed --file <seed.json>`).
+  - Expected: immediate refusal with clear message, before any
+    questions are asked; tree unchanged.
 - [ ] **GEDCOM import (your real file)**
   - Test: real 5.5.1 import incl. BOM tolerance.
   - How: `genealogy import-gedcom --file yourfile.ged`
@@ -134,13 +132,20 @@ Tip: use a scratch copy of the project for destructive tests
   - How: `genealogy search "<surname>"` to get an id, then
     `genealogy person <id>` (and `--json`).
   - Expected: facts with status/confidence and citations shown;
-    possibly-living people shown name-only/redacted.
+    living people shown in full by default
+    (`privacy.include_living: true`).
 - [ ] **Local search**
   - Test: name/birth/place search, no provider queries.
   - How: `genealogy search "Name" --born 1840-1850 --place Town`
   - Expected: matching local people only; works offline.
+- [ ] **Claims list**
+  - Test: discover claim ids for citations.
+  - How: `genealogy claims` (try `--person <id>`, `--status
+    proposed`, `--type birth`, `--json`).
+  - Expected: id, person, type, value, date, place, status,
+    confidence, citation count per claim.
 - [ ] **Citations list**
-  - Test: citations for one claim.
+  - Test: citations for one claim (id from `genealogy claims`).
   - How: `genealogy citations --claim <claim-id>`
   - Expected: source, page/quote, evidence link listed.
 - [ ] **Unsourced claims**
@@ -164,17 +169,17 @@ Tip: use a scratch copy of the project for destructive tests
 ## 6. Export & backup
 
 - [ ] **GEDCOM export**
-  - Test: round-trip export with living filter.
+  - Test: round-trip export.
   - How: `genealogy export --format gedcom --out tree.ged`,
     open the file; re-import into a scratch copy.
-  - Expected: valid GEDCOM; possibly-living people excluded or
-    name-only by default; re-import succeeds.
+  - Expected: valid GEDCOM, living people included by default;
+    with `privacy.include_living: false` they are excluded.
 - [ ] **JSON export privacy gate**
-  - Test: canonical JSON cannot leak living data silently.
-  - How: `genealogy export --format json --out tree.json`, then
-    with `--include-living` added.
-  - Expected: refuses without the flag (clear message); succeeds
-    with it.
+  - Test: JSON export follows include_living.
+  - How: `genealogy export --format json --out tree.json`.
+  - Expected: succeeds by default (include_living true); with
+    `privacy.include_living: false` it refuses unless
+    `--include-living` is added.
 - [ ] **Backup**
   - Test: timestamped backup with manifest.
   - How: `genealogy backup`, inspect the backup folder.
@@ -216,7 +221,8 @@ Tip: use a scratch copy of the project for destructive tests
   - Test: report completeness + living redaction.
   - How: open the latest `logs/runs/*/report.md`.
   - Expected: attempted/done/parked/blocked, findings,
-    proposals, errors, next tasks; no living person's name.
+    proposals, errors, next tasks. Living names appear by
+    default; none with `privacy.include_living: false`.
 - [ ] **Idempotency across runs**
   - Test: second sprint opens no duplicate proposals.
   - How: `genealogy run-once` again immediately.
@@ -291,7 +297,8 @@ Tip: use a scratch copy of the project for destructive tests
 - [ ] **Web UI starts, localhost only**
   - Test: `genealogy webui`, open the printed URL.
   - Expected: binds 127.0.0.1 only; queue, tree, person, runs
-    pages load; living people redacted.
+    pages load; living people shown (redacted only with
+    `privacy.include_living: false`).
 - [ ] **Review actions**
   - Test: approve / reject / approve-with-edit / merge /
     keep-separate / defer, reason required.
@@ -312,7 +319,7 @@ Tip: use a scratch copy of the project for destructive tests
   - Test: POSTs without token rejected (optional, technical).
   - Expected: 403; normal UI use unaffected.
 
-## 12. Daemon & scheduling [Windows first run]
+## 12. Daemon & scheduling (service: Linux/systemd only)
 
 - [ ] **Daemon start/status/stop**
   - How: `genealogy daemon start`, `genealogy daemon status`,
@@ -332,7 +339,17 @@ Tip: use a scratch copy of the project for destructive tests
   - Test: kill the daemon mid-sprint, restart it.
   - Expected: in-progress tasks resume/park cleanly; no
     duplicate proposals; canonical files reconcile.
-- [ ] **Cron / Task Scheduler**
+- [ ] **Daemon service install/enable/disable/uninstall**
+  - How: `genealogy daemon install` (twice — idempotent),
+    `genealogy daemon status`, `genealogy daemon enable`,
+    `genealogy daemon disable`, `genealogy daemon uninstall`.
+  - Expected: unit at
+    `~/.config/systemd/user/genealogy-agent.service`; install
+    does not enable/start; enable = autostart at login, does
+    not start now; disable does not stop a running daemon;
+    uninstall stops/disables and removes the unit. On
+    non-Linux: clear unsupported-platform message.
+- [ ] **Cron**
   - Test: scheduled `run-once` per README examples.
   - Expected: runs unattended, exits, report written.
 - [ ] **Unattended soak**
@@ -355,15 +372,21 @@ Tip: use a scratch copy of the project for destructive tests
     calls/task, decision-rule outcome. Default unchanged
     unless you pass `--apply-default`.
 
-## 14. Privacy (spot checks)
+## 14. Privacy — `privacy.include_living` (spot checks)
 
-- [ ] **Living person never searched**
-  - Test: task about a living relative produces no provider
-    query naming them (check research log after a run).
-- [ ] **Exports/reports redacted**
-  - Test: family report (`genealogy report`) and run reports
-    contain no living names by default;
-    `genealogy report --include-living` includes them.
+- [ ] **Default true: living fully operable**
+  - Test: with shipped config, a living person appears in
+    `genealogy person/search/claims`, web UI, exports, and
+    reports; research tasks about them run normally.
+- [ ] **False: guardrails restored**
+  - How: set `privacy.include_living: false`, restart/re-run.
+  - Expected: living person redacted/hidden in person/search/
+    claims/UI; JSON export refuses without `--include-living`;
+    task about a living relative produces no provider query
+    naming them; judges refuse living pairs.
+- [ ] **Invalid value fails fast**
+  - How: set `privacy.include_living: banana`, `genealogy status`.
+  - Expected: configuration error naming the key.
 - [ ] **Privacy audit script**
   - How: `python scripts/privacy_audit.py`
   - Expected: PASSED.
@@ -377,11 +400,10 @@ Tip: use a scratch copy of the project for destructive tests
 - [ ] **Family report**
   - How: `genealogy report --out family.md`, read it.
   - Expected: people + approved facts, families, research-log
-    summary, source list; living excluded by default.
+    summary, source list; living included by default.
 - [ ] **README first-run**
   - Test: follow README from a fresh copy on a clean folder.
-  - Expected: every step works as written (incl. Windows
-    activation/copy commands).
+  - Expected: every step works as written.
 - [ ] **Source guide / log template**
   - Test: `docs/SOURCE_GUIDE.md` matches actual adapter
     behaviour you observed in §10.
@@ -390,12 +412,12 @@ Tip: use a scratch copy of the project for destructive tests
 
 - [ ] **G1**: verified tree back 4 generations on your real
   seeded tree, all lines, via proposals you approved.
-- [ ] **Daemon on Windows** proven (§12).
+- [ ] **Daemon service on Linux** proven (§12).
 - [ ] **Week soak** proven (§12).
 - [ ] **Tag v1.0** on GitHub once the above pass.
 
 ---
 
-*Generated 2026-12-08 for v1.0.0 (Sprint 8). If an item fails,
+*Generated 2026-12-08 for v1.0.0; updated Sprint 9 (2026-12-13). If an item fails,
 note the command, config values (no secrets), and the exact
 error — that's a bug report.*

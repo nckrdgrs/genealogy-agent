@@ -21,9 +21,9 @@ Pages:
 - ``/runs`` — run reports + manual sprint trigger (GEN-103/104).
 - ``/evidence/{id}`` — download one vault file (hash-verified).
 
-Privacy (GEN-016) applies here exactly as in exports: possibly
-living persons are hidden unless ``?include_living=1`` is passed
-explicitly — the same opt-in as ``--include-living`` on the CLI.
+Privacy (Sprint 9): ``privacy.include_living`` defaults True, so
+living persons are shown. With it false, possibly-living persons
+are hidden unless ``?include_living=1`` is passed explicitly.
 
 CSRF (GEN-158): binding 127.0.0.1 stops the network, not the
 browser — any website the owner visits could form-POST to this UI
@@ -86,6 +86,7 @@ def create_app(
     data_dir: str | Path,
     *,
     cutoff_years: int = 110,
+    include_living: bool = False,
     evidence_dir: str | Path | None = None,
     auto_add_threshold: int = 85,
     propose_threshold: int = 60,
@@ -102,14 +103,21 @@ def create_app(
     """
     data_dir = Path(data_dir)
     seeded = (data_dir / "tree.db").is_file()
+    # Config flag wins over the parameter default when an
+    # AppConfig is supplied (the CLI path).
+    if app_config is not None:
+        include_living = include_living or app_config.privacy.include_living
+        cutoff_years = app_config.privacy.living_cutoff_years
     store = TreeStore(
         data_dir, auto_sync=True, cutoff_years=cutoff_years,
+        include_living=include_living,
         evidence_dir=evidence_dir,
     )
     app = FastAPI(title="Genealogy agent — local review UI")
     app.state.store = store
     app.state.seeded = seeded
     app.state.cutoff_years = cutoff_years
+    app.state.include_living = include_living
     # Per-session CSRF token (GEN-158): fresh for every app
     # instance, rendered only into this UI's own forms.
     csrf_token = secrets.token_urlsafe(32)
@@ -144,6 +152,8 @@ def create_app(
         return grouped
 
     def living_person_ids() -> set[str]:
+        if include_living:
+            return set()
         grouped = claims_by_person()
         return {
             person.id
@@ -153,17 +163,18 @@ def create_app(
             )
         }
 
-    def visible_persons(include_living: bool) -> list[Any]:
+    def visible_persons(include_living_param: bool) -> list[Any]:
         grouped = claims_by_person()
         return filter_for_export(
             store.list_persons(), grouped,
-            include_living=include_living, cutoff_years=cutoff_years,
+            include_living=include_living_param or include_living,
+            cutoff_years=cutoff_years,
         )
 
-    def clean(text: object, include_living: bool = False) -> str:
-        """Redact living name forms unless explicitly included."""
+    def clean(text: object, include_living_param: bool = False) -> str:
+        """Redact living name forms unless included (config/query)."""
         value = str(text)
-        if include_living:
+        if include_living_param or include_living:
             return value
         variants: dict[str, list[str]] = {}
         for variant in store.list_all_name_variants():
@@ -340,7 +351,7 @@ def create_app(
             status_filter=status,
             person_filter=person,
             min_confidence=min_confidence,
-            include_living=include_living,
+            include_living=include_living or app.state.include_living,
             message=f"Review recorded: {msg}" if msg else "",
             csrf_token=csrf_token,
         )
@@ -389,6 +400,7 @@ def create_app(
         claims = grouped.get(person_id, [])
         private = (
             not include_living
+            and not app.state.include_living
             and is_possibly_living(person, claims, cutoff_years=cutoff_years)
         )
         claim_rows = []
@@ -439,7 +451,7 @@ def create_app(
             families,
             variants,
             private=private,
-            include_living=include_living,
+            include_living=include_living or app.state.include_living,
         )
 
     @app.get("/tree", response_class=HTMLResponse)
@@ -474,7 +486,9 @@ def create_app(
                 }
             )
         rows.sort(key=lambda r: r["name"])
-        return templates.render_tree_page(rows, include_living=include_living)
+        return templates.render_tree_page(
+            rows, include_living=include_living or app.state.include_living
+        )
 
     @app.get("/conflicts", response_class=HTMLResponse)
     def conflicts_page(include_living: bool = False) -> str:
@@ -515,7 +529,7 @@ def create_app(
         include_living: bool = False,
     ) -> Any:
         # GEN-131: /log had no living gate at all.
-        if not include_living:
+        if not include_living and not app.state.include_living:
             living = living_person_ids()
             if person is not None and person in living:
                 raise HTTPException(
@@ -569,7 +583,7 @@ def create_app(
             raise HTTPException(status_code=404, detail="no such evidence")
         # The file may depict a living person: a citation from a
         # living person's claim keeps it private without the opt-in.
-        if not include_living:
+        if not include_living and not app.state.include_living:
             living = living_person_ids()
             for citation in store.list_citations():
                 if citation.evidence_id != evidence_id:
@@ -585,7 +599,7 @@ def create_app(
                         detail="evidence is linked to a possibly living person; "
                         "pass ?include_living=1",
                     )
-        if not include_living:
+        if not include_living and not app.state.include_living:
             texts = [row.original_filename or "", row.extracted_text or ""]
             texts += [
                 tr.text or tr.normalised_text or ""
@@ -597,6 +611,7 @@ def create_app(
             if living_names_in_text(
                 "\n".join(texts), store.list_persons(), claims_by_person(),
                 cutoff_years=cutoff_years, variants_by_person=variants,
+                include_living=include_living,
             ):
                 raise HTTPException(
                     status_code=403,

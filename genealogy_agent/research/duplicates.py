@@ -684,14 +684,18 @@ def build_duplicate_judge_prompt(
 
 
 def judge_refusal_reason(
-    store: TreeStore, pair: DuplicatePair, *, cutoff_years: int = 110
+    store: TreeStore, pair: DuplicatePair, *, cutoff_years: int = 110,
+    include_living: bool = False,
 ) -> str:
     """Why the judge must not run on this pair, or "" (GEN-153).
 
     Checks both sides *and* every relative who would be named in
     either judge record. The reason names the role, not the
     person's name, so recording it cannot leak what it protects.
+    With ``include_living`` (Sprint 9 config default) never refuses.
     """
+    if include_living:
+        return ""
     checks: list[tuple[str, str]] = [
         (pair.person_a_id, "one side of the pair"),
         (pair.person_b_id, "one side of the pair"),
@@ -721,6 +725,7 @@ def judge_pair(
     *,
     cutoff_years: int = 110,
     system_prompt: str | None = None,
+    include_living: bool = False,
 ) -> DuplicatePair:
     """Run the LLM judge on a pair (GEN-071, guard GEN-153).
 
@@ -734,7 +739,10 @@ def judge_pair(
     file when called through the D7 tools (GEN-092/093); the
     judge prompt itself stays versioned ``v1`` either way.
     """
-    refusal = judge_refusal_reason(store, pair, cutoff_years=cutoff_years)
+    refusal = judge_refusal_reason(
+        store, pair, cutoff_years=cutoff_years,
+        include_living=include_living,
+    )
     if refusal:
         logger.info(
             "duplicate judge refused for %s/%s: possibly living",
@@ -774,6 +782,7 @@ def judge_pair(
     if privacy_module.living_names_in_text(
         prompt, persons, claims_by_person, cutoff_years=cutoff_years,
         variants_by_person=variants_by_person,
+        include_living=include_living,
     ):
         return DuplicatePair(
             person_a_id=pair.person_a_id,
@@ -879,6 +888,7 @@ def detect_duplicates(
             pair = judge_pair(
                 store, pair, llm_client,
                 cutoff_years=config.privacy.living_cutoff_years,
+                include_living=config.privacy.include_living,
             )
             if pair.llm_verdict == "different":
                 logger.info(

@@ -747,8 +747,10 @@ def test_worker_query_parents_exclude_living(tree_store) -> None:
         )
     )
     adapter = MockAdapter()
+    config = AppConfig()
+    config.privacy.include_living = False  # Sprint 9 guardrail mode
     worker = Worker(
-        tree_store, AppConfig(), adapters=[adapter],
+        tree_store, config, adapters=[adapter],
         llm_client=None, sleep=lambda s: None,
     )
     task = queue_module.create_task(

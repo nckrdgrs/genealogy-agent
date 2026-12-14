@@ -430,6 +430,7 @@ class Worker:
                 privacy_module.assert_safe_for_adapter(
                     person, claims,
                     cutoff_years=self.config.privacy.living_cutoff_years,
+                    include_living=self.config.privacy.include_living,
                 )
             except privacy_module.PrivacyError as exc:
                 queue_module.set_task_status(
@@ -701,6 +702,14 @@ class Worker:
         return father, mother
 
     def _is_possibly_living(self, person: Any) -> bool:
+        """Guard decision, not just classification (Sprint 9).
+
+        With ``privacy.include_living`` on (config default) no
+        person is treated as private, so relatives may be named
+        to adapters/LLM and living subjects may be researched.
+        """
+        if self.config.privacy.include_living:
+            return False
         claims = self.store.list_claims(
             subject_id=person.id, subject_kind="person"
         )
@@ -920,6 +929,7 @@ class Worker:
                 person_b,
                 store.list_claims(subject_id=person_b.id, subject_kind="person"),
                 cutoff_years=self.config.privacy.living_cutoff_years,
+                include_living=self.config.privacy.include_living,
             )
         except privacy_module.PrivacyError as exc:
             queue_module.set_task_status(
@@ -959,12 +969,14 @@ class Worker:
             refusal = duplicates_module.judge_refusal_reason(
                 store, pair,
                 cutoff_years=self.config.privacy.living_cutoff_years,
+                include_living=self.config.privacy.include_living,
             )
             if not refusal:
                 state["llm_calls"] += 1
             pair = duplicates_module.judge_pair(
                 store, pair, self.llm_client,
                 cutoff_years=self.config.privacy.living_cutoff_years,
+                include_living=self.config.privacy.include_living,
             )
         name_a = person_display_name(person_a)
         name_b = person_display_name(person_b)
@@ -1290,6 +1302,7 @@ class Worker:
             prompt_text, named, claims_by_person,
             cutoff_years=self.config.privacy.living_cutoff_years,
             variants_by_person=variants_by_person,
+            include_living=self.config.privacy.include_living,
         )
         if living_named or (
             person is not None and self._is_possibly_living(person)

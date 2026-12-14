@@ -7,7 +7,7 @@
 **Changelog v0.3 (GEN-162):** §15 config example synced with the built config; §16 layout replaced with the built flat layout; §20 answered questions marked answered; GEN-046 (planner default), GEN-062 (scoring both-mode), and GEN-072 (duplicate modes) recorded in §21, along with the Sprint 4d hardening decisions (GEN-153–160). No code was changed to match the old spec — the spec was corrected to match the built, verified code.
 **Changelog v0.2:** D1–D10 decided (see §21). G1 is now exactly 4 generations, all lines equally. Review is a local web UI, not CLI-first. Research, duplicate detection, scoring, and execution are all pluggable and config-selectable. D7 (LLM architecture) is test-first, not decided. D10 evidence-distance gradual decay added.
 **Owner:** FigureItOut
-**Status:** Sprints 0–8 built and verified (see `PROGRESS.md`). Remaining for v1.0: owner validation on a real seeded tree with their configured model (§19 pending items), incl. the unattended-week soak and daemon-on-Windows first run.
+**Status:** Sprints 0–9 built and verified (see `PROGRESS.md`). Remaining for v1.0: owner validation on a real seeded tree with their configured model (§19 pending items), incl. the unattended-week soak. Daemon service management is Linux/systemd-only (owner decision 2026-12-13).
 **Workflow (owner instruction, superseded 2026-12-07/08):** Build one sprint at a time in the workspace, verify it, deliver the whole project as a zip for owner validation, and push the sprint to GitHub. (The original "do not start coding until asked" instruction was superseded by the owner's build instruction.)
 **Distribution:** Clone-able from a GitHub-type repo. A new user clones the repo, sets their starting person, then runs the agent. No owner-specific family data, paths, or credentials in the repo.
 **Priority (owner answer 2026-12-07):** For the owner's family first, reusable later. Build for the owner's use first; keep it generic/clone-able, but do not over-engineer for strangers yet.
@@ -49,9 +49,11 @@ and nothing uncertain was silently merged."
    A finding can be re-run and re-checked.
 5. **Conservative merging.** When in doubt, do not merge. Create a
    lead, a conflict, or a duplicate-candidate instead.
-6. **Privacy by default for living people.** Living persons are
-   private, excluded from exports/reports unless explicitly included,
-   and never sent to a public tree or external service.
+6. **Living people are the owner's to operate on.** Owner
+   decision 2026-12-13: `privacy.include_living` defaults to true
+   (no redaction/blocking anywhere). Setting it false restores
+   privacy-by-default: living persons private, excluded from
+   exports/reports, never sent to an external service or LLM.
 7. **Small, testable, resumable.** Work is done in small idempotent
    jobs. A crash, reboot, or killed run must not corrupt the tree
    or lose work. The agent can resume where it stopped.
@@ -130,7 +132,7 @@ goals / milestones during the build.
 | G3 | Autonomous background research | Agent runs unattended on a schedule, picks the next task from a prioritised queue, and produces a readable run report each run |
 | G4 | Safe autonomy | No auto-merge above the user-set confidence threshold; all medium/low-confidence findings go to a review queue; user can undo any agent change |
 | G5 | Portability | Tree exports cleanly to GEDCOM 7 and re-imports without loss of persons, families, events, or citations |
-| G6 | Local & private | Default run uses only local data + user-approved sources; living persons are private by default; no secrets in code or logs |
+| G6 | Local & private | Default run uses only local data + user-approved sources; living-person handling follows `privacy.include_living` (default true, owner decision 2026-12-13); no secrets in code or logs |
 | G7 | Reproducibility | Any agent finding can be traced to a research log entry: query, source, date, raw evidence, extraction, score |
 
 ---
@@ -237,9 +239,10 @@ that Ancestry tree already is, is still open).
 - FR-T5: Support duplicate-candidate detection: same / similar
   name + overlapping dates/places + same relatives = candidate,
   never auto-merged below the merge threshold.
-- FR-T6: Living / deceased / unknown status, with privacy flag.
-  Default: a person with no death date and born <110 years ago
-  is treated as *possibly living* → private.
+- FR-T6: Living / deceased / unknown status. A person with no
+  death date and born <110 years ago is *possibly living*; whether
+  that restricts anything is governed by `privacy.include_living`
+  (default true = no restriction; false = private).
 - FR-T7: Undo: any agent change can be reverted from the audit log.
 
 ### 7.2 Evidence & citations — FR-EVID
@@ -439,7 +442,8 @@ As built in Sprint 7a:
   (`search_source`, `fetch_evidence`, `extract_fields`,
   `score_evidence`, `propose_claim`, `check_duplicate`,
   `get_person`, `get_evidence_state`) with Pydantic schemas and
-  guardrails in the shared layer: living-person block, per-task
+  guardrails in the shared layer: living-person block (when
+  `privacy.include_living` is false), per-task
   budgets, propose-only writes, audit logging of every call
   (GEN-093). No architecture may bypass them.
 - `genealogy_agent/architectures/` — the seam
@@ -623,9 +627,10 @@ pair at/above the review threshold; `both` additionally requires
 the judge not to say `different`; `llm` makes the judge the
 decision-maker (fuzzy score recorded, not gating). With no LLM
 client, detection degrades to fuzzy candidates and the worker
-judges later. Privacy (GEN-153): the judge never sees
-possibly-living data — a possibly-living side or named relative
-means refusal before any prompt is built, fuzzy score standing.
+judges later. Privacy (GEN-153): with `privacy.include_living:
+false` the judge never sees possibly-living data — refusal
+before any prompt is built, fuzzy score standing. With the
+default true, living pairs are judged normally.
 
 ## 11. Source Adapters
 
@@ -679,8 +684,8 @@ circumvent it.
 - **D8 — Background execution: implement ALL methods, sharing
   the same runner and SQLite job queue, config-selectable.**
   - `daemon` — long-running, picks tasks, sleeps between runs.
-  - `cron / scheduled run-once` — OS scheduler (cron / systemd /
-    Windows Task Scheduler) triggers it, it does a batch, exits.
+  - `cron / scheduled run-once` — OS scheduler (cron / systemd
+    timer) triggers it, it does a batch, exits.
   - `manual` — user triggers a batch from CLI or web UI.
   - `report` — generate a report without searching.
 - **Schedule (default, configurable):** a research sprint every
@@ -694,9 +699,16 @@ circumvent it.
   block the queue.
 - **Logs:** `logs/agent.log` (rotating), `logs/runs/<run_id>/`
   (per-run report + raw search cache).
-- **Implemented (Sprint 6, GEN-100–104):** one shared runner for
-  daemon/cron/manual; daemon is a detached cross-platform process
-  (lockfile + pidfile + stop-file, no systemd); canonical writes
+- **Implemented (Sprint 6, GEN-100–104; service Sprint 9):** one
+  shared runner for daemon/cron/manual; daemon is a detached
+  process (lockfile + pidfile + stop-file). Service management
+  (`daemon install|uninstall|enable|disable`) is **Linux/systemd
+  user service only** — owner decision 2026-12-13, no Windows
+  Task Scheduler / launchd; other platforms get a clear
+  unsupported message. Install is idempotent and does not
+  enable/start; enable/disable toggle login autostart without
+  starting/stopping now; uninstall stops, disables, removes
+  the unit; canonical writes
   coalesce to one flush per sprint; provider pacing is reserved
   in SQLite so concurrent processes share the rate limit.
 
@@ -726,7 +738,8 @@ genealogy review                 # list pending proposals
 genealogy review approve <id> [--note ...]
 genealogy review reject <id> [--note ...]
 genealogy run-once [--task <id>]
-genealogy daemon start|stop|status
+genealogy daemon start|stop|status|install|uninstall|enable|disable
+genealogy claims [--person <id>] [--status S] [--type T] [--json]
 genealogy report [--since 7d] [--format md|pdf]
 genealogy export --format gedcom --out tree.ged [--include-living]
 genealogy person <id>            # show person + facts + sources
@@ -750,15 +763,18 @@ genealogy search "John Smith" --born 1840-1850 --place Ohio
 - **Secrets:** API keys / FamilySearch credentials live in a
   local `.env` or OS keyring, never in code, never in git, never
   in logs. A `.env.example` with dummy values is provided.
-- **Living persons:** always private (no off-switch — the dead
-  `privacy.private_by_default` key was removed in GEN-159),
-  excluded from GEDCOM export, reports, and the web UI unless
-  `--include-living` / `?include_living=1` is passed explicitly.
-  No possibly-living data is sent to a source adapter, and none
-  is sent to the LLM endpoint either (GEN-153): both judges
-  refuse, before building a prompt, when a side or a named
-  relative is possibly living — local endpoint included, so
-  behaviour does not change when the model does.
+- **Living persons (owner decision 2026-12-13):**
+  `privacy.include_living` defaults to **true** — no living-person
+  redaction or blocking anywhere (person views, search, claims,
+  queue, reports, exports, web UI, adapter queries, LLM prompts,
+  duplicate judge). The owner could not see or operate on living
+  relatives under the Sprint 8 guardrails; it is their tree and
+  their local model. Setting `privacy.include_living: false`
+  restores Sprint 8 behaviour exactly: excluded from GEDCOM
+  export, reports, and the web UI unless `--include-living` /
+  `?include_living=1` is passed; no possibly-living data sent to
+  a source adapter or the LLM endpoint (GEN-153 judges refuse).
+  Set it false before using a remote LLM or sharing exports.
 - **Web UI:** binds 127.0.0.1 only; every state-changing POST
   requires a per-session CSRF token, and cross-site
   `Origin`/`Sec-Fetch-Site` POSTs are rejected (GEN-158).
@@ -922,10 +938,9 @@ sources:
   public_archives: { enabled: true }
 
 privacy:
-  # A person with no death date and born less than this many years ago
-  # is treated as possibly living. Possibly-living persons are always
-  # private — there is no off-switch (the dead private_by_default key
-  # was removed in GEN-159; delete it from older config files).
+  # Owner decision 2026-12-13: true (default) = living persons fully
+  # visible/operable everywhere; false = Sprint 8 guardrails.
+  include_living: true
   living_cutoff_years: 110
 
 paths:
@@ -944,7 +959,7 @@ paths:
 genealogy-agent/
   SPEC.md / SCRUM_TODO.md / PROGRESS.md     # design, backlog, built record
   D7_TEST_PLAN.md / HALFTIME_EVALUATION.md  # D7 plan, halftime findings
-  README.md / pyproject.toml / ms-validator.sh
+  README.md / pyproject.toml
   config.example.yaml                       # tracked config template
   config.yaml                               # local config (git-ignored)
   .env.example                              # secrets template (dummy values)
@@ -1069,7 +1084,7 @@ claimed as passing.
   their machine still welcome).
 - [x] Daemon / cron / manual runs all work from the same
   runner and write a report (tests + daemon smoke;
-  **PENDING OWNER:** daemon first run on Windows and the
+  **PENDING OWNER:** daemon service first run on Linux and the
   unattended-week soak).
 - [x] D4/D5/D6 choices are config-selectable and actually
   switch behaviour (switch tests GEN-143). D7 likewise;

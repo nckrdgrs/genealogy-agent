@@ -120,6 +120,7 @@ def test_detect_duplicates_judge_path_is_guarded(tree_store) -> None:
         json_response={"verdict": "same", "justification": "same"}
     )
     config = AppConfig()
+    config.privacy.include_living = False  # Sprint 9 guardrail mode
     config.duplicates.method = "both"
     config.duplicates.review_threshold = 0
     pairs = dup.detect_duplicates(tree_store, config, llm_client=fake)
@@ -162,6 +163,7 @@ def test_worker_judge_refuses_hypothesis_naming_living_relative(
         }
     )
     config = AppConfig()
+    config.privacy.include_living = False  # Sprint 9 guardrail mode
     # Sprint 8: shipped default is hybrid; this test pins the
     # legacy worker judge specifically.
     config.llm.architecture = "test"

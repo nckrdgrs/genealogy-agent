@@ -750,7 +750,14 @@ class ToolRegistry:
             subject_id=person_id, subject_kind="person"
         )
 
+    @property
+    def _include_living(self) -> bool:
+        return self.context.config.privacy.include_living
+
     def _is_living(self, person: Person) -> bool:
+        # Guard decision (Sprint 9): include_living on = no block.
+        if self._include_living:
+            return False
         return privacy_module.is_possibly_living(
             person, self._claims(person.id), cutoff_years=self._cutoff
         )
@@ -793,6 +800,7 @@ class ToolRegistry:
         return bool(privacy_module.living_names_in_text(
             text, persons, claims, cutoff_years=self._cutoff,
             variants_by_person=variants,
+            include_living=self._include_living,
         ))
 
     def _redact_text(self, text: str) -> str:
@@ -800,6 +808,7 @@ class ToolRegistry:
         return privacy_module.redact_living_names(
             text, persons, claims, cutoff_years=self._cutoff,
             variants_by_person=variants,
+            include_living=self._include_living,
         )
 
     def _guard_query_text(self, *texts: str) -> None:
@@ -1731,7 +1740,8 @@ class ToolRegistry:
             and self.context.llm_client is not None
         ):
             refusal = duplicates_module.judge_refusal_reason(
-                self.context.store, pair, cutoff_years=self._cutoff
+                self.context.store, pair, cutoff_years=self._cutoff,
+                include_living=self._include_living,
             )
             if not refusal:
                 self.context.budget.consume_llm_call()
@@ -1740,6 +1750,7 @@ class ToolRegistry:
                 self.context.store, pair, self.context.llm_client,
                 cutoff_years=self._cutoff,
                 system_prompt=self.context.skill.system_prompt(),
+                include_living=self._include_living,
             )
         output.pair = pair.to_dict()
         output.judge_ran = judge_ran

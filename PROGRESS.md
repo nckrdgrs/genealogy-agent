@@ -4,7 +4,7 @@ A record of what has been built and verified in this project. It is a
 log of delivered work only — not a todo list, not a plan, and not a
 place for upcoming work. Anything not listed here has not been built.
 
-Last updated: 2026-12-08 (Sprint 8 delivered).
+Last updated: 2026-12-13 (Sprint 9 validation fixes delivered).
 
 ## Status
 
@@ -44,6 +44,11 @@ Last updated: 2026-12-08 (Sprint 8 delivered).
   the owner chose it directly 2026-12-08, not from harness
   evidence. Version 1.0.0; SPEC §19 real-tree criteria are
   explicitly pending owner validation (see Sprint 8 section).
+- Sprint 9 — validation fixes (GEN-167–171), delivered
+  2026-12-13 from owner validation feedback: daemon service
+  commands (Linux/systemd only), ms-validator.sh removed,
+  seed refusal fixed, living guardrails behind
+  `privacy.include_living` (default true), `genealogy claims`.
 
 ## Sprint 0 — Repo skeleton, config, logging, CLI, LLM client (GEN-001/002/003/004/090)
 
@@ -1225,9 +1230,10 @@ fake-model numbers were used to pick anything.
   `*.zip`, `.validator-work/`, caches, `__pycache__`, any real
   `.env` (only `.env.example` is pushed).
 
-## Validator script
+## Validator script (historical — removed Sprint 9)
 
-- `ms-validator.sh` (2026-12-07, maintained): quick real-use-case checks
+- `ms-validator.sh` (2026-12-07, removed 2026-12-13 at owner
+  direction; was his building convenience only): quick real-use-case checks
   for the project, replacing the owner's earlier one-off script. No
   hard-coded paths — it runs from its own directory, or `--dir PATH`.
   Default run: venv setup + install, `genealogy status`, pytest,
@@ -1361,6 +1367,69 @@ Built and verified 2026-12-08.
   test_sprint8, 2 GEDCOM), ruff clean, mypy --strict clean
   (64 files), privacy audit script passes.
 
+## Sprint 9 — Validation fixes (GEN-167–171)
+
+Built and verified 2026-12-13, from owner validation feedback
+2026-12-13. All five items owner-directed.
+
+- **GEN-167 daemon service commands.** `genealogy daemon
+  install|uninstall|enable|disable` added alongside
+  start/stop/status. **Linux/systemd user service only**
+  (owner: "im not going to be using this on windows and i dont
+  care if anyone wants to do so" — no Task Scheduler, no
+  launchd; non-Linux gets a clear unsupported-platform message
+  pointing at `daemon start|stop|status` / scheduled
+  `run-once`). Install writes
+  `~/.config/systemd/user/genealogy-agent.service`
+  (idempotent, daemon-reload, does not enable or start);
+  enable/disable toggle login autostart without
+  starting/stopping now; uninstall stops, disables, removes
+  the unit (idempotent). `daemon status` also reports service
+  installed/enabled/active (human + `--json`). Tests mock
+  systemctl; no real service changes. `loginctl enable-linger`
+  for boot-without-login is documented, not done for the user.
+- **GEN-168 ms-validator.sh removed.** Owner: it was only his
+  building convenience; tests/further use do not apply. File
+  deleted; references removed from README/SPEC/checklist.
+  Historical PROGRESS entries mentioning it stay as history;
+  the Validator script section below is historical as of
+  Sprint 9.
+- **GEN-169 seed refusal bug.** Root cause: the CLI prompted
+  for every interactive answer (and parsed `--file`) *before*
+  opening the store and checking for existing persons, so the
+  refusal only arrived after all questions were answered —
+  reads as "fails to refuse". The library refusal itself was
+  correct. Fix: CLI checks the existing tree first and refuses
+  immediately (exit 1, clear message) in both modes;
+  regression test covers second seed via `--file` and
+  `--interactive` with no input consumed.
+- **GEN-170 living guardrails → `privacy.include_living`.**
+  Owner decision 2026-12-13: default **true** — no
+  living-person redaction/blocking anywhere (person, search,
+  claims, queue, reports, GEDCOM/JSON exports, web UI,
+  adapter queries, LLM prompts/tool layer, duplicate judge);
+  `--include-living` flags kept working (redundant). False
+  restores Sprint 8 behaviour exactly. Invalid value fails
+  fast. Flag threaded through privacy module, store/canonical
+  files, worker, duplicates, tool registry, architectures,
+  reports, web UI, CLI. `scripts/privacy_audit.py` now tests
+  the false mode and asserts the true default. Existing
+  guardrail tests (11) pin `include_living: false`; Sprint 9
+  tests cover both modes across CLI, export, report, web UI,
+  and tool layer.
+- **GEN-171 `genealogy claims`.** Lists claims (id, person,
+  type, value, date, place, status, confidence, citation
+  count) with `--person/--status/--type/--limit/--json`,
+  respecting include_living — the discovery step for
+  `genealogy citations --claim <id>`.
+- Tests 552 → **564 passed + 1 skipped** (12 new in
+  test_sprint9), ruff clean, mypy --strict clean (65 files),
+  privacy audit script passes (false mode). Note:
+  `test_concurrent_processes_write_safely` failed in 2 of 3
+  full-suite runs this sprint (the previously reported
+  flake/race, still unresolved; not touched by Sprint 9);
+  isolated re-runs pass.
+
 ## Decisions recorded (conventions the owner may correct)
 
 - Preferred-claim rule: highest confidence, then most recently created,
@@ -1451,9 +1520,10 @@ Built and verified 2026-12-08.
   (defaults 10 + 0.6·score), owner-correctable in config. The
   flat SPEC §10.1 duplicate weight (90) remains only as the
   fallback for a task whose score cannot be recovered.
-- Possibly-living privacy has no off-switch (GEN-159, Sprint
-  4d): the dead `privacy.private_by_default` key was deleted
-  rather than wired; the cutoff years are the only privacy knob.
+- Possibly-living privacy (GEN-159, Sprint 4d; revised Sprint
+  9): originally no off-switch. Owner decision 2026-12-13
+  added `privacy.include_living`, default true (no guardrails);
+  false restores the Sprint 8 guardrails, cutoff years apply.
 - Search cache identity (GEN-154, Sprint 4d): structured query
   minus `date_range` (see Sprint 4d section); revisit with real
   adapters if a source's results truly differ by range.

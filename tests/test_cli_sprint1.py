@@ -18,6 +18,8 @@ runner = CliRunner()
 def _write_config(tmp_path: Path) -> Path:
     config = tmp_path / "config.yaml"
     config.write_text(
+        # Sprint 9: export tests assert guardrail mode.
+        "privacy:\n  include_living: false\n"
         "tree:\n  generations_target: 4\n"
         "paths:\n"
         f"  data_dir: {tmp_path / 'data'}\n"
@@ -93,7 +95,7 @@ def test_backup_without_tree_fails(isolated: Path) -> None:
     assert "No tree to back up" in result.output
 
 
-def test_export_gedcom_excludes_living_by_default(isolated: Path) -> None:
+def test_export_gedcom_excludes_living_when_include_living_false(isolated: Path) -> None:
     config = _write_config(isolated)
     _seed_tree(isolated / "data")
     out = isolated / "tree.ged"
@@ -124,7 +126,8 @@ def test_export_json_is_full_canonical_copy(isolated: Path) -> None:
     config = _write_config(isolated)
     _seed_tree(isolated / "data")
     out = isolated / "tree.json"
-    # GEN-131: JSON is unfiltered, so it refuses without the flag.
+    # GEN-131 + Sprint 9: with include_living=false, unfiltered
+    # JSON refuses without the flag.
     refused = runner.invoke(
         app, ["--config", str(config), "export", "--format", "json", "--out", str(out)]
     )

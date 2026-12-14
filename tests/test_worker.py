@@ -83,6 +83,9 @@ def _config(root_id, **overrides):
     # Sprint 8: shipped default is hybrid; these tests exercise
     # the legacy worker judge with a JSON-only fake.
     config.llm.architecture = "test"
+    # Sprint 9: shipped default include_living=true; these tests
+    # assert the guardrail behaviour (include_living=false).
+    config.privacy.include_living = False
     config.tree.root_person_id = root_id
     for key, value in overrides.items():
         setattr(config.research, key, value)
