@@ -1243,3 +1243,15 @@ Next step: owner asks for a specific sprint / story to start.*
 - GEN-170 `privacy.include_living` flag, default true; false
   restores Sprint 8 living-person guardrails.
 - GEN-171 `genealogy claims` listing (discovery for citations).
+
+## Sprint 10 — Narration + parked/blocked view (owner feedback 2026-12-14, done)
+
+- GEN-172 terminal narration everywhere: every CLI command and
+  long-running operation logs what it is doing to stderr per
+  `logging.console_level` / `-v` / `-q` (INFO steps+counts,
+  DEBUG per-item, WARNING quiet; stdout/`--json` clean).
+- GEN-173 parked/blocked task view: `queue --parked/--blocked`
+  (+ `--status`, `--json`) with reason/since/attempts/next
+  retry/hypothesis; reason recorded on park/block (migration
+  007 `status_reason`/`status_since`/`next_retry_at`, legacy
+  due-note fallback); counts in `status`; web UI `/queue`.

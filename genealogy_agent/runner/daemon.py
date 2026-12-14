@@ -261,6 +261,11 @@ class DaemonLoop:
         lock = _DaemonLock(self.logs_dir)
         lock.acquire()  # raises DaemonAlreadyRunning
         results: list[RunResult] = []
+        logger.info(
+            "daemon: loop starting (interval %.0fs, quiet hours %s)",
+            self.config.execution.effective_interval_hours * 3600.0,
+            self.config.execution.effective_quiet_hours or "off",
+        )
         try:
             _stop_path(self.logs_dir).unlink(missing_ok=True)
             _pid_path(self.logs_dir).write_text(
@@ -294,6 +299,10 @@ class DaemonLoop:
                     logger.exception("daemon sprint crashed; continuing")
                 if max_cycles is not None and cycles >= max_cycles:
                     break
+                logger.info(
+                    "daemon: sprint done; sleeping %.0fs until "
+                    "the next sprint", interval,
+                )
                 if self._sleep_checking_stop(interval):
                     break
         finally:

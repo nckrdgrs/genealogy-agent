@@ -426,6 +426,20 @@ class ResearchTask(Base):
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="open")
     due_note: Mapped[str] = mapped_column(Text, nullable=False, default="")
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Why the task is parked/blocked, since when, and when it is
+    # next eligible (Sprint 10, GEN-173, migration 007). Empty /
+    # None for open/in-progress/done tasks. Older rows recorded
+    # the reason only as a [parked: ...] due-note suffix; the
+    # queue view falls back to parsing that.
+    status_reason: Mapped[str] = mapped_column(
+        Text, nullable=False, default=""
+    )
+    status_since: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    next_retry_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, nullable=False
     )

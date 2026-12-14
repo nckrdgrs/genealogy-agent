@@ -461,7 +461,8 @@ class PipelineArchitecture:
         self._sync_counts(context, state)
         if checked.blocked:
             queue_module.set_task_status(
-                store, task.id, "blocked", actor=context.actor
+                store, task.id, "blocked", actor=context.actor,
+                reason=checked.reason,
             )
             store.update_research_task(
                 task.id,

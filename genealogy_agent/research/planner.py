@@ -431,7 +431,10 @@ def plan_tasks(
                     priority=0,
                     due_note=park_note(item.task.due_note, item.park_reason),
                 )
-                store.set_task_status(item.task.id, "parked", actor=actor)
+                store.set_task_status(
+                    item.task.id, "parked", actor=actor,
+                    reason=item.park_reason,
+                )
         else:
             ordered.append(item)
             if item.task.priority != int(round(item.decayed_priority)):
@@ -439,5 +442,9 @@ def plan_tasks(
                     item.task.id,
                     priority=int(round(item.decayed_priority)),
                 )
-        logger.info("planner [%s]: %s", planner.name, item.explanation)
+        logger.debug("planner [%s]: %s", planner.name, item.explanation)
+    logger.info(
+        "planner [%s]: %d task(s) to work, %d parked",
+        planner.name, len(ordered), len(parked),
+    )
     return PlanResult(ordered=ordered, parked=parked, strategy=planner.name)

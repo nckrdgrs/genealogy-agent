@@ -548,7 +548,7 @@ genealogy claims [--person <id>] [--status S] [--type T] [--json]
 genealogy run-once [--max-tasks N] [--task ID] [--json]   # cron entry
 genealogy manual [--max-tasks N] [--task ID] [--json]     # by hand
 genealogy report [--out family.md] [--include-living]     # family report
-genealogy queue [--status open] [--json]
+genealogy queue [--status open] [--parked] [--blocked] [--json]
 genealogy person <id> [--json]
 genealogy search "Thomas Hawthorne" --born 1840-1850 --place Millbrook [--json]
 ```
@@ -630,6 +630,32 @@ logging:
   `genealogy -q run-once` logs at WARNING. They override the
   config value for that run only; using both together is an
   error. `genealogy status` shows the effective console level.
+- **Every command narrates what it is doing** at that verbosity
+  (Sprint 10, GEN-172): at `INFO` each command logs its steps
+  with counts as it works (e.g. `scan-gaps` reports persons
+  examined, gaps by type, tasks created; `run-once` reports
+  each task as it starts/finishes) — no silent multi-second
+  work. At `DEBUG` (`-v`) you also get per-item detail (per
+  person scanned, per task planned, per claim listed). At
+  `WARNING` (`-q`) only warnings/errors appear on stderr, plus
+  the command's final result on stdout. `--json` output stays
+  pure JSON on stdout at every level.
+
+### Parked / blocked tasks (Sprint 10, GEN-173)
+
+`genealogy queue --parked` and `genealogy queue --blocked`
+(both flags together list both; `--status parked|blocked`
+shows the same detail) list each waiting task with its type,
+person, **reason** (budget bound reached, evidence-distance
+limit, endpoint failure, living guard with
+`privacy.include_living: false`, duplicate awaiting review,
+…), since when, attempt count, next retry/eligible time where
+one is known, and its hypothesis. `--json` gives the same rows
+machine-readably. The reason/since/next-retry are recorded on
+the task when it is parked/blocked (migration 007); tasks
+parked before that fall back to the `[parked: ...]` due-note
+suffix. `genealogy status` shows parked/blocked counts, and
+the web UI `/queue` page lists them too.
 
 ## Layout
 

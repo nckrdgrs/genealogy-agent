@@ -1430,6 +1430,70 @@ Built and verified 2026-12-13, from owner validation feedback
   flake/race, still unresolved; not touched by Sprint 9);
   isolated re-runs pass.
 
+## Sprint 10 — Narration + parked/blocked view (GEN-172–173)
+
+Built 2026-12-14, from owner validation feedback 2026-12-14.
+Verification per the owner's new turnaround pipeline
+(2026-12-14): quick smoke only before push (ruff, mypy
+--strict, new + directly affected tests), pushed marked
+unverified so the owner can pull/test in parallel; full suite
++ fresh-extract run after. Smoke results below; full-suite
+result to be appended when it lands.
+
+- **GEN-172 terminal narration everywhere.** Owner: "the
+  scan-gaps should output to the terminal exactly what its
+  doing according to the verbosity level. realistically
+  everything should". Every CLI command (status, llm-smoke,
+  backup, export, seed, import-gedcom, undo-import,
+  import-files, webui, person, queue, search, scan-gaps,
+  duplicates, plan, run-once/manual, d7-harness, daemon
+  start/stop/status/install/enable/disable/uninstall/run,
+  report, claims, citations, unsourced, log, conflicts,
+  undo-audit, review list/actions, score) and the long-running
+  internals (gap scan, planner, worker sprint/task loop,
+  runner, daemon loop) now narrate to stderr via the existing
+  `logging.console_level` / `-v` / `-q` system: INFO =
+  meaningful steps with counts as they happen (scan-gaps:
+  persons examined, gaps by type, tasks created/updated,
+  conflict/duplicate phases), DEBUG = per-item detail (per
+  person scanned, per task planned, per claim/task/pair
+  listed, per file copied/verified), WARNING = warnings/errors
+  plus the final result line on stdout. stdout stays clean;
+  `--json` purity tested. Planner per-task decision lines
+  moved INFO→DEBUG (summary stays INFO) to avoid per-row spam
+  at scale. Web UI startup banner moved print→logger (stderr).
+  One existing test file updated for the renamed status
+  narration line (`status checked` → `status: done`).
+- **GEN-173 parked/blocked task view.** Owner: "need a way to
+  view parked/blocked tasks". `genealogy queue --parked` /
+  `--blocked` (both together = both; `--status parked|blocked`
+  same detail; `--json` rows) list id, type, person, reason,
+  since, attempts, next retry/eligible time, hypothesis, due
+  note, oldest first. Reason/since/next-retry are now recorded
+  on the task at every park/block site (planner distance park,
+  worker budget/attempts/hypotheses-resolved parks with
+  next-try date, living-guard blocks, duplicate-check block,
+  architecture parks via the shared service) — additive
+  migration 007 (`status_reason`, `status_since`,
+  `next_retry_at`); re-opening clears them; audit undo restores
+  them. Pre-007 rows fall back to parsing the `[parked: ...]` /
+  `[blocked: ...]` due-note suffix, since falls back to
+  `updated_at`. `genealogy status` (human + `--json`) shows
+  parked/blocked counts; web UI `/queue` lists them with
+  reasons (living-filtered when include_living is false).
+- Smoke: 15 new tests in test_sprint10 (narration at
+  INFO/DEBUG/WARNING + config level, `--json` purity,
+  representative commands, run-once sprint narration,
+  parked/blocked views + JSON + legacy fallback + status
+  counts + planner reason + web UI + migration 007 on a
+  simulated old DB); directly affected files green
+  (test_logging, test_cli_sprint4, test_queue, test_planner,
+  test_webui, test_cli, test_sprint9, test_sync, test_store:
+  130 passed with test_sprint10; test_worker, test_sprint7a,
+  test_sprint7b, test_sprint6, test_duplicates: 112 passed).
+  Ruff clean, mypy --strict clean (65 files). Expected suite
+  total 579 + 1 skipped once the full run lands.
+
 ## Decisions recorded (conventions the owner may correct)
 
 - Preferred-claim rule: highest confidence, then most recently created,

@@ -28,7 +28,10 @@ nothing the second time.
 from __future__ import annotations
 
 import json
+import logging
 import re
+from datetime import UTC, datetime
+from typing import Any
 
 from genealogy_agent.config import AppConfig, default_config
 from genealogy_agent.research import duplicates as duplicates_module
@@ -43,10 +46,15 @@ __all__ = [
     "base_priority",
     "create_task",
     "duplicate_task_priority",
+    "list_parked_blocked",
     "list_queue",
+    "parked_blocked_row",
     "scan_gaps",
     "set_task_status",
+    "task_status_reason",
 ]
+
+logger = logging.getLogger(__name__)
 
 TASK_TYPES = frozenset(
     {
@@ -144,14 +152,23 @@ def set_task_status(
     status: str,
     *,
     actor: str | None = None,
+    reason: str | None = None,
+    next_retry_at: datetime | None = None,
 ) -> ResearchTask | None:
-    """Set a task's status. Raises ValueError on an unknown status."""
+    """Set a task's status. Raises ValueError on an unknown status.
+
+    ``reason`` / ``next_retry_at`` are recorded for parked/blocked
+    tasks (GEN-173) so the queue view can explain them.
+    """
     if status not in TASK_STATUSES:
         raise ValueError(
             f"unknown task status: {status!r} "
             f"(one of {sorted(TASK_STATUSES)})"
         )
-    return store.set_task_status(task_id, status, actor=actor)
+    return store.set_task_status(
+        task_id, status, actor=actor,
+        reason=reason, next_retry_at=next_retry_at,
+    )
 
 
 def list_queue(
@@ -161,6 +178,70 @@ def list_queue(
     if status is not None and status not in TASK_STATUSES:
         raise ValueError(f"unknown task status: {status!r}")
     return store.list_research_tasks(status=status)
+
+
+_LEGACY_REASON_RE = re.compile(r"\[(?:parked|blocked): ([^\]]*)\]\s*$")
+
+
+def task_status_reason(task: ResearchTask) -> str:
+    """Why a task is parked/blocked (GEN-173).
+
+    The recorded ``status_reason`` wins; rows parked before
+    migration 007 only carry a ``[parked: ...]`` / ``[blocked:
+    ...]`` due-note suffix, which is parsed as a fallback.
+    """
+    if task.status_reason:
+        return task.status_reason
+    match = _LEGACY_REASON_RE.search(task.due_note or "")
+    return match.group(1) if match else ""
+
+
+def parked_blocked_row(
+    store: TreeStore, task: ResearchTask
+) -> dict[str, Any]:
+    """One parked/blocked task as a display/JSON row (GEN-173)."""
+    from genealogy_agent.tree.distance import person_display_name
+
+    person = store.get_person(task.person_id) if task.person_id else None
+    hypotheses = store.list_hypotheses(task.id)
+    since = task.status_since or task.updated_at
+
+    def _iso(value: datetime | None) -> str | None:
+        # SQLite returns naive datetimes; stored values are UTC.
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=UTC)
+        return value.isoformat()
+
+    return {
+        "id": task.id,
+        "type": task.type,
+        "status": task.status,
+        "priority": task.priority,
+        "person_id": task.person_id,
+        "person_name": person_display_name(person) if person else None,
+        "due_note": task.due_note,
+        "reason": task_status_reason(task),
+        "since": _iso(since),
+        "attempts": task.attempts,
+        "next_retry_at": _iso(task.next_retry_at),
+        "hypothesis": hypotheses[0].statement if hypotheses else None,
+    }
+
+
+def list_parked_blocked(
+    store: TreeStore, *, status: str | None = None
+) -> list[dict[str, Any]]:
+    """Parked and/or blocked tasks as rows, oldest-parked first."""
+    wanted = [status] if status else ["parked", "blocked"]
+    rows = [
+        parked_blocked_row(store, task)
+        for one in wanted
+        for task in store.list_research_tasks(status=one)
+    ]
+    rows.sort(key=lambda row: (row["since"] or "", row["id"]))
+    return rows
 
 
 def _live_task_keys(
@@ -198,6 +279,7 @@ def _scan_duplicates(
     :func:`detect_duplicates`).
     """
     created = 0
+    logger.info("scan-gaps: checking for duplicate candidates")
     live_keys = _live_task_keys(store)
     pending_merges = {
         (change.get("keep_person_id"), change.get("remove_person_id"))
@@ -205,7 +287,16 @@ def _scan_duplicates(
         for change in [json.loads(proposal.change_json)]
         if change.get("action") == "merge_persons"
     }
-    for pair in duplicates_module.detect_duplicates(store, config):
+    pairs = duplicates_module.detect_duplicates(store, config)
+    logger.info(
+        "scan-gaps: %d duplicate candidate pair(s) at/above threshold",
+        len(pairs),
+    )
+    for pair in pairs:
+        logger.debug(
+            "scan-gaps: duplicate pair %s vs %s score %s",
+            pair.person_a_id, pair.person_b_id, pair.score,
+        )
         keep_id, remove_id = duplicates_module.choose_keep_remove(
             store, pair.person_a_id, pair.person_b_id
         )
@@ -248,14 +339,32 @@ def scan_gaps(
     counts gaps that already have an open (or in-progress) task.
     """
     app_config = config if config is not None else default_config()
+    persons = store.list_persons()
+    logger.info(
+        "scan-gaps: examining %d person(s) for missing events "
+        "and unsourced facts",
+        len(persons),
+    )
     live_keys = _live_task_keys(store)
     created = 0
     skipped = 0
-    for person in store.list_persons():
+    created_by_type: dict[str, int] = {}
+    gaps_by_type: dict[str, int] = {}
+    for person in persons:
+        logger.debug(
+            "scan-gaps: examining person %s (%s %s)",
+            person.id, person.given_names, person.surname,
+        )
         claims = store.list_claims(subject_id=person.id, subject_kind="person")
         live = [c for c in claims if c.status != "rejected"]
         if not any(c.claim_type == "birth" for c in live):
             note = "missing birth"
+            gaps_by_type["missing_event"] = (
+                gaps_by_type.get("missing_event", 0) + 1
+            )
+            logger.debug(
+                "scan-gaps: gap missing_event for %s: %s", person.id, note
+            )
             if ("missing_event", person.id, note) in live_keys:
                 skipped += 1
             else:
@@ -265,10 +374,19 @@ def scan_gaps(
                 )
                 live_keys.add(("missing_event", person.id, note))
                 created += 1
+                created_by_type["missing_event"] = (
+                    created_by_type.get("missing_event", 0) + 1
+                )
         if person.status == "deceased" and not any(
             c.claim_type == "death" for c in live
         ):
             note = "missing death"
+            gaps_by_type["missing_event"] = (
+                gaps_by_type.get("missing_event", 0) + 1
+            )
+            logger.debug(
+                "scan-gaps: gap missing_event for %s: %s", person.id, note
+            )
             if ("missing_event", person.id, note) in live_keys:
                 skipped += 1
             else:
@@ -278,12 +396,22 @@ def scan_gaps(
                 )
                 live_keys.add(("missing_event", person.id, note))
                 created += 1
+                created_by_type["missing_event"] = (
+                    created_by_type.get("missing_event", 0) + 1
+                )
         for claim in live:
             if claim.status not in ("approved", "preferred"):
                 continue
             if store.list_citations(claim_id=claim.id):
                 continue
             note = f"unsourced {claim.claim_type} claim"
+            gaps_by_type["unsourced_fact"] = (
+                gaps_by_type.get("unsourced_fact", 0) + 1
+            )
+            logger.debug(
+                "scan-gaps: gap unsourced_fact for %s: %s (claim %s)",
+                person.id, note, claim.id,
+            )
             if ("unsourced_fact", person.id, note) in live_keys:
                 skipped += 1
             else:
@@ -293,8 +421,31 @@ def scan_gaps(
                 )
                 live_keys.add(("unsourced_fact", person.id, note))
                 created += 1
+                created_by_type["unsourced_fact"] = (
+                    created_by_type.get("unsourced_fact", 0) + 1
+                )
+    logger.info(
+        "scan-gaps: %d person(s) examined, gaps by type %s, "
+        "%d task(s) created so far, %d already tracked",
+        len(persons), gaps_by_type or "{}", created, skipped,
+    )
+    logger.info("scan-gaps: syncing conflict tasks")
     synced = conflicts_module.sync_conflict_tasks(store)
+    logger.info(
+        "scan-gaps: conflict tasks %d created, %d resolved",
+        synced["created"], synced["resolved"],
+    )
     duplicates_created = _scan_duplicates(store, app_config, actor=actor)
+    if duplicates_created:
+        created_by_type["duplicate_review"] = duplicates_created
+    if synced["created"]:
+        created_by_type["conflict"] = synced["created"]
+    logger.info(
+        "scan-gaps: done — %d task(s) created %s, %d already "
+        "tracked, %d conflict(s) resolved",
+        created + duplicates_created + synced["created"],
+        created_by_type or "{}", skipped, synced["resolved"],
+    )
     return {
         "created": created,
         "skipped": skipped,

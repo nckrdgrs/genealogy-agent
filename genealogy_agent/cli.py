@@ -58,13 +58,17 @@ Commands:
 Terminal log verbosity comes from ``logging.console_level`` in
 config (default INFO, stderr only; GEN-164); ``-v``/``--verbose``
 (DEBUG) and ``-q``/``--quiet`` (WARNING) override it per run
-(GEN-165). File logging is unchanged either way.
+(GEN-165). File logging is unchanged either way. Every command
+narrates what it is doing on stderr at that verbosity (Sprint 10,
+GEN-172): INFO = steps with counts, DEBUG = per-item detail,
+WARNING = warnings/errors plus the final result on stdout.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import shutil
 from datetime import UTC, datetime
@@ -138,6 +142,13 @@ app = typer.Typer(
     no_args_is_help=False,
 )
 console = Console()
+
+# Terminal narration (Sprint 10, GEN-172): every command logs what
+# it is doing to stderr via this logger — INFO for meaningful
+# steps with counts, DEBUG for per-item detail. The console
+# handler level comes from logging.console_level / -v / -q
+# (GEN-164/165); stdout stays clean for --json and reports.
+logger = logging.getLogger(__name__)
 
 # Per-run console verbosity override from -v/-q (GEN-165), set by
 # the app callback; None = use logging.console_level from config.
@@ -267,6 +278,8 @@ def _status_payload(
                 config.execution.effective_max_sprint_minutes,
             "quiet_hours": config.execution.effective_quiet_hours,
         },
+        "parked_tasks": (tree_stats or {}).get("parked_tasks", 0),
+        "blocked_tasks": (tree_stats or {}).get("blocked_tasks", 0),
         "daemon": {
             "running": daemon_status(logs_dir).running,
             "pid": daemon_status(logs_dir).pid,
@@ -324,6 +337,13 @@ def _print_status(payload: dict[str, Any], as_json: bool) -> None:
                 stats.get("claims_by_status", {}),
                 stats.get("open_tasks", 0),
                 stats.get("pending_proposals", 0),
+            )
+        )
+        console.print(
+            "Parked tasks: {}  Blocked tasks: {} "
+            "(view: genealogy queue --parked / --blocked)".format(
+                stats.get("parked_tasks", 0),
+                stats.get("blocked_tasks", 0),
             )
         )
         console.print(f"Sync: {payload.get('sync_status') or 'unknown'}")
@@ -421,10 +441,11 @@ def _callback(
 def _run_status(config: Path | None, as_json: bool) -> None:
     app_config = _load_app_config(config)
     config_path = config or find_config_file()
-    logger, run_id, _run_dir = _setup_logging(app_config)
+    _logger, run_id, _run_dir = _setup_logging(app_config)
+    logger.info("status: reading tree stats and queue depth")
     payload = _status_payload(app_config, config_path, run_id)
     _print_status(payload, as_json)
-    logger.info("status checked tree_seeded=%s", payload["tree_seeded"])
+    logger.info("status: done (tree_seeded=%s)", payload["tree_seeded"])
 
 
 @app.command()
@@ -464,6 +485,11 @@ def llm_smoke(
             "your model + endpoint, then run this again."
         )
         raise typer.Exit(code=1)
+    logger.info(
+        "llm-smoke: sending one prompt to %s model %s at %s",
+        llm.provider, llm.model, llm.base_url,
+    )
+    logger.debug("llm-smoke: prompt %r", prompt)
     console.print(
         f"LLM smoke test: provider={llm.provider} "
         f"base_url={llm.base_url} model={llm.model}"
@@ -474,6 +500,7 @@ def llm_smoke(
     except LLMError as exc:
         console.print(f"[red]LLM smoke test failed:[/red] {exc}")
         raise typer.Exit(code=1) from exc
+    logger.info("llm-smoke: reply received (%d chars)", len(reply))
     console.print(f"LLM replied ({len(reply)} chars): {reply[:500]}")
     console.print(f"run_id: {run_id}")
 
@@ -511,6 +538,8 @@ def backup(
     )
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     dest = out or (data_dir / "backups" / stamp)
+    logger.info("backup: writing canonical files, then copying %s to %s",
+                data_dir, dest)
     # Audit in the table (GEN-159), recorded before the copy so the
     # backup contains its own entry; checkpoint folds the WAL into
     # tree.db so the single-file copy is current (GEN-156).
@@ -538,6 +567,7 @@ def backup(
             and dest_resolved.is_relative_to(entry.resolve())
         ):
             continue
+        logger.debug("backup: copying %s", entry.name)
         if entry.is_dir():
             shutil.copytree(entry, dest / entry.name, dirs_exist_ok=True)
         elif entry.is_file():
@@ -549,6 +579,7 @@ def backup(
         shutil.copytree(evidence_src, dest / "evidence", dirs_exist_ok=True)
     # Manifest + verification: every copied file hashed, then the
     # hashes re-checked, so a truncated copy is caught now.
+    logger.info("backup: copy done; hashing files for the manifest")
     manifest_files: dict[str, dict[str, Any]] = {}
     for path in sorted(dest.rglob("*")):
         if path.is_file() and path.name != "manifest.json":
@@ -556,7 +587,11 @@ def backup(
             manifest_files[str(path.relative_to(dest))] = {
                 "sha256": digest, "bytes": path.stat().st_size,
             }
+    logger.info(
+        "backup: verifying %d file hash(es)", len(manifest_files)
+    )
     for relative, info in manifest_files.items():
+        logger.debug("backup: verifying %s", relative)
         copied = dest / relative
         if hashlib.sha256(copied.read_bytes()).hexdigest() != info["sha256"]:
             console.print(f"[red]Backup verification failed: {relative}[/red]")
@@ -577,6 +612,10 @@ def backup(
         "[yellow]warning:[/yellow] this backup contains the full "
         "tree, including possibly-living persons — store it like "
         "the data itself (encrypted/offline if it leaves this machine)."
+    )
+    logger.info(
+        "backup: done — %d files written to %s, hashes verified",
+        len(manifest_files), dest,
     )
     console.print(
         f"Backup written to {dest} "
@@ -638,6 +677,10 @@ def export(
             "[yellow]warning:[/yellow] include_living_in_exports is "
             "on in config; living persons are included."
         )
+    logger.info(
+        "export: building %s export (include_living=%s) for %s",
+        format_, include, out,
+    )
     store = TreeStore(
         data_dir, auto_sync=False,
         cutoff_years=app_config.privacy.living_cutoff_years,
@@ -662,6 +705,9 @@ def export(
             "out": str(out),
             "include_living": include,
         },
+    )
+    logger.info(
+        "export: done — %d bytes written to %s", len(text), out
     )
     console.print(f"Exported {format_} to {out} (include_living={include})")
 
@@ -709,6 +755,10 @@ def seed(
                 "existing tree."
             )
             raise typer.Exit(code=1)
+    logger.info(
+        "seed: %s", "interactive prompts" if interactive
+        else f"reading seed file {seed_file}"
+    )
     if interactive:
         data = interactive_seed_data()
     else:
@@ -742,6 +792,11 @@ def seed(
             "families": result.families_created,
             "claims": result.claims_created,
         },
+    )
+    logger.info(
+        "seed: done — %d persons, %d families, %d claims",
+        result.persons_created, result.families_created,
+        result.claims_created,
     )
     console.print(
         f"Seeded {result.persons_created} persons, "
@@ -782,6 +837,7 @@ def import_gedcom_cmd(
         include_living=app_config.privacy.include_living,
         evidence_dir=app_config.paths.evidence_dir,
     )
+    logger.info("import-gedcom: importing %s", gedcom_file)
     try:
         result = import_gedcom(store, gedcom_file)
     except (FileNotFoundError, ValueError) as exc:
@@ -793,6 +849,12 @@ def import_gedcom_cmd(
         entity_id="tree",
         actor="import",
         after=result.summary(),
+    )
+    logger.info(
+        "import-gedcom: done — %d persons created, %d reused, "
+        "%d claims, %d warning(s)",
+        result.persons_created, result.persons_reused,
+        result.claims_created, len(result.warnings),
     )
     console.print(
         f"Imported {result.persons_created} persons "
@@ -829,6 +891,7 @@ def undo_import_cmd(
         include_living=app_config.privacy.include_living,
         evidence_dir=app_config.paths.evidence_dir,
     )
+    logger.info("undo-import: undoing import run %s", import_run_id)
     try:
         result = undo_import_run(store, import_run_id)
     except ValueError as exc:
@@ -840,6 +903,10 @@ def undo_import_cmd(
         entity_id="tree",
         actor="user",
         after={"import_run_id": import_run_id, "deleted": result.deleted},
+    )
+    logger.info(
+        "undo-import: done — deleted %s, kept %d item(s)",
+        result.deleted, len(result.skipped),
     )
     console.print(f"Undid import {import_run_id}: {result.deleted}")
     for skipped in result.skipped:
@@ -868,8 +935,10 @@ def import_files_cmd(
         include_living=app_config.privacy.include_living,
         evidence_dir=app_config.paths.evidence_dir,
     )
+    logger.info("import-files: importing %d file(s)", len(files))
     failed = 0
     for file_path in files:
+        logger.info("import-files: %s", file_path.name)
         try:
             result = import_local_file(store, file_path)
         except (FileNotFoundError, ValueError) as exc:
@@ -896,6 +965,10 @@ def import_files_cmd(
         entity_id="tree",
         actor="import",
         after={"files": [str(f) for f in files], "failed": failed},
+    )
+    logger.info(
+        "import-files: done — %d imported, %d failed",
+        len(files) - failed, failed,
     )
     if failed:
         raise typer.Exit(code=1)
@@ -933,6 +1006,11 @@ def webui(
             "[yellow]No tree seeded yet[/yellow] — the UI will open empty. "
             "Seed first with `genealogy seed`."
         )
+    logger.info(
+        "webui: starting local review UI on http://%s:%d/queue "
+        "(Ctrl-C to stop)",
+        LOCALHOST, port or app_config.webui.port,
+    )
     run_webui(
         data_dir,
         port=port or app_config.webui.port,
@@ -946,6 +1024,7 @@ def webui(
         logs_dir=app_config.paths.logs_dir,
         runner_factory=lambda store: _build_runner(app_config, store),
     )
+    logger.info("webui: stopped")
     console.print(f"Web UI stopped (run {run_id}).")
 
 
@@ -996,6 +1075,11 @@ def _run_sprint_cli(
     _, run_id, _run_dir = _setup_logging(app_config)
     data_dir = Path(app_config.paths.data_dir)
     _require_tree(data_dir)
+    logger.info(
+        "%s: starting sprint (max_tasks=%s%s)",
+        mode, max_tasks if max_tasks is not None else "config default",
+        f", task={task_id}" if task_id else "",
+    )
     store = _open_store(app_config, auto_sync=True)
     runner = _build_runner(app_config, store)
     try:
@@ -1006,6 +1090,16 @@ def _run_sprint_cli(
     finally:
         runner.close()
     summary = result.summary
+    logger.info(
+        "%s: sprint done — attempted %s, done %s, parked %s, "
+        "blocked %s, findings %s, proposals %s, errors %s; "
+        "report %s",
+        mode, summary.get("tasks_attempted", 0),
+        summary.get("tasks_done", 0), summary.get("tasks_parked", 0),
+        summary.get("tasks_blocked", 0), summary.get("findings", 0),
+        summary.get("proposals", 0), summary.get("errors", 0),
+        result.report_path,
+    )
     if as_json:
         console.print_json(json.dumps({
             "run_id": result.run_id,
@@ -1058,6 +1152,7 @@ def person(
     _, _run_id, _run_dir = _setup_logging(app_config)
     data_dir = Path(app_config.paths.data_dir)
     _require_tree(data_dir)
+    logger.info("person: loading person %s", person_id)
     store = _open_store(app_config)
     row = store.get_person(person_id)
     if row is None:
@@ -1068,6 +1163,15 @@ def person(
             console.print(f"[red]No such person: {person_id}[/red]")
         raise typer.Exit(code=1)
     claims = store.list_claims(subject_id=person_id, subject_kind="person")
+    logger.info(
+        "person: %s has %d claim(s)", person_display_name(row), len(claims)
+    )
+    for claim in claims:
+        logger.debug(
+            "person: claim %s %s %s [%s]",
+            claim.id, claim.claim_type,
+            claim.value_raw or claim.date_raw, claim.status,
+        )
     private = is_possibly_living(
         row, claims, cutoff_years=app_config.privacy.living_cutoff_years
     ) and not _include_living(app_config, include_living)
@@ -1141,23 +1245,84 @@ def queue(
         "--status",
         help="Which tasks to list: open | in_progress | done | parked | blocked | all.",
     ),
+    parked: bool = typer.Option(
+        False, "--parked",
+        help="Parked tasks with reason, since, attempts, next retry.",
+    ),
+    blocked: bool = typer.Option(
+        False, "--blocked",
+        help="Blocked tasks with reason, since, attempts, next retry.",
+    ),
     as_json: bool = typer.Option(
         False, "--json", help="Machine-readable JSON output (GEN-122).",
     ),
 ) -> None:
-    """List research tasks by priority (GEN-040/122)."""
+    """List research tasks by priority (GEN-040/122).
+
+    ``--parked`` / ``--blocked`` (GEN-173) show why each such
+    task is waiting: reason, since when, attempts, next
+    retry/eligible time, and its hypothesis. Both flags together
+    list parked and blocked. ``--status parked|blocked`` shows
+    the same detail.
+    """
     obj = ctx.obj or {}
     app_config = _load_app_config(obj.get("config"))
     _, _run_id, _run_dir = _setup_logging(app_config)
     data_dir = Path(app_config.paths.data_dir)
     _require_tree(data_dir)
     store = _open_store(app_config)
+    if parked or blocked or status in ("parked", "blocked"):
+        wanted_status = (
+            None if (parked and blocked)
+            else "parked" if (parked or status == "parked")
+            else "blocked"
+        )
+        label = wanted_status or "parked/blocked"
+        logger.info("queue: listing %s tasks with reasons", label)
+        rows = queue_module.list_parked_blocked(store, status=wanted_status)
+        logger.info("queue: %d %s task(s)", len(rows), label)
+        if as_json:
+            console.print_json(
+                _clean(store, app_config, json.dumps(rows))
+            )
+            return
+        if not rows:
+            console.print(f"No {label} research tasks.")
+            return
+        for row in rows:
+            logger.debug(
+                "queue: %s task %s (%s) reason=%r",
+                row["status"], row["id"], row["type"], row["reason"],
+            )
+            who = f" — {row['person_name']}" if row["person_name"] else ""
+            console.print(_clean(store, app_config,
+                f"  [{row['status']}] ({row['type']}) {row['id']}{who}"
+            ))
+            console.print(_clean(store, app_config,
+                f"      reason: {row['reason'] or '(none recorded)'}"
+            ))
+            console.print(
+                f"      since: {row['since'] or 'unknown'}  "
+                f"attempts: {row['attempts']}  "
+                f"next retry: {row['next_retry_at'] or 'when re-planned / unblocked'}"
+            )
+            if row["hypothesis"]:
+                console.print(_clean(store, app_config,
+                    f"      hypothesis: {row['hypothesis']}"
+                ))
+            if row["due_note"]:
+                console.print(_clean(store, app_config,
+                    f"      note: {row['due_note']}"
+                ))
+        return
+    logger.info("queue: listing %s tasks by priority", status)
     wanted = None if status == "all" else status
     try:
         tasks = queue_module.list_queue(store, status=wanted)
     except ValueError as exc:
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(code=2) from exc
+    logger.info("queue: %d %s task(s)", len(tasks), status)
     if as_json:
         rows = []
         for task in tasks:
@@ -1175,6 +1340,15 @@ def queue(
                 ),
                 "due_note": task.due_note,
                 "attempts": task.attempts,
+                "reason": queue_module.task_status_reason(task),
+                "since": (
+                    (task.status_since or task.updated_at).isoformat()
+                    if task.status in ("parked", "blocked") else None
+                ),
+                "next_retry_at": (
+                    task.next_retry_at.isoformat()
+                    if task.next_retry_at else None
+                ),
             })
         console.print_json(_clean(store, app_config, json.dumps(rows)))
         return
@@ -1182,6 +1356,10 @@ def queue(
         console.print(f"No {status} research tasks.")
         return
     for task in tasks:
+        logger.debug(
+            "queue: task %s (%s) %s priority %s",
+            task.id, task.type, task.status, task.priority,
+        )
         who = ""
         if task.person_id:
             person_row = store.get_person(task.person_id)
@@ -1230,10 +1408,21 @@ def search(
             raise typer.Exit(code=2)
         lo = int(match.group(1))
         born_years = (lo, int(match.group(2)) if match.group(2) else lo)
+    logger.info(
+        "search: searching local tree for %r%s%s",
+        name, f" born {born}" if born else "",
+        f" place {place!r}" if place else "",
+    )
     tokens = [t for t in normalise_name(name).split() if t]
     place_norm = normalise_place(place) if place else ""
     results: list[dict[str, Any]] = []
-    for person_row in store.list_persons():
+    all_persons = store.list_persons()
+    logger.info("search: examining %d person(s)", len(all_persons))
+    for person_row in all_persons:
+        logger.debug(
+            "search: checking %s (%s %s)",
+            person_row.id, person_row.given_names, person_row.surname,
+        )
         claims = store.list_claims(
             subject_id=person_row.id, subject_kind="person"
         )
@@ -1283,6 +1472,7 @@ def search(
             "places": sorted({c.place_raw for c in claims if c.place_raw}),
         })
     results.sort(key=lambda r: r["name"])
+    logger.info("search: %d match(es)", len(results))
     if as_json:
         console.print_json(json.dumps(results))
         return
@@ -1306,8 +1496,10 @@ def scan_gaps(ctx: typer.Context) -> None:
     _, _run_id, _run_dir = _setup_logging(app_config)
     data_dir = Path(app_config.paths.data_dir)
     _require_tree(data_dir)
+    logger.info("scan-gaps: starting gap scan")
     store = _open_store(app_config, auto_sync=True)
     result = queue_module.scan_gaps(store, config=app_config, actor="user")
+    logger.info("scan-gaps: done — %s", result)
     console.print(
         f"Gap scan: {result['created']} tasks created, "
         f"{result['skipped']} already tracked, "
@@ -1356,6 +1548,10 @@ def duplicates(
         except LLMError as exc:
             console.print(f"[red]LLM judge unavailable: {exc}[/red]")
             raise typer.Exit(code=1) from exc
+    logger.info(
+        "duplicates: scanning for candidate pairs (method=%s, judge=%s)",
+        app_config.duplicates.method, judge,
+    )
     try:
         pairs = duplicates_module.detect_duplicates(
             store, app_config, llm_client=llm_client
@@ -1363,10 +1559,15 @@ def duplicates(
     finally:
         if llm_client is not None:
             llm_client.close()
+    logger.info("duplicates: %d candidate pair(s)", len(pairs))
     if not pairs:
         console.print("No duplicate candidates at or above the review threshold.")
         return
     for pair in pairs:
+        logger.debug(
+            "duplicates: pair %s vs %s score %s factors %s",
+            pair.person_a_id, pair.person_b_id, pair.score, pair.factors,
+        )
         person_a = store.get_person(pair.person_a_id)
         person_b = store.get_person(pair.person_b_id)
         name_a = (
@@ -1418,13 +1619,24 @@ def plan(
     except ValueError as exc:
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(code=2) from exc
+    logger.info(
+        "plan: re-checking parked tasks, then ordering the queue "
+        "with strategy %s", app_config.research.strategy,
+    )
     reopened = reprioritise(store, app_config)
     if reopened:
         console.print(f"Re-opened {len(reopened)} parked task(s) back in range.")
     tasks = store.list_research_tasks(status="open") + store.list_research_tasks(
         status="in_progress"
     )
+    logger.info("plan: scoring %d open/in-progress task(s)", len(tasks))
     result = plan_tasks(store, tasks, app_config, actor="user")
+    logger.info(
+        "plan: %d task(s) to work, %d parked",
+        len(result.ordered), len(result.parked),
+    )
+    for scored in result.ordered + result.parked:
+        logger.debug("plan: %s", explain_pick(scored))
     # Note: no square brackets in this line — Rich would eat them as markup.
     console.print(
         f"Planner ({planner.name}) — {len(result.ordered)} task(s) to work, "
@@ -1555,9 +1767,18 @@ def d7_harness(
             raise typer.Exit(code=2)
         client = build_llm_client(llm)
         factory = lambda: client  # noqa: E731 - one shared client
+    logger.info(
+        "d7-harness: running %d repeat(s) per architecture "
+        "(smoke=%s, fake=%s, seed=%d) — this can take a while",
+        repeats, smoke, fake, seed,
+    )
     result = run_harness(
         repeats=repeats, smoke=smoke, llm_factory=factory,
         fake=fake, out_path=out, seed=seed,
+    )
+    logger.info(
+        "d7-harness: done — report %s, recommended %s",
+        result.report_path, result.decision.get("recommended_default"),
     )
     recommended = result.decision.get("recommended_default")
     applied = False
@@ -1635,6 +1856,7 @@ def daemon_start(ctx: typer.Context) -> None:
     _setup_logging(app_config)
     _require_tree(Path(app_config.paths.data_dir))
     config_path = obj.get("config") or find_config_file()
+    logger.info("daemon: starting detached daemon")
     try:
         status = start_daemon(
             logs_dir=app_config.paths.logs_dir,
@@ -1645,6 +1867,7 @@ def daemon_start(ctx: typer.Context) -> None:
     except (DaemonAlreadyRunning, RuntimeError) as exc:
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(code=1) from exc
+    logger.info("daemon: started (pid %s)", status.pid)
     console.print(
         f"Daemon started (pid {status.pid}); interval "
         f"{app_config.execution.effective_interval_hours}h, quiet hours "
@@ -1659,6 +1882,7 @@ def daemon_stop(ctx: typer.Context) -> None:
     obj = ctx.obj or {}
     app_config = _load_app_config(obj.get("config"))
     _setup_logging(app_config)
+    logger.info("daemon: stopping daemon (graceful, then signal)")
     try:
         status = stop_daemon(app_config.paths.logs_dir)
     except RuntimeError as exc:
@@ -1681,8 +1905,15 @@ def daemon_status_cmd(
     obj = ctx.obj or {}
     app_config = _load_app_config(obj.get("config"))
     _setup_logging(app_config)
+    logger.info("daemon: checking daemon + service status")
     status = daemon_status(app_config.paths.logs_dir)
     service = daemon_service_status()
+    logger.info(
+        "daemon: running=%s pid=%s service installed=%s "
+        "enabled=%s active=%s",
+        status.running, status.pid, service.installed,
+        service.enabled, service.active,
+    )
     if as_json:
         console.print_json(json.dumps({
             "running": status.running, "pid": status.pid,
@@ -1732,6 +1963,7 @@ def _daemon_service_cmd(ctx: typer.Context, action: str) -> None:
     app_config = _load_app_config(obj.get("config"))
     _setup_logging(app_config)
     config_path = obj.get("config") or find_config_file()
+    logger.info("daemon: service %s", action)
     try:
         if action == "install":
             path = install_daemon_service(
@@ -1801,6 +2033,12 @@ def daemon_run(ctx: typer.Context) -> None:
     app_config = _load_app_config(obj.get("config"))
     _setup_logging(app_config)
     _require_tree(Path(app_config.paths.data_dir))
+    logger.info(
+        "daemon: foreground loop starting (interval %sh, "
+        "quiet hours %s)",
+        app_config.execution.effective_interval_hours,
+        app_config.execution.effective_quiet_hours or "off",
+    )
     store = _open_store(app_config, auto_sync=True)
     runner = _build_runner(app_config, store)
     loop = DaemonLoop(
@@ -1840,11 +2078,15 @@ def report(
     _require_tree(Path(app_config.paths.data_dir))
     store = _open_store(app_config)
     include = _include_living(app_config, include_living)
+    logger.info(
+        "report: building family report (include_living=%s)", include
+    )
     text = family_report_markdown(
         store, include_living=include,
         cutoff_years=app_config.privacy.living_cutoff_years,
     )
     text = _clean(store, app_config, text, include_living=include)
+    logger.info("report: done — %d chars", len(text))
     if out is not None:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(text, encoding="utf-8")
@@ -1892,6 +2134,10 @@ def claims(
     _require_tree(data_dir)
     store = _open_store(app_config)
     include = _include_living(app_config, include_living)
+    logger.info(
+        "claims: listing claims (person=%s status=%s type=%s limit=%d)",
+        person_id or "any", status or "any", claim_type or "any", limit,
+    )
     rows = store.list_claims(
         subject_id=person_id,
         subject_kind="person" if person_id else None,
@@ -1938,6 +2184,15 @@ def claims(
         })
         if len(out) >= limit:
             break
+    logger.info(
+        "claims: %d claim(s) matched, showing %d", len(rows), len(out)
+    )
+    for row in out:
+        logger.debug(
+            "claims: %s %s %s [%s]",
+            row["id"], row["claim_type"], row["value"] or row["date"],
+            row["status"],
+        )
     if as_json:
         console.print_json(_clean(
             store, app_config, json.dumps(out), include_living=include,
@@ -1971,12 +2226,14 @@ def citations(
     _, _run_id, _run_dir = _setup_logging(app_config)
     data_dir = Path(app_config.paths.data_dir)
     _require_tree(data_dir)
+    logger.info("citations: loading citations for claim %s", claim_id)
     store = _open_store(app_config)
     claim = store.get_claim(claim_id)
     if claim is None:
         console.print(f"[red]No such claim: {claim_id}[/red]")
         raise typer.Exit(code=1)
     details = citations_module.claim_citation_detail(store, claim_id)
+    logger.info("citations: %d citation(s)", len(details))
     if not details:
         console.print(f"Claim {claim_id} is unsourced (0 citations).")
         return
@@ -2002,7 +2259,9 @@ def unsourced(ctx: typer.Context) -> None:
     data_dir = Path(app_config.paths.data_dir)
     _require_tree(data_dir)
     store = _open_store(app_config)
+    logger.info("unsourced: scanning claims for missing citations")
     rows = citations_module.list_unsourced_claims(store)
+    logger.info("unsourced: %d unsourced claim(s)", len(rows))
     if not rows:
         console.print("No unsourced claims.")
         return
@@ -2036,6 +2295,10 @@ def log(
     data_dir = Path(app_config.paths.data_dir)
     _require_tree(data_dir)
     store = _open_store(app_config)
+    logger.info(
+        "log: building research log for %s",
+        f"person {person_id}" if person_id else f"claim {claim_id}",
+    )
     try:
         text = research_log_module.export_log_markdown(
             store, person_id=person_id, claim_id=claim_id
@@ -2061,8 +2324,17 @@ def conflicts(ctx: typer.Context) -> None:
     data_dir = Path(app_config.paths.data_dir)
     _require_tree(data_dir)
     store = _open_store(app_config)
+    logger.info("conflicts: scanning for direct contradictions")
     found = conflicts_module.detect_conflicts(store)
+    logger.info(
+        "conflicts: %d contradiction(s); syncing conflict tasks",
+        len(found),
+    )
     synced = conflicts_module.sync_conflict_tasks(store)
+    logger.info(
+        "conflicts: tasks %d created, %d resolved",
+        synced["created"], synced["resolved"],
+    )
     if not found:
         console.print("No direct contradictions found.")
         return
@@ -2095,6 +2367,7 @@ def undo_audit_cmd(
     _, _run_id, _run_dir = _setup_logging(app_config)
     data_dir = Path(app_config.paths.data_dir)
     _require_tree(data_dir)
+    logger.info("undo-audit: reverting audit entry %s", audit_id)
     store = _open_store(app_config, auto_sync=True)
     try:
         result = store.revert_audit_entry(audit_id, actor="user")
@@ -2124,7 +2397,9 @@ def _review_list(ctx: typer.Context) -> None:
     data_dir = Path(app_config.paths.data_dir)
     _require_tree(data_dir)
     store = _open_store(app_config)
+    logger.info("review: listing pending proposals")
     proposals = store.list_proposals(status="pending")
+    logger.info("review: %d pending proposal(s)", len(proposals))
     if not proposals:
         console.print("No pending proposals.")
         return
@@ -2163,6 +2438,9 @@ def _review_action_cmd(action: str) -> Any:
             except json.JSONDecodeError as exc:
                 console.print(f"[red]--edits must be JSON:[/red] {exc}")
                 raise typer.Exit(code=2) from exc
+        logger.info(
+            "review: applying %s to proposal %s", action, proposal_id
+        )
         try:
             result = review_module.review_action(
                 store,
@@ -2176,6 +2454,9 @@ def _review_action_cmd(action: str) -> Any:
         except ValueError as exc:
             console.print(f"[red]Review failed:[/red] {exc}")
             raise typer.Exit(code=1) from exc
+        logger.info(
+            "review: proposal %s -> %s", proposal_id, result["status"]
+        )
         console.print(
             f"Proposal {proposal_id}: {result['status']}"
             + (f" — applied {result['applied']}" if result["applied"] else "")
@@ -2192,7 +2473,6 @@ review_app.command("keep-separate")(_review_action_cmd("keep_separate"))
 review_app.command("edit")(_review_action_cmd("approve_with_edit"))
 
 
-@app.command()
 @app.command()
 def score(
     ctx: typer.Context,
@@ -2212,6 +2492,7 @@ def score(
     _, _run_id, _run_dir = _setup_logging(app_config)
     data_dir = Path(app_config.paths.data_dir)
     _require_tree(data_dir)
+    logger.info("score: loading stored score for finding %s", finding_id)
     store = _open_store(app_config)
     finding = store.get_finding(finding_id)
     if finding is None:

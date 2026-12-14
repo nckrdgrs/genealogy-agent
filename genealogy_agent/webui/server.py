@@ -8,6 +8,7 @@ not a setting, so no config value can accidentally expose it.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,8 @@ from genealogy_agent.tree.store import TreeStore
 from genealogy_agent.webui.app import create_app
 
 __all__ = ["DEFAULT_PORT", "LOCALHOST", "run_webui"]
+
+logger = logging.getLogger(__name__)
 
 LOCALHOST = "127.0.0.1"
 DEFAULT_PORT = 8000
@@ -57,6 +60,10 @@ def run_webui(
         logs_dir=logs_dir,
         runner_factory=runner_factory,
     )
-    print(f"Genealogy agent web UI — local only: http://{LOCALHOST}:{port}/queue")
-    print("No login in v1: anyone on this machine can reach it, no one else can.")
+    logger.info(
+        "webui: serving local only at http://%s:%d/queue "
+        "(no login in v1: anyone on this machine can reach it, "
+        "no one else can)",
+        LOCALHOST, port,
+    )
     uvicorn.run(app, host=LOCALHOST, port=port)

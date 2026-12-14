@@ -102,6 +102,11 @@ class SharedRunner:
         }
         note = ""
         worker: Worker | None = None
+        logger.info(
+            "run %s (%s): sprint starting (cap %d task(s), "
+            "architecture %s)",
+            run_id, mode, cap, self.config.llm.architecture,
+        )
         try:
             # Construction validates llm.architecture (Sprint 7a):
             # a not-yet-implemented architecture must land in the

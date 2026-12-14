@@ -48,6 +48,7 @@ from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse
 
 from genealogy_agent.config import AppConfig
+from genealogy_agent.research import queue as queue_module
 from genealogy_agent.research.scoring import confidence_band
 from genealogy_agent.runner.reports import list_run_reports, run_report_path
 from genealogy_agent.tree import citations as citations_module
@@ -345,9 +346,26 @@ def create_app(
             if c.subject_kind == "person"
             and (include_living or c.subject_id not in living)
         ]
+        # Parked/blocked research tasks with reasons (GEN-173).
+        show_living = include_living or app.state.include_living
+        task_rows = [
+            {
+                **row,
+                "person_name": clean(
+                    row["person_name"] or "", include_living
+                ),
+                "reason": clean(row["reason"], include_living),
+                "hypothesis": clean(
+                    row["hypothesis"] or "", include_living
+                ),
+            }
+            for row in queue_module.list_parked_blocked(store)
+            if show_living or row["person_id"] not in living
+        ]
         return templates.render_queue_page(
             rows,
             conflict_rows,
+            task_rows=task_rows,
             status_filter=status,
             person_filter=person,
             min_confidence=min_confidence,

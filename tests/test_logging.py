@@ -301,8 +301,8 @@ def test_status_json_stdout_unpolluted_logs_on_stderr(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
     payload = json.loads(result.stdout)  # stdout is pure JSON
     assert payload["console_log_level"] == "INFO"
-    assert "status checked" not in result.stdout
-    assert "status checked" in result.stderr
+    assert "status: done" not in result.stdout
+    assert "status: done" in result.stderr
 
 
 def test_status_honours_config_off(tmp_path: Path) -> None:
@@ -311,7 +311,7 @@ def test_status_honours_config_off(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
     payload = json.loads(result.stdout)
     assert payload["console_log_level"] == "OFF"
-    assert "status checked" not in result.stderr
+    assert "status: done" not in result.stderr
 
 
 def test_quiet_flag_overrides_config(tmp_path: Path) -> None:
@@ -322,7 +322,7 @@ def test_quiet_flag_overrides_config(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
     payload = json.loads(result.stdout)
     assert payload["console_log_level"] == "WARNING"
-    assert "status checked" not in result.stderr  # INFO suppressed
+    assert "status: done" not in result.stderr  # INFO suppressed
 
 
 def test_verbose_flag_overrides_config_off(tmp_path: Path) -> None:
@@ -333,7 +333,7 @@ def test_verbose_flag_overrides_config_off(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
     payload = json.loads(result.stdout)
     assert payload["console_log_level"] == "DEBUG"
-    assert "status checked" in result.stderr
+    assert "status: done" in result.stderr
 
 
 def test_verbose_and_quiet_together_rejected(tmp_path: Path) -> None:

@@ -1289,14 +1289,37 @@ class TreeStore:
             return task
 
     def set_task_status(
-        self, task_id: str, status: str, *, actor: str | None = None
+        self,
+        task_id: str,
+        status: str,
+        *,
+        actor: str | None = None,
+        reason: str | None = None,
+        next_retry_at: datetime | None = None,
     ) -> ResearchTask | None:
+        """Set a task's status, recording why (GEN-173).
+
+        Parking/blocking records ``status_reason`` (when given),
+        ``status_since`` (now) and ``next_retry_at`` so
+        ``genealogy queue --parked/--blocked`` can explain the
+        task without parsing due notes. Moving to any other
+        status clears all three.
+        """
         with self._write_tx() as session:
             task = session.get(ResearchTask, task_id)
             if task is None:
                 return None
             before = row_to_dict(task)
             task.status = status
+            if status in ("parked", "blocked"):
+                if reason is not None:
+                    task.status_reason = reason
+                task.status_since = datetime.now(UTC)
+                task.next_retry_at = next_retry_at
+            else:
+                task.status_reason = ""
+                task.status_since = None
+                task.next_retry_at = None
             session.flush()
             self._audit(
                 session, action="set_task_status", entity_type="research_task",
@@ -2253,6 +2276,15 @@ class TreeStore:
             if status_row is None:
                 return {"result": "already_gone", "entity_id": entry.entity_id}
             status_row.status = before.get("status", status_row.status)
+            if action == "set_task_status":
+                status_row.status_reason = before.get("status_reason", "")
+                for field in ("status_since", "next_retry_at"):
+                    raw = before.get(field)
+                    setattr(
+                        status_row, field,
+                        datetime.fromisoformat(raw)
+                        if isinstance(raw, str) and raw else None,
+                    )
             session.flush()
             return {"result": "reverted", "entity_id": entry.entity_id}
         if action == "review_proposal":
@@ -2421,6 +2453,12 @@ class TreeStore:
                 "citations": session.query(Citation).count(),
                 "open_tasks": session.query(ResearchTask).filter(
                     ResearchTask.status == "open"
+                ).count(),
+                "parked_tasks": session.query(ResearchTask).filter(
+                    ResearchTask.status == "parked"
+                ).count(),
+                "blocked_tasks": session.query(ResearchTask).filter(
+                    ResearchTask.status == "blocked"
                 ).count(),
                 "pending_proposals": session.query(Proposal).filter(
                     Proposal.status == "pending"

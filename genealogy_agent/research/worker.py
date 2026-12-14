@@ -58,7 +58,7 @@ import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
@@ -327,10 +327,20 @@ class Worker:
         ``deadline_monotonic`` is the sprint wall-clock cap
         (GEN-101): no new task starts after it.
         """
+        logger.info(
+            "sprint: scanning for gaps, then planning "
+            "(max_tasks=%d%s)",
+            max_tasks, f", task={task_id}" if task_id else "",
+        )
         scanned = queue_module.scan_gaps(
             self.store, config=self.config, actor=self.actor
         )
-        reprioritise(self.store, self.config)
+        reopened = reprioritise(self.store, self.config)
+        if reopened:
+            logger.info(
+                "sprint: re-opened %d parked task(s) back in range",
+                len(reopened),
+            )
         tasks = [
             t
             for t in self.store.list_research_tasks(status="open")
@@ -383,7 +393,17 @@ class Worker:
             ):
                 summary["deadline_reached"] = True
                 break
+            logger.info(
+                "sprint: working task %s (%s) %d/%d",
+                scored.task.id, scored.task.type,
+                len(worked_ids) + 1, min(max_tasks, len(ordered)),
+            )
             result = self.run_task(scored.task)
+            logger.info(
+                "sprint: task %s -> %s (findings %s, proposals %s)",
+                scored.task.id, result.get("status"),
+                result.get("findings", 0), result.get("proposals", 0),
+            )
             worked_ids.add(scored.task.id)
             summary["task_results"].append(result)
             summary["tasks_attempted"] += 1
@@ -434,7 +454,8 @@ class Worker:
                 )
             except privacy_module.PrivacyError as exc:
                 queue_module.set_task_status(
-                    store, task.id, "blocked", actor=self.actor
+                    store, task.id, "blocked", actor=self.actor,
+                    reason=str(exc),
                 )
                 store.update_research_task(
                     task.id, due_note=f"{task.due_note} [blocked: {exc}]".strip()
@@ -484,6 +505,10 @@ class Worker:
                     f"all hypotheses resolved with no support; next try "
                     f"when a new source for {name} appears or after {next_try}",
                     state,
+                    next_retry_at=datetime.combine(
+                        date.today() + timedelta(days=NEXT_TRY_DAYS),
+                        datetime.min.time(), tzinfo=UTC,
+                    ),
                 )
             for hypothesis in hypotheses:
                 if hypothesis.status == "contradicted":
@@ -555,13 +580,21 @@ class Worker:
     # -- one hypothesis ---------------------------------------------------
 
     def _park(
-        self, task: ResearchTask, reason: str, state: dict[str, Any]
+        self,
+        task: ResearchTask,
+        reason: str,
+        state: dict[str, Any],
+        *,
+        next_retry_at: datetime | None = None,
     ) -> dict[str, Any]:
         store = self.store
         store.update_research_task(
             task.id, due_note=park_note(task.due_note, reason)
         )
-        store.set_task_status(task.id, "parked", actor=self.actor)
+        store.set_task_status(
+            task.id, "parked", actor=self.actor,
+            reason=reason, next_retry_at=next_retry_at,
+        )
         state["status"] = "parked"
         state["park_reason"] = reason
         logger.info("task %s parked: %s", task.id, reason)
@@ -617,6 +650,10 @@ class Worker:
                 f"information; next try when a new source for {name} appears "
                 f"or after {next_try}",
                 state,
+                next_retry_at=datetime.combine(
+                    date.today() + timedelta(days=NEXT_TRY_DAYS),
+                    datetime.min.time(), tzinfo=UTC,
+                ),
             )
         store.bump_hypothesis_attempts(hypothesis.id, actor=self.actor)
         variants = (
@@ -933,7 +970,8 @@ class Worker:
             )
         except privacy_module.PrivacyError as exc:
             queue_module.set_task_status(
-                store, task.id, "blocked", actor=self.actor
+                store, task.id, "blocked", actor=self.actor,
+                reason=str(exc),
             )
             store.update_research_task(
                 task.id, due_note=f"{task.due_note} [blocked: {exc}]".strip()

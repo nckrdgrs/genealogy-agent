@@ -36,7 +36,7 @@ Tip: use a scratch copy of the project for destructive tests
 - [ ] **Full test suite**
   - Test: shipped tests pass on your machine.
   - How: `python -m pytest -q`
-  - Expected: all passed (564 + 1 skipped perf test at Sprint 9).
+  - Expected: all passed (579 + 1 skipped perf test at Sprint 10).
 
 ## 2. Configuration
 
@@ -62,6 +62,17 @@ Tip: use a scratch copy of the project for destructive tests
     `genealogy -v -q status`.
   - Expected: DEBUG logs / WARNING-only / error exit 2 for both
     flags together.
+- [ ] **Command narration (Sprint 10)**
+  - Test: every command says what it is doing, per verbosity.
+  - How: `genealogy scan-gaps` (default INFO), then
+    `genealogy -v scan-gaps`, then `genealogy -q scan-gaps`;
+    spot-check `plan`, `run-once --max-tasks 1`, `import-gedcom`,
+    `backup`, `duplicates`, `queue --json`.
+  - Expected: INFO = steps with counts on stderr as it works
+    (scan-gaps: persons examined, gaps by type, tasks created);
+    DEBUG adds per-person/per-task detail; WARNING = no INFO
+    narration, final result line still on stdout. `--json`
+    stdout parses as pure JSON at every level.
 - [ ] **Secrets not in repo**
   - Test: no credentials shipped.
   - How: check `.env` is gitignored and absent from the zip;
@@ -201,6 +212,16 @@ Tip: use a scratch copy of the project for destructive tests
     (`bfs` / `priority` / `dfs`); `genealogy plan` each time.
   - Expected: task order changes per strategy; `priority` is
     the default; D10 decay visible for far-from-approved tasks.
+- [ ] **Parked / blocked tasks (Sprint 10)**
+  - Test: waiting tasks are viewable with reasons.
+  - How: after a run that parks/blocks something (or with
+    far-from-evidence tasks), `genealogy queue --parked`,
+    `genealogy queue --blocked`, `genealogy queue --parked --json`,
+    `genealogy status`, web UI `/queue`.
+  - Expected: each task shows type, person, reason, since,
+    attempts, next retry (or "when re-planned / unblocked"),
+    hypothesis. Status shows parked/blocked counts; web UI
+    lists them. Empty state says so plainly.
 - [ ] **Queue JSON**
   - Test: `genealogy queue --json` is pure JSON on stdout.
 

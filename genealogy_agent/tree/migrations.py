@@ -11,6 +11,9 @@ Migration 005 adds the secondary indexes on FK/lookup columns
 so the migration and ``models.py`` cannot drift apart.
 Migration 006 adds ``provider_rate_limits`` (Sprint 6): shared
 cross-process provider pacing state.
+Migration 007 adds ``research_tasks.status_reason`` /
+``status_since`` / ``next_retry_at`` (Sprint 10, GEN-173): why a
+task is parked/blocked, since when, and when it is next eligible.
 Each is idempotent: running it twice is a no-op the second time.
 
 This is deliberately not Alembic in v1 — migrations are small
@@ -44,6 +47,7 @@ __all__ = [
     "MIGRATION_004",
     "MIGRATION_005",
     "MIGRATION_006",
+    "MIGRATION_007",
     "apply_migrations",
     "applied_migrations",
 ]
@@ -54,6 +58,7 @@ MIGRATION_003 = "003"
 MIGRATION_004 = "004"
 MIGRATION_005 = "005"
 MIGRATION_006 = "006"
+MIGRATION_007 = "007"
 
 
 def applied_migrations(engine: Engine) -> set[str]:
@@ -141,4 +146,29 @@ def apply_migrations(engine: Engine) -> list[str]:
         )
         _record_migration(engine, MIGRATION_006)
         applied.append(MIGRATION_006)
+    if MIGRATION_007 not in already:
+        # Additive columns (GEN-173); fresh DBs already have them
+        # from migration 001's create_all, so check first.
+        with engine.begin() as connection:
+            columns = {
+                row[1]
+                for row in connection.execute(
+                    text("PRAGMA table_info(research_tasks)")
+                ).fetchall()
+            }
+            additions = {
+                "status_reason": "TEXT NOT NULL DEFAULT ''",
+                "status_since": "DATETIME",
+                "next_retry_at": "DATETIME",
+            }
+            for column, ddl in additions.items():
+                if column not in columns:
+                    connection.execute(
+                        text(
+                            f"ALTER TABLE research_tasks "
+                            f"ADD COLUMN {column} {ddl}"
+                        )
+                    )
+        _record_migration(engine, MIGRATION_007)
+        applied.append(MIGRATION_007)
     return applied

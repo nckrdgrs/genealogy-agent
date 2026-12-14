@@ -95,6 +95,7 @@ def render_queue_page(
     min_confidence: int,
     include_living: bool,
     message: str = "",
+    task_rows: list[dict[str, Any]] | None = None,
     csrf_token: str = "",
 ) -> str:
     """The review queue (GEN-111): proposals + conflicts."""
@@ -192,9 +193,39 @@ def render_queue_page(
         )
     else:
         conflict_html = "<h2>Conflicts</h2><p>No direct contradictions found.</p>"
+    if task_rows:
+        task_cells = "".join(
+            "<tr>"
+            f"<td><span class=\"badge {_esc(t['status'])}\">"
+            f"{_esc(t['status'])}</span></td>"
+            f"<td>{_esc(t['type'])}</td>"
+            f"<td>{_esc(t['person_name'] or '—')}</td>"
+            f"<td>{_esc(t['reason'] or '(none recorded)')}"
+            + (
+                f"<br><span class=\"muted\">{_esc(t['hypothesis'])}</span>"
+                if t.get("hypothesis") else ""
+            )
+            + "</td>"
+            f"<td>{_esc(t['since'] or 'unknown')}</td>"
+            f"<td>{t['attempts']}</td>"
+            f"<td>{_esc(t['next_retry_at'] or 'when re-planned / unblocked')}</td>"
+            "</tr>"
+            for t in task_rows
+        )
+        tasks_html = (
+            "<h2>Parked / blocked research tasks</h2>"
+            "<table><tr><th>Status</th><th>Type</th><th>Person</th>"
+            "<th>Reason</th><th>Since</th><th>Attempts</th>"
+            "<th>Next retry</th></tr>" + task_cells + "</table>"
+        )
+    else:
+        tasks_html = (
+            "<h2>Parked / blocked research tasks</h2>"
+            "<p>No parked or blocked research tasks.</p>"
+        )
     return page(
         "Review queue",
-        filter_form + proposal_html + conflict_html,
+        filter_form + proposal_html + conflict_html + tasks_html,
         message=message,
     )
 
