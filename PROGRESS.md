@@ -1437,8 +1437,8 @@ Verification per the owner's new turnaround pipeline
 (2026-12-14): quick smoke only before push (ruff, mypy
 --strict, new + directly affected tests), pushed marked
 unverified so the owner can pull/test in parallel; full suite
-+ fresh-extract run after. Smoke results below; full-suite
-result to be appended when it lands.
++ fresh-extract run after. Full verification landed
+2026-12-14 (below).
 
 - **GEN-172 terminal narration everywhere.** Owner: "the
   scan-gaps should output to the terminal exactly what its
@@ -1493,6 +1493,18 @@ result to be appended when it lands.
   test_sprint7b, test_sprint6, test_duplicates: 112 passed).
   Ruff clean, mypy --strict clean (65 files). Expected suite
   total 579 + 1 skipped once the full run lands.
+- Full verification 2026-12-14: project-dir suite first run
+  578 passed + 1 skipped + 1 failed —
+  `test_old_database_migrates_with_data_intact` hardcoded
+  migrations 001–006 and didn't know Sprint 10's 007; test
+  updated to expect 001–007 (fix-forward). Ruff clean, mypy
+  --strict clean (65 files), privacy audit passed
+  (include_living=false canary absent). Fresh-extract smoke
+  from genealogy-agent-sprint10.zip (137 entries): fresh
+  venv, `pip install -e ".[dev]"`, `genealogy status`,
+  `genealogy queue --parked`, `genealogy scan-gaps --help`
+  OK; full suite in extract **579 passed + 1 skipped**.
+  Concurrency intermittent did not occur in either run.
 
 ## Decisions recorded (conventions the owner may correct)
 

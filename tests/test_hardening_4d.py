@@ -362,9 +362,9 @@ def test_old_database_migrates_with_data_intact(tmp_path: Path) -> None:
     finally:
         connection.close()
 
-    upgraded = TreeStore(data_dir)  # migrations 002–006 run on open
+    upgraded = TreeStore(data_dir)  # migrations 002–007 run on open
     assert applied_migrations(upgraded._engine) == {
-        "001", "002", "003", "004", "005", "006"
+        "001", "002", "003", "004", "005", "006", "007"
     }
     person = upgraded.get_person(john.id)
     assert person is not None and person.given_names == "John"
