@@ -611,7 +611,7 @@ diff --git a/README.md b/README.md
 
 The judge names the records that would settle a case, and the agent looks for those before anything else.
 
-- [ ] **2.1** Add database format 3 in `genealogy_agent/migrations.py`, `_follow()`, and extend the upgrade test in `tests/test_court.py`
+- [x] **2.1** Add database format 3 in `genealogy_agent/migrations.py`, `_follow()`, and extend the upgrade test in `tests/test_court.py`
   - Details: `ruling.leads` defaults to `'[]'`. `request` is rebuilt with `key`, empty for every existing row. `_remember()` adds the new column to remembered rulings, so they can still be undone. Phase 3 uses `_remember()` again. This step also starts `tests/test_follow.py` (new), which steps 2.2 to 2.5 add to.
   - Depends on: none
   - Verify: `pytest -q tests/test_court.py tests/test_follow.py` -> all pass, including `test_an_older_ruling_can_still_be_undone_after_the_upgrade`

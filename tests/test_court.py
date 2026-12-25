@@ -15,7 +15,7 @@ from genealogy_agent import court, proposals
 from genealogy_agent.actions import ActionLog
 from genealogy_agent.artifacts import Library
 from genealogy_agent.connectors.base import Connector, Found, Lead, Query, SourceError
-from genealogy_agent.db import SCHEMA, Database, UndoError, now
+from genealogy_agent.db import SCHEMA, SCHEMA_VERSION, Database, UndoError, now
 from genealogy_agent.settings import Secrets, SettingsFile
 from genealogy_agent.tree import create, members, parents, set_active, slots
 
@@ -271,6 +271,8 @@ def test_version_2_data_is_carried_over_and_can_still_be_undone(tmp_path: Path) 
     old.execute("INSERT INTO document (id, sha256, file, mime, title, kind, status, created_at) VALUES "
                 "(7, 'aa11', 'aa/aa11.txt', 'text/plain', 'Bible page', 'record', 'read', '')")
     old.execute("INSERT INTO reading (document_id, reader, created_at) VALUES (7, 'you', '')")
+    old.execute("INSERT INTO request (person_id, source, title, why, status, created_at) VALUES "
+                "(1, 'familysearch', 'Parents of Thomas', 'x', 'nothing', '')")
     old.commit()
     old.close()
     (tmp_path / "documents" / "aa").mkdir(parents=True)
@@ -285,11 +287,13 @@ def test_version_2_data_is_carried_over_and_can_still_be_undone(tmp_path: Path) 
     assert [s.person_id for s in slots(db, 1)] == [1, 2, None]
     assert db.one("SELECT * FROM tree")["name"] == "Thomas Hawthorne’s family"
     assert len({p["uid"] for p in db.all("SELECT uid FROM person")}) == 2
-    assert list(tmp_path.glob("backups/*before-format-2*"))
+    assert list(tmp_path.glob(f"backups/*before-format-{SCHEMA_VERSION}*"))
+    asked = db.one("SELECT * FROM request")
+    assert (asked["source"], asked["key"], asked["status"]) == ("familysearch", "", "nothing")
     db.undo(1)
     db.undo(2)
     assert {p["given"] for p in db.all("SELECT given FROM person")} == {"Tom", "Nathaniel", "Gone"}
     with pytest.raises(UndoError):
         db.undo(1)
-    assert Database(path).value("PRAGMA user_version") == 2
+    assert Database(path).value("PRAGMA user_version") == SCHEMA_VERSION
     assert db.value("PRAGMA integrity_check") == "ok" and not db.all("PRAGMA foreign_key_check")

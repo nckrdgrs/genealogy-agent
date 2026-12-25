@@ -61,6 +61,22 @@ CREATE VIEW artifact_person AS
 """
 
 
+_LEADS = """
+-- What the judge asked for next, and room for more than one prepared search per source.
+ALTER TABLE ruling ADD COLUMN leads TEXT NOT NULL DEFAULT '[]';
+CREATE TABLE request_new (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, person_id INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+  source TEXT NOT NULL, key TEXT NOT NULL DEFAULT '', title TEXT NOT NULL, why TEXT NOT NULL,
+  terms TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done', 'nothing')),
+  created_at TEXT NOT NULL, closed_at TEXT, UNIQUE (person_id, source, key));
+INSERT INTO request_new (id, person_id, source, title, why, terms, url, status, created_at, closed_at)
+  SELECT id, person_id, source, title, why, terms, url, status, created_at, closed_at FROM request;
+DROP TABLE request;
+ALTER TABLE request_new RENAME TO request;
+"""
+
+
 def _statements(script: str) -> list[str]:
     """Split a script, because executescript would commit the transaction half way."""
     result, current = [], ""
@@ -100,4 +116,17 @@ def _court(conn: sqlite3.Connection) -> None:
     conn.execute("DELETE FROM kv WHERE key = 'root'")
 
 
-MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [(2, _court)]
+def _remember(conn: sqlite3.Connection, table: str, extra: dict[str, str]) -> None:
+    """Undo compares whole rows, so remembered rows need the new columns too."""
+    for change_id, *sides in conn.execute("SELECT id, before, after FROM change WHERE tbl = ?", (table,)).fetchall():
+        conn.execute("UPDATE change SET before = ?, after = ? WHERE id = ?", (
+            *(json.dumps(extra | json.loads(s)) if s else None for s in sides), change_id))
+
+
+def _follow(conn: sqlite3.Connection) -> None:
+    for sql in _statements(_LEADS):
+        conn.execute(sql)
+    _remember(conn, "ruling", {"leads": "[]"})
+
+
+MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [(2, _court), (3, _follow)]
