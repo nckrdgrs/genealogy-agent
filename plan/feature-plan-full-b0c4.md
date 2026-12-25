@@ -135,7 +135,7 @@ You can press **Test judging** in Settings and see whether a model can be truste
   - Details: `CASES`, `score(verdicts)`, `fingerprint()` and class `JudgeTest` with `start(endpoint)` and `status(endpoint)`. `start` first calls `model.check`, so a missing key, a spending limit or an unknown model is reported at once. A second test while one runs raises `ModelError("A judge test is already running. Wait for it to finish.")`. The result is saved under the key `judgetest:<endpoint id>`. An answer that cannot be used counts as a wrong ruling, "no usable answer". Any other error, or ten unusable answers, stops the test and keeps the last saved result.
   - Depends on: none
   - Verify: `python -c "from genealogy_agent.judgetest import CASES, score; print(len(CASES), score(['justified']*10)['fooled'])"` -> `10 6`
-- [ ] **1.2** Add the API in `genealogy_agent/app.py`, `Services.__init__` and `create_app()`, with `tests/test_judge.py` (new)
+- [x] **1.2** Add the API in `genealogy_agent/app.py`, `Services.__init__` and `create_app()`, with `tests/test_judge.py` (new)
   - Details: `Services.judge_test`; the two routes after `test_endpoint`; `judging` in `get_settings`. An unknown endpoint gives 404. `ModelError` already becomes a 422 with its message.
   - Depends on: 1.1
   - Verify: `pytest -q tests/test_judge.py tests/test_app.py` -> all pass, including `test_every_private_page_needs_a_login`, which covers the new routes by itself
