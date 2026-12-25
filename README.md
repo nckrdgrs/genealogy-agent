@@ -47,7 +47,7 @@ When a person's own records do not name the parents, the agent also looks for th
 
 ## Trees, people and artifacts
 
-- **Trees.** Keep as many as you like. One is active, and that is the one the agent researches.
+- **Trees.** Keep as many as you like. One is active, and that is the one the agent researches. The tree page draws the ancestors with everyone else beside them: brothers and sisters, aunts and uncles, cousins, partners and children. Untick **Show other relatives** to see ancestors alone. Someone added without a relationship is only under People.
 - **People** are shared by every tree. Each has a `personId`. When a second tree reaches someone already researched, it uses that person with everything known about them.
 - **Artifacts** are the evidence: scans, pages and typed records. Each has an `assetId` and links to the people it concerns.
 

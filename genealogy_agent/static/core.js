@@ -130,6 +130,11 @@ export const RELATIONS = [["parent_of", "is a parent of"], ["child_of", "is a ch
   ["grandparent_of", "is a grandparent of"], ["grandchild_of", "is a grandchild of"], ["aunt_uncle_of", "is an aunt or uncle of"],
   ["niece_nephew_of", "is a niece or nephew of"], ["cousin_of", "is a cousin of"], ["in_law_of", "is an in-law of"], ["relative_of", "is another relative of"]];
 
+// What a relative is to someone.
+export const KIN = { sibling_of: "Brother or sister", shares_parent: "Brother or sister, one parent in common", half_sibling_of: "Half-brother or half-sister", step_parent_of: "Step-parent",
+  step_child_of: "Stepchild", grandparent_of: "Grandparent", grandchild_of: "Grandchild", aunt_uncle_of: "Aunt or uncle", niece_nephew_of: "Niece or nephew", cousin_of: "Cousin",
+  in_law_of: "In-law", relative_of: "Relative" };
+
 export const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
 // Web addresses from records are only ever opened, in a new tab, when they really are web addresses.

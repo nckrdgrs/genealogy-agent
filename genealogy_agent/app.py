@@ -560,7 +560,8 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
 
     @app.get("/api/tree/{tid}", dependencies=private)
     def get_tree(tid: int, person_id: int = 0) -> dict[str, Any]:
-        """The ancestors of a tree's starting person, or of anyone else the user is looking up from."""
+        """The ancestors of a tree's starting person, or of anyone else the user is looking up from, and the relatives
+        around them."""
         t = row("SELECT * FROM tree WHERE id = ?", tid)
         base = person_id or t["root_id"]
         if base:
@@ -581,7 +582,25 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             elif x.child_id in states:
                 item["research"] = states[x.child_id]["state"]
             result.append(item)
-        return {"tree": dict(t), "slots": result, "generations": s.settings.get().generations,
+        drawn = {x["person_id"] for x in result if x["person_id"]}
+        others = tree.around(db, drawn)
+        everyone = drawn | others
+
+        def ties(sql: str) -> list[dict[str, Any]]:
+            return [dict(r) for r in db.all(sql) if r["a"] in everyone and r["b"] in everyone]
+
+        relatives_here = []
+        for i in others:
+            p = db.one("SELECT uid, given, surname, status FROM person WHERE id = ?", i)
+            relatives_here.append((tree.known(db, i).birth_year or 9999, i, {
+                "person_id": i, "personId": p["uid"], "name": full(p["given"], p["surname"]), "life": life(i),
+                "status": p["status"]}))
+        eldest_first = [x[2] for x in sorted(relatives_here, key=lambda x: x[:2])]
+        return {"tree": dict(t), "slots": result, "relatives": eldest_first,
+                "links": ties("SELECT parent_id AS a, child_id AS b, status, strength FROM parent_link"),
+                "couples": ties("SELECT a_id AS a, b_id AS b FROM couple"),
+                "kin": ties("SELECT a_id AS a, type, b_id AS b FROM kin ORDER BY id"),
+                "generations": s.settings.get().generations,
                 "base": {"id": base, "name": person_name(base)} if base else None}
 
     @app.get("/api/people", dependencies=private)
