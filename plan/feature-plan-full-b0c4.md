@@ -3,7 +3,7 @@
 - **Tag:** full-b0c4
 - **Date:** 2026-12-25
 - **Based on:** main @ 77ba2f0 (clean)
-- **Status:** In progress
+- **Status:** Complete
 - **Base branch:** main
 - **Run with:** `/feature-apply full-b0c4 phase <n>`, one phase per session
 
@@ -14,11 +14,11 @@
 Make the research agent investigate instead of only running fixed searches, and show first whether its judge can be trusted. The person running the app gets a test that scores a model as judge, an agent that looks for the records the judge says are missing, and an agent that also uses the records of brothers and sisters.
 
 **Done when:**
-- [ ] Settings has a **Test judging** button for each model. It rules on ten made-up cases and shows which rulings were wrong and whether the model justified any stranger.
-- [ ] A ruling can name up to three records to look for. The agent searches for those before that person's usual searches, and prepares searches for you for the ones it cannot search itself.
-- [ ] A sibling's record that names the parents becomes testimony on the person's case. It can make a claim probable but never justified, and it never weakens what the person's own records show.
-- [ ] No parent or sibling who may be living is searched for.
-- [ ] Data from version 3.0.0 opens unchanged, and old changes can still be undone.
+- [x] Settings has a **Test judging** button for each model. It rules on ten made-up cases and shows which rulings were wrong and whether the model justified any stranger.
+- [x] A ruling can name up to three records to look for. The agent searches for those before that person's usual searches, and prepares searches for you for the ones it cannot search itself.
+- [x] A sibling's record that names the parents becomes testimony on the person's case. It can make a claim probable but never justified, and it never weakens what the person's own records show.
+- [x] No parent or sibling who may be living is searched for.
+- [x] Data from version 3.0.0 opens unchanged, and old changes can still be undone.
 
 **Out of scope:**
 - More record sources, rulings on births, marriages and deaths, merging duplicate people, notifications, printable case files, DNA. These were suggested alongside this work and need plans of their own.
@@ -2638,3 +2638,4 @@ There was no second review, because the approach did not change.
 - 2026-12-25: Revised after an independent review
 - 2026-12-25: Phase 1 built as planned, with no departures. All 111 tests and `ruff` pass, including the tests that could not run while planning. The button, progress, result and error were checked in a browser with a scripted model. Waiting on the user: the phase check with a real model.
 - 2026-12-25: Phase 2 built as planned, with no departures. All 122 tests and `ruff` pass at the end of the phase; `ruff` alone reported an import warning after 2.1 and after 2.4, which the next step's change cleared. The list "Records to look for next" was checked in a browser with a scripted ruling. Waiting on the user: a ruling from a real model that names records.
+- 2026-12-25: Phase 3 built as planned. One departure: a blank line was added after the imports in `siblings.py`, because `ruff` asked for it. All 132 tests and `ruff` pass. A database made by version 3.0.0 opened with every row unchanged and a denial made there could be undone. The sibling tag on the Cases screen and the judge test in Settings were checked in a browser with a scripted model. All "Done when" items pass on that basis. Waiting on the user: the same with a real model.
