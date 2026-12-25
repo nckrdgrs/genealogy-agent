@@ -242,6 +242,8 @@ a.lead-person .name { color: var(--accent); }
 mark { background: var(--mark); color: inherit; border-radius: 2px; }
 .decide { background: var(--card); border: 1px solid var(--line);
   border-top: 3px solid var(--accent); border-radius: 8px; padding: 1rem 1.2rem; }
+.relation { padding: .4rem 0; }
+.relation select { width: auto; }
 .person-box { border: 1px solid var(--line); border-radius: 6px; padding: .8rem; margin-bottom: .7rem; }
 table { border-collapse: collapse; width: 100%; }
 .scroll { overflow-x: auto; }

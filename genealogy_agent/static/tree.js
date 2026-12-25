@@ -152,7 +152,7 @@ export async function drawTree(tid, personId) {
       p.facts.length ? h("ul", { class: "list small" }, p.facts.slice(0, 5).map((f) => h("li", {}, h("strong", {}, f.type[0].toUpperCase() + f.type.slice(1) + " "), [f.date, f.value, f.place].filter(Boolean).join(", ")))) : "",
       p.artifacts.length ? h("div", { class: "thumbs" }, p.artifacts.slice(0, 6).map((a) => thumb(a))) : h("p", { class: "soft small" }, "No artifacts yet."),
       h("div", { class: "stack-row" },
-        h("a", { class: "button main", href: `#/person/${p.id}` }, "Open"),
+        h("a", { class: "button main", href: `#/person/${p.personId}` }, "Open"),
         h("a", { class: "button", href: `#/case/${s.link_status === "provisional" ? s.child_id : p.id}` }, s.link_status === "provisional" ? "Rule on the claim" : "Case"),
         n > 1 && h("a", { class: "button", href: `#/tree/${tid}/${p.id}` }, "Look up from here")));
     reveal(nodes.get(n)); // the panel may have covered them

@@ -76,7 +76,7 @@ def test_reading_flags_what_the_page_does_not_say() -> None:
 
 def test_a_reading_survives_sloppy_model_output() -> None:
     r = Reading.model_validate({"record_type": "Census ", "people": [{"id": 1, "given": "A", "age": 8, "sex": "male"}],
-                                "relations": [{"a": 1, "type": "sibling_of", "b": 2}], "record_date": None})
+                                "relations": [{"a": 1, "type": "employer_of", "b": 2}], "record_date": None})
     assert (r.record_type, r.people[0].age, r.people[0].sex, r.relations) == ("census", "8", "M", [])
     assert parse_json('<think>{"x": 1}</think>Here:\n```json\n{"a": {"b": 2}, "c": 3}\n```') == {"a": {"b": 2}, "c": 3}
     with pytest.raises(ValueError):

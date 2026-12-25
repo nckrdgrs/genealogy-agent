@@ -1,6 +1,6 @@
 import { artifacts } from "./artifacts.js";
 import { cases, oneCase, STATES } from "./cases.js";
-import { act, api, check, field, form, h, plural, strength, toast, values, when } from "./core.js";
+import { act, api, check, chooser, field, form, h, personFields, plural, strength, toast, values, when } from "./core.js";
 import { log, logBar } from "./log.js";
 import { leads, settings, sources, trail } from "./manage.js";
 import { drawTree, thumb } from "./tree.js";
@@ -199,25 +199,6 @@ async function start(step, tid) {
         act("Load the sample", async () => done(await api("trees/sample", { method: "POST" })))))];
 }
 
-function personFields(p = {}, living = true) {
-  return h("div", { class: "fields" }, field("First and middle names", "given", { value: p.given || "" }),
-    field("Surname at birth", "surname", { value: p.surname || "" }),
-    living !== "parent" && field("Sex", "sex", { value: p.sex || "", options: [["", "Not given"], ["M", "Male"], ["F", "Female"]] }),
-    field("Living", "living", { value: p.living || "unknown", options: [["unknown", "Not sure"], ["yes", "Yes"], ["no", "No, has died"]] }),
-    field("Born", "birth_date", { placeholder: "12 Mar 1942, or abt 1942" }), field("Born at", "birth_place", { placeholder: "Town, county, state" }),
-    field("Died", "death_date"), field("Died at", "death_place"));
-}
-
-// A searchable list of everyone here, to choose one of them.
-function chooser(choose, first) {
-  const list = h("ul", { class: "list" });
-  const show = (found) => list.replaceChildren(...(found.length ? found.map((p) => h("li", { class: "row between" },
-    h("span", {}, h("span", { class: "name" }, p.name), " ", h("span", { class: "soft" }, p.life)), act("Choose", () => choose(p)))) : [h("li", { class: "soft" }, "No one by that name.")]));
-  const search = async (q) => show(!q && first ? first : (await api("people?limit=20&q=" + encodeURIComponent(q))).people);
-  search("").catch((x) => toast(x.message));
-  return h("div", {}, field("Search by name", "q", { type: "search", oninput: (e) => search(e.target.value).catch((x) => toast(x.message)) }), list);
-}
-
 function chooseRoot(tid, result) {
   return [h("h1", {}, "Choose the starting person"),
     result && h("p", {}, `${plural(result.people, "person", "people")} imported.` + (result.reused ? ` ${result.reused} of them were already here, so they were linked rather than added again.` : "")),
@@ -282,7 +263,7 @@ async function people() {
   const list = h("ul", { class: "list card" });
   const search = async (q) => {
     const found = await api("people?q=" + encodeURIComponent(q));
-    list.replaceChildren(...found.people.map((p) => h("li", { class: "row between" }, h("div", {}, h("a", { href: `#/person/${p.id}`, class: "name" }, p.name), " ", h("span", { class: "soft" }, p.life),
+    list.replaceChildren(...found.people.map((p) => h("li", { class: "row between" }, h("div", {}, h("a", { href: `#/person/${p.personId}`, class: "name" }, p.name), " ", h("span", { class: "soft" }, p.life),
       h("div", { class: "soft small" }, [p.trees.join(", ") || "In no tree", plural(p.artifacts, "artifact")].join(" · "))),
       p.status === "provisional" && h("span", { class: "tag warn" }, "Claimed"))));
     if (!found.people.length) list.replaceChildren(h("li", { class: "soft" }, q ? "No one by that name." : "No one yet."));
@@ -295,14 +276,22 @@ async function people() {
 
 const FACTS = ["birth", "baptism", "death", "burial", "residence", "occupation", "immigration", "naturalization", "military", "probate"];
 
-async function person(id) {
-  const p = await api("person/" + id);
+// What each relative is to the person whose page this is.
+const KIN = { sibling_of: "Brother or sister", shares_parent: "Brother or sister, one parent in common", half_sibling_of: "Half-brother or half-sister", step_parent_of: "Step-parent",
+  step_child_of: "Stepchild", grandparent_of: "Grandparent", grandchild_of: "Grandchild", aunt_uncle_of: "Aunt or uncle", niece_nephew_of: "Niece or nephew", cousin_of: "Cousin",
+  in_law_of: "In-law", relative_of: "Relative" };
+
+async function person(key) {
+  const p = await api("person/" + encodeURIComponent(key));
+  const id = p.id;
+  // A link from before personIds were used in addresses still opens, and the address is put right.
+  if (key !== p.personId && location.hash === "#/person/" + key) history.replaceState(null, "", "#/person/" + p.personId);
   const cap = (s) => s[0].toUpperCase() + s.slice(1);
   const parentRow = (role) => {
     const k = p.parents.find((x) => x.role === role);
     if (k) {
       return h("li", { class: "row between" }, h("span", {}, h("span", { class: "soft" }, cap(role) + ": "),
-        h("a", { href: `#/person/${k.parent_id}` }, k.name), " ", k.status === "provisional" && h("span", { class: "tag warn" }, "Claimed"), " ",
+        h("a", { href: `#/person/${k.personId}` }, k.name), " ", k.status === "provisional" && h("span", { class: "tag warn" }, "Claimed"), " ",
         strength(k.strength) || h("span", { class: "tag" }, "Not yet justified")),
       k.status === "provisional" ? h("a", { href: `#/case/${id}` }, "Open the case") : act("Remove link", async () => {
         if (!confirm(`Remove ${k.name} as the ${role}? You can undo this in the research trail.`)) return;
@@ -345,9 +334,15 @@ async function person(id) {
     h("section", { class: "card gap" }, h("h2", {}, "Artifacts"), p.artifacts.length ? h("div", { class: "thumbs" }, p.artifacts.map(thumb)) : h("p", { class: "soft" }, "None linked yet. Open an artifact to link it to this person.")),
     h("div", { class: "columns" },
       h("section", { class: "card" }, h("h2", {}, "Family"), h("ul", { class: "list" }, parentRow("father"), parentRow("mother"),
-        p.spouses.map((s) => h("li", {}, h("span", { class: "soft" }, "Married: "), h("a", { href: `#/person/${s.id}` }, s.name),
+        p.spouses.map((s) => h("li", {}, h("span", { class: "soft" }, "Married: "), h("a", { href: `#/person/${s.personId}` }, s.name),
           (s.date || s.place) && h("span", { class: "soft" }, " " + [s.date, s.place].filter(Boolean).join(", ")))),
-        p.children.map((c) => h("li", {}, h("span", { class: "soft" }, "Child: "), h("a", { href: `#/person/${c.id}` }, c.name))))),
+        p.children.map((c) => h("li", {}, h("span", { class: "soft" }, "Child: "), h("a", { href: `#/person/${c.personId}` }, c.name))),
+        p.relatives.map((r) => h("li", { class: "row between" }, h("span", {}, h("span", { class: "soft" }, KIN[r.type] + ": "), h("a", { href: `#/person/${r.personId}` }, r.name)),
+          r.kin_id && act("Remove", async () => {
+            if (!confirm(`Remove this relationship with ${r.name}? You can undo this in the research trail.`)) return;
+            await api("kin/" + r.kin_id, { method: "DELETE" });
+            draw();
+          }, { class: "link", "aria-label": `Remove the relationship with ${r.name}` }))))),
       h("section", { class: "card" }, h("h2", {}, "Details"), form({ class: "stack" }, async (el) => {
         await api("person/" + id, { method: "PATCH", json: values(el) });
         toast("Saved.");

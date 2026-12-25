@@ -245,7 +245,8 @@ def hearing(db: Database, p: Any) -> dict[str, Any]:
     heard = []
     for r in rows:
         said = [db.value("SELECT quote FROM record_person WHERE id = ?", r["child_rp"])]
-        said += [db.value("SELECT quote FROM record_relation WHERE a_id = ? AND b_id = ?", r[f"{x}_rp"], r["child_rp"])
+        said += [db.value("SELECT quote FROM record_relation WHERE type = 'parent_of' AND a_id = ? AND b_id = ?",
+                          r[f"{x}_rp"], r["child_rp"])
                  for x in ROLES if r[f"{x}_rp"]]
         heard.append({**dict(r), "quotes": list(dict.fromkeys(said))})
     return {"docket": _docket(db, p, rows), "rows": heard, "child": who, "claim": named(p), "rivals": rivals,
@@ -465,10 +466,8 @@ def _place(db: Database, c: Change, proposal_id: int) -> None:
     c.update("proposal", proposal_id, placed=1)
 
 
-def _add_facts(db: Database, c: Change, person_id: int, row: Any, rp_id: int, proposal_id: int) -> None:
-    rp = db.one("SELECT * FROM record_person WHERE id = ?", rp_id)
-    have = {(f["type"], fold(f["date"]), fold(f["place"]), fold(f["value"]))
-            for f in db.all("SELECT * FROM fact WHERE person_id = ?", person_id)}
+def record_facts(rp: Any, row: Any) -> list[tuple[str, str, str, str]]:
+    """What a record says about one person it names, as kind, date, place and detail."""
     birth = rp["birth_date"]
     if not birth and rp["age"]:
         low, high, _ = birth_years(rp, row["record_date"])
@@ -477,9 +476,16 @@ def _add_facts(db: Database, c: Change, person_id: int, row: Any, rp_id: int, pr
              ("occupation", row["record_date"] if rp["occupation"] else "", "", rp["occupation"])]
     if rp["residence"] or row["record_type"] == "census":
         facts.append(("residence", row["record_date"], rp["residence"] or row["record_place"], ""))
+    return [f for f in facts if any(f[1:])]
+
+
+def _add_facts(db: Database, c: Change, person_id: int, row: Any, rp_id: int, proposal_id: int) -> None:
+    rp = db.one("SELECT * FROM record_person WHERE id = ?", rp_id)
+    have = {(f["type"], fold(f["date"]), fold(f["place"]), fold(f["value"]))
+            for f in db.all("SELECT * FROM fact WHERE person_id = ?", person_id)}
     added = False
-    for kind, date, place, value in facts:
-        if not (date or place or value) or (kind, fold(date), fold(place), fold(value)) in have:
+    for kind, date, place, value in record_facts(rp, row):
+        if (kind, fold(date), fold(place), fold(value)) in have:
             continue
         c.insert("fact", person_id=person_id, type=kind, date=date, place=place, value=value,
                  source=row["title"], status="provisional", record_person_id=rp_id, proposal_id=proposal_id)
@@ -633,7 +639,8 @@ def details(db: Database, proposal_id: int) -> dict[str, Any]:
             if not rp_id:
                 return None
             rp = dict(db.one("SELECT * FROM record_person WHERE id = ?", rp_id))
-            relation = db.one("SELECT quote, stated FROM record_relation WHERE a_id = ? AND b_id = ?", rp_id, child_rp)
+            relation = db.one("SELECT quote, stated FROM record_relation WHERE type = 'parent_of' AND a_id = ? "
+                              "AND b_id = ?", rp_id, child_rp)
             return {**rp, "flags": json.loads(rp["flags"]), "relation": relation["quote"] if relation else ""}
         reading = db.one("SELECT * FROM reading WHERE id = ?", r["reading_id"])
         doc = db.one("SELECT * FROM artifact WHERE id = ?", r["doc_id"])

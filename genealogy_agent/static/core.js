@@ -124,6 +124,12 @@ export function when(iso) {
 const STRENGTH = { proven: ["Justified", "good"], probable: ["Probable", "warn"], possible: ["Possible", ""] };
 export const strength = (word) => STRENGTH[word] && h("span", { class: `tag ${STRENGTH[word][1]}` }, STRENGTH[word][0]);
 
+// What one person is to another: "Ann <words> Bob".
+export const RELATIONS = [["parent_of", "is a parent of"], ["child_of", "is a child of"], ["spouse_of", "is married to"], ["sibling_of", "is a brother or sister of"],
+  ["half_sibling_of", "is a half-brother or half-sister of"], ["step_parent_of", "is a step-parent of"], ["step_child_of", "is a stepchild of"],
+  ["grandparent_of", "is a grandparent of"], ["grandchild_of", "is a grandchild of"], ["aunt_uncle_of", "is an aunt or uncle of"],
+  ["niece_nephew_of", "is a niece or nephew of"], ["cousin_of", "is a cousin of"], ["in_law_of", "is an in-law of"], ["relative_of", "is another relative of"]];
+
 export const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
 // Web addresses from records are only ever opened, in a new tab, when they really are web addresses.
@@ -161,4 +167,24 @@ export function scan(doc, first = 1, last = doc.pages) {
   }
   return h("div", {}, box, h("p", { class: "small soft" }, "Select the image to zoom. ",
     h("a", { href: `/api/artifact/${doc.id}/file` }, "Download the original")));
+}
+
+// The fields that describe a person.
+export function personFields(p = {}, living = true) {
+  return h("div", { class: "fields" }, field("First and middle names", "given", { value: p.given || "" }),
+    field("Surname at birth", "surname", { value: p.surname || "" }),
+    living !== "parent" && field("Sex", "sex", { value: p.sex || "", options: [["", "Not given"], ["M", "Male"], ["F", "Female"]] }),
+    field("Living", "living", { value: p.living || "unknown", options: [["unknown", "Not sure"], ["yes", "Yes"], ["no", "No, has died"]] }),
+    field("Born", "birth_date", { value: p.birth_date || "", placeholder: "12 Mar 1942, or abt 1942" }), field("Born at", "birth_place", { value: p.birth_place || "", placeholder: "Town, county, state" }),
+    field("Died", "death_date", { value: p.death_date || "" }), field("Died at", "death_place", { value: p.death_place || "" }));
+}
+
+// A searchable list of everyone here, to choose one of them.
+export function chooser(choose, first) {
+  const list = h("ul", { class: "list" });
+  const show = (found) => list.replaceChildren(...(found.length ? found.map((p) => h("li", { class: "row between" },
+    h("span", {}, h("span", { class: "name" }, p.name), " ", h("span", { class: "soft" }, p.life)), act("Choose", () => choose(p)))) : [h("li", { class: "soft" }, "No one by that name.")]));
+  const search = async (q) => show(!q && first ? first : (await api("people?limit=20&q=" + encodeURIComponent(q))).people);
+  search("").catch((x) => toast(x.message));
+  return h("div", {}, field("Search by name", "q", { type: "search", oninput: (e) => search(e.target.value).catch((x) => toast(x.message)) }), list);
 }

@@ -147,7 +147,8 @@ CREATE INDEX idx_change_event ON change(event_id);
 CREATE INDEX idx_proposal_child ON proposal(child_id);
 """
 
-TRACKED = {"person", "person_name", "fact", "parent_link", "couple", "proposal", "evidence", "ruling", "appeal"}
+TRACKED = {"person", "person_name", "fact", "parent_link", "couple", "proposal", "evidence", "ruling", "appeal", "kin",
+           "record_link"}
 PUBLIC_ID = {"person": "uid", "artifact": "asset_id"}  # ids that outlive any one database
 
 UNDOABLE = {"approve", "deny", "edit"}
@@ -204,6 +205,8 @@ class Change:
         for table, where in (
             ("parent_link", "child_id = :p OR parent_id = :p"),
             ("couple", "a_id = :p OR b_id = :p"),
+            ("kin", "a_id = :p OR b_id = :p"),
+            ("record_link", "person_id = :p"),
             ("fact", "person_id = :p"),
             ("person_name", "person_id = :p"),
             ("proposal", "child_id = :p"),
@@ -358,6 +361,8 @@ class Database:
             "SELECT (SELECT count(*) FROM parent_link WHERE child_id = ?1 OR parent_id = ?1)"
             " + (SELECT count(*) FROM fact WHERE person_id = ?1)"
             " + (SELECT count(*) FROM couple WHERE a_id = ?1 OR b_id = ?1)"
+            " + (SELECT count(*) FROM kin WHERE a_id = ?1 OR b_id = ?1)"
+            " + (SELECT count(*) FROM record_link WHERE person_id = ?1)"
             " + (SELECT count(*) FROM proposal WHERE child_id = ?1 AND status != 'withdrawn')", person_id))
 
     def backup(self, label: str = "", keep: int = 14) -> Path:

@@ -33,6 +33,11 @@ def find(db: Database, person: Known) -> list[Sibling]:
         found.append(Sibling(f"p{r['child_id']}", known(db, r["child_id"]), maybe_living(db, r["child_id"]),
                              off_limits(db, r["child_id"]),
                              f"The tree has both as children of {full(parent['given'], parent['surname'])}."))
+    for r in db.all("SELECT DISTINCT CASE a_id WHEN ?1 THEN b_id ELSE a_id END AS other FROM kin "
+                    "WHERE type = 'sibling_of' AND (a_id = ?1 OR b_id = ?1) ORDER BY other", person.id):
+        if all(s.key != f"p{r['other']}" for s in found):
+            found.append(Sibling(f"p{r['other']}", known(db, r["other"]), maybe_living(db, r["other"]),
+                                 off_limits(db, r["other"]), "You recorded them as brother or sister."))
     for r in db.all(
         "SELECT DISTINCT rp.*, r.record_date, r.record_place, a.title FROM evidence e "
         "JOIN proposal p ON p.id = e.proposal_id AND p.status IN ('pending', 'approved') "

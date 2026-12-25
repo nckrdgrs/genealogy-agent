@@ -1,5 +1,6 @@
 // Cases: one for each person whose parents are in question. Discovery, depositions, testimony, the ruling, your decision.
 import { act, api, check, field, form, h, highlighted, outside, plural, scan, strength, toast, values, when } from "./core.js";
+import { namedPeople } from "./relatives.js";
 
 const redraw = () => window.dispatchEvent(new Event("redraw"));
 const full = (p) => p && `${p.given} ${p.surname}`.trim();
@@ -53,7 +54,7 @@ export async function oneCase(id) {
     ["Your decision", decided ? "Approved" : open.length ? "Needed" : "None yet", decided]];
   return [h("p", {}, h("a", { href: "#/cases" }, "Back to cases")),
     h("h1", {}, `Who were the parents of ${c.name}?`),
-    h("p", { class: "soft" }, [c.life, c.off_limits ? "May be living, so not searched for online" : c.maybe_living && "May be living. You allowed research"].filter(Boolean).join(" · "), " ", h("a", { href: `#/person/${id}` }, "Open the person")),
+    h("p", { class: "soft" }, [c.life, c.off_limits ? "May be living, so not searched for online" : c.maybe_living && "May be living. You allowed research"].filter(Boolean).join(" · "), " ", h("a", { href: `#/person/${c.personId}` }, "Open the person")),
     h("ol", { class: "stages" }, stages.map(([name, text, done]) => h("li", { class: done ? "done" : "" }, h("strong", {}, name), h("span", { class: "soft small" }, text)))),
     c.research?.reason && h("p", { class: "note" }, c.research.reason),
     c.claims.length ? c.claims.map(claim) : h("p", { class: "soft" }, "No one has testified yet."),
@@ -142,6 +143,7 @@ function testify(e, index) {
       h("span", { class: "row" }, e.sibling && h("span", { class: "tag" }, `About a sibling, ${e.sibling}`), d.kind === "clue" ? h("span", { class: "tag warn" }, "Hearsay") : tag(HELD[e.verdict]), h("span", { class: "tag" }, e.reading.checked ? "Deposition checked" : "Deposition not checked"))),
     h("p", { class: "soft small" }, [d.source, e.reading.record_type, e.reading.record_date, e.reading.record_place].filter(Boolean).join(" · "), " ", h("a", { href: `#/artifacts/item/${d.id}` }, "Open the artifact"), " ", outside(d.url, "Open the source")),
     h("div", { class: image ? "compare" : "" }, image, words),
+    namedPeople(d.id),
     h("div", { class: "columns gap" },
       h("div", {}, h("h4", {}, "For"), h("ul", {}, e.supports.map((s) => h("li", {}, s)))),
       h("div", {}, h("h4", {}, "Against"), e.against.length ? h("ul", {}, e.against.map((s) => h("li", {}, s))) : h("p", { class: "soft" }, "Nothing found."))),

@@ -43,13 +43,15 @@ Two kinds of reasoning can justify a claim. **Deductive:** one record made at th
 
 **Appeals.** You can appeal a ruling from its case, with grounds if you have any. The judge hears the same testimony afresh and writes a new ruling, and the earlier one is kept in the case. Until then the earlier ruling stands. Your own approvals and denials stand whatever the judge rules. After an update that changes what the judge is asked, the Cases screen offers to appeal the older rulings on open cases together. Each appeal is one more request to your judge model. An appeal waits while no judge can hear it, such as when the spending limit is reached.
 
-When a person's own records do not name the parents, the agent also looks for the records of brothers and sisters, taken from the tree or from a record that lists the children together. A sibling's record can make a claim probable but never justified by itself, because half-siblings share only one parent. Siblings are not added to the tree.
+When a person's own records do not name the parents, the agent also looks for the records of brothers and sisters, taken from the tree or from a record that lists the children together. A sibling's record can make a claim probable but never justified by itself, because half-siblings share only one parent. The agent does not add siblings to the tree by itself. You can, from the artifact that names them.
 
 ## Trees, people and artifacts
 
 - **Trees.** Keep as many as you like. One is active, and that is the one the agent researches.
 - **People** are shared by every tree. Each has a `personId`. When a second tree reaches someone already researched, it uses that person with everything known about them.
 - **Artifacts** are the evidence: scans, pages and typed records. Each has an `assetId` and links to the people it concerns.
+
+**Add the relatives an artifact names.** An obituary often lists brothers, sisters, aunts and uncles. Open the artifact, or its testimony in a case, and choose **People this names**. Anyone not in the tree can be added there, filled in from the deposition and tied to your family by the relationships it gives. Check the names and relationships first, because you are the one confirming them. This works for hearsay too, and it can be undone from the research trail. An obituary deposed before version 3.3 may lack brothers, sisters and other relatives, so add those relationships to its deposition, or depose it again.
 
 ## Models
 
@@ -174,6 +176,8 @@ The backups sit on the same disk as the app, so **copy `data/backups` and `secre
 **From version 2 to 3:** your tree, records and decisions carry over at the first start, and your tree becomes the active one. Uploaded files move into `data/library`, so version 2 can only be used again with the copy of `data` you made first.
 
 **From version 3.1 to 3.2:** your endpoints, keys, models and their jobs carry over at the first start. Version 3.1 cannot read the settings file once 3.2 has saved it, so going back needs your copy of `data`.
+
+**From version 3.2 to 3.3:** the database changes format at the first start, after a backup. Version 3.2 cannot open it afterwards, so going back needs your copy of `data`.
 
 ## Settings in a .env file
 
