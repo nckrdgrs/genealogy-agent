@@ -23,7 +23,7 @@ Open <http://localhost:8080>, choose a password, then:
 4. **Press "Test judging"** on the model that will judge. It rules on ten made-up cases, some of them strangers with the right name. Do not let a model judge if it justifies one of those.
 5. **Add records** you already have. Certificates, family Bible pages and obituaries are the best start.
 
-The agent then works by itself. The action log has its own page. It shows every step and request as it happens, marked running, success or failed, and you can filter it by step, person or words.
+The agent then works by itself. The action log has its own page. It shows every step and request as it happens, marked running, success or failed. Above them, a Queued section lists the searches and leads still waiting, soonest first. You can filter the page by step, person or words.
 
 A model that already knows the Kennedys can give right answers without reading anything. Use the sample to learn the app, and the two tests or your own records to judge a model.
 

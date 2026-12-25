@@ -242,12 +242,14 @@ main:has(.tree-stage) { padding: 0; min-height: 0; }
 .log-line { display: grid; grid-template-columns: 4.6rem minmax(0, 1fr) auto; gap: .6rem; align-items: baseline; }
 .log-what { overflow-wrap: anywhere; }
 .log-address { font: .82rem/1.5 ui-monospace, Menlo, Consolas, monospace; }
+.log-queue > summary { width: fit-content; font-weight: 600; margin-bottom: .4rem; }
 .log-requests { margin-top: .3rem; }
 .log-requests > summary { width: fit-content; font-size: .85rem; }
 .log-request { margin-top: .45rem; font-size: .85rem; }
 .log-time { font-size: .8rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .log-why { color: var(--failed); }
 .status { font-weight: 650; }
+.status.queued { color: var(--soft); }
 .status.running { color: var(--running); }
 .status.success { color: var(--success); }
 .status.failed { color: var(--failed); }
