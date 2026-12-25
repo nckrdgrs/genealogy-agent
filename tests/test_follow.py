@@ -6,9 +6,53 @@ import json
 import sqlite3
 from pathlib import Path
 
+from conftest import World, certificate
 
+from genealogy_agent import court
+from genealogy_agent.court import Wanted, same_record
 from genealogy_agent.db import SCHEMA, Database, now
 from genealogy_agent.migrations import MIGRATIONS
+
+OBITUARY = {"record": "obituary", "who": "father", "from": 1875, "to": "1880", "place": "Ohio",
+            "why": "It would list his children."}
+
+
+def thin_case(world: World, leads: list, born: str = "12 Mar 1842", died: str = "1910") -> int:
+    """A claim the judge finds insufficient, with the records it asked for."""
+    child = world.person("Thomas", "Hawthorne", "M", born, "Millbrook, Ohio", death=died, root=True)
+    world.model.ruling = {"ruling": "insufficient", "relies_on": ["T1"], "justification": "Too thin.", "leads": leads}
+    world.record(*certificate(born=born, made=died, kind="obituary"), kind="newspaper")
+    return child
+
+
+def test_only_records_on_the_list_become_leads() -> None:
+    answer = {"leads": [OBITUARY, {"record": "ufo", "who": "father"}, {"record": "death", "who": "uncle"}, "death",
+                        {"record": "Death", "who": "Mother", "from": 1890, "to": 1880}, {"record": "census", "who":
+                         "person", "from": 1700, "to": 1900}, {"record": "birth", "who": "person"}]}
+    leads = court.parse(answer, 1)["leads"]
+    assert [(x["record"], x["who"], x["from"], x["to"]) for x in leads] == [
+        ("obituary", "father", 1875, 1880), ("death", "mother", 1880, 1890), ("census", "person", None, None)]
+    assert court.parse({"leads": "death"}, 1)["leads"] == []
+
+
+def test_a_ruling_with_slightly_other_years_asks_for_the_same_record() -> None:
+    def key(record: str, given: str, low: int | None, high: int | None) -> str:
+        return Wanted(record, "father", given, "Hawthorne", low, high, "", "").key
+
+    first = key("obituary", "Nathaniel", 1875, 1880)
+    assert same_record(first, key("obituary", "Nathaniel Lee", 1874, 1879))
+    assert same_record(first, key("obituary", "Nathaniel", None, None))
+    assert not same_record(first, key("death", "Nathaniel", 1875, 1880))
+    assert not same_record(first, key("obituary", "Amos", 1875, 1880))
+    assert not same_record(key("census", "Nathaniel", 1860, 1860), key("census", "Nathaniel", 1870, 1870))
+
+
+def test_the_judge_is_told_which_records_it_may_ask_for(world: World) -> None:
+    thin_case(world, [])
+    world.run()
+    [asked] = [p for purpose, p, _ in world.model.prompts if purpose == "judge"]
+    assert ", ".join(court.RECORDS) in asked and "RECORD_KINDS" not in asked
+
 
 def test_an_older_ruling_can_still_be_undone_after_the_upgrade(tmp_path: Path) -> None:
     path = tmp_path / "genealogy.sqlite3"

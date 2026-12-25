@@ -615,7 +615,7 @@ The judge names the records that would settle a case, and the agent looks for th
   - Details: `ruling.leads` defaults to `'[]'`. `request` is rebuilt with `key`, empty for every existing row. `_remember()` adds the new column to remembered rulings, so they can still be undone. Phase 3 uses `_remember()` again. This step also starts `tests/test_follow.py` (new), which steps 2.2 to 2.5 add to.
   - Depends on: none
   - Verify: `pytest -q tests/test_court.py tests/test_follow.py` -> all pass, including `test_an_older_ruling_can_still_be_undone_after_the_upgrade`
-- [ ] **2.2** Let the judge ask for records in `genealogy_agent/court.py`: `JUDGE_PROMPT`, `parse()`, `by_rules()`
+- [x] **2.2** Let the judge ask for records in `genealogy_agent/court.py`: `JUDGE_PROMPT`, `parse()`, `by_rules()`
   - Details: new `RECORDS`, `WHO`, `MOST_LEADS`, dataclass `Wanted`, `same_record()` and `_leads()`. Two keys mean the same record when the kind, whose record it is and the first name match and the years overlap or are missing, so a later ruling with slightly other years does not ask again. An entry with a kind or person not on the lists is dropped. One year alone is used as both ends, reversed years are swapped, and a span over 60 years loses its years. `by_rules()` returns an empty list. Changing the prompt marks earlier judge tests as out of date, which is intended.
   - Depends on: none
   - Verify: `python -c "from genealogy_agent.court import parse; print(parse({'leads':[{'record':'Death','who':'mother','from':1890,'to':1880},{'record':'ufo','who':'father'}]},1)['leads'])"` -> one entry: `death`, `mother`, from 1880, to 1890. Then `pytest -q tests/test_follow.py` -> all pass
