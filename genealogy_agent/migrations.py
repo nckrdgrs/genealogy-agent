@@ -119,6 +119,53 @@ ALTER TABLE person ADD COLUMN research_living INTEGER NOT NULL DEFAULT 0;
 """
 
 
+_KIN = """
+-- More ways two people in a record can be related than parent and spouse.
+CREATE TABLE record_relation_new (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, reading_id INTEGER NOT NULL REFERENCES reading(id) ON DELETE CASCADE,
+  a_id INTEGER NOT NULL REFERENCES record_person(id) ON DELETE CASCADE,
+  type TEXT NOT NULL CHECK (type IN ('parent_of', 'spouse_of', 'sibling_of', 'half_sibling_of', 'step_parent_of',
+    'grandparent_of', 'aunt_uncle_of', 'cousin_of', 'in_law_of', 'relative_of')),
+  b_id INTEGER NOT NULL REFERENCES record_person(id) ON DELETE CASCADE,
+  stated INTEGER NOT NULL DEFAULT 1, quote TEXT NOT NULL DEFAULT '', quote_ok INTEGER NOT NULL DEFAULT 0);
+INSERT INTO record_relation_new (id, reading_id, a_id, type, b_id, stated, quote, quote_ok)
+  SELECT id, reading_id, a_id, type, b_id, stated, quote, quote_ok FROM record_relation;
+DROP TABLE record_relation;
+ALTER TABLE record_relation_new RENAME TO record_relation;
+CREATE INDEX idx_rr_reading ON record_relation(reading_id);
+
+-- Relationships between people in the tree that parent links and couples cannot express.
+CREATE TABLE kin (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, a_id INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+  type TEXT NOT NULL CHECK (type IN ('sibling_of', 'half_sibling_of', 'step_parent_of', 'grandparent_of',
+    'aunt_uncle_of', 'cousin_of', 'in_law_of', 'relative_of')),
+  b_id INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE, UNIQUE (a_id, type, b_id));
+CREATE INDEX idx_kin_b ON kin(b_id);
+
+-- A name in a record that you said is this person.
+CREATE TABLE record_link (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  record_person_id INTEGER NOT NULL UNIQUE REFERENCES record_person(id) ON DELETE CASCADE,
+  person_id INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE);
+CREATE INDEX idx_record_link_person ON record_link(person_id);
+
+DROP VIEW artifact_person;
+CREATE VIEW artifact_person AS
+  SELECT r.artifact_id, p.child_id AS person_id, CASE e.sibling WHEN '' THEN 'subject' ELSE 'sibling' END AS role
+    FROM evidence e JOIN proposal p ON p.id = e.proposal_id AND p.status IN ('pending', 'approved')
+    JOIN reading r ON r.id = e.reading_id
+  UNION SELECT r.artifact_id, l.parent_id, l.role FROM evidence e
+    JOIN parent_link l ON l.proposal_id = e.proposal_id
+      AND CASE l.role WHEN 'father' THEN e.father_rp ELSE e.mother_rp END IS NOT NULL
+    JOIN reading r ON r.id = e.reading_id
+  UNION SELECT r.artifact_id, f.person_id, 'named' FROM fact f
+    JOIN record_person rp ON rp.id = f.record_person_id JOIN reading r ON r.id = rp.reading_id
+  UNION SELECT r.artifact_id, k.person_id, 'named' FROM record_link k
+    JOIN record_person rp ON rp.id = k.record_person_id JOIN reading r ON r.id = rp.reading_id
+  UNION SELECT artifact_id, person_id, 'linked' FROM artifact_link
+"""
+
+
 def _statements(script: str) -> list[str]:
     """Split a script, because executescript would commit the transaction half way."""
     result, current = [], ""
@@ -189,5 +236,10 @@ def _living(conn: sqlite3.Connection) -> None:
     _remember(conn, "person", {"research_living": 0})
 
 
+def _kin(conn: sqlite3.Connection) -> None:
+    for sql in _statements(_KIN):
+        conn.execute(sql)
+
+
 MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
-    (2, _court), (3, _follow), (4, _siblings), (5, _appeals), (6, _living)]
+    (2, _court), (3, _follow), (4, _siblings), (5, _appeals), (6, _living), (7, _kin)]

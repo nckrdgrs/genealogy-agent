@@ -26,7 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import __version__, gedcom, modeltest, proposals, tree
+from . import __version__, gedcom, modeltest, proposals, relatives, tree
 from .actions import ActionLog
 from .agent import Agent
 from .artifacts import MAX_BYTES, ArtifactError, Library
@@ -39,7 +39,7 @@ from .db import Database, UndoError, now
 from .judgetest import JudgeTest
 from .llm import ModelClient, ModelError, list_models
 from .names import full, same_name
-from .reading import Reading, save
+from .reading import RELATIONS, Reading, save
 from .settings import JOBS, Secrets, SettingsFile, looks_local
 
 HERE = Path(str(files("genealogy_agent")))
@@ -141,6 +141,21 @@ class FactIn(BaseModel):
 
 class ParentIn(PersonIn):
     role: Literal["father", "mother"]
+
+
+class RelationIn(BaseModel):
+    """What the person being added is to someone already here."""
+
+    type: RELATIONS
+    person_id: int
+
+
+class NamedIn(BaseModel):
+    """Someone a record names: a new person, or one already here."""
+
+    person: PersonIn | None = None
+    person_id: int | None = None
+    relations: list[RelationIn] = Field([], max_length=50)
 
 
 class TreeIn(BaseModel):
@@ -300,6 +315,9 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         p = db.one("SELECT given, surname FROM person WHERE id = ?", person_id) if person_id else None
         return full(p["given"], p["surname"]) if p else ""
 
+    def public_id(person_id: int | None) -> str:
+        return db.value("SELECT uid FROM person WHERE id = ?", person_id) or "" if person_id else ""
+
     # Start-up and login -----------------------------------------------------------------
 
     @app.get("/healthz")
@@ -423,7 +441,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
 
     # Trees ------------------------------------------------------------------------------
 
-    def add_person(c: Any, body: PersonIn) -> int:
+    def add_person(c: Any, body: PersonIn, source: str = "Entered by you", record_person: int | None = None) -> int:
         if not (body.given.strip() or body.surname.strip()):
             raise HTTPException(422, "Give at least one name.")
         living = "no" if body.death_date or body.death_place else body.living
@@ -433,8 +451,8 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             date, place = getattr(body, f"{kind}_date").strip(), getattr(body, f"{kind}_place").strip()
             if date or place:
                 check_date(date)
-                c.insert("fact", person_id=pid, type=kind, date=date, place=place, source="Entered by you",
-                         status="confirmed")
+                c.insert("fact", person_id=pid, type=kind, date=date, place=place, source=source,
+                         status="confirmed", record_person_id=record_person)
         return pid
 
     def check_date(date: str) -> None:
@@ -593,13 +611,16 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                     result.append({"id": p["id"], "name": full(p["given"], p["surname"]), "life": life(p["id"])})
         return result[:10]
 
-    @app.get("/api/person/{pid}", dependencies=private)
-    def person(pid: int) -> dict[str, Any]:
-        p = row("SELECT * FROM person WHERE id = ?", pid)
+    @app.get("/api/person/{key}", dependencies=private)
+    def person(key: str) -> dict[str, Any]:
+        """One person, by personId. Their number in this database works too, as in links from before version 3.3."""
+        p = row("SELECT * FROM person WHERE id = ?", int(key)) if key.isdecimal() and len(key) < 19 else \
+            row("SELECT * FROM person WHERE uid = ?", key)
+        pid = p["id"]
         facts = [dict(f) for f in db.all(
             "SELECT f.*, r.artifact_id, rp.quote FROM fact f LEFT JOIN record_person rp ON rp.id = f.record_person_id "
             "LEFT JOIN reading r ON r.id = rp.reading_id WHERE f.person_id = ? ORDER BY f.id", pid)]
-        links = [{**dict(k), "name": person_name(k["parent_id"])}
+        links = [{**dict(k), "name": person_name(k["parent_id"]), "personId": public_id(k["parent_id"])}
                  for k in db.all("SELECT * FROM parent_link WHERE child_id = ? ORDER BY role", pid)]
         research = db.one("SELECT * FROM research WHERE person_id = ?", pid)
         return {**dict(p), "personId": p["uid"], "name": full(p["given"], p["surname"]), "life": life(pid),
@@ -613,9 +634,13 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                 "parents": links, "is_root": db.one("SELECT 1 FROM tree WHERE root_id = ?", pid) is not None,
                 "maybe_living": tree.maybe_living(db, pid),
                 "off_limits": tree.off_limits(db, pid),
-                "children": [{"id": r["child_id"], "name": person_name(r["child_id"])} for r in db.all(
+                "relatives": [{**x, "name": person_name(x["person_id"]), "personId": public_id(x["person_id"])}
+                              for x in relatives.relatives(db, pid)],
+                "children": [{"id": r["child_id"], "personId": public_id(r["child_id"]),
+                              "name": person_name(r["child_id"])} for r in db.all(
                     "SELECT child_id FROM parent_link WHERE parent_id = ?", pid)],
-                "spouses": [{"id": r["o"], "name": person_name(r["o"]), "date": r["date"], "place": r["place"]}
+                "spouses": [{"id": r["o"], "personId": public_id(r["o"]), "name": person_name(r["o"]),
+                             "date": r["date"], "place": r["place"]}
                             for r in db.all("SELECT date, place, CASE WHEN a_id = ?1 THEN b_id ELSE a_id END AS o "
                                             "FROM couple WHERE a_id = ?1 OR b_id = ?1", pid)],
                 "research": dict(research) if research else None,
@@ -695,6 +720,15 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             c.delete("parent_link", lid)
             if k["proposal_id"] and not db.one("SELECT 1 FROM parent_link WHERE proposal_id = ?", k["proposal_id"]):
                 c.update("proposal", k["proposal_id"], status="denied", placed=0, decided_at=now())
+        s.agent.wake()
+        return {"ok": True}
+
+    @app.delete("/api/kin/{kid}", dependencies=private)
+    def delete_kin(kid: int) -> dict[str, bool]:
+        k = row("SELECT * FROM kin WHERE id = ?", kid)
+        with db.change("you", "edit", f"Removed the relationship between {person_name(k['a_id'])} and "
+                                      f"{person_name(k['b_id'])}", person_id=k["a_id"]) as c:
+            c.delete("kin", kid)
         s.agent.wake()
         return {"ok": True}
 
@@ -891,10 +925,54 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                              for x in db.all("SELECT * FROM comparison WHERE reading_id = ? AND outcome != 'silent'",
                                              r["id"])]})
         return {**dict(d), "assetId": d["asset_id"], "readings": readings,
-                "people": [{"id": x["person_id"], "name": person_name(x["person_id"]), "roles": x["roles"].split(",")}
+                "people": [{"id": x["person_id"], "personId": public_id(x["person_id"]),
+                            "name": person_name(x["person_id"]), "roles": x["roles"].split(",")}
                            for x in db.all("SELECT person_id, group_concat(role) AS roles FROM artifact_person "
                                            "WHERE artifact_id = ? GROUP BY person_id", did)],
                 "text": s.library.text(d) if d["mime"] == "text/plain" else ""}
+
+    @app.get("/api/artifact/{did}/people", dependencies=private)
+    def named_people(did: int) -> list[dict[str, Any]]:
+        """Everyone the artifact names, and how it relates them to people already here."""
+        row("SELECT 1 FROM artifact WHERE id = ?", did)
+        return [{**x, "personId": public_id(x["person_id"]), "tree_name": person_name(x["person_id"]),
+                 "alike": [{"id": i, "personId": public_id(i), "name": person_name(i), "life": life(i)}
+                           for i in x["alike"]]} for x in relatives.named(db, did)]
+
+    @app.post("/api/artifact/{did}/people/{rid}", dependencies=private)
+    def add_named_person(did: int, rid: int, body: NamedIn) -> dict[str, Any]:
+        """Add someone the artifact names, or say who they are, with the relationships you accept."""
+        rp = row("SELECT p.*, r.record_date, r.record_type, r.record_place, a.title FROM record_person p "
+                 "JOIN reading r ON r.id = p.reading_id JOIN artifact a ON a.id = r.artifact_id "
+                 "WHERE p.id = ? AND a.id = ?", rid, did)
+        if (body.person is None) == (body.person_id is None):
+            raise HTTPException(422, "Choose someone already here, or add someone new.")
+        if body.person_id is not None:
+            row("SELECT 1 FROM person WHERE id = ?", body.person_id)
+        with db.change("you", "edit", "", artifact_id=did) as c:
+            settled = relatives.identified(db, did).get(rid)
+            if body.person is not None:
+                if settled:
+                    raise HTTPException(409, f"This is already {person_name(settled)} in the tree.")
+                pid = add_person(c, body.person, rp["title"], rid)
+                relatives.keep_name(c, pid, body.person.given.strip(), body.person.surname.strip(), rp)
+                for kind, date, place, value in proposals.record_facts(rp, rp):
+                    if kind not in ("birth", "death"):  # those two were on the form
+                        c.insert("fact", person_id=pid, type=kind, date=date, place=place, value=value,
+                                 source=rp["title"], status="confirmed", record_person_id=rid)
+                message = f"Added {person_name(pid)} from {rp['title']}"
+            else:
+                pid = body.person_id
+                message = f"Said that {full(rp['given'], rp['surname'])} in {rp['title']} is {person_name(pid)}"
+            if settled != pid:
+                relatives.identify(db, c, rid, pid)
+            elif body.relations:
+                message = f"Added relationships of {person_name(pid)} from {rp['title']}"
+            relatives.relate(db, c, pid, [(r.type, r.person_id) for r in body.relations])
+            c.conn.execute("UPDATE event SET message = ?, person_id = ? WHERE id = ?", (message, pid, c.event_id))
+        for x in {pid, *(r.person_id for r in body.relations)}:
+            recheck(x)
+        return {"person_id": pid, "personId": public_id(pid), "name": person_name(pid)}
 
     @app.get("/api/artifact/{did}/page/{number}", dependencies=private)
     def page(did: int, number: int) -> Response:
@@ -983,7 +1061,8 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         for e in db.all(sql, *args):
             can_undo = not e["undone"] and e["kind"] in ("approve", "deny", "edit") and db.one(
                 "SELECT 1 FROM change WHERE event_id = ?", e["id"]) is not None
-            result.append({**dict(e), "person": person_name(e["person_id"]), "can_undo": can_undo})
+            result.append({**dict(e), "person": person_name(e["person_id"]),
+                           "personId": public_id(e["person_id"]), "can_undo": can_undo})
         return result
 
     @app.get("/api/trail", dependencies=private)
@@ -1047,7 +1126,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                         "WHERE l.person_id = ? ORDER BY l.id DESC", pid):
             c = s.registry.connectors.get(x["source"])
             found.append({**dict(x), "source_name": c.name if c else x["source"]})
-        return {"person_id": pid, "name": full(p["given"], p["surname"]), "life": life(pid),
+        return {"person_id": pid, "personId": p["uid"], "name": full(p["given"], p["surname"]), "life": life(pid),
                 "requests": requests, "leads": found}
 
     @app.post("/api/request/{rid}", dependencies=private)

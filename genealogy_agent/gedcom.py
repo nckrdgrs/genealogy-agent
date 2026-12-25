@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import sqlite3
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -210,12 +211,21 @@ def _date(raw: str) -> str:
     return parsed.norm
 
 
+KIN = {"sibling_of": "brother or sister", "half_sibling_of": "half-brother or half-sister",
+       "step_parent_of": "step-parent", "grandparent_of": "grandparent", "aunt_uncle_of": "aunt or uncle",
+       "cousin_of": "cousin", "in_law_of": "in-law", "relative_of": "relative"}
+
+
 def export(db: Database, *, provisional: bool = False, living: bool = False, only: set[int] | None = None) -> str:
     """The tree, or everyone, as GEDCOM 5.5.1, which other family tree programs open."""
     people = {p["id"]: p for p in db.all("SELECT * FROM person ORDER BY id")
               if only is None or p["id"] in only}
     if not provisional:
         people = {i: p for i, p in people.items() if p["status"] == "confirmed"}
+    kin: dict[int, list[sqlite3.Row]] = {}
+    for k in db.all("SELECT * FROM kin ORDER BY id"):
+        if k["a_id"] in people and k["b_id"] in people:
+            kin.setdefault(k["b_id"], []).append(k)
     private = set() if living else {i for i in people if maybe_living(db, i)}
     links = [k for k in db.all("SELECT * FROM parent_link")
              if k["child_id"] in people and k["parent_id"] in people
@@ -287,6 +297,8 @@ def export(db: Database, *, provisional: bool = False, living: bool = False, onl
             if p["status"] == "provisional":
                 out.append("1 NOTE Provisional: proposed by the research agent and not yet approved.")
         out += member_of.get(pid, [])
+        for k in kin.get(pid, []):  # relationships that families cannot express
+            out += [f"1 ASSO @I{k['a_id']}@", f"2 RELA {KIN[k['type']]}"]
     for i, (key, children) in enumerate(families.items(), 1):
         out.append(f"0 @F{i}@ FAM")
         out += [f"1 {tag} @I{who}@" for tag, who in zip(("HUSB", "WIFE"), key, strict=True) if who]

@@ -24,7 +24,7 @@ export async function trail(person = "0", kind = "", source = "") {
       h("div", { class: "soft small" }, [when(e.at), { agent: "Agent", you: "You", app: "App" }[e.actor], e.source].filter(Boolean).join(" · "), " ",
         e.artifact_id && h("a", { href: `#/artifacts/item/${e.artifact_id}` }, "Artifact"), " ",
         e.proposal_id && h("a", { href: `#/case/${e.person_id}` }, "Case"), " ",
-        e.person && h("a", { href: `#/person/${e.person_id}` }, e.person))),
+        e.person && h("a", { href: `#/person/${e.personId}` }, e.person))),
     e.can_undo ? act("Undo", async () => {
       await api("undo/" + e.id, { method: "POST" });
       toast("Undone.");
@@ -82,7 +82,7 @@ async function personLeads(id) {
     return shut ? h("details", { class: "card" }, h("summary", {}, `${title} (${found.length})`), body) : h("section", { class: "card" }, h("h2", {}, `${title} (${found.length})`), body);
   };
   return [h("p", {}, h("a", { href: "#/leads" }, "Back to leads")), h("h1", {}, `Leads for ${p.name || "No name"}`),
-    h("p", { class: "soft" }, p.life, " ", h("a", { href: `#/case/${id}` }, "Open the case"), " ", h("a", { href: `#/person/${id}` }, "Open the person")),
+    h("p", { class: "soft" }, p.life, " ", h("a", { href: `#/case/${id}` }, "Open the case"), " ", h("a", { href: `#/person/${p.personId}` }, "Open the person")),
     open.length ? [h("h2", {}, "For you to search"),
       h("p", {}, "These sources do not let programs search them, or need papers only you have. Open the prepared search, then bring back what you find."),
       open.map((r) => h("section", { class: "card" }, h("p", { class: "soft" }, r.source_name),

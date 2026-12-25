@@ -79,16 +79,19 @@ def set_active(c: Change, tree_id: int) -> None:
 
 
 def members(db: Database, root: int | None) -> set[int]:
-    """Everyone in the tree grown from this person: ancestors, all their descendants, and those they had families with.
-    """
+    """Everyone in the tree grown from this person: ancestors, all their descendants, relatives you recorded, and those
+    they had families with."""
     if root is None:
         return set()
     return {r[0] for r in db.all(
         "WITH RECURSIVE "
         "up(id) AS (SELECT ? UNION SELECT l.parent_id FROM parent_link l JOIN up ON l.child_id = up.id), "
-        "kin(id) AS (SELECT id FROM up UNION SELECT l.child_id FROM parent_link l JOIN kin ON l.parent_id = kin.id) "
-        "SELECT id FROM kin UNION SELECT c.b_id FROM couple c JOIN kin ON kin.id = c.a_id "
-        "UNION SELECT c.a_id FROM couple c JOIN kin ON kin.id = c.b_id", root)}
+        "family(id) AS (SELECT id FROM up "
+        "UNION SELECT l.child_id FROM parent_link l JOIN family f ON l.parent_id = f.id "
+        "UNION SELECT k.b_id FROM kin k JOIN family f ON k.a_id = f.id "
+        "UNION SELECT k.a_id FROM kin k JOIN family f ON k.b_id = f.id) "
+        "SELECT id FROM family UNION SELECT c.b_id FROM couple c JOIN family f ON f.id = c.a_id "
+        "UNION SELECT c.a_id FROM couple c JOIN family f ON f.id = c.b_id", root)}
 
 
 def parents(db: Database, person_id: int) -> dict[str, Any]:

@@ -1,5 +1,5 @@
 // The form for checking a reading, or typing in what a record says.
-import { act, check, field, form, h, values } from "./core.js";
+import { act, check, field, form, h, RELATIONS, values } from "./core.js";
 
 export const TYPES = ["birth", "baptism", "marriage", "death", "burial", "obituary", "census", "probate", "military",
   "immigration", "bible", "letter", "newspaper", "family tree", "other"];
@@ -44,6 +44,7 @@ export function readingForm(reading, { submit, label, transcription = true, extr
       }, "Remove this person")));
     box.dataset.key = key;
     box.dataset.quote = p.quote || "";
+    box.dataset.was = p.id || "";
     people.append(box);
     return key;
   }
@@ -54,7 +55,7 @@ export function readingForm(reading, { submit, label, transcription = true, extr
     const row = h("div", { class: "person-box" },
       h("div", { class: "fields" }, who(a, "First person"),
         h("select", { "aria-label": "Relationship", class: "type" },
-          [["parent_of", "is a parent of"], ["spouse_of", "is married to"]].map(([v, t]) =>
+          RELATIONS.map(([v, t]) =>
             h("option", { value: v, selected: v === type }, t))),
         who(b, "Second person")),
       h("div", { class: "row between gap" }, check("The record says this directly", "stated", stated),
@@ -74,7 +75,7 @@ export function readingForm(reading, { submit, label, transcription = true, extr
     return {
       transcription: top.transcription ?? reading.transcription ?? "", record_type: top.record_type,
       record_date: top.record_date, record_place: top.record_place,
-      people: [...people.children].map((box) => ({ id: box.dataset.key, quote: box.dataset.quote, ...pick(box) })),
+      people: [...people.children].map((box) => ({ id: box.dataset.key, quote: box.dataset.quote, was: box.dataset.was, ...pick(box) })),
       relations: [...links.children].map((row) => {
         const [a, b] = row.querySelectorAll("select.who");
         return { a: a.value, b: b.value, type: row.querySelector("select.type").value,

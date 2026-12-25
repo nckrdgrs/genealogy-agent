@@ -1,6 +1,7 @@
 // Artifacts: every piece of evidence, its deposition, and the people it is linked to.
 import { act, api, check, field, form, h, highlighted, outside, plural, scan, toast, values, when } from "./core.js";
 import { readingForm } from "./reading.js";
+import { namedPeople } from "./relatives.js";
 
 const redraw = () => window.dispatchEvent(new Event("redraw"));
 
@@ -34,6 +35,7 @@ async function artifact(id) {
     h("p", { class: "soft small" }, "assetId ", h("code", {}, d.assetId), d.original_name !== d.title && ` · ${d.original_name}`),
     d.error && h("p", { class: "note" }, d.error),
     people(d),
+    d.readings.some((r) => r.people.length) ? namedPeople(d.id, true) : null,
     h("div", { class: "row" }, d.ai_allowed ? act(d.readings.length ? "Depose it again" : "Depose it now", async () => {
       if (d.readings.length && !confirm("This discards the current deposition, including your corrections. Continue?")) return;
       await api(`artifact/${id}/read`, { method: "POST" });
@@ -74,7 +76,7 @@ function people(d) {
     }))));
   };
   return h("section", { class: "card" }, h("h2", {}, "People"), d.people.length ? h("ul", { class: "list" }, d.people.map((p) => h("li", { class: "row between" },
-    h("a", { href: `#/person/${p.id}` }, p.name), p.roles.includes("linked") ? act("Unlink", async () => {
+    h("a", { href: `#/person/${p.personId}` }, p.name), p.roles.includes("linked") ? act("Unlink", async () => {
       await api(`artifact/${d.id}/person/${p.id}`, { method: "DELETE" });
       redraw();
     }, { class: "link" }) : h("span", { class: "soft small" }, "Linked by its testimony")))) : h("p", { class: "soft" }, "Not linked to anyone yet."),
