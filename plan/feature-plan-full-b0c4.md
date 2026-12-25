@@ -611,31 +611,31 @@ diff --git a/README.md b/README.md
 
 The judge names the records that would settle a case, and the agent looks for those before anything else.
 
-- [ ] **2.1** Add database format 3 in `genealogy_agent/migrations.py`, `_follow()`, and extend the upgrade test in `tests/test_court.py`
+- [x] **2.1** Add database format 3 in `genealogy_agent/migrations.py`, `_follow()`, and extend the upgrade test in `tests/test_court.py`
   - Details: `ruling.leads` defaults to `'[]'`. `request` is rebuilt with `key`, empty for every existing row. `_remember()` adds the new column to remembered rulings, so they can still be undone. Phase 3 uses `_remember()` again. This step also starts `tests/test_follow.py` (new), which steps 2.2 to 2.5 add to.
   - Depends on: none
   - Verify: `pytest -q tests/test_court.py tests/test_follow.py` -> all pass, including `test_an_older_ruling_can_still_be_undone_after_the_upgrade`
-- [ ] **2.2** Let the judge ask for records in `genealogy_agent/court.py`: `JUDGE_PROMPT`, `parse()`, `by_rules()`
+- [x] **2.2** Let the judge ask for records in `genealogy_agent/court.py`: `JUDGE_PROMPT`, `parse()`, `by_rules()`
   - Details: new `RECORDS`, `WHO`, `MOST_LEADS`, dataclass `Wanted`, `same_record()` and `_leads()`. Two keys mean the same record when the kind, whose record it is and the first name match and the years overlap or are missing, so a later ruling with slightly other years does not ask again. An entry with a kind or person not on the lists is dropped. One year alone is used as both ends, reversed years are swapped, and a span over 60 years loses its years. `by_rules()` returns an empty list. Changing the prompt marks earlier judge tests as out of date, which is intended.
   - Depends on: none
   - Verify: `python -c "from genealogy_agent.court import parse; print(parse({'leads':[{'record':'Death','who':'mother','from':1890,'to':1880},{'record':'ufo','who':'father'}]},1)['leads'])"` -> one entry: `death`, `mother`, from 1880, to 1890. Then `pytest -q tests/test_follow.py` -> all pass
-- [ ] **2.3** Store the leads and name them in `genealogy_agent/proposals.py`: `rule()`, `details()`, new `wanted()` and `_filed_under()`
+- [x] **2.3** Store the leads and name them in `genealogy_agent/proposals.py`: `rule()`, `details()`, new `wanted()` and `_filed_under()`
   - Details: `wanted(db, person)` returns the records asked for by the latest ruling on each open or approved claim that is not yet proven. Parents named in a claim ruled "not justified" are not looked for. Names come from the claim. A mother, or a married woman, is looked for under her husband's surname except in birth, baptism and marriage records.
   - Depends on: 2.1, 2.2
   - Verify: `pytest -q` -> all pass, including `test_a_mother_is_looked_for_under_the_name_a_record_would_carry`
-- [ ] **2.4** Teach sources about wanted records in `genealogy_agent/connectors/base.py`, `open_sources.py` and `assisted.py`
+- [x] **2.4** Teach sources about wanted records in `genealogy_agent/connectors/base.py`, `open_sources.py` and `assisted.py`
   - Details: `Connector.records` (default empty) and `Connector.follow(person, wanted)` (default no searches). `Newspapers.follow` covers marriage, death, burial and obituary, only with years, up to 1963 and one year past the last, in the state the judge named or else the person's own. A search for a parent carries the parent's name in `names`, `search` copies it to the lead, and `fetch` keeps the text near that name too, because a father's obituary may call his children by first name only. The existing searches for a possible parent's obituary in `plan` get the same. The other automatic sources keep the default, because their usual search already covers the name. The 1940 census keeps no `records`, because it needs a district and sheet.
   - Depends on: 2.2
   - Verify: `pytest -q tests/test_parts.py tests/test_follow.py` -> all pass, including `test_newspapers_look_in_the_years_the_judge_gave`
-- [ ] **2.5** Look for wanted records first in `genealogy_agent/agent.py`: `_research()`, `_next_request()`, `_ask_for_records()`, new `Ask`, `_wanted()` and `_subject()`, with the rest of `tests/test_follow.py`
+- [x] **2.5** Look for wanted records first in `genealogy_agent/agent.py`: `_research()`, `_next_request()`, `_ask_for_records()`, new `Ask`, `_wanted()` and `_subject()`, with the rest of `tests/test_follow.py`
   - Details: `follow` is tried in every automatic source before `plan` is tried in any. Leads already found are still opened first. `_next_request` now returns an `Ask` or `None`; its only two callers are `_research` and `_ask_for_records`. A claimed parent is looked for only if the person was born at least 95 years ago (`LIVING_SPAN - 15`). A person may have 2 open requests, or 3 if the third is one the judge asked for. The `open_requests` limit for everyone together stays as it is.
   - Depends on: 2.3, 2.4
   - Verify: `pytest -q` -> all pass, including `test_a_parents_obituary_is_found_and_kept_even_if_it_names_the_child_by_first_name_only`, which fails if either the `follow` search or the extra name is missing
-- [ ] **2.6** Show the records under the ruling in `genealogy_agent/static/cases.js`, `claim()` and new `wanted()`
+- [x] **2.6** Show the records under the ruling in `genealogy_agent/static/cases.js`, `claim()` and new `wanted()`
   - Details: a list headed "Records to look for next", for example "Obituary record of the father, 1875–1880, Ohio. It would list his children."
   - Depends on: 2.3
   - Verify: `cp genealogy_agent/static/cases.js /tmp/cases.mjs && node --check /tmp/cases.mjs` -> no output. Then open a case that has a ruling in the running app -> the page loads (the list itself needs a ruling from a real model: needs manual check)
-- [ ] **2.7** Update `README.md`, "How a case works", and `docs/CONNECTORS.md`
+- [x] **2.7** Update `README.md`, "How a case works", and `docs/CONNECTORS.md`
   - Details: one table row, and how an added source uses `records` and `follow`.
   - Depends on: 2.5
   - Verify: `grep -c "Next leads" README.md && grep -c "follow(self, person, wanted)" docs/CONNECTORS.md` -> `1` and `1`
@@ -2637,3 +2637,4 @@ There was no second review, because the approach did not change.
 - 2026-12-25: Plan created
 - 2026-12-25: Revised after an independent review
 - 2026-12-25: Phase 1 built as planned, with no departures. All 111 tests and `ruff` pass, including the tests that could not run while planning. The button, progress, result and error were checked in a browser with a scripted model. Waiting on the user: the phase check with a real model.
+- 2026-12-25: Phase 2 built as planned, with no departures. All 122 tests and `ruff` pass at the end of the phase; `ruff` alone reported an import warning after 2.1 and after 2.4, which the next step's change cleared. The list "Records to look for next" was checked in a browser with a scripted ruling. Waiting on the user: a ruling from a real model that names records.

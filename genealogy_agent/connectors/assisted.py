@@ -7,6 +7,8 @@ from urllib.parse import urlencode
 from ..tree import Known
 from .base import Connector
 
+VITAL = ("birth", "baptism", "marriage", "death", "burial", "census", "probate", "military", "immigration")
+
 
 def _span(person: Known, width: int = 3) -> tuple[int, int] | None:
     if person.birth_year:
@@ -28,6 +30,7 @@ class OwnPapers(Assisted):
     name = "Your own papers and photos"
     about = "Certificates, Bibles, letters, funeral cards and photos. The best starting proof there is."
     order = 10
+    records = ("birth", "marriage", "death", "obituary", "bible")
 
     def applies(self, person: Known) -> str:
         born = person.birth_year or person.birth_guess
@@ -43,6 +46,7 @@ class FamilySearch(Assisted):
     limits = "Free account. Its developer rules bar AI use of its content, so you type in what a record says"
     website = "https://www.familysearch.org/en/search/"
     order = 20
+    records = VITAL
     ai_allowed = False
 
     def link(self, person: Known) -> str:
@@ -67,6 +71,7 @@ class FindAGrave(Assisted):
     limits = "Its terms bar automated copying"
     website = "https://www.findagrave.com/memorial/search"
     order = 35
+    records = ("burial",)
 
     def link(self, person: Known) -> str:
         q: dict[str, object] = {"firstname": (person.given.split() or [""])[0], "lastname": person.surname}
@@ -86,6 +91,7 @@ class Ancestry(Paid):
     limits = "Paid. Its terms bar automated use, so you search in your own browser"
     website = "https://www.ancestry.com/search/"
     order = 70
+    records = (*VITAL, "obituary")
 
     def link(self, person: Known) -> str:
         q: dict[str, object] = {"name": f"{person.given}_{person.surname}"}
@@ -101,6 +107,7 @@ class NewspapersCom(Paid):
     limits = "Paid. Its terms bar automated and AI access, so its clippings are kept from the model"
     website = "https://www.newspapers.com/search/"
     order = 80
+    records = ("marriage", "death", "burial", "obituary")
     ai_allowed = False
 
     def link(self, person: Known) -> str:
@@ -117,6 +124,7 @@ class MyHeritage(Paid):
     limits = "Paid. No public connection for programs"
     website = "https://www.myheritage.com/research"
     order = 90
+    records = VITAL
 
     def link(self, person: Known) -> str:
         # The site joins the words of one name with "/3".

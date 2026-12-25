@@ -9,13 +9,57 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
+from dataclasses import dataclass
 from typing import Any
 
 from .matching import NAMES_PARENTS, independent
+from .names import fold, full
 
 VERDICTS = ("justified", "insufficient", "not justified")
 ORDER = {"possible": 0, "probable": 1, "proven": 2}
 CAP = {"justified": "proven", "insufficient": "probable", "not justified": "possible"}
+RECORDS = ("birth", "baptism", "marriage", "death", "burial", "obituary", "census", "probate", "military",
+           "immigration", "bible")
+WHO = ("person", "father", "mother")
+MOST_LEADS = 3
+
+
+@dataclass(frozen=True)
+class Wanted:
+    """A record the judge said would settle a case, with the name it would be filed under."""
+
+    record: str  # one of RECORDS
+    who: str  # one of WHO: whose record it is
+    given: str
+    surname: str
+    low: int | None  # years to look in; both or neither
+    high: int | None
+    place: str
+    why: str
+
+    @property
+    def key(self) -> str:
+        """Whose record it is, by first name only, because a later ruling may know the name more fully."""
+        return f"{self.record}|{self.who} {fold(self.given).split()[0]}|{self.low or ''}-{self.high or ''}"
+
+    @property
+    def title(self) -> str:
+        plain = f"{self.record.capitalize()} record"
+        kind = {"obituary": "Obituary", "bible": "Family Bible page"}.get(self.record, plain)
+        return f"{kind} of {full(self.given, self.surname)}"
+
+
+def same_record(a: str, b: str) -> bool:
+    """Whether two ``Wanted`` keys mean one record, so a new ruling with slightly other years does not ask again."""
+    (kind_a, _, years_a), (kind_b, _, years_b) = a.rpartition("|"), b.rpartition("|")
+    if kind_a != kind_b:
+        return False
+    if not re.search(r"\d", years_a) or not re.search(r"\d", years_b):
+        return True
+    (low_a, high_a), (low_b, high_b) = years_a.split("-"), years_b.split("-")
+    return low_a <= high_b and low_b <= high_a
+
 
 JUDGE_SYSTEM = """You are the judge in a court of genealogy. You rule on one matter: who a person's parents were. You \
 did not gather the evidence and have no stake in the outcome. Rule only on the testimony before you. Never use what \
@@ -44,12 +88,19 @@ Reply with one JSON object:
   "deductive": [{{"premises": ["..."], "conclusion": "..."}}],
   "inductive": [{{"premises": ["..."], "conclusion": "..."}}],
   "justification": "three to six plain sentences giving the reasons for the ruling, including what counts against it",
-  "missing": "what further evidence would settle or overturn this, or empty"
+  "missing": "what further evidence would settle or overturn this, or empty",
+  "leads": [{{"record": "death", "who": "person", "from": 1900, "to": 1910, "place": "Ohio",
+             "why": "what this record would settle"}}]
 }}
+
+"leads" lists up to three records worth looking for next, most useful first. "record" is one of: \
+RECORD_KINDS. "who" is whose record it is: "person" for {child}, or "father" or "mother" for the parents claimed. \
+"from" and "to" are the years to look in and "place" is the state, all worked out from the testimony and never from \
+memory. Leave "from", "to" and "place" out if the testimony does not say. Leave "leads" empty if nothing more is needed.
 
 "justified" means the testimony supports the claim and nothing serious stands against it. "insufficient" means it may \
 be true but the testimony is too thin. "not justified" means the testimony contradicts the claim or is about someone \
-else."""
+else.""".replace("RECORD_KINDS", ", ".join(RECORDS))
 
 
 # The rules of evidence -----------------------------------------------------------------
@@ -174,6 +225,32 @@ def _arguments(value: Any) -> list[dict[str, Any]]:
     return result[:6]
 
 
+def _year(value: Any) -> int | None:
+    m = re.search(r"\b(1[5-9]\d\d|20\d\d)\b", str(value or ""))
+    return int(m[1]) if m else None
+
+
+def _leads(value: Any) -> list[dict[str, Any]]:
+    """The records the judge asked for. Anything not on the lists is dropped, not guessed at."""
+    result = []
+    for item in value if isinstance(value, list) else []:
+        if not isinstance(item, dict):
+            continue
+        record, who = (str(item.get(k) or "").strip().lower() for k in ("record", "who"))
+        if record not in RECORDS or who not in WHO:
+            continue
+        low, high = _year(item.get("from")), _year(item.get("to"))
+        low, high = low or high, high or low
+        if low and high and low > high:
+            low, high = high, low
+        if low and high and high - low > 60:  # too wide to search
+            low = high = None
+        result.append({"record": record, "who": who, "from": low, "to": high,
+                       "place": str(item.get("place") or "").strip()[:120],
+                       "why": str(item.get("why") or "").strip()[:300]})
+    return result[:MOST_LEADS]
+
+
 def parse(answer: dict[str, Any], heard: int) -> dict[str, Any]:
     """The judge's reply, with anything unclear taken as insufficient."""
     verdict = str(answer.get("ruling") or "").strip().lower().replace("_", " ")
@@ -188,7 +265,8 @@ def parse(answer: dict[str, Any], heard: int) -> dict[str, Any]:
                                          "insufficient.").strip()
     return {"verdict": verdict, "justification": justification or "The judge gave no reasons.",
             "deductive": _arguments(answer.get("deductive")), "inductive": _arguments(answer.get("inductive")),
-            "missing": str(answer.get("missing") or "").strip()[:600]}
+            "missing": str(answer.get("missing") or "").strip()[:600],
+            "leads": _leads(answer.get("leads"))}
 
 
 def by_rules(rows: list[Any], strength: str, steps: list[dict[str, Any]], why: str) -> dict[str, Any]:
@@ -199,4 +277,5 @@ def by_rules(rows: list[Any], strength: str, steps: list[dict[str, Any]], why: s
     said = " ".join(s["conclusion"] for s in steps)
     missing = "" if strength == "proven" else ("A record made to state the parents, or a second independent record, "
                                                "would settle it.")
-    return {"verdict": verdict, "justification": f"{said} {why}".strip(), "missing": missing, **chosen}
+    return {"verdict": verdict, "justification": f"{said} {why}".strip(), "missing": missing,
+            "leads": [], **chosen}

@@ -36,6 +36,7 @@ A model that already knows the Kennedys can give right answers without reading a
 | Interrogated | The agent questions the artifact against what is known: dates, places, relatives, and whether this could be someone else of the same name |
 | Testimony | What the artifact says about the parents, with the points for and against |
 | Ruling | The judge finds the claim justified, not justified, or short of evidence, and writes the justification |
+| Next leads | The judge names up to three records that would settle the case, and the agent looks for those first |
 | Your decision | Approve, correct or deny. Your word is final, and it can be undone |
 
 Two kinds of reasoning can justify a claim. **Deductive:** one record made at the time names both the person and the parents. **Inductive:** independent records each point the same way. The judge can hold a claim back, but cannot justify one that meets neither test.

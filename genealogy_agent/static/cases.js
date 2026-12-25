@@ -60,6 +60,13 @@ function reasons(deductive, inductive) {
   return h("div", { class: "columns gap" }, side("Deductive", "What must be true if the premises are.", deductive), side("Inductive", "What the evidence makes likely.", inductive));
 }
 
+// One record the judge asked for, such as "Death record of the father, 1870–1880, Ohio. It may name his children."
+function wanted(x, p) {
+  const whose = x.who === "person" ? full(p.child) : `the ${x.who}`;
+  const years = x.from && (x.from === x.to ? x.from : `${x.from}–${x.to}`);
+  return `${[`${cap(x.record)} record of ${whose}`, years, x.place].filter(Boolean).join(", ")}. ${x.why}`;
+}
+
 function claim(p) {
   const [ruling, ...earlier] = p.rulings;
   const current = ruling && (ruling.standing || p.status !== "pending");
@@ -70,6 +77,7 @@ function claim(p) {
     p.shared.length ? h("p", { class: "note" }, `This couple is already known as the parents of ${p.shared.join(", ")}, so they were linked rather than added again.`) : null,
     h("section", { class: "ruling" }, h("div", { class: "row between" }, h("h3", {}, "The ruling"), current && tag(VERDICTS[ruling.verdict])),
       current ? [h("p", { class: "justification" }, ruling.justification), ruling.missing && h("p", {}, h("strong", {}, "What would settle it: "), ruling.missing),
+        ruling.leads.length ? h("div", {}, h("strong", {}, "Records to look for next"), h("ul", {}, ruling.leads.map((x) => h("li", {}, wanted(x, p))))) : null,
         h("p", { class: "soft small" }, `${ruling.judge}, ${when(ruling.created_at)}`),
         h("details", {}, h("summary", {}, "Reasoning"), reasons(ruling.deductive, ruling.inductive))]
         : [h("p", {}, p.argument), p.status === "pending" && h("p", { class: "soft" }, ruling ? "The testimony has changed, so the judge will rule again." : "The judge has not ruled yet."),
