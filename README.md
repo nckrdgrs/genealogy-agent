@@ -20,11 +20,12 @@ Open <http://localhost:8080>, choose a password, then:
 1. **Choose who to start with.** Type in one person, import a GEDCOM file, or load the sample: John F. Kennedy and his parents.
 2. **Add a model** in Settings. It must accept images.
 3. **Press "Test reading".** It shows the model two made-up records and scores 12 details. Look for 10 or more.
-4. **Add records** you already have. Certificates, family Bible pages and obituaries are the best start.
+4. **Press "Test judging"** on the model that will judge. It rules on ten made-up cases, some of them strangers with the right name. Do not let a model judge if it justifies one of those.
+5. **Add records** you already have. Certificates, family Bible pages and obituaries are the best start.
 
 The agent then works by itself. The live action log shows every step and request as it happens, marked running, success or failed.
 
-A model that already knows the Kennedys can give right answers without reading anything. Use the sample to learn the app, and the reading test or your own records to judge a model.
+A model that already knows the Kennedys can give right answers without reading anything. Use the sample to learn the app, and the two tests or your own records to judge a model.
 
 ## How a case works
 
@@ -57,7 +58,7 @@ Two kinds of reasoning can justify a claim. **Deductive:** one record made at th
 
 For Ollama outside Docker, set `OLLAMA_CONTEXT_LENGTH=16384`. The usual default is too short for a page of records.
 
-One model can take depositions, another can interrogate, and a third can judge. A judge that differs from the interrogator gives a more independent ruling. Hosted models have a monthly spending limit, which you set in Settings along with each model's prices.
+One model can take depositions, another can interrogate, and a third can judge. A judge that differs from the interrogator gives a more independent ruling. Run "Test judging" again after you change the judge. Hosted models have a monthly spending limit, which you set in Settings along with each model's prices.
 
 ## Sources
 

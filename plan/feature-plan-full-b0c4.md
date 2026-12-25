@@ -143,7 +143,7 @@ You can press **Test judging** in Settings and see whether a model can be truste
   - Details: **Test judging** and, once there is something to show, **Last judge test**, beside **Test reading**. A tag beside the model reads "Judging 9 of 10", "Judge test running" or "Judge test out of date". The page asks for progress every 3 seconds while it is open, and the tag changes as it goes. **Last judge test** first appears the next time the page is opened.
   - Depends on: 1.2
   - Verify: run the app, add an endpoint at `http://127.0.0.1:9/v1` with any model name marked as not hosted, and press **Test judging** -> "could not be reached" appears under the models, and **Last judge test** shows it again after reloading the page
-- [ ] **1.4** Describe it in `README.md`, "Start" and "Models"
+- [x] **1.4** Describe it in `README.md`, "Start" and "Models"
   - Details: a new start-up step and a reminder to run it again after changing the judge.
   - Depends on: 1.3
   - Verify: `grep -c "Test judging" README.md` -> `2`
