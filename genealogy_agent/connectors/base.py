@@ -134,6 +134,9 @@ class Connector:
     interval: float = 5.0  # seconds between requests
     enabled_by_default: bool = True
     same_for_everyone: bool = False  # True when a lead's content does not depend on who it was found for
+    # True where women are listed under their name at birth, such as a census of children at home. Everywhere else a
+    # woman is searched for under her married name first.
+    birth_name: bool = False
     records: tuple[str, ...] = ()  # kinds of record it is known to hold, from court.RECORDS
     ai_allowed: bool = True  # False keeps this source's records away from every model
     cost: Literal["open", "free", "paid"] = "open"  # free needs an account or key. Paid sources always come last

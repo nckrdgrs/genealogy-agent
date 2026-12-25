@@ -647,6 +647,8 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                 info = tree.known(db, p["id"])
                 found.append((info.birth_year or 9999, p["id"], {
                     "id": p["id"], "personId": p["uid"], "name": full(p["given"], p["surname"]), "sex": p["sex"],
+                    # Set only when both surnames are known, so a card can show one above the other.
+                    "married": full(p["given"], info.married[0]) if p["surname"] and info.married else "",
                     "surname": p["surname"], "life": lifespan(info), "status": p["status"],
                     "estimate": next((x.text for x in guesses.get(p["id"], []) if x.type == "birth"), ""),
                     "research": states.get(p["id"], ""),

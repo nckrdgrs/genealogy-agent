@@ -60,6 +60,7 @@ class Census1950(Connector):
     limits = "The names were read by a computer, so some families cannot be found by name"
     website = "https://1950census.archives.gov/search/"
     order = 30
+    birth_name = True
     interval = 5.0
     same_for_everyone = True
     API = "https://1950census.archives.gov/api/search"
@@ -116,6 +117,7 @@ class Census1940(Assisted):
               "Note the enumeration district and the sheet number")
     website = "https://www.archives.gov/research/census/1940"
     order = 32
+    birth_name = True
 
     def link(self, person: Known) -> str:
         q: dict[str, object] = {"q.givenName": person.given, "q.surname": person.surname}

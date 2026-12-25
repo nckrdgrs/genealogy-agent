@@ -45,10 +45,13 @@ Two kinds of reasoning can justify a claim. **Deductive:** one record made at th
 
 When a person's own records do not name the parents, the agent also looks for the records of brothers and sisters, taken from the tree or from a record that lists the children together. A sibling's record can make a claim probable but never justified by itself, because half-siblings share only one parent. The agent does not add siblings to the tree by itself. You can, from the artifact that names them.
 
+**Women are searched for under their married name first,** then under their maiden name. The married name comes from the husband in the tree, the latest one if there were several. Censuses of children at home and Dutch, Belgian and Italian registers list women by their maiden name, so only that is used there. For a search you run yourself, the maiden name is prepared once you report that the married name found nothing.
+
 ## Trees, people and artifacts
 
 - **Trees.** Keep as many as you like. One is active, and that is the one the agent researches. Someone added without a relationship is only under People.
 - **The tree page** has three layouts. **Vertical** shows everyone, with ancestors above and descendants below. **Horizontal** and **Fan** show ancestors alone. Drag to move, scroll to zoom, and use the arrows on a card to open or close a branch. Select anyone to see, edit or add to their family without leaving the tree, or to view the tree from them. Trees of more than 300 people open with only the nearest branches showing.
+- **A married woman's card** shows her married name, with her maiden name smaller underneath when both are known.
 - **People** are shared by every tree. Each has a `personId`. When a second tree reaches someone already researched, it uses that person with everything known about them.
 - **Artifacts** are the evidence: scans, pages and typed records. Each has an `assetId` and links to the people it concerns.
 

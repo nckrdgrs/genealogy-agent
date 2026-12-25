@@ -399,7 +399,7 @@ def filed_under(person: Known, p: Any, who: str, record: str) -> tuple[str, str]
     """
     if who == "person":
         given, surname = person.given, person.surname
-        husband = next((s for _, s in person.spouses if s), "") if person.sex == "F" else ""
+        husband = next(iter(person.married), "")
     else:
         given, surname = names(p)[who]
         husband = p["father_surname"] if who == "mother" else ""

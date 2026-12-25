@@ -1,7 +1,7 @@
 // The family tree: a canvas to drag and zoom, a toolbar down its left side, and a panel for whoever is selected.
 import { api, h, plural } from "./core.js";
 import { FAN, fan } from "./tree-fan.js";
-import { branches, graph, H, horizontal, kinship, vertical, W } from "./tree-graph.js";
+import { branches, graph, H, horizontal, kinship, maiden, shown, vertical, W } from "./tree-graph.js";
 import { adding, editing, finding, profile } from "./tree-person.js";
 
 const LAYOUTS = [["vertical", "Vertical", "Everyone, with ancestors above and descendants below"], ["horizontal", "Horizontal", "Ancestors only, from left to right"], ["fan", "Fan", "Seven generations of ancestors"]];
@@ -86,10 +86,10 @@ export async function drawTree(tid, personId) {
     const p = g.people.get(id), link = typeof key === "number" ? g.slot(key).link : null, tie = drawn.ties.get(id);
     const claim = link ? link.status === "provisional" : p.status === "provisional";
     const look = id === g.data.base ? "root" : claim ? "claim" : link?.status === "confirmed" && link.strength === "proven" ? "justified" : "";
-    const says = [p.name, p.life, claim && "claimed, waiting for you", look === "justified" && "justified", tie].filter(Boolean).join(", ");
+    const says = [shown(p), maiden(p), p.life, claim && "claimed, waiting for you", look === "justified" && "justified", tie].filter(Boolean).join(", ");
     return h("div", { class: `node ${look} ${typeof key === "string" ? "relative" : ""} ${chosen === id ? "chosen" : ""}` },
       h("button", { type: "button", class: "node-main", title: says, "aria-label": says, onclick: () => choose(id) }, h("span", { class: "face" }, icon("person")),
-        h("span", { class: "node-words" }, h("span", { class: "node-name" }, p.name), h("span", { class: "node-life" }, [p.life, claim ? "Claimed" : tie].filter(Boolean).join(" · ")))));
+        h("span", { class: "node-words" }, h("span", { class: "node-name" }, shown(p)), maiden(p) && h("span", { class: "node-maiden" }, maiden(p)), h("span", { class: "node-life" }, [p.life, claim ? "Claimed" : tie].filter(Boolean).join(" · ")))));
   }
 
   // A place for someone not known yet. The agent may already be on it, so the case is one step away.

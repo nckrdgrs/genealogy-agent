@@ -125,8 +125,8 @@ main:has(.tree-stage) { padding: 0; min-height: 0; }
 .icon { width: 20px; height: 20px; flex: none; overflow: visible; }
 .icon path, .tree-canvas .icon path { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
-.node { position: absolute; width: 212px; height: 72px; }
-.node-main { width: 100%; height: 100%; gap: .65rem; text-align: left; padding: .4rem .7rem .4rem .55rem; border-radius: 8px;
+.node { position: absolute; width: 212px; height: 82px; }
+.node-main { width: 100%; height: 100%; gap: .65rem; text-align: left; padding: .2rem .7rem .2rem .55rem; border-radius: 8px;
   border: 1.5px solid var(--soft); background: var(--card); }
 .node-main:hover { background: var(--fill); }
 .face { display: grid; place-items: center; width: 42px; height: 42px; flex: none; border-radius: 50%; background: var(--fill); color: var(--soft); }
@@ -134,6 +134,7 @@ main:has(.tree-stage) { padding: 0; min-height: 0; }
 .node-words { min-width: 0; display: grid; gap: .1rem; }
 .node-name { font-size: .9rem; line-height: 1.2; font-weight: 600; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2;
   -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.node-maiden { overflow: hidden; text-overflow: ellipsis; font-size: .77rem; line-height: 1.2; font-weight: 500; white-space: nowrap; }
 .node-life { overflow: hidden; text-overflow: ellipsis; font-size: .77rem; font-weight: 400; color: var(--soft); white-space: nowrap; }
 .node.relative .node-main { border-color: var(--line); }
 .node.justified .node-main { border-color: var(--accent); }

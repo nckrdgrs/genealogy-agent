@@ -81,6 +81,7 @@ class OwnPapers(Assisted):
     name = "Your own papers and photos"
     about = "Certificates, Bibles, letters, funeral cards and photos. The best starting proof there is."
     order = 10
+    birth_name = True
     records = ("birth", "marriage", "death", "obituary", "bible")
 
     def applies(self, person: Known) -> str:
@@ -235,6 +236,7 @@ class IrishCensus(Abroad):
     years = (1882, 1911)
     why = "They were probably a child at home in 1901 or 1911."
     order = 22
+    birth_name = True
     records = ("census",)
 
 
@@ -281,6 +283,7 @@ class Antenati(Abroad):
     places = ("italy",)
     years = (1800, 1945)
     order = 26
+    birth_name = True
     records = ("birth", "marriage", "death")
 
 

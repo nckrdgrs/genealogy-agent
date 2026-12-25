@@ -1,5 +1,5 @@
 // The fan: up to seven generations of ancestors in a half circle.
-import { generation, kinship } from "./tree-graph.js";
+import { generation, kinship, maiden, shown } from "./tree-graph.js";
 
 const RINGS = [0, 92, 172, 252, 332, 452, 572, 692]; // how far out each generation starts
 const NS = "http://www.w3.org/2000/svg";
@@ -29,7 +29,7 @@ export function fan(g, chosen, choose, add) {
     const wedge = el("g", { class: `wedge ${look} ${chosen === n ? "chosen" : ""}` }, el("path", { d }));
     if (person || child) {
       const does = person ? () => choose(n) : () => add(child.id, n % 2 ? "mother" : "father");
-      const label = person ? [person.name, person.life, kinship(n)].filter(Boolean).join(", ") : `Add the ${n % 2 ? "mother" : "father"} of ${child.name}`;
+      const label = person ? [shown(person), maiden(person), person.life, kinship(n)].filter(Boolean).join(", ") : `Add the ${n % 2 ? "mother" : "father"} of ${child.name}`;
       wedge.setAttribute("tabindex", "0");
       wedge.setAttribute("role", "button");
       wedge.setAttribute("aria-label", label);
@@ -47,14 +47,14 @@ export function fan(g, chosen, choose, add) {
 
 // Names follow the curve on the inner rings and point outwards on the narrow outer ones.
 function words(person, n, up, middle, r, depth) {
-  const lines = person ? [person.name, person.life] : [up < 5 ? (n % 2 ? "+ Mother" : "+ Father") : "+"];
-  if (n === 1) return lines.map((t, i) => el("text", { x: 0, y: -40 + 19 * i, class: i ? "life" : "" }, cut(t, 22)));
+  const lines = person ? [shown(person), ...[maiden(person), person.life].filter(Boolean)] : [up < 5 ? (n % 2 ? "+ Mother" : "+ Father") : "+"];
+  if (n === 1) return lines.map((t, i) => el("text", { x: 0, y: -40 + 19 * (i - (lines.length > 2)), class: i ? "life" : "" }, cut(t, 22)));
   const outward = up > 3, degrees = middle * 180 / Math.PI;
   const turn = outward ? (degrees > 90 ? degrees - 180 : degrees) : degrees - 90;
   const room = Math.floor(outward ? (depth - 12) / 6.6 : (Math.PI / 2 ** up) * r * 0.86 / 7.2);
   const size = up === 6 ? 10 : up === 5 ? 11 : 13;
   const split = !outward && person && lines[0].length > room ? halves(lines[0]) : [lines[0]];
-  const all = [...split.map((t) => [t, ""]), ...(up < 6 && lines[1] ? [[lines[1], "life"]] : [])];
+  const all = [...split.map((t) => [t, ""]), ...(up < 6 ? lines.slice(1).map((t) => [t, "life"]) : [])];
   return all.map(([t, look], i) => el("text", { transform: `translate(${point(r, middle)}) rotate(${turn.toFixed(2)})`, y: (i - (all.length - 1) / 2) * (size + 3) + size * 0.35, class: look, "font-size": size }, cut(t, room)));
 }
 

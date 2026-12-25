@@ -58,6 +58,7 @@ class OpenArchives(Connector):
     limits = "Used for people with a place in the Netherlands or Belgium"
     website = "https://www.openarchieven.nl/"
     order = 25
+    birth_name = True
     interval = 2.0
     same_for_everyone = True
     records = ("birth", "baptism", "marriage", "death", "burial")

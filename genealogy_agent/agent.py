@@ -25,7 +25,7 @@ from .dates import years
 from .db import Database, insert, now
 from .llm import Model, ModelError, NotAvailable
 from .matching import Match, Outcome, compare
-from .names import full
+from .names import fold, full
 from .reading import Reading, in_text, read, save
 from .review import Review
 from .settings import SecretError, SettingsFile
@@ -36,7 +36,7 @@ log = logging.getLogger(__name__)
 
 MAX_ATTEMPTS = 4
 MOST_SIBLINGS = 6  # searched for, for any one person
-SIBLING_SEARCHES = 2  # in each source, for each sibling
+SIBLING_SEARCHES = 2  # in each source, for each surname of each sibling
 PACING = timedelta(minutes=1)  # a source that waits longer than this between requests is resting, not pacing itself
 
 
@@ -742,8 +742,10 @@ class Agent:
             yield from fresh(c, [q for w in wanted for q in c.follow(person, w)])
         if errand:
             return
-        for c in sources:
-            yield from fresh(c, c.plan(person))
+        # Every source under a woman's married name, then every source under her maiden name.
+        for n in range(len(person.by_surname())):
+            for c in sources:
+                yield from fresh(c, [q for p in _named(c, person)[n:n + 1] for q in c.plan(p)])
         for sibling in siblings.find(self.db, person)[:MOST_SIBLINGS]:
             for c in [] if sibling.off_limits else sources:
                 yield from fresh(c, self._sibling_queries(c, person, sibling), sibling)
@@ -778,17 +780,23 @@ class Agent:
 
     def _sibling_queries(self, connector: Connector, person: Known, sibling: Sibling) -> list[Query]:
         """The best few searches for a sibling, kept apart from the person's own by their keys."""
-        mine = {q.key for q in connector.plan(person)}  # such as one for books about a shared surname
-        fresh = [q for q in connector.plan(sibling.known) if q.key not in mine][:SIBLING_SEARCHES]
+        # Leave out what the person's own searches cover, such as one for books about a shared surname.
+        mine = {q.key for p in _named(connector, person) for q in connector.plan(p)}
+        fresh = [q for p in _named(connector, sibling.known)
+                 for q in [q for q in connector.plan(p) if q.key not in mine][:SIBLING_SEARCHES]]
         return [replace(q, key=f"sibling|{sibling.key}|{q.key}",
                            description=f"{q.description}, sibling of {person.name}") for q in fresh]
 
     def _hints(self, person_id: int) -> list[tuple[str, str, int | None]]:
         rows = self.db.all(
-            "SELECT DISTINCT rp.given, rp.surname, rp.death_date FROM evidence e "
+            "SELECT DISTINCT rp.given, rp.surname, rp.death_date, "
+            "CASE WHEN rp.id = e.mother_rp THEN h.surname END AS married FROM evidence e "
             "JOIN proposal p ON p.id = e.proposal_id JOIN record_person rp ON rp.id IN (e.father_rp, e.mother_rp) "
+            "LEFT JOIN record_person h ON h.id = e.father_rp "
             "WHERE p.child_id = ? AND p.status IN ('pending', 'approved')", person_id)
-        return [(r["given"], r["surname"], years(r["death_date"])[0]) for r in rows if r["surname"]]
+        # A mother's obituary carries her married name, so that comes before the maiden name.
+        return list(dict.fromkeys((r["given"], s, years(r["death_date"])[0])
+                                  for r in rows for s in (r["married"], r["surname"]) if s))
 
     def _source_ready(self, connector: Connector) -> bool:
         next_at = self.db.value("SELECT next_at FROM source_state WHERE source = ?", connector.id)
@@ -944,15 +952,24 @@ class Agent:
                            w.why or "The judge asked for this record.", w.key, span, True)
         if errand:
             return None
-        for connector in self.registry.ready("assisted"):
-            if (connector.id, "") in asked or (living and connector.id != "own-papers"):
+        choices = [(connector, names[n]) for n in range(len(person.by_surname()))
+                   for connector in self.registry.ready("assisted") if n < len(names := _named(connector, person))]
+        for connector, subject in choices:
+            if living and connector.id != "own-papers":
+                continue
+            # A woman's other surname is worth a try only where the first found nothing.
+            key = "" if subject.surname == person.surname else f"name|{fold(subject.surname)}"
+            before = {k: status for (source, k), status in asked.items()
+                      if source == connector.id and (not k or k.startswith("name|"))}
+            if key in before or any(status != "nothing" for status in before.values()):
                 continue
             if connector.overridden and self.db.one("SELECT 1 FROM search WHERE person_id = ? AND source = ? "
                                                     "AND results > 0", person.id, connector.id):
                 continue  # the agent opened this one itself
-            why = connector.applies(person)
+            why = connector.applies(subject)
             if why:
-                return Ask(connector, person, f"Parents of {person.name}", why)
+                searched = f", searched as {subject.name}" if key else ""
+                return Ask(connector, subject, f"Parents of {person.name}{searched}", why, key)
         for sibling in [] if living else siblings.find(self.db, person)[:MOST_SIBLINGS]:
             key = f"sibling|{sibling.key}"
             if sibling.off_limits or any(status != "nothing" for (_, k), status in asked.items() if k == key):
@@ -960,7 +977,8 @@ class Agent:
             connector = next((c for c in self.registry.ready("assisted") if c.id != "own-papers"
                               and "death" in c.records and (c.id, key) not in asked and c.covers(sibling.known)), None)
             if connector:
-                return Ask(connector, sibling.known, f"Parents of {sibling.known.name}, sibling of {person.name}",
+                return Ask(connector, _named(connector, sibling.known)[0],
+                           f"Parents of {sibling.known.name}, sibling of {person.name}",
                            f"{sibling.because} A death or marriage record of a sibling often names the same parents.",
                            key)
         return None
@@ -978,6 +996,10 @@ class Agent:
             return False
         connector, subject, title = chosen.connector, chosen.subject, chosen.title
         terms = [f"Name: {subject.name}"]
+        if subject.married:
+            born, wed = subject.names[0][1], [s for s in subject.married if s != subject.surname]
+            terms += [f"Surname at birth: {born}"] if born and born != subject.surname else []
+            terms += [f"Married name: {', '.join(wed)}"] if wed else []
         if chosen.years:
             terms.append(f"Years to look in: {chosen.years}")
         if subject.birth_year:
@@ -989,13 +1011,18 @@ class Agent:
         if subject.places:
             terms.append(f"Places: {'; '.join(subject.places[:3])}")
         terms += [f"Spouse: {full(*n)}" for n in subject.spouses[:2]]
-        if chosen.key and subject.children:
+        if chosen.key and not chosen.key.startswith("name|") and subject.children:
             terms.append(f"Child: {', '.join(full(*n) for n in subject.children[:3])}")
         with self.db.change("agent", "request", f"Prepared a search for you on {connector.name}: {title.lower()[:1]}"
                                                 f"{title[1:]}", person_id=person.id, source=connector.name) as c:
             insert(c.conn, "request", person_id=person.id, source=connector.id, key=chosen.key, title=title,
                    why=chosen.why, terms="\n".join(terms), url=connector.link(subject), created_at=now())
         return True
+
+
+def _named(connector: Connector, person: Known) -> list[Known]:
+    """The person under each surname to search this source for, first choice first."""
+    return [person] if connector.birth_name else person.by_surname()
 
 
 def _sibling_facts(sibling: Known, person: Known) -> list[str]:
