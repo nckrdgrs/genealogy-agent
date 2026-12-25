@@ -1,6 +1,6 @@
 import { artifacts } from "./artifacts.js";
 import { cases, oneCase, STATES } from "./cases.js";
-import { act, api, check, chooser, field, form, h, personFields, plural, strength, toast, values, when } from "./core.js";
+import { act, api, check, chooser, field, form, h, KIN, personFields, plural, strength, toast, values, when } from "./core.js";
 import { log, logBar } from "./log.js";
 import { leads, settings, sources, trail } from "./manage.js";
 import { drawTree, thumb } from "./tree.js";
@@ -275,11 +275,6 @@ async function people() {
 }
 
 const FACTS = ["birth", "baptism", "death", "burial", "residence", "occupation", "immigration", "naturalization", "military", "probate"];
-
-// What each relative is to the person whose page this is.
-const KIN = { sibling_of: "Brother or sister", shares_parent: "Brother or sister, one parent in common", half_sibling_of: "Half-brother or half-sister", step_parent_of: "Step-parent",
-  step_child_of: "Stepchild", grandparent_of: "Grandparent", grandchild_of: "Grandchild", aunt_uncle_of: "Aunt or uncle", niece_nephew_of: "Niece or nephew", cousin_of: "Cousin",
-  in_law_of: "In-law", relative_of: "Relative" };
 
 async function person(key) {
   const p = await api("person/" + encodeURIComponent(key));

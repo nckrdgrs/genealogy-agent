@@ -130,6 +130,19 @@ def test_a_full_sibling_shares_confirmed_parents_and_a_half_sibling_does_not(app
     assert page["parents"] == [] and [r["type"] for r in page["relatives"]] == ["half_sibling_of"]
 
 
+def test_the_tree_page_gets_the_relatives_around_the_ancestors(app: TestClient) -> None:
+    robert, did = begin(app), obituary(app)
+    add(app, did, people(app, did)["Walter"])
+    susan = add(app, did, people(app, did)["Susan"])["person_id"]
+    edith = add(app, did, people(app, did)["Edith"])["person_id"]
+    lone = ok(app.post("/api/trees", json={"person": {"given": "Someone Else"}, "activate": False}))["person_id"]
+    shown = ok(app.get("/api/tree/1"))
+    walter = shown["slots"][1]["person_id"]
+    assert {r["person_id"] for r in shown["relatives"]} == {susan, edith} and lone not in {robert, susan, edith}
+    assert {(k["a"], k["b"]) for k in shown["links"]} == {(walter, robert), (walter, susan)}
+    assert [{k["a"], k["b"]} for k in shown["kin"]] == [{walter, edith}]
+
+
 def test_someone_already_here_is_linked_and_not_added_again(app: TestClient) -> None:
     robert, did = begin(app), obituary(app)
     p = people(app, did)["Robert"]
