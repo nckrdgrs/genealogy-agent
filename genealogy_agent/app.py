@@ -26,7 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import __version__, gedcom, modeltest, proposals, relatives, tree
+from . import __version__, conflicts, deductions, gedcom, modeltest, proposals, relatives, tree
 from .actions import ActionLog
 from .agent import Agent
 from .artifacts import MAX_BYTES, ArtifactError, Library
@@ -35,7 +35,7 @@ from .connectors import Registry, rank
 from .connectors.base import USER_AGENT, SourceError
 from .connectors.census import page_1940
 from .dates import DateParseError, parse_date, years
-from .db import Database, UndoError, now
+from .db import UNDOABLE, Database, UndoError, now
 from .judgetest import JudgeTest
 from .llm import ModelClient, ModelError, list_models
 from .names import full, same_name
@@ -210,6 +210,28 @@ class Appeal(BaseModel):
     grounds: str = Field("", max_length=1000)
 
 
+class SettleIn(BaseModel):
+    """What you decided about a conflict: which side is right or wrong, the true value, or that all of it is fine."""
+
+    action: Literal["right", "wrong", "enter", "half", "fine"]
+    kind: str = Field("", max_length=20)  # with id, the side you chose
+    id: int = 0
+    date: str = Field("", max_length=80)
+    place: str = Field("", max_length=200)
+    reason: str = Field("", max_length=1000)
+
+
+class DeductionIn(BaseModel):
+    a: int
+    type: str = Field(max_length=40)
+    b: int
+    accept: bool
+
+
+class FactUse(BaseModel):
+    set_aside: bool
+
+
 class Typed(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     source: str = Field("", max_length=200)
@@ -344,6 +366,25 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     def public_id(person_id: int | None) -> str:
         return db.value("SELECT uid FROM person WHERE id = ?", person_id) or "" if person_id else ""
 
+    reviewed: dict[str, tuple[Any, Any]] = {}  # the last answer to each question below, and what it was worked out from
+
+    def review(question: str, work: Any) -> Any:
+        """Work something out from the tree, or give the last answer if nothing in the tree has changed since."""
+        state = (db.value("SELECT max(id) FROM change"), tree.root_id(db))  # read first, so a late change is noticed
+        if question not in reviewed or reviewed[question][0] != state:
+            reviewed[question] = (state, work())
+        return reviewed[question][1]
+
+    def open_conflicts(trees: str = "active") -> list[conflicts.Conflict]:
+        return review("conflicts " + trees, lambda: conflicts.find(db, tree_people(trees)))
+
+    def undecided(about: str = "start") -> list[deductions.Conclusion]:
+        def work() -> list[deductions.Conclusion]:
+            root, everyone = tree.root_id(db), tree_people() or set()
+            focus = [root] if about == "start" and root else sorted(everyone)
+            return deductions.waiting(db, deductions.Family(db), focus, everyone)
+        return review("deductions " + about, work)
+
     # Start-up and login -----------------------------------------------------------------
 
     @app.get("/healthz")
@@ -433,6 +474,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                     "SELECT person_id FROM request WHERE status = 'open'")),
                 "leads": sum(r["person_id"] in here for r in db.all(
                     "SELECT person_id FROM lead WHERE status = 'open'")),
+                "conflicts": len(open_conflicts()), "deductions": len(undecided()),
                 "failed": db.value("SELECT count(*) FROM artifact WHERE status = 'failed'")},
             "queue": db.value("SELECT count(*) FROM artifact WHERE status = 'new'"),
             "week": {"searches": counts.get("search", 0), "records": counts.get("artifact", 0),
@@ -687,7 +729,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                 "maybe_living": tree.maybe_living(db, pid),
                 "off_limits": tree.off_limits(db, pid),
                 "relatives": [{**x, "name": person_name(x["person_id"]), "personId": public_id(x["person_id"])}
-                              for x in relatives.relatives(db, pid)],
+                              for x in [*relatives.relatives(db, pid), *deductions.accepted(db, pid)]],
                 "children": [{"id": r["child_id"], "personId": public_id(r["child_id"]),
                               "name": person_name(r["child_id"])} for r in db.all(
                     "SELECT child_id FROM parent_link WHERE parent_id = ?", pid)],
@@ -735,7 +777,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     def set_vital(c: Any, pid: int, kind: str, given: dict[str, str]) -> None:
         """Set the birth or death shown for someone. One taken from a record is evidence, so it is never overwritten."""
         check_date(given.get("date", ""))
-        old = db.one("SELECT * FROM fact WHERE person_id = ? AND type = ? ORDER BY "
+        old = db.one("SELECT * FROM fact WHERE person_id = ? AND type = ? AND set_aside = 0 ORDER BY "
                      "CASE status WHEN 'confirmed' THEN 0 WHEN 'imported' THEN 1 ELSE 2 END, id", pid, kind)
         if old is None:
             if any(given.values()):
@@ -774,6 +816,18 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         recheck(f["person_id"])
         return {"ok": True}
 
+    @app.patch("/api/fact/{fid}", dependencies=private)
+    def use_fact(fid: int, body: FactUse) -> dict[str, bool]:
+        """Set a fact aside, or go by it again."""
+        f = row("SELECT * FROM fact WHERE id = ?", fid)
+        if bool(f["set_aside"]) != body.set_aside:
+            what = f"the {f['type']} of {person_name(f['person_id'])} from {f['source'] or 'an unnamed source'}"
+            with db.change("you", "edit", f"{'Set aside' if body.set_aside else 'Went back to using'} {what}",
+                           person_id=f["person_id"]) as c:
+                c.update("fact", fid, set_aside=int(body.set_aside))
+            recheck(f["person_id"])
+        return {"ok": True}
+
     @app.post("/api/person/{pid}/parent", dependencies=private)
     def add_parent(pid: int, body: ParentIn) -> dict[str, int]:
         row("SELECT 1 FROM person WHERE id = ?", pid)
@@ -792,13 +846,9 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     @app.delete("/api/link/{lid}", dependencies=private)
     def delete_link(lid: int) -> dict[str, bool]:
         k = row("SELECT * FROM parent_link WHERE id = ?", lid)
-        if k["status"] == "provisional":
-            raise HTTPException(422, "This link is only a claim. Deny it in the case instead.")
         with db.change("you", "edit", f"Removed {person_name(k['parent_id'])} as the {k['role']} of "
                                       f"{person_name(k['child_id'])}", person_id=k["child_id"]) as c:
-            c.delete("parent_link", lid)
-            if k["proposal_id"] and not db.one("SELECT 1 FROM parent_link WHERE proposal_id = ?", k["proposal_id"]):
-                c.update("proposal", k["proposal_id"], status="denied", placed=0, decided_at=now())
+            proposals.remove_link(db, c, k)
         s.agent.wake()
         return {"ok": True}
 
@@ -907,6 +957,54 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     @app.delete("/api/appeals", dependencies=private)
     def withdraw_appeals(trees: Literal["active", "all"] = "active") -> dict[str, int]:
         return {"withdrawn": proposals.withdraw_appeals(db, on_appeal(trees))}
+
+    # Conflicts and deductions -------------------------------------------------------------
+
+    def who(ids: list[int]) -> list[dict[str, Any]]:
+        return [{"id": i, "personId": public_id(i), "name": person_name(i), "life": life(i)} for i in ids]
+
+    @app.get("/api/conflicts", dependencies=private)
+    def get_conflicts(trees: Literal["active", "all"] = "active") -> dict[str, Any]:
+        return {"conflicts": [{**vars(x), "people": who(x.people)} for x in open_conflicts(trees)],
+                "fine": [dict(r) for r in db.all("SELECT * FROM settled ORDER BY id DESC")]}
+
+    @app.post("/api/conflicts/{key}", dependencies=private)
+    def settle_conflict(key: str, body: SettleIn) -> dict[str, bool]:
+        check_date(body.date.strip())
+        for person_id in conflicts.settle(db, key, body.action, kind=body.kind, side_id=body.id,
+                                          day=body.date.strip(), place=body.place.strip(), reason=body.reason):
+            recheck(person_id)
+        return {"ok": True}
+
+    @app.delete("/api/conflicts/fine/{sid}", dependencies=private)
+    def reopen_conflict(sid: int) -> dict[str, bool]:
+        conflicts.reopen(db, sid)
+        return {"ok": True}
+
+    @app.get("/api/deductions", dependencies=private)
+    def get_deductions(about: Literal["start", "everyone"] = "start",
+                       limit: int = Query(50, ge=1, le=1000)) -> dict[str, Any]:
+        """Conclusions waiting for you, about the starting person or about everyone in the active tree."""
+        found, here = undecided(about), tree_people() or set()
+        decided = [{**dict(d), "premises": json.loads(d["premises"]),
+                    "fills": d["status"] == "accepted" and d["type"] in deductions.FILLS}
+                   for d in db.all("SELECT * FROM deduction ORDER BY decided_at DESC, id DESC")
+                   if {d["a_id"], d["b_id"]} & here]
+        return {"start": person_name(tree.root_id(db)), "total": len(found), "decided": decided, "waiting": [
+            {"a": x.a, "type": x.type, "b": x.b, "text": x.text, "premises": [p.text for p in x.premises],
+             "fills": x.type in deductions.FILLS, "people": who([x.a, x.b])} for x in found[:limit]]}
+
+    @app.post("/api/deductions", dependencies=private)
+    def decide_deduction(body: DeductionIn) -> dict[str, bool]:
+        made = deductions.decide(db, body.a, body.type, body.b, body.accept)
+        for person_id in (made.a, made.b):
+            recheck(person_id)
+        return {"ok": True}
+
+    @app.delete("/api/deductions/{did}", dependencies=private)
+    def take_back_deduction(did: int) -> dict[str, bool]:
+        deductions.take_back(db, did)
+        return {"ok": True}
 
     # Records ----------------------------------------------------------------------------
 
@@ -1146,7 +1244,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     def trail_rows(sql: str, *args: Any) -> list[dict[str, Any]]:
         result = []
         for e in db.all(sql, *args):
-            can_undo = not e["undone"] and e["kind"] in ("approve", "deny", "edit") and db.one(
+            can_undo = not e["undone"] and e["kind"] in UNDOABLE and db.one(
                 "SELECT 1 FROM change WHERE event_id = ?", e["id"]) is not None
             result.append({**dict(e), "person": person_name(e["person_id"]),
                            "personId": public_id(e["person_id"]), "can_undo": can_undo})

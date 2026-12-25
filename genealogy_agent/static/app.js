@@ -3,13 +3,14 @@ import { cases, oneCase, STATES } from "./cases.js";
 import { act, api, check, chooser, field, form, h, KIN, personFields, plural, strength, toast, values, when } from "./core.js";
 import { log, logBar } from "./log.js";
 import { leads, settings, sources, trail } from "./manage.js";
+import { conflicts, deductions } from "./review.js";
 import { drawTree } from "./tree.js";
 import { thumb } from "./tree-person.js";
 
 const app = document.getElementById("app");
-const NAV = [["home", "Home"], ["tree", "Tree"], ["cases", "Cases"], ["leads", "Leads"], ["log", "Action log"], ["artifacts", "Artifacts"], ["people", "People"],
+const NAV = [["home", "Home"], ["tree", "Tree"], ["cases", "Cases"], ["conflicts", "Conflicts"], ["deductions", "Deductions"], ["leads", "Leads"], ["log", "Action log"], ["artifacts", "Artifacts"], ["people", "People"],
   ["trail", "Research trail"], ["sources", "Sources"], ["settings", "Settings"]];
-const SCREENS = { home, tree, trees, case: oneCase, cases, leads, log, artifacts, people, person, trail, sources, settings, start };
+const SCREENS = { home, tree, trees, case: oneCase, cases, conflicts, deductions, leads, log, artifacts, people, person, trail, sources, settings, start };
 const UNDER = { person: "people", case: "cases", trees: "tree", start: "tree" }; // which menu entry lights up
 let main, links, poll, picker, bar, drawing = 0;
 
@@ -68,7 +69,7 @@ async function badges(data) {
   let info = data;
   try { info ||= await api("home"); } catch { return; }
   if (!links) return;
-  for (const [id, n] of [["cases", info.waiting.claims], ["artifacts", info.waiting.readings + info.waiting.failed],
+  for (const [id, n] of [["cases", info.waiting.claims], ["conflicts", info.waiting.conflicts], ["deductions", info.waiting.deductions], ["artifacts", info.waiting.readings + info.waiting.failed],
     ["leads", info.waiting.requests]]) {
     links[id].querySelector(".count")?.remove();
     if (n) links[id].append(h("span", { class: "count", "aria-label": `${n} waiting` }, String(n)));
@@ -110,6 +111,8 @@ async function home() {
     const w = d.waiting;
     const todo = [
       w.claims && ["#/cases", plural(w.claims, "claim") + " to decide", "Uphold or overrule the judge"],
+      w.conflicts && ["#/conflicts", plural(w.conflicts, "conflict") + " to settle", "Entries in the tree that cannot all be true"],
+      w.deductions && ["#/deductions", plural(w.deductions, "deduction") + " to confirm", "What must be true if the tree is right"],
       w.readings && ["#/artifacts/check", plural(w.readings, "deposition") + " to check", "Compare each with its image"],
       w.requests && ["#/leads", plural(w.requests, "prepared search", "prepared searches"), "Only you can open these"],
       w.leads && ["#/leads", plural(w.leads, "lead"), "Might be worth opening"],
@@ -333,7 +336,7 @@ async function person(key) {
         p.spouses.map((s) => h("li", {}, h("span", { class: "soft" }, "Married: "), h("a", { href: `#/person/${s.personId}` }, s.name),
           (s.date || s.place) && h("span", { class: "soft" }, " " + [s.date, s.place].filter(Boolean).join(", ")))),
         p.children.map((c) => h("li", {}, h("span", { class: "soft" }, "Child: "), h("a", { href: `#/person/${c.personId}` }, c.name))),
-        p.relatives.map((r) => h("li", { class: "row between" }, h("span", {}, h("span", { class: "soft" }, KIN[r.type] + ": "), h("a", { href: `#/person/${r.personId}` }, r.name)),
+        p.relatives.map((r) => h("li", { class: "row between" }, h("span", {}, h("span", { class: "soft" }, KIN[r.type] + ": "), h("a", { href: `#/person/${r.personId}` }, r.name), r.deduced && h("span", { class: "soft small" }, " by deduction")),
           r.kin_id && act("Remove", async () => {
             if (!confirm(`Remove this relationship with ${r.name}? You can undo this in the research trail.`)) return;
             await api("kin/" + r.kin_id, { method: "DELETE" });
@@ -351,11 +354,11 @@ async function person(key) {
       p.names.length ? h("p", { class: "soft gap" }, "Also: " + p.names.map((n) => `${n.given} ${n.surname} (${n.kind})`).join("; ")) : null)),
     h("section", { class: "card gap" }, h("h2", {}, "Facts and where they come from"),
       p.facts.length ? h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ["Fact", "Date", "Place or detail", "Source", ""].map((t) => h("th", {}, t)))),
-        h("tbody", {}, p.facts.map((f) => h("tr", {}, h("td", {}, cap(f.type), " ", f.status === "provisional" && h("span", { class: "tag warn" }, "Claimed")),
+        h("tbody", {}, p.facts.map((f) => h("tr", {}, h("td", {}, cap(f.type), " ", f.status === "provisional" && h("span", { class: "tag warn" }, "Claimed"), f.set_aside ? h("span", { class: "tag" }, "Set aside") : null),
           h("td", {}, f.date), h("td", {}, [f.value, f.place].filter(Boolean).join(", ")),
           h("td", {}, f.artifact_id ? h("a", { href: `#/artifacts/item/${f.artifact_id}` }, f.source || "Artifact") : f.source || "No source given",
             f.quote && h("div", { class: "soft small" }, `“${f.quote}”`)),
-          h("td", {}, act("Remove", async () => { await api("fact/" + f.id, { method: "DELETE" }); draw(); }, { class: "link", "aria-label": `Remove ${f.type}` }))))))) : h("p", { class: "soft" }, "None yet."),
+          h("td", {}, h("div", { class: "row" }, f.set_aside ? act("Use again", async () => { await api("fact/" + f.id, { method: "PATCH", json: { set_aside: false } }); draw(); }, { class: "link", "aria-label": `Use this ${f.type} again` }) : null, act("Remove", async () => { await api("fact/" + f.id, { method: "DELETE" }); draw(); }, { class: "link", "aria-label": `Remove ${f.type}` })))))))) : h("p", { class: "soft" }, "None yet."),
       h("details", { class: "gap" }, h("summary", {}, "Add a fact"), form({ class: "stack gap" }, async (el) => {
         await api(`person/${id}/facts`, { method: "POST", json: values(el) });
         draw();

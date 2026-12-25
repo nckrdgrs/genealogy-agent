@@ -601,6 +601,17 @@ def _pending(db: Database, proposal_id: int) -> Any:
     return p
 
 
+def remove_link(db: Database, c: Change, link: Any) -> None:
+    """Take a settled parent out of the tree. The claim it came from counts as denied once nothing of it is left."""
+    if link["status"] == "provisional":
+        raise DecisionError("This link is only a claim. Deny it in the case instead.")
+    c.delete("parent_link", link["id"])
+    if link["proposal_id"] and not db.one("SELECT 1 FROM parent_link WHERE proposal_id = ?", link["proposal_id"]):
+        c.update("proposal", link["proposal_id"], status="denied", placed=0, decided_at=now())
+    for p in db.all("SELECT id FROM proposal WHERE child_id = ? AND status = 'pending'", link["child_id"]):
+        refresh(db, c, p["id"])
+
+
 def withdraw_reading(db: Database, c: Change, reading_id: int) -> None:
     """Remove a reading's evidence before it is corrected or deleted. It is compared again afterwards."""
     for e in db.all("SELECT * FROM evidence WHERE reading_id = ?", reading_id):

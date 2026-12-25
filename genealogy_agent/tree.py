@@ -107,7 +107,7 @@ def known(db: Database, person_id: int) -> Known:
     exact = False
     places: list[str] = []
     for f in db.all(
-        "SELECT * FROM fact WHERE person_id = ? "
+        "SELECT * FROM fact WHERE person_id = ? AND set_aside = 0 "
         "ORDER BY CASE status WHEN 'confirmed' THEN 0 WHEN 'imported' THEN 1 ELSE 2 END, id", person_id
     ):
         span = years(f["date"])
@@ -143,7 +143,7 @@ def _guess_birth(db: Database, person_id: int, depth: int = 0) -> int | None:
         return None
     guesses = []
     for row in db.all("SELECT child_id FROM parent_link WHERE parent_id = ?", person_id):
-        for f in db.all("SELECT date FROM fact WHERE person_id = ? AND type IN ('birth','baptism')",
+        for f in db.all("SELECT date FROM fact WHERE person_id = ? AND type IN ('birth','baptism') AND set_aside = 0",
                         row["child_id"]):
             if years(f["date"])[0]:
                 guesses.append(years(f["date"])[0] - GENERATION)  # type: ignore[operator]
@@ -162,7 +162,8 @@ def maybe_living(db: Database, person_id: int) -> bool:
         return True
     if p["living"] == "no":
         return False
-    if db.one("SELECT 1 FROM fact WHERE person_id = ? AND type IN ('death','burial','probate')", person_id):
+    if db.one("SELECT 1 FROM fact WHERE person_id = ? AND set_aside = 0 AND type IN "
+              "('death','burial','probate')", person_id):
         return False
     info = known(db, person_id)
     latest = info.birth[1] or info.birth_guess

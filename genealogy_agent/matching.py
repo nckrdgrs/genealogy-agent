@@ -51,7 +51,7 @@ def birth_years(rp: Any, record_date: str) -> tuple[int | None, int | None, bool
     return None, None, False
 
 
-def _place_words(place: str) -> set[str]:
+def place_words(place: str) -> set[str]:
     return {w for w in fold(place).split() if w not in _PLACE_NOISE and len(w) > 1}
 
 
@@ -104,8 +104,8 @@ def _judge(reading: Any, person: Known, rp: Any, people: dict[int, Any], relatio
     if made and person.birth[0] and made < person.birth[0] - 1:
         return Outcome("different", f"The record was made in {made}, before this person was born.")
 
-    ours_places = set().union(*(_place_words(p) for p in person.places)) if person.places else set()
-    theirs = _place_words(" ".join((reading["record_place"], rp["birth_place"], rp["death_place"], rp["residence"])))
+    ours_places = set().union(*(place_words(p) for p in person.places)) if person.places else set()
+    theirs = place_words(" ".join((reading["record_place"], rp["birth_place"], rp["death_place"], rp["residence"])))
     shared = ours_places & theirs
     if shared:
         m.supports.append(f"The place fits: {', '.join(sorted(w.title() for w in shared))}.")

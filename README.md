@@ -54,6 +54,25 @@ When a person's own records do not name the parents, the agent also looks for th
 
 **Add the relatives an artifact names.** An obituary often lists brothers, sisters, aunts and uncles. Open the artifact, or its testimony in a case, and choose **People this names**. Anyone not in the tree can be added there, filled in from the deposition and tied to your family by the relationships it gives. Check the names and relationships first, because you are the one confirming them. This works for hearsay too, and it can be undone from the research trail. An obituary deposed before version 3.3 may lack brothers, sisters and other relatives, so add those relationships to its deposition, or depose it again.
 
+## Conflicts and deductions
+
+**Conflicts** lists entries in the tree that cannot all be true, for you to settle:
+
+- two different dates or places for one birth, baptism, death or burial
+- dates out of order, such as a residence years after a death
+- a parent too young, too old or no longer alive when the child was born
+- relationships that contradict each other
+- claims that name different parents, which you decide in the case
+
+Say which entry is right or wrong, enter the true date or place, or keep them all if it is not a conflict. A fact that loses is **set aside**: it stays on the person's page with its source, but the tree, the searches and the models no longer use it. Dates that overlap, such as `1842` and `abt 1843`, are not a conflict, and neither is a state beside a town within it.
+
+**Deductions** lists what must be true if the relationships in your tree are: the sister of your father must be your aunt. Accept or reject each one.
+
+- **Accepted,** it is shown on both people's pages for as long as the relationships behind it stand. If a recorded brother or sister lacks a parent the other has, accepting adds that parent to the tree.
+- **Rejected,** it becomes a conflict that lists everything it rests on, because one of those must be wrong.
+
+Deductions follow fixed rules, not a model's opinion, and never rest on a claim you have not approved. The page starts with your starting person. Its other tab covers everyone in the tree, which can be a long list. Every decision on both pages can be undone from the research trail.
+
 ## Models
 
 | Provider | Address | Notes |
@@ -203,6 +222,8 @@ The backups sit on the same disk as the app, so **copy `data/backups` and `secre
 **From version 3.2 to 3.3:** the database changes format at the first start, after a backup. Version 3.2 cannot open it afterwards, so going back needs your copy of `data`.
 
 **From version 3.5 to 3.6:** the database changes format at the first start, after a backup. Version 3.5 cannot open it afterwards, so going back needs your copy of `data`.
+
+**To version 3.8:** the database changes format at the first start, after a backup. Earlier versions cannot open it afterwards, so going back needs your copy of `data`.
 
 ## Settings in a .env file
 

@@ -395,8 +395,8 @@ class Agent:
         """What the tree knows of someone, for the interrogation."""
         facts = [f"Name: {person.name}"]
         facts += [f"Also known as: {full(g, s)}" for g, s in person.names[1:4]]
-        for f in self.db.all("SELECT type, date, place FROM fact WHERE person_id = ? AND status != 'provisional' "
-                             "LIMIT 12", person.id):
+        for f in self.db.all("SELECT type, date, place FROM fact WHERE person_id = ? AND set_aside = 0 "
+                             "AND status != 'provisional' LIMIT 12", person.id):
             facts.append(f"{f['type'].capitalize()}: {', '.join(x for x in (f['date'], f['place']) if x)}")
         facts += [f"Spouse: {full(*n)}" for n in person.spouses[:3]]
         facts += [f"Child: {full(*n)}" for n in person.children[:8]]
@@ -476,7 +476,8 @@ class Agent:
                 "SELECT mentions_living FROM artifact WHERE id = ?", r["doc_id"]) for r in rows)
             facts = [f"Name: {child.name}"] + [
                 f"{f['type'].capitalize()}: {', '.join(x for x in (f['date'], f['place']) if x)}" for f in self.db.all(
-                    "SELECT type, date, place FROM fact WHERE person_id = ? AND status != 'provisional' LIMIT 12",
+                    "SELECT type, date, place FROM fact WHERE person_id = ? AND set_aside = 0 "
+                    "AND status != 'provisional' LIMIT 12",
                     child.id)]
             asked = court.prompt(heard["child"], heard["claim"], facts, rows, heard["rivals"], heard["open_steps"],
                                  appeal["grounds"] if appeal else "")
