@@ -57,7 +57,7 @@ export async function requests() {
       h("h2", {}, r.title), h("p", {}, r.why), h("pre", { class: "terms" }, r.terms),
       r.limits && h("p", { class: "soft small" }, r.limits + "."),
       h("div", { class: "row" }, outside(r.url, "Open the search", { class: "button main" }),
-        h("a", { class: "button", href: r.ai_allowed ? "#/records/add" : "#/records/add/type" }, r.ai_allowed ? "Upload what I found" : "Type in what I found"),
+        r.source === "census-1940" ? h("a", { class: "button", href: "#/records/add/1940" }, "Get the page") : h("a", { class: "button", href: r.ai_allowed ? "#/records/add" : "#/records/add/type" }, r.ai_allowed ? "Upload what I found" : "Type in what I found"),
         act("I have added it", close(r, "done", "Thanks. The next search will be prepared.")),
         act("Found nothing", close(r, "nothing", "Noted. This search will not be asked for again."))))) : h("p", { class: "soft" }, "Nothing to look up right now."),
     leads.length ? h("section", { class: "card" }, h("h2", {}, "Catalog items that might help"),

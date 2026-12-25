@@ -13,6 +13,7 @@ from PIL import Image
 from genealogy_agent import gedcom
 from genealogy_agent.app import HERE
 from genealogy_agent.connectors.base import Lead, SourceError
+from genealogy_agent.connectors.census import Census1950, household_score, page_1940
 from genealogy_agent.connectors.open_sources import (
     InternetArchive,
     NationalArchives,
@@ -286,6 +287,18 @@ def test_newspapers() -> None:
     assert found and "leaves a son" in found.text
 
 
+def test_extra_parameters_keep_the_page_already_in_an_address() -> None:
+    asked = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        asked.append(dict(request.url.params))
+        return httpx.Response(200, json={"full_text": "Nobody by that name"})
+
+    source = Newspapers(httpx.MockTransport(handle))
+    source.fetch(Lead("1", "Page", "https://www.loc.gov/resource/1/?sp=3&q=x"), JOSEPH)
+    assert asked == [{"sp": "3", "q": "x", "fo": "json"}]
+
+
 def test_wikitree() -> None:
     profile = {"Name": "Kennedy-1", "FirstName": "Joseph", "MiddleName": "Patrick", "LastNameAtBirth": "Kennedy",
                "Gender": "Male", "BirthDate": "1888-09-06", "BirthLocation": "Boston", "Father": 2, "Mother": 3}
@@ -301,8 +314,39 @@ def test_wikitree() -> None:
     assert wikitree_date("0000-00-00") == ""
 
 
+def test_1950_census_finds_a_child_listed_without_a_surname() -> None:
+    assert household_score(["Doe John", "Mary", "Delores"], "Delores Ann", "Cabral") == 0
+    assert household_score(["Cabral manual", "Hild", "Delores A"], "Delores Ann", "Cabral") == 1
+    assert household_score(["DELORES CABRAL"], "Delores Ann", "Cabral") == 2
+    child = Known(2, "Delores Ann", "Cabral", "F", [], (1944, 1944), True, (1999, 1999), ["Fall River, Massachusetts"])
+    page = {"scheduleId": "7", "county": "Bristol", "state": "Massachusetts", "ed": "18-73",
+            "image": "1950census/1-Massachusetts/1-Massachusetts-2/1-Massachusetts-2-0004.jpg",
+            "names": [{"name": "Cabral manual"}, {"name": "Delores"}]}
+    source = Census1950(serve({"results": [{**page, "scheduleId": "6", "names": [{"name": "Doe John"}]}, page]},
+                              httpx.Response(200, content=b"image")))
+    [query] = source.plan(child)
+    assert query.params["state"] == "MA" and not source.plan(JOSEPH)
+    [lead] = source.search(query)
+    assert lead.external_id == "7" and lead.title.endswith("district 18-73, page 4")
+    found = source.fetch(lead, child)
+    assert found and found.file == b"image"
+
+
+def test_1940_census_page_by_sheet() -> None:
+    base = "population-schedules/vt/addison-county/ed"
+    index = {"x": [f"{base}/1-1/m-t0627-1-0000{n}.jpg" for n in (4, 2, 1, 3)] + [f"{base}/1-11/m-t0627-1-00009.jpg"]}
+    title, url = page_1940("Vermont", "1-1", "2a", serve(index))
+    assert url.endswith("1-00003.jpg") and title == "1940 census, Addison County, VT, district 1-1, sheet 2A"
+    assert page_1940("vt", "1-1", "4", serve(index))[1].endswith("1-00004.jpg")
+    for state, district, sheet in (("Vermont", "1-1", "61A"), ("Vermont", "9-9", "1A"), ("Atlantis", "1-1", "1A"),
+                                   ("Vermont", "1-1", "0"), ("Vermont", "../1", "1A")):
+        with pytest.raises(SourceError):
+            page_1940(state, district, sheet, serve(index))
+
+
 def test_archive_and_catalog() -> None:
     archive = InternetArchive(serve({"response": {"docs": [{"identifier": "kennedys", "title": "The Kennedys"}]}},
+                                    {"files": [{"name": "scan 7_djvu.txt"}]},
                                     httpx.Response(200, text="Nothing about them")))
     [lead] = archive.search(archive.plan(JOSEPH)[0])
     with pytest.raises(SourceError) as problem:

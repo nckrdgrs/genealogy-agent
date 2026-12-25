@@ -49,7 +49,9 @@ Turn each one on or off under Sources.
 | Library of Congress newspapers | The agent searches it |
 | National Archives Catalog | The agent searches it with your free key, and you open what it finds |
 | WikiTree, Internet Archive books | The agent searches them for clues, which never count as proof |
-| Your own papers, FamilySearch, 1950 census, Find a Grave | The agent prepares the search and you bring back the result |
+| 1950 census | The agent searches the names and downloads the pages that fit |
+| 1940 census | You look up where the family is listed, and the agent downloads the page |
+| Your own papers, FamilySearch, Find a Grave | The agent prepares the search and you bring back the result |
 | Ancestry, Newspapers.com, MyHeritage | The same, off until you turn them on |
 
 A login does not make the last two groups automatic, because those sites do not permit programs. FamilySearch and Newspapers.com also bar AI use, so you type in what those records say and it never goes to a model.
@@ -63,7 +65,7 @@ To add a source, see [docs/CONNECTORS.md](docs/CONNECTORS.md).
 - Clues never place anyone in the tree unless you approve them.
 - Denied links are remembered. Approvals and denials can be undone from the research trail.
 - It does not search online for people who may be living, and it keeps them from hosted models unless you change that.
-- Hosted models do receive the records and family details they are asked about. Local models keep them on your network.
+- Hosted models do receive the records and family details they are asked about. That includes published pages, such as the 1950 census, which can name strangers who are still living. Local models keep them on your network.
 
 ## Your files
 

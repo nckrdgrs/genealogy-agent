@@ -280,6 +280,23 @@ def test_a_source_that_is_down_is_retried_later(world: World) -> None:
     assert "Nathaniel Hawthorne" in names(world)
 
 
+def test_one_search_that_keeps_failing_does_not_block_the_others(world: World) -> None:
+    from datetime import timedelta
+
+    class Slow(Shelf):
+        def search(self, query):
+            if query.key == "Thomas-0":
+                raise SourceError("timed out")
+            return super().search(query)
+
+    thomas(world)
+    world.registry.add(Slow())
+    world.run()
+    world.time += timedelta(days=1)
+    world.run()
+    assert "Nathaniel Hawthorne" in names(world)
+
+
 def test_living_people_are_never_searched_for(world: World) -> None:
     world.person("Avery", "Hawthorne", birth="1990", root=True)
     shelf = Shelf()

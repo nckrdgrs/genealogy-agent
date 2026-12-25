@@ -60,25 +60,6 @@ class FamilySearch(Assisted):
         return "Look first for a death or marriage record, which usually names both parents, then a census as a child."
 
 
-class Census1950(Assisted):
-    id = "census-1950"
-    name = "1950 census"
-    about = "Free census pages from the National Archives. Save the page image and upload it."
-    limits = "Search by name on the site, then download the page"
-    website = "https://1950census.archives.gov/search/"
-    order = 30
-
-    def link(self, person: Known) -> str:
-        return self.website + "?" + urlencode({"name": f"{person.surname} {person.given.split()[0]}".strip()
-                                               if person.given else person.surname})
-
-    def applies(self, person: Known) -> str:
-        span = _span(person, 0)
-        if span and span[1] >= 1930 and span[0] <= 1950:
-            return "They were probably a child living with their parents in 1950."
-        return ""
-
-
 class FindAGrave(Assisted):
     id = "find-a-grave"
     name = "Find a Grave"
@@ -136,3 +117,10 @@ class MyHeritage(Paid):
     limits = "Paid. No public connection for programs"
     website = "https://www.myheritage.com/research"
     order = 90
+
+    def link(self, person: Known) -> str:
+        # The site joins the words of one name with "/3".
+        name = " ".join(f"{part}.{'/3'.join(text.split())}" for part, text in
+                        (("fn", person.given), ("ln", person.surname)) if text)
+        return self.website + "?" + urlencode({"action": "query", "formId": "master", "formMode": 1,
+                                               "qname": f"Name {name}", "qevents": "List"})

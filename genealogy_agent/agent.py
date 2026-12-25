@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -67,6 +68,7 @@ class Agent:
         self._model_after = datetime.min.replace(tzinfo=UTC)
         self._model_failures = 0
         self._inbox_seen: dict[str, tuple[int, int]] = {}
+        self._stumbles: Counter[tuple[int, str, str]] = Counter()  # failed tries of each search
 
     # Running --------------------------------------------------------------------
 
@@ -412,7 +414,9 @@ class Agent:
                 recent = {r["key"] for r in self.db.all(
                     "SELECT key FROM search WHERE person_id = ? AND source = ? AND searched_at > ?",
                     person_id, connector.id, cutoff)}
-                query = next((q for q in connector.plan(person) if q.key not in recent), None)
+                # One search the source keeps choking on must not hold up the others.
+                query = min((q for q in connector.plan(person) if q.key not in recent),
+                            key=lambda q: self._stumbles[person_id, connector.id, q.key], default=None)
                 if query is None:
                     continue
                 if not self._source_ready(connector):
@@ -498,6 +502,7 @@ class Agent:
             note = f"{len(leads)} results" if leads else "nothing found"
         except SourceError as exc:
             if not exc.permanent:
+                self._stumbles[person.id, connector.id, query.key] += 1
                 self.db.log("agent", "source", f"{connector.name} is unavailable, so it will be tried later: {exc}",
                             person_id=person.id, source=connector.name)
                 return
