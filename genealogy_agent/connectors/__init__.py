@@ -76,6 +76,11 @@ class Registry:
         parts = web.labels(url)
         return any(c.rules and parts & set(c.sites) and not self.overridden(c) for c in self.connectors.values())
 
+    def page_ai_allowed(self, url: str) -> bool:
+        """Whether models may read a web page, going by the source it belongs to."""
+        parts = web.labels(url)
+        return all(self.ai_allowed(c) for c in self.connectors.values() if parts & set(c.sites))
+
     def refresh(self, connector: Connector) -> None:
         """Bring a connector up to date with the settings."""
         connector.configure(self.settings.get())

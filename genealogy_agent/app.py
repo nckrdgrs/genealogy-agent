@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets as tokens
 import threading
 import time
@@ -29,19 +30,22 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from . import __version__, advice, conflicts, deductions, gedcom, modeltest, proposals, relatives, tree
 from .actions import ActionLog
 from .agent import Agent
-from .artifacts import MAX_BYTES, ArtifactError, Library
+from .artifacts import MAX_BYTES, ArtifactError, Library, passages
 from .backup import Backups
 from .connectors import Registry, rank
 from .connectors.base import USER_AGENT, SourceError
 from .connectors.census import page_1940
+from .connectors.pages import open_page
 from .dates import DateParseError, parse_date, years
 from .db import UNDOABLE, Database, UndoError, now
 from .judgetest import JudgeTest
 from .llm import ModelClient, ModelError, list_models
-from .names import full, same_name
+from .names import full, same_name, split_full
 from .ocr import OcrError, SecondReader
 from .ocr import notes as ocr_notes
 from .ocrmodels import MODELS as OCR_MODELS
+from .pasted import MAX_PASTE, Draft, PasteError, read_page
+from .printed import read_print
 from .reading import RELATIONS, Reading, save
 from .settings import JOBS, Secrets, SettingsFile, looks_local
 
@@ -242,6 +246,21 @@ class Typed(BaseModel):
     source: str = Field("", max_length=200)
     url: str = Field("", max_length=1000)
     reading: Reading
+    request_id: int | None = None  # the prepared search this finishes
+    person_id: int | None = None  # who it was found for
+
+
+class Pasted(BaseModel):
+    text: str = Field(min_length=1, max_length=MAX_PASTE)
+    url: str = Field("", max_length=2000)
+    title: str = Field("", max_length=500)
+    source: str = Field("", max_length=200)
+
+
+class PageLink(BaseModel):
+    url: str = Field(max_length=2000, pattern=r"^https?://\S+$")
+    person_id: int | None = None
+    request_id: int | None = None
 
 
 class Address(BaseModel):
@@ -327,7 +346,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return response
 
     for kind in (ArtifactError, proposals.DecisionError, UndoError, gedcom.GedcomError, ModelError, SourceError,
-                 OcrError):
+                 OcrError, PasteError):
         @app.exception_handler(kind)
         async def explain(_: Request, exc: Exception) -> JSONResponse:
             return JSONResponse({"detail": str(exc)}, 422)
@@ -1102,10 +1121,26 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
 
     @app.post("/api/artifacts/typed", dependencies=private)
     def typed(body: Typed) -> dict[str, int]:
+        return keep_typed(body)
+
+    @app.post("/api/artifacts/printed/save", dependencies=private)
+    def typed_with_file(file: Annotated[UploadFile, File()], body: Annotated[str, Form()]) -> dict[str, int]:
+        """A checked record together with the PDF it was printed to, which is kept as the artifact."""
+        try:
+            record = Typed.model_validate_json(body)
+        except ValidationError as exc:
+            raise HTTPException(422, "Some details of the record are not valid.") from exc
+        data = file.file.read(MAX_BYTES + 1)
+        if not data.startswith(b"%PDF"):
+            raise ArtifactError("That is not a PDF.")
+        return keep_typed(record, data, Path(file.filename or "record.pdf").name)
+
+    def keep_typed(body: Typed, file: bytes = b"", file_name: str = "") -> dict[str, int]:
         """A record the user typed in. It never goes to a model, unless the user overrode the rules of its source."""
         named_source = s.registry.named(body.source)
         if not body.reading.people:
             raise HTTPException(422, "Add at least one person from the record.")
+        check_found_for(body.person_id, body.request_id)
         r = body.reading
         named = {p.id: full(p.given, p.surname) for p in r.people}
         if not r.transcription.strip():
@@ -1115,15 +1150,108 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         link = body.url if urlsplit(body.url).scheme in ("http", "https") else ""
         text = f"{body.title}\n{body.source}\n{body.url}\n\n{r.transcription}"
         with db.change("you", "artifact", f"Typed in {body.title}", source=body.source) as c:
-            doc, fresh = s.library.add(c, text.encode(), body.title, source=body.source, url=link,
+            doc, fresh = s.library.add(c, file or text.encode(), body.title, source=body.source, url=link,
+                                       original_name=file_name,
                                        ai_allowed=bool(named_source and s.registry.overridden(named_source)))
             if not fresh:
                 raise ArtifactError("This record is already here.")
-            save(c.conn, doc, r, "you", checked=True)
+            pages = c.conn.execute("SELECT pages FROM artifact WHERE id = ?", (doc,)).fetchone()[0]
+            save(c.conn, doc, r, "you", pages=(1, pages), checked=True)
             c.conn.execute("UPDATE artifact SET status = 'read', pages_read = pages WHERE id = ?", (doc,))
             c.conn.execute("UPDATE event SET artifact_id = ? WHERE id = ?", (doc, c.event_id))
+        found_for(doc, body.person_id, body.request_id)
         s.agent.wake()
         return {"id": doc}
+
+    def check_found_for(person_id: int | None, request_id: int | None) -> None:
+        if person_id is not None:
+            row("SELECT 1 FROM person WHERE id = ?", person_id)
+        if request_id is not None:
+            row("SELECT 1 FROM request WHERE id = ?", request_id)
+
+    def found_for(doc: int, person_id: int | None, request_id: int | None) -> None:
+        """Link an artifact to the person the user found it for, and finish the search that led to it."""
+        if person_id is not None:
+            link_artifact(doc, LinkIn(person_id=person_id))
+        if request_id is not None:
+            close_request(request_id, Closed(status="done"))
+
+    @app.post("/api/artifacts/pasted", dependencies=private)
+    def pasted(body: Pasted) -> dict[str, Any]:
+        """Fill in the form from a copied record page. Plain code reads it, no model does, and nothing is saved."""
+        return shown(read_page(body.text, body.url, body.title, body.source))
+
+    @app.post("/api/artifacts/printed", dependencies=private)
+    def printed(file: Annotated[UploadFile, File()]) -> dict[str, Any]:
+        """The same for a record page that was printed to PDF. Nothing is saved yet."""
+        data = file.file.read(MAX_BYTES + 1)
+        if len(data) > MAX_BYTES or not data.startswith(b"%PDF"):
+            raise ArtifactError("That is not a PDF, or it is too large.")
+        page = read_print(data)
+        return shown(read_page(page.text, page.url, page.title))
+
+    @app.post("/api/artifacts/link", dependencies=private)
+    def from_link(body: PageLink) -> dict[str, Any]:
+        """Open one page the user chose. Answers with a filled-in form, a saved artifact, or why the user must copy it.
+
+        The same limits hold as for the agent: no sign-in, no private addresses, and robots.txt is followed.
+        """
+        check_found_for(body.person_id, body.request_id)
+        registry, web = s.registry, s.registry.connectors["web-search"]
+
+        def allowed(url: str) -> None:
+            if registry.barred(url):
+                raise SourceError(f"{urlsplit(url).hostname} does not let programs open its pages.", permanent=True)
+            web._allowed(url)
+
+        try:
+            page = open_page(web.http, body.url, allowed)
+            if page.mime == "text/html" or page.mime == "text/plain":
+                try:
+                    draft = read_page(page.cells or page.text, page.url, page.title)
+                    if draft.details >= 3:
+                        return {"draft": shown(draft)}
+                except PasteError:
+                    pass
+                who = tree.known(db, body.person_id) if body.person_id is not None else None
+                near = passages(page.text, who.names) if who else ""
+                if not near:
+                    raise SourceError(f"The app opened the page but could not find {who.name if who else 'a record'} "
+                                      "on it.", permanent=True)
+                content, kind = f"{page.title}\n{page.url}\n\n{near}".encode(), "clue"
+            else:
+                content, kind = page.body, "record"
+        except SourceError as exc:
+            return {"copy": str(exc)}
+        host = urlsplit(page.url).hostname or ""
+        title = page.title or Path(urlsplit(page.url).path).stem or "Record"
+        with db.change("you", "artifact", f"Added {title} from {host}", source=host) as c:
+            doc, fresh = s.library.add(
+                c, content, title, source=host, url=page.url, kind=kind, ai_allowed=registry.page_ai_allowed(page.url),
+                mentions_living=body.person_id is not None and tree.maybe_living(db, body.person_id))
+            if not fresh:
+                raise ArtifactError("This page is already here.")
+            c.conn.execute("UPDATE event SET artifact_id = ? WHERE id = ?", (doc, c.event_id))
+        found_for(doc, body.person_id, body.request_id)
+        s.agent.wake()
+        return {"id": doc}
+
+    def shown(draft: Draft) -> dict[str, Any]:
+        """A draft for the form, with the open searches it could belong to."""
+        r = draft.reading
+        names = [(p.given, p.surname) for p in r.people]
+        searches = []
+        for x in db.all("SELECT * FROM request WHERE status = 'open' ORDER BY id DESC"):
+            connector = s.registry.connectors.get(x["source"])
+            looked_for = re.search(r"^Name: (.+)$", x["terms"], re.M)
+            wanted = [split_full(looked_for[1])] if looked_for else []
+            searches.append({"id": x["id"], "person_id": x["person_id"], "person": person_name(x["person_id"]),
+                             "title": x["title"], "source_name": connector.name if connector else x["source"],
+                             "fits": any(same_name(a, b) for a in wanted for b in names)})
+        return {"title": draft.title, "source": draft.source, "url": draft.url, "searches": searches, "reading": {
+            **r.model_dump(exclude={"relations"}),
+            "relations": [{"a_id": x.a, "type": x.type, "b_id": x.b, "stated": x.stated, "quote": x.quote}
+                          for x in r.relations]}}
 
     @app.get("/api/artifact/{did}", dependencies=private)
     def artifact(did: int) -> dict[str, Any]:
@@ -1349,6 +1477,12 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             found.append({**dict(x), "source_name": c.name if c else x["source"]})
         return {"person_id": pid, "personId": p["uid"], "name": full(p["given"], p["surname"]), "life": life(pid),
                 "requests": requests, "leads": found}
+
+    @app.get("/api/request/{rid}", dependencies=private)
+    def one_request(rid: int) -> dict[str, Any]:
+        r = row("SELECT * FROM request WHERE id = ?", rid)
+        c = s.registry.connectors.get(r["source"])
+        return {**dict(r), "source_name": c.name if c else r["source"]}
 
     @app.post("/api/request/{rid}", dependencies=private)
     def close_request(rid: int, body: Closed) -> dict[str, bool]:

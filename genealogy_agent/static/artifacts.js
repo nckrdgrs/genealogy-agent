@@ -1,6 +1,7 @@
 // Artifacts: every piece of evidence, its deposition, and the people it is linked to.
 import { act, api, check, field, form, h, highlighted, outside, plural, scan, toast, values, when } from "./core.js";
 import { readingForm } from "./reading.js";
+import { paste } from "./paste.js";
 import { ocrReading } from "./ocr.js";
 import { namedPeople } from "./relatives.js";
 
@@ -8,12 +9,13 @@ const redraw = () => window.dispatchEvent(new Event("redraw"));
 
 const DOC = { new: ["Waiting to be deposed", ""], read: ["Deposed", "good"], failed: ["Could not be deposed", "bad"], manual: ["Needs typing in", "warn"] };
 
-export async function artifacts(view = "all", id) {
+export async function artifacts(view = "all", id, which) {
   if (view === "item") return artifact(id);
   if (view === "add") return add(id);
+  if (view === "paste") return paste(id, which);
   const show = ["check", "waiting", "failed"].includes(view) ? view : "all";
   const docs = await api("artifacts?show=" + show);
-  return [h("div", { class: "row between" }, h("h1", {}, "Artifacts"), h("a", { class: "button main", href: "#/artifacts/add" }, "Add artifacts")),
+  return [h("div", { class: "row between" }, h("h1", {}, "Artifacts"), h("div", { class: "row" }, h("a", { class: "button", href: "#/artifacts/paste" }, "Paste a link or record"), h("a", { class: "button main", href: "#/artifacts/add" }, "Add artifacts"))),
     h("div", { class: "tabs" }, [["all", "All"], ["check", "To check"], ["waiting", "Waiting to be deposed"], ["failed", "Could not be deposed"]].map(([key, name]) =>
       h("a", { href: "#/artifacts/" + key, "aria-current": key === show ? "page" : null }, name))),
     docs.length ? h("ul", { class: "list card" }, docs.map((d) => {
@@ -118,7 +120,7 @@ function add(kind) {
       check("Keep it from every model. I will type in what it says. Use this for FamilySearch images.", "keep", false),
       h("button", { type: "submit", class: "main" }, "Upload"))),
       h("section", { class: "card" }, h("h2", {}, "Type in what a record says"),
-        h("p", { class: "soft" }, "Best for FamilySearch, whose rules bar AI use of its records. Nothing you type here goes to a model."),
+        h("p", { class: "soft" }, "Best for FamilySearch, whose rules bar AI use of its records. Nothing you type here goes to a model. ", h("a", { href: "#/artifacts/paste" }, "Pasting the page"), " is quicker."),
         readingForm({}, { label: "Save record", submit: async (reading, v) => {
           await api("artifacts/typed", { method: "POST", json: { title: v.title, source: v.source, url: v.url, reading } });
           done("Saved. The agent will compare it with the tree.");

@@ -148,7 +148,20 @@ These are used only for people with a place in that country:
 | Italy, Germany, Austria, Poland, Norway | | Antenati, Matricula, Geneteka, Digitalarkivet |
 | Any of these in Europe | | Statue of Liberty passenger lists |
 
-A login does not make the prepared sources automatic, because those sites do not permit programs or offer no connection for them. FamilySearch and Newspapers.com also bar AI use, so you type in what those records say and it never goes to a model.
+A login does not make the prepared sources automatic, because those sites do not permit programs or offer no connection for them. FamilySearch and Newspapers.com also bar AI use, so you [paste or type in](#bring-in-what-you-found) what those records say and it never goes to a model.
+
+### Bring in what you found
+
+Open a prepared search under Leads, find the record, then choose **Paste what I found**. A person's page has **Paste a link or record** for anything else you come across. There are four ways, and each fills in a form for you to check:
+
+| Way | Best for |
+|---|---|
+| **One-click button.** Drag it from the paste page to your bookmarks bar once, then press it on any record page | FamilySearch and other sites that need a sign-in |
+| **The copied page.** Select everything on the record's page, copy it and paste it | The same, in any browser |
+| **A PDF.** Print the record's page with "Save as PDF" and drop it in. The PDF is kept with the record | The same, when you want to keep the page as it looked |
+| **The link** | Pages that open without a sign-in and let programs read them |
+
+Plain code fills in the form, never a model, so this fits FamilySearch's rules on AI. Nothing is saved until you press **Save record**, which also links the record to the person and finishes the search. If a linked page is not laid out as a record, the part that names the person is kept as hearsay instead.
 
 ### Web search
 

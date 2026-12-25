@@ -1,4 +1,5 @@
 import { artifacts } from "./artifacts.js";
+import { bring } from "./paste.js";
 import { cases, oneCase, STATES } from "./cases.js";
 import { act, api, check, chooser, field, form, h, KIN, personFields, plural, strength, toast, values, when } from "./core.js";
 import { log, logBar } from "./log.js";
@@ -10,8 +11,8 @@ import { thumb } from "./tree-person.js";
 const app = document.getElementById("app");
 const NAV = [["home", "Home"], ["tree", "Tree"], ["cases", "Cases"], ["conflicts", "Conflicts"], ["deductions", "Deductions"], ["leads", "Leads"], ["log", "Action log"], ["artifacts", "Artifacts"], ["people", "People"],
   ["trail", "Research trail"], ["sources", "Sources"], ["settings", "Settings"]];
-const SCREENS = { home, tree, trees, case: oneCase, cases, conflicts, deductions, leads, log, artifacts, people, person, trail, sources, settings, start };
-const UNDER = { person: "people", case: "cases", trees: "tree", start: "tree" }; // which menu entry lights up
+const SCREENS = { home, tree, trees, case: oneCase, cases, conflicts, deductions, leads, log, artifacts, people, person, trail, sources, settings, start, bring };
+const UNDER = { person: "people", case: "cases", trees: "tree", start: "tree", bring: "artifacts" }; // which menu entry lights up
 let main, links, poll, picker, bar, drawing = 0;
 
 function go(route) {
@@ -310,6 +311,7 @@ async function person(key) {
     h("p", { class: "soft small" }, "personId ", h("code", {}, p.personId)),
     h("div", { class: "row" }, h("a", { class: "button main", href: `#/case/${id}` }, p.claims ? `Case, ${plural(p.claims, "claim")}` : "Case"),
       h("a", { class: "button", href: `#/leads/person/${id}` }, "Leads"),
+      h("a", { class: "button", href: `#/artifacts/paste/person/${id}` }, "Paste a link or record"),
       p.trees.map((t) => h("a", { class: "button", href: `#/tree/${t.id}/${id}` }, `See in ${t.name}`)),
       act("Start a tree from here", async () => { const t = await api("trees", { method: "POST", json: { person_id: p.id } }); pick(); go("tree/" + t.id); }),
       act("Delete", async () => {
