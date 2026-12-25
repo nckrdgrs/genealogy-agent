@@ -1,0 +1,149 @@
+"""What a source connector is. See docs/CONNECTORS.md for how to write one."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+import httpx
+
+from .. import __version__
+from ..tree import Known
+
+USER_AGENT = f"genealogy-agent/{__version__}"
+MAX_BYTES = 12 * 1024 * 1024
+
+
+class SourceError(Exception):
+    """A source did not answer properly. The agent waits, then tries again."""
+
+    def __init__(self, message: str, *, retry_after: float | None = None, permanent: bool = False) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+        self.permanent = permanent  # this one item is gone; do not hold up the source
+
+
+@dataclass(frozen=True)
+class Credential:
+    """One thing the user fills in, such as an API key."""
+
+    name: str
+    label: str
+    help_url: str = ""
+
+
+@dataclass(frozen=True)
+class Query:
+    """One search. ``key`` identifies it for good, so the agent never repeats a dead end by accident."""
+
+    key: str
+    description: str
+    params: dict[str, Any]
+
+
+@dataclass
+class Lead:
+    """Something a search found."""
+
+    external_id: str
+    title: str
+    url: str = ""
+    detail: str = ""
+    data: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class Found:
+    """The content behind a lead. Give ``text`` or ``file`` to be read, or ``reading`` if already structured."""
+
+    title: str
+    url: str = ""
+    text: str = ""
+    file: bytes = b""
+    reading: dict[str, Any] | None = None
+
+
+class Http:
+    """GET requests with a timeout, a size cap and errors that never include the search terms."""
+
+    def __init__(self, name: str, transport: httpx.BaseTransport | None = None) -> None:
+        self.name = name
+        self.transport = transport
+
+    def get(self, url: str, params: dict[str, Any] | None = None, headers: dict[str, str] | None = None) -> bytes:
+        try:
+            with (
+                httpx.Client(timeout=45, follow_redirects=True, transport=self.transport,
+                             headers={"User-Agent": USER_AGENT, **(headers or {})}) as client,
+                client.stream("GET", url, params=params) as r,
+            ):
+                if r.status_code in (404, 410):
+                    raise SourceError(f"{self.name} no longer has this item.", permanent=True)
+                if r.status_code in (401, 403) and headers:
+                    raise SourceError(f"{self.name} refused the key.")
+                if r.status_code != 200:
+                    after = r.headers.get("retry-after", "")
+                    wait = float(after) if after.isdigit() else (3600.0 if r.status_code == 429 else None)
+                    raise SourceError(f"{self.name} answered with error {r.status_code}.", retry_after=wait)
+                body = bytearray()
+                for chunk in r.iter_bytes():
+                    body += chunk
+                    if len(body) > MAX_BYTES:
+                        raise SourceError(f"An item from {self.name} is too large.", permanent=True)
+                return bytes(body)
+        except httpx.HTTPError as exc:
+            raise SourceError(f"{self.name} could not be reached ({type(exc).__name__}).") from exc
+
+    def json(self, url: str, params: dict[str, Any] | None = None, headers: dict[str, str] | None = None) -> Any:
+        import json
+
+        try:
+            return json.loads(self.get(url, params, headers))
+        except ValueError as exc:
+            raise SourceError(f"{self.name} did not send usable data. It may be down.") from exc
+
+
+class Connector:
+    """Base class. Automatic connectors implement ``plan``, ``search`` and ``fetch``; assisted ones ``link``."""
+
+    id: str = ""
+    name: str = ""
+    mode: Literal["automatic", "assisted"] = "automatic"
+    about: str = ""
+    limits: str = ""  # shown with a full stop added
+    website: str = ""
+    order: int = 100  # lower is searched, or asked for, first
+    kind: Literal["record", "newspaper", "clue"] = "record"
+    credentials: tuple[Credential, ...] = ()
+    interval: float = 5.0  # seconds between requests
+    enabled_by_default: bool = True
+    ai_allowed: bool = True  # False keeps this source's records away from every model
+
+    def __init__(self, transport: httpx.BaseTransport | None = None) -> None:
+        self.http = Http(self.name, transport)
+        self.secrets: dict[str, str] = {}
+
+    # Automatic sources
+    def plan(self, person: Known) -> list[Query]:
+        """Every search worth trying for this person's parents, best first."""
+        return []
+
+    def search(self, query: Query) -> list[Lead]:
+        raise NotImplementedError
+
+    def fetch(self, lead: Lead, person: Known) -> Found | None:
+        """Content for a lead. ``None`` means there is nothing the agent may read, so the user is shown the link."""
+        return None
+
+    def test(self) -> str:
+        """Make one harmless request and describe the result."""
+        raise NotImplementedError
+
+    # Assisted sources
+    def link(self, person: Known) -> str:
+        """An address that opens the prepared search."""
+        return self.website
+
+    def applies(self, person: Known) -> str:
+        """Why this source could name the parents, or an empty string to skip it."""
+        return ""

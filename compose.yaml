@@ -1,0 +1,37 @@
+services:
+  app:
+    build: .
+    image: genealogy-agent
+    restart: unless-stopped
+    stop_grace_period: 30s
+    ports:
+      # Only this computer can open the app. See "Open it from another device" in the README before changing this.
+      - "127.0.0.1:${PORT:-8080}:8080"
+    volumes:
+      - ./data:/data          # your tree, records, settings and backups. Keep it on a local disk.
+      - ./secrets:/secrets    # the key that encrypts your saved logins. Back it up apart from ./data.
+      - ./inbox:/inbox:ro     # drop scans here and the agent picks them up
+    environment:
+      TZ: ${TZ:-UTC}
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      GENEALOGY_HOSTS: ${GENEALOGY_HOSTS:-}
+      # Used on the first start only. Everything can also be set in the browser.
+      MODEL_PROVIDER: ${MODEL_PROVIDER:-}
+      MODEL_URL: ${MODEL_URL:-}
+      MODEL_NAME: ${MODEL_NAME:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # lets the app reach Ollama running on this computer
+
+  # Optional: docker compose --profile ollama up -d, then use the address http://ollama:11434/v1
+  ollama:
+    image: ollama/ollama
+    profiles: [ollama]
+    restart: unless-stopped
+    environment:
+      OLLAMA_CONTEXT_LENGTH: 16384   # the usual default is too short for a page of records
+    volumes:
+      - ollama:/root/.ollama
+
+volumes:
+  ollama:

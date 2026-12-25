@@ -1,6 +1,6 @@
 # Genealogy agent rebuild plan
 
-Status: proposed, December 25, 2026. No code has been written yet.
+Status: built as version 2.0.0, December 25, 2026. Phase 0, the model comparison, was skipped at the owner's request, so how well any model reads handwritten records is still unproven. The reading test in Settings is a quick first check.
 
 In this plan, "you" means the person running the app.
 

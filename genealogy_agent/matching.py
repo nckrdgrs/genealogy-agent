@@ -1,0 +1,182 @@
+"""Is the person on this page the person in the tree? Plain rules, with every reason written down."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from difflib import SequenceMatcher
+from typing import Any
+
+from .dates import years
+from .db import Database
+from .names import fold, full, same_given, same_name, same_surname
+from .tree import Known
+
+# Record types made close to the event by someone who should have known the parents.
+NAMES_PARENTS = {"birth", "baptism", "marriage", "death", "bible", "probate"}
+_PLACE_NOISE = {"county", "co", "usa", "us", "united", "states", "city", "town", "township", "of", "the", "st"}
+
+
+@dataclass
+class Match:
+    child: Any
+    father: Any = None
+    mother: Any = None
+    stated: bool = True
+    supports: list[str] = field(default_factory=list)
+    against: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Outcome:
+    """``match`` when the page is about this person and names a parent; otherwise the reason it is not."""
+
+    kind: str  # match, different, weak, unnamed, silent
+    detail: str = ""
+    match: Match | None = None
+
+
+def birth_years(rp: Any, record_date: str) -> tuple[int | None, int | None, bool]:
+    """Birth years a record allows, and whether it states the date outright."""
+    span = years(rp["birth_date"])
+    if span != (None, None):
+        return span[0], span[1], True
+    made = years(record_date)[0]
+    age = re.search(r"\d+", rp["age"] or "")
+    if made and age:
+        whole = int(age.group())
+        if re.search(r"mo|month|week|wk|day|\d+/12", rp["age"], re.I) and not re.search(r"y", rp["age"], re.I):
+            whole = 0
+        return made - whole - 1, made - whole, False
+    return None, None, False
+
+
+def _place_words(place: str) -> set[str]:
+    return {w for w in fold(place).split() if w not in _PLACE_NOISE and len(w) > 1}
+
+
+def compare(db: Database, reading: Any, person: Known) -> Outcome:
+    people = {r["id"]: r for r in db.all("SELECT * FROM record_person WHERE reading_id = ?", reading["id"])}
+    relations = db.all("SELECT * FROM record_relation WHERE reading_id = ?", reading["id"])
+    best = Outcome("silent")
+    rank = ["silent", "unnamed", "different", "weak", "match"]
+    for rp in people.values():
+        if not same_given(rp["given"], person.given) and not any(
+            same_given(rp["given"], g) for g, _ in person.names
+        ):
+            continue
+        if not any(same_name((rp["given"], rp["surname"]), n) for n in person.names):
+            continue
+        if rp["sex"] and person.sex and rp["sex"] != person.sex:
+            continue
+        outcome = _judge(reading, person, rp, people, relations)
+        better = rank.index(outcome.kind) - rank.index(best.kind)
+        if better > 0 or (better == 0 and outcome.match and best.match
+                          and len(outcome.match.supports) > len(best.match.supports)):
+            best = outcome
+    return best
+
+
+def _judge(reading: Any, person: Known, rp: Any, people: dict[int, Any], relations: list[Any]) -> Outcome:
+    m = Match(rp)
+    who = full(rp["given"], rp["surname"])
+    low, high, exact = birth_years(rp, reading["record_date"])
+    if low and high and person.birth[0] and person.birth[1]:
+        gap = max(person.birth[0] - high, low - person.birth[1], 0)
+        allowed = 1 if exact and person.birth_exact else 5
+        shown = str(high) if low == high or not exact else f"{low}–{high}"
+        ours = str(person.birth[0]) if person.birth[0] == person.birth[1] else f"{person.birth[0]}–{person.birth[1]}"
+        if gap > allowed:
+            return Outcome("different", f"{who} in this record was born about {shown}, not {ours}.")
+        if gap <= (0 if exact and person.birth_exact else 2):
+            m.supports.append(f"Birth year fits: the record gives {shown}, the tree has {ours}.")
+        else:
+            m.against.append(f"Birth year is {gap} years off: the record gives {shown}, the tree has {ours}.")
+    elif low and person.birth_guess and abs(low - person.birth_guess) > 25:
+        return Outcome("different", f"{who} in this record was born about {low}, which does not fit the family.")
+    died = years(rp["death_date"])
+    if died[0] and died[1] and person.death[0] and person.death[1]:
+        gap = max(person.death[0] - died[1], died[0] - person.death[1], 0)
+        if gap > 1:
+            return Outcome("different", f"{who} in this record died in {died[0]}, not {person.death[0]}.")
+        m.supports.append(f"Year of death fits: {died[0]}.")
+    made = years(reading["record_date"])[1]
+    if made and person.birth[0] and made < person.birth[0] - 1:
+        return Outcome("different", f"The record was made in {made}, before this person was born.")
+
+    ours_places = set().union(*(_place_words(p) for p in person.places)) if person.places else set()
+    theirs = _place_words(" ".join((reading["record_place"], rp["birth_place"], rp["death_place"], rp["residence"])))
+    shared = ours_places & theirs
+    if shared:
+        m.supports.append(f"The place fits: {', '.join(sorted(w.title() for w in shared))}.")
+    elif ours_places and theirs:
+        m.against.append(f"No place in common: the record has {reading['record_place'] or rp['birth_place']}, "
+                         f"the tree has {person.places[0]}.")
+
+    related = {"spouse": [], "parent": [], "child": []}
+    for r in relations:
+        if r["type"] == "spouse_of" and rp["id"] in (r["a_id"], r["b_id"]):
+            related["spouse"].append(people[r["b_id"] if r["a_id"] == rp["id"] else r["a_id"]])
+        elif r["type"] == "parent_of" and r["b_id"] == rp["id"] and r["quote_ok"]:
+            related["parent"].append((people[r["a_id"]], r))
+        elif r["type"] == "parent_of" and r["a_id"] == rp["id"]:
+            related["child"].append(people[r["b_id"]])
+    for label, ours in (("spouse", person.spouses), ("child", person.children)):
+        for other in related[label]:
+            if any(o[0] and other["given"] and same_name((other["given"], other["surname"]), o) for o in ours):
+                m.supports.append(f"It also names a {label} in the tree, {full(other['given'], other['surname'])}.")
+                break
+
+    stated = []
+    for parent, relation in related["parent"]:
+        if not parent["given"]:
+            continue
+        quote = fold(relation["quote"])
+        sex = parent["sex"] or ("F" if re.search(r"\b(mother|wife|dau)\b", quote) and "father" not in quote
+                                else "M" if "father" in quote and "mother" not in quote else "")
+        if sex == "M" and m.father is None:
+            m.father = parent
+        elif sex == "F" and m.mother is None:
+            m.mother = parent
+        else:
+            continue
+        stated.append(bool(relation["stated"]))
+    if m.father and m.mother and fold(m.father["given"]) == fold(m.mother["given"]):
+        m.mother = None  # "Mrs. John Smith" is not a mother's name
+    if not (m.father or m.mother):
+        return Outcome("unnamed", f"{who} appears here, but no parent is named.") if m.supports else Outcome("silent")
+    m.stated = all(stated)
+
+    child_born = person.birth_year or (high if low else None)
+    for parent, label, oldest in ((m.father, "father", 85), (m.mother, "mother", 56)):
+        if parent is None or not child_born:
+            continue
+        p_low, p_high, _ = birth_years(parent, reading["record_date"])
+        if p_low and p_high and (child_born - p_low < 13 or child_born - p_high > oldest):
+            return Outcome("different", f"The {label} named here was born about {p_high}, which is impossible "
+                                        f"for a child born about {child_born}.")
+    if not m.supports:
+        kind = "different" if m.against else "weak"
+        return Outcome(kind, " ".join(m.against) or f"Only the name {who} matches. A date or place is needed.")
+    return Outcome("match", match=m)
+
+
+def parent_name(father_surname: str, given: str, surname: str) -> tuple[str, str]:
+    """A mother's name with a married surname removed, since it says nothing about her birth family."""
+    return given, "" if father_surname and surname and same_surname(father_surname, surname) else surname
+
+
+def agrees(ours: tuple[str, str], theirs: tuple[str, str]) -> bool | None:
+    """Whether two names for a parent agree. ``None`` when one side gives no first name."""
+    if not ours[0] or not theirs[0]:
+        return None
+    return same_name(ours, theirs)
+
+
+def independent(a: str, b: str) -> bool:
+    """False when one text looks like a copy of the other, such as a reprinted notice."""
+    x, y = fold(a)[:4000], fold(b)[:4000]
+    if not x or not y:
+        return True
+    return SequenceMatcher(None, x, y, autojunk=False).quick_ratio() < 0.9 or \
+        SequenceMatcher(None, x.split(), y.split(), autojunk=False).ratio() < 0.8

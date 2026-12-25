@@ -1,0 +1,80 @@
+# Add a source
+
+A source is one Python class. Put it in a file in `data/connectors/`, restart the app, and it appears under Sources. A connector is ordinary code with full access to your data, so only add ones you trust.
+
+There are two kinds:
+
+- **Automatic**: the agent searches it. Use this only where the site's terms permit programs.
+- **Assisted**: the agent prepares a search and you open it. Use this for everything else.
+
+## Assisted
+
+```python
+from urllib.parse import urlencode
+
+from genealogy_agent.connectors.base import Connector
+
+
+class CountyDeaths(Connector):
+    id = "county-deaths"          # never change this once used
+    name = "County death index"
+    mode = "assisted"
+    about = "Deaths from 1890 to 1950."
+    limits = "Free account"
+    website = "https://records.example.org/"
+    order = 25                    # lower comes first
+
+    def applies(self, person):
+        """Why this could name the parents, or an empty string to skip it."""
+        died = person.death_year
+        return "A death record often names both parents." if died and 1890 <= died <= 1950 else ""
+
+    def link(self, person):
+        return self.website + "?" + urlencode({"first": person.given, "last": person.surname})
+
+
+CONNECTOR = CountyDeaths
+```
+
+Set `ai_allowed = False` if the site bars AI use. You then type in what its records say and nothing goes to a model.
+
+## Automatic
+
+```python
+from genealogy_agent.connectors.base import Connector, Credential, Found, Lead, Query
+
+
+class StateArchive(Connector):
+    id = "state-archive"
+    name = "State archive"
+    about = "Marriage registers."
+    website = "https://archive.example.org/"
+    interval = 5.0                # seconds between requests
+    credentials = (Credential("key", "API key"),)
+
+    def plan(self, person):
+        """Every search worth trying for this person's parents, best first."""
+        return [Query(f"{person.surname}|{person.given}".lower(), f"Marriages of {person.name}",
+                      {"q": person.name})]
+
+    def search(self, query):
+        data = self.http.json(self.website + "api", query.params, {"X-Key": self.secrets["key"]})
+        return [Lead(str(x["id"]), x["title"], x["url"]) for x in data["items"]]
+
+    def fetch(self, lead, person):
+        return Found(lead.title, lead.url, text=self.http.get(lead.url).decode())
+
+    def test(self):
+        self.http.get(self.website)
+        return "The archive answered."
+
+
+CONNECTOR = StateArchive
+```
+
+- A query's `key` identifies it for good. The agent never repeats a key it has finished, so the same search must always give the same key.
+- `Found` takes `text`, or `file` with the bytes of an image or PDF. Return `None` if the agent may only show you the link.
+- Set `kind = "clue"` for family trees and published books. Clues never count as proof.
+- Use `self.http` for requests. It sets a timeout and a size limit, and turns failures into errors the agent waits out. Raise `SourceError` for anything else that goes wrong.
+
+The built-in ones are in `genealogy_agent/connectors/`.

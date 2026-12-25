@@ -1,0 +1,187 @@
+"""Talking to whichever model is configured. One connector for OpenAI-style endpoints, one for Anthropic."""
+
+from __future__ import annotations
+
+import base64
+import json
+import re
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any, Protocol
+
+import anthropic
+import httpx
+
+from .db import Database, now
+from .settings import Endpoint, Secrets, SettingsFile
+
+
+class ModelError(Exception):
+    """A model call failed. ``temporary`` means trying again later may work."""
+
+    def __init__(self, message: str, *, temporary: bool = False) -> None:
+        super().__init__(message)
+        self.temporary = temporary
+
+
+class NotAvailable(ModelError):
+    """No call was made: nothing is configured, or a limit or privacy rule prevents it."""
+
+
+@dataclass
+class Reply:
+    text: str
+    tokens_in: int
+    tokens_out: int
+    truncated: bool = False
+
+
+def _explain(status: int, body: str, endpoint: Endpoint) -> ModelError:
+    detail = " ".join(re.sub(r"<[^>]+>", " ", body).split())[:300]
+    if status in (401, 403):
+        return ModelError(f"{endpoint.name} refused the key.")
+    if status == 404:
+        return ModelError(f"{endpoint.name} does not know the model {endpoint.model!r}, or the address is wrong.")
+    return ModelError(f"{endpoint.name} answered with error {status}: {detail}",
+                      temporary=status in (408, 409, 429) or status >= 500)
+
+
+def _openai(endpoint: Endpoint, key: str, system: str, prompt: str, images: list[bytes]) -> Reply:
+    content: list[dict[str, Any]] = [
+        {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(i).decode()}}
+        for i in images]
+    content.append({"type": "text", "text": prompt})
+    # OpenAI's own service renamed this field; most compatible servers kept the first name.
+    limit = "max_completion_tokens" if "api.openai.com" in endpoint.base_url else "max_tokens"
+    body: dict[str, Any] = {
+        "model": endpoint.model, limit: endpoint.max_tokens, "response_format": {"type": "json_object"},
+        "messages": [{"role": "system", "content": system},
+                     {"role": "user", "content": content if images else prompt}]}
+    headers = {"Authorization": f"Bearer {key}"} if key else {}
+    try:
+        with httpx.Client(timeout=httpx.Timeout(endpoint.timeout, connect=15)) as client:
+            url = f"{endpoint.base_url}/chat/completions"
+            r = client.post(url, json=body, headers=headers)
+            if r.status_code == 400 and "response_format" in r.text:
+                body.pop("response_format")
+                r = client.post(url, json=body, headers=headers)
+    except httpx.HTTPError as exc:
+        raise ModelError(f"{endpoint.name} could not be reached at {endpoint.base_url} ({type(exc).__name__}).",
+                         temporary=True) from exc
+    if r.status_code != 200:
+        raise _explain(r.status_code, r.text, endpoint)
+    try:
+        data = r.json()
+        choice = data["choices"][0]
+        text = choice["message"].get("content") or ""
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
+        raise ModelError(f"{endpoint.name} sent an answer that is not in the expected format.") from exc
+    usage = data.get("usage") or {}
+    return Reply(text, usage.get("prompt_tokens") or 0, usage.get("completion_tokens") or 0,
+                 choice.get("finish_reason") == "length")
+
+
+def _anthropic(endpoint: Endpoint, key: str, system: str, prompt: str, images: list[bytes]) -> Reply:
+    if not key:
+        raise NotAvailable(f"{endpoint.name} needs an API key. Add it in Settings.")
+    content: list[Any] = [
+        {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                     "data": base64.standard_b64encode(i).decode()}} for i in images]
+    content.append({"type": "text", "text": prompt})
+    client = anthropic.Anthropic(api_key=key, base_url=endpoint.base_url or "https://api.anthropic.com",
+                                 timeout=float(endpoint.timeout), max_retries=1)
+    try:
+        # Streaming keeps long answers from hitting a connection timeout.
+        with client.messages.stream(model=endpoint.model, max_tokens=endpoint.max_tokens, system=system,
+                                    messages=[{"role": "user", "content": content}]) as stream:
+            message = stream.get_final_message()
+    except anthropic.APIStatusError as exc:
+        raise _explain(exc.status_code, exc.message, endpoint) from exc
+    except anthropic.APIConnectionError as exc:
+        raise ModelError(f"{endpoint.name} could not be reached.", temporary=True) from exc
+    if message.stop_reason == "refusal":
+        raise ModelError(f"{endpoint.name} declined to answer this request.")
+    text = "".join(block.text for block in message.content if block.type == "text")
+    u = message.usage
+    tokens_in = u.input_tokens + (u.cache_creation_input_tokens or 0) + (u.cache_read_input_tokens or 0)
+    return Reply(text, tokens_in, u.output_tokens, message.stop_reason == "max_tokens")
+
+
+def parse_json(text: str) -> dict[str, Any]:
+    """The JSON object in a reply, ignoring thinking text and code fences."""
+    text = re.sub(r"<think(?:ing)?>.*?</think(?:ing)?>", "", text, flags=re.S)
+    decoder = json.JSONDecoder(strict=False)
+    best: dict[str, Any] | None = None
+    position = text.find("{")
+    while position != -1:
+        try:
+            value, end = decoder.raw_decode(text, position)
+        except ValueError:
+            position = text.find("{", position + 1)
+            continue
+        if isinstance(value, dict) and (best is None or len(value) >= len(best)):
+            best = value
+        position = text.find("{", end)
+    if best is None:
+        raise ValueError("no JSON object in the reply")
+    return best
+
+
+class Model(Protocol):
+    def check(self, purpose: str, *, private: bool = False, endpoint_id: str = "") -> Any: ...
+
+    def ask(self, purpose: str, system: str, prompt: str, images: list[bytes] | None = None,
+            *, private: bool = False, endpoint_id: str = "") -> dict[str, Any]: ...
+
+
+class ModelClient:
+    """Chooses the endpoint for a job, applies the privacy and spending rules, and records usage."""
+
+    def __init__(self, db: Database, settings: SettingsFile, secrets: Secrets) -> None:
+        self.db, self.settings, self.secrets = db, settings, secrets
+
+    def spent(self) -> float:
+        month = datetime.now(UTC).strftime("%Y-%m")
+        return float(self.db.value("SELECT coalesce(sum(cost), 0) FROM usage WHERE at LIKE ?", month + "%"))
+
+    def check(self, purpose: str, *, private: bool = False, endpoint_id: str = "") -> Endpoint:
+        """The endpoint that would be used, or NotAvailable with the reason."""
+        s = self.settings.get()
+        chosen = endpoint_id or (s.reading_endpoint if purpose == "read" else s.reasoning_endpoint)
+        endpoint = s.endpoint(chosen) if chosen else None
+        if endpoint is None:
+            job = "reading records" if purpose == "read" else "checking matches"
+            raise NotAvailable(f"No model is set for {job}. Add one in Settings.")
+        if endpoint.hosted:
+            if private and s.withhold_living:
+                raise NotAvailable("This may be about a living person, so it is kept from hosted models.")
+            if s.monthly_limit:
+                if not (endpoint.price_in or endpoint.price_out):
+                    raise NotAvailable(f"Enter the prices for {endpoint.name} in Settings so the spending "
+                                       "limit can work, or set the limit to 0.")
+                if self.spent() >= s.monthly_limit:
+                    raise NotAvailable(f"The monthly spending limit of ${s.monthly_limit:.2f} has been reached.")
+        return endpoint
+
+    def ask(self, purpose: str, system: str, prompt: str, images: list[bytes] | None = None,
+            *, private: bool = False, endpoint_id: str = "") -> dict[str, Any]:
+        endpoint = self.check(purpose, private=private, endpoint_id=endpoint_id)
+        key = self.secrets.get(f"endpoint:{endpoint.id}")
+        call = _anthropic if endpoint.provider == "anthropic" else _openai
+        for attempt in range(2):
+            reply = call(endpoint, key, system, prompt, images or [])
+            cost = (reply.tokens_in * endpoint.price_in + reply.tokens_out * endpoint.price_out) / 1e6
+            with self.db.tx() as conn:
+                conn.execute("INSERT INTO usage (at, endpoint, model, purpose, tokens_in, tokens_out, cost) "
+                             "VALUES (?,?,?,?,?,?,?)", (now(), endpoint.id, endpoint.model, purpose,
+                                                       reply.tokens_in, reply.tokens_out, cost))
+            if reply.truncated:
+                raise ModelError(f"{endpoint.name} ran out of room before finishing. "
+                                 "Raise its longest-answer setting.")
+            try:
+                return parse_json(reply.text)
+            except ValueError:
+                if attempt == 0:
+                    self.check(purpose, private=private, endpoint_id=endpoint_id)
+                    prompt += "\n\nReply with one JSON object only."
+        raise ModelError(f"{endpoint.name} did not reply with usable JSON.")
