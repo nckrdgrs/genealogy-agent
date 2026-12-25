@@ -7,6 +7,7 @@ import logging
 import threading
 from collections import Counter
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,7 @@ from .artifacts import PAGES_PER_READ, ArtifactError, Library
 from .backup import Backups
 from .connectors import Registry
 from .connectors.base import Connector, Lead, Query, SourceError
+from .court import Wanted, same_record
 from .dates import years
 from .db import Database, insert, now
 from .llm import Model, ModelError, NotAvailable
@@ -26,11 +28,25 @@ from .matching import Match, compare
 from .names import full
 from .reading import Reading, in_text, read, save
 from .settings import SecretError, SettingsFile
-from .tree import Known, Slot, known, maybe_living, slots
+from .tree import GENERATION, LIVING_SPAN, Known, Slot, known, maybe_living, slots
 
 log = logging.getLogger(__name__)
 
 MAX_ATTEMPTS = 4
+
+
+@dataclass
+class Ask:
+    """A search to prepare for the user. An empty ``key`` is the general one each source gets once per person."""
+
+    connector: Connector
+    subject: Known  # who to search for
+    title: str
+    why: str
+    key: str = ""
+    years: str = ""
+    for_judge: bool = False
+
 
 CHECK_SYSTEM = """You interrogate a record that is offered as evidence in a genealogy case, and look hard for reasons \
 it is about someone else. Same-name strangers are \
@@ -470,6 +486,7 @@ class Agent:
         later = False
         if not living:
             person.hints = self._hints(person_id)
+            wanted = self._wanted(person)
             sources = self.registry.ready("automatic")
             for lead in self.db.all("SELECT * FROM lead WHERE person_id = ? AND status = 'new' ORDER BY id", person_id):
                 connector = next((c for c in sources if c.id == lead["source"]), None)
@@ -482,12 +499,14 @@ class Agent:
                 self._fetch(connector, lead, person)
                 return True
             cutoff = (self.clock() - timedelta(days=s.recheck_days)).isoformat(timespec="seconds")
-            for connector in sources:
+            # What the judge asked for comes before the usual searches, whichever source holds it.
+            searches = [(c, [q for w in wanted for q in c.follow(person, w)]) for c in sources]
+            for connector, queries in searches + [(c, c.plan(person)) for c in sources]:
                 recent = {r["key"] for r in self.db.all(
                     "SELECT key FROM search WHERE person_id = ? AND source = ? AND searched_at > ?",
                     person_id, connector.id, cutoff)}
                 # One search the source keeps choking on must not hold up the others.
-                query = min((q for q in connector.plan(person) if q.key not in recent),
+                query = min((q for q in queries if q.key not in recent),
                             key=lambda q: self._stumbles[person_id, connector.id, q.key], default=None)
                 if query is None:
                     continue
@@ -649,14 +668,31 @@ class Agent:
                                    (f"Could not use {row['title']}: {str(exc)[:200]}", c.event_id))
             c.conn.execute("UPDATE lead SET status = ?, attempts = ? WHERE id = ?", (status, attempts, row["id"]))
 
-    def _next_request(self, person: Known, living: bool) -> tuple[Connector, str] | None:
-        asked = {r["source"] for r in self.db.all("SELECT source FROM request WHERE person_id = ?", person.id)}
+    def _wanted(self, person: Known) -> list[Wanted]:
+        """What the judge asked for, leaving out the parents of anyone whose parents may be living."""
+        born = person.birth_year or person.birth_guess
+        old = born is not None and born <= self.clock().year - LIVING_SPAN + 15  # a parent is 15 years older or more
+        return [w for w in proposals.wanted(self.db, person) if w.who == "person" or old]
+
+    def _next_request(self, person: Known, living: bool) -> Ask | None:
+        asked = {(r["source"], r["key"]): r["status"]
+                 for r in self.db.all("SELECT source, key, status FROM request WHERE person_id = ?", person.id)}
+        for w in [] if living else self._wanted(person):
+            tried = {source: status for (source, key), status in asked.items() if key and same_record(key, w.key)}
+            if any(status != "nothing" for status in tried.values()):
+                continue  # already found, or still being looked for in one source
+            connector = next((c for c in self.registry.ready("assisted")
+                              if w.record in c.records and c.id not in tried), None)
+            if connector:
+                span = "" if not w.low else str(w.low) if w.low == w.high else f"{w.low}–{w.high}"
+                return Ask(connector, _subject(person, w), w.title,
+                           w.why or "The judge asked for this record.", w.key, span, True)
         for connector in self.registry.ready("assisted"):
-            if connector.id in asked or (living and connector.id != "own-papers"):
+            if (connector.id, "") in asked or (living and connector.id != "own-papers"):
                 continue
             why = connector.applies(person)
             if why:
-                return connector, why
+                return Ask(connector, person, f"Parents of {person.name}", why)
         return None
 
     def _ask_for_records(self, person: Known, living: bool, limit: int) -> bool:
@@ -664,29 +700,43 @@ class Agent:
         if self.db.value("SELECT count(*) FROM request WHERE status = 'open' AND person_id IN "
                          f"({','.join(str(t.person_id) for t in self.targets())})") >= limit:
             return False
-        if self.db.value("SELECT count(*) FROM request WHERE status = 'open' AND person_id = ?", person.id) >= 2:
-            return False
+        waiting = self.db.value("SELECT count(*) FROM request WHERE status = 'open' AND person_id = ?", person.id)
         chosen = self._next_request(person, living)
-        if chosen is None:
+        # A record the judge asked for need not wait for the general searches to be closed.
+        if chosen is None or waiting >= (3 if chosen.for_judge else 2):
             return False
-        connector, why = chosen
-        terms = [f"Name: {person.name}"]
-        if person.birth_year:
-            terms.append(f"Born: about {person.birth_year}")
-        elif person.birth_guess:
-            terms.append(f"Born: perhaps around {person.birth_guess} (estimated from family)")
-        if person.death_year:
-            terms.append(f"Died: {person.death_year}")
-        if person.places:
-            terms.append(f"Places: {'; '.join(person.places[:3])}")
-        terms += [f"Spouse: {full(*n)}" for n in person.spouses[:2]]
-        title = f"Parents of {person.name}"
+        connector, subject, title = chosen.connector, chosen.subject, chosen.title
+        terms = [f"Name: {subject.name}"]
+        if chosen.years:
+            terms.append(f"Years to look in: {chosen.years}")
+        if subject.birth_year:
+            terms.append(f"Born: about {subject.birth_year}")
+        elif subject.birth_guess:
+            terms.append(f"Born: perhaps around {subject.birth_guess} (estimated from family)")
+        if subject.death_year:
+            terms.append(f"Died: {subject.death_year}")
+        if subject.places:
+            terms.append(f"Places: {'; '.join(subject.places[:3])}")
+        terms += [f"Spouse: {full(*n)}" for n in subject.spouses[:2]]
+        if chosen.key and subject.children:
+            terms.append(f"Child: {', '.join(full(*n) for n in subject.children[:3])}")
         with self.db.change("agent", "request", f"Prepared a search for you on {connector.name}: {title.lower()[:1]}"
                                                 f"{title[1:]}", person_id=person.id, source=connector.name) as c:
-            insert(c.conn, "request", person_id=person.id, source=connector.id, title=title, why=why,
-                   terms="\n".join(terms), url=connector.link(person), created_at=now())
+            insert(c.conn, "request", person_id=person.id, source=connector.id, key=chosen.key, title=title,
+                   why=chosen.why, terms="\n".join(terms), url=connector.link(subject), created_at=now())
         return True
 
+
+def _subject(person: Known, wanted: Wanted) -> Known:
+    """Who a prepared search is for: the person, or a claimed parent of whom little is known."""
+    places = [wanted.place] if wanted.place else []
+    if wanted.who == "person":
+        return replace(person, surname=wanted.surname, places=places + [p for p in person.places if p not in places])
+    born = person.birth_year or person.birth_guess
+    sex = "M" if wanted.who == "father" else "F"
+    return Known(person.id, wanted.given, wanted.surname, sex, [(wanted.given, wanted.surname)], (None, None),
+                 False, (None, None), places or person.places[:1],
+                 children=[(person.given, person.surname)], birth_guess=born - GENERATION if born else None)
 
 
 def _hide(text: str, secrets: Iterable[str]) -> str:
