@@ -171,6 +171,10 @@ class Denial(BaseModel):
     reason: str = Field("", max_length=1000)
 
 
+class Appeal(BaseModel):
+    grounds: str = Field("", max_length=1000)
+
+
 class Typed(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     source: str = Field("", max_length=200)
@@ -685,7 +689,8 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                 "pending": sum(c["status"] == "pending" for c in claims), "claims": len(claims),
                 "claim": proposals.named(shown) if shown else "", "strength": shown["strength"] if shown else "",
                 "decided": bool(shown and shown["status"] == "approved"),
-                "ruling": ruling["verdict"] if ruling else ""})
+                "ruling": ruling["verdict"] if ruling else "",
+                "on_appeal": any(proposals.open_appeal(db, c["id"]) for c in claims if c["status"] != "denied")})
         return sorted(result, key=lambda c: (not c["pending"], c["decided"], -c["person_id"]))
 
     @app.get("/api/case/{pid}", dependencies=private)
@@ -726,6 +731,36 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         proposals.deny(db, pid, body.reason)
         s.agent.wake()
         return {"ok": True}
+
+    @app.post("/api/proposal/{pid}/appeal", dependencies=private)
+    def file_appeal(pid: int, body: Appeal) -> dict[str, bool]:
+        proposals.appeal(db, pid, body.grounds)
+        s.agent.wake()
+        return {"ok": True}
+
+    @app.delete("/api/proposal/{pid}/appeal", dependencies=private)
+    def withdraw_appeal(pid: int) -> dict[str, bool]:
+        proposals.withdraw_appeals(db, [row("SELECT * FROM proposal WHERE id = ?", pid)])
+        return {"ok": True}
+
+    def on_appeal(trees: str) -> list[Any]:
+        here = tree_people(trees)
+        return [p for p in proposals.appealed(db) if here is None or p["child_id"] in here]
+
+    @app.get("/api/appeals", dependencies=private)
+    def appeals(trees: Literal["active", "all"] = "active") -> dict[str, int]:
+        """How many older rulings could be appealed together, and how many appeals are waiting."""
+        return {"older": len(proposals.older(db, tree_people(trees))), "waiting": len(on_appeal(trees))}
+
+    @app.post("/api/appeals", dependencies=private)
+    def appeal_older(trees: Literal["active", "all"] = "active") -> dict[str, int]:
+        filed = proposals.appeal_older(db, tree_people(trees))
+        s.agent.wake()
+        return {"filed": filed}
+
+    @app.delete("/api/appeals", dependencies=private)
+    def withdraw_appeals(trees: Literal["active", "all"] = "active") -> dict[str, int]:
+        return {"withdrawn": proposals.withdraw_appeals(db, on_appeal(trees))}
 
     # Records ----------------------------------------------------------------------------
 

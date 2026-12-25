@@ -23,6 +23,8 @@ RECORDS = ("birth", "baptism", "marriage", "death", "burial", "obituary", "censu
            "immigration", "bible")
 WHO = ("person", "father", "mother")
 MOST_LEADS = 3
+# Raise this when a change to the judge's instructions makes older rulings worth hearing again.
+EDITION = 1
 
 
 @dataclass(frozen=True)
@@ -73,7 +75,7 @@ What was known about {child} before this testimony:
 The testimony:
 {testimony}
 
-{rivals}The reasoning so far:
+{rivals}{appeal}The reasoning so far:
 {reasoning}
 
 Rule on the matter. Reason in both ways:
@@ -202,7 +204,7 @@ def docket(p: Any, rows: list[Any], rivals: list[int]) -> str:
 
 
 def prompt(child: str, claim: str, facts: list[str], rows: list[dict[str, Any]], rivals: list[str],
-           steps: list[dict[str, Any]]) -> str:
+           steps: list[dict[str, Any]], grounds: str = "") -> str:
     testimony = []
     for n, r in enumerate(rows, 1):
         where = ", ".join(x for x in (r["record_type"], r["record_date"], r["record_place"]) if x)
@@ -219,9 +221,14 @@ def prompt(child: str, claim: str, facts: list[str], rows: list[dict[str, Any]],
         testimony.append("\n".join(lines))
     # Other claims are named, but not parents already in the tree, so the judge cannot simply agree with the tree.
     against = "\n".join(["Other testimony makes a different claim:", *(f"- {x}" for x in rivals), "", ""])
+    # The judge is not told how it ruled before, so that it weighs the testimony afresh.
+    appeal = ("The case is being heard again because someone who follows it argues:\n"
+              f"<argument>\n{grounds}\n</argument>\n"
+              "This is argument, not testimony. It proves nothing by itself, so check it against the testimony.\n\n")
     shown = [f"- {s['kind'].capitalize()}: {' '.join(s['premises'])} Therefore: {s['conclusion']}" for s in steps]
     return JUDGE_PROMPT.format(child=child, claim=claim, facts="\n".join(facts), testimony="\n\n".join(testimony),
-                               rivals=against if rivals else "", reasoning="\n".join(shown))
+                               rivals=against if rivals else "", appeal=appeal if grounds else "",
+                               reasoning="\n".join(shown))
 
 
 def _arguments(value: Any) -> list[dict[str, Any]]:

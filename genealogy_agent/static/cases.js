@@ -11,15 +11,34 @@ const HELD = { yes: ["Held up under interrogation", "good"], unsure: ["Unsure un
 const tag = (pair) => pair && h("span", { class: `tag ${pair[1]}` }, pair[0]);
 
 export async function cases(which = "active") {
-  const list = await api("cases?trees=" + (which === "all" ? "all" : "active"));
+  const trees = "?trees=" + (which === "all" ? "all" : "active");
+  const [list, appeals] = await Promise.all([api("cases" + trees), api("appeals" + trees)]);
   const groups = [["Waiting for your decision", list.filter((c) => c.pending)], ["Open", list.filter((c) => !c.pending && !c.decided)], ["Decided", list.filter((c) => !c.pending && c.decided)]];
   return [h("h1", {}, "Cases"),
     h("p", {}, "Each case asks one question: who were this person’s parents? The agent gathers evidence, interrogates it, and a judge rules. The last word is yours."),
     h("div", { class: "tabs" }, [["active", "Active tree"], ["all", "Every tree"]].map(([id, name]) => h("a", { href: "#/cases/" + id, "aria-current": (which === "all") === (id === "all") ? "page" : null }, name))),
+    rehear(appeals, trees),
     list.length ? groups.filter(([, g]) => g.length).map(([title, g]) => h("section", { class: "card" }, h("h2", {}, title), h("ul", { class: "list" }, g.map((c) =>
       h("li", {}, h("div", { class: "row between" }, h("div", {}, h("a", { class: "name", href: `#/case/${c.person_id}` }, `Parents of ${c.name}`), " ", h("span", { class: "soft" }, c.life)),
-        h("span", { class: "row" }, c.ruling && tag(VERDICTS[c.ruling]), c.pending ? null : c.decided ? h("span", { class: "tag good" }, "Approved") : tag(STATES[c.state]))),
+        h("span", { class: "row" }, c.on_appeal && h("span", { class: "tag" }, "On appeal"), c.ruling && tag(VERDICTS[c.ruling]), c.pending ? null : c.decided ? h("span", { class: "tag good" }, "Approved") : tag(STATES[c.state]))),
       h("div", { class: "soft small" }, c.claim ? `${c.decided ? "Decided" : "Claim"}: ${c.claim}` : c.reason || "Waiting its turn.")))))) : h("p", { class: "soft" }, "No cases yet. They open once the active tree has a starting person.")];
+}
+
+// Rulings made before the judge's instructions last changed, which can be appealed together.
+function rehear({ older, waiting }, trees) {
+  if (!older && !waiting) return null;
+  return h("section", { class: "card" }, h("h2", {}, "Appeals"),
+    older ? [h("p", {}, `${plural(older, "open case was", "open cases were")} ruled on before the judge could name the records to look for next. On appeal, the judge hears the same testimony again and writes a new ruling. Claims already justified are left alone.`),
+      act(older === 1 ? "Appeal the older ruling" : `Appeal all ${older} older rulings`, async () => {
+        const { filed } = await api("appeals" + trees, { method: "POST" });
+        toast(`${plural(filed, "appeal")} filed. Each ruling stands until the judge has heard its appeal.`);
+        redraw();
+      }, { class: "main" })] : null,
+    waiting ? h("div", { class: `row between${older ? " gap" : ""}` }, h("span", {}, `${plural(waiting, "appeal")} waiting to be heard.`), act(waiting === 1 ? "Withdraw it" : "Withdraw them all", async () => {
+      await api("appeals" + trees, { method: "DELETE" });
+      toast("Withdrawn. The rulings stand.");
+      redraw();
+    })) : null);
 }
 
 export async function oneCase(id) {
@@ -78,14 +97,39 @@ function claim(p) {
     h("section", { class: "ruling" }, h("div", { class: "row between" }, h("h3", {}, "The ruling"), current && tag(VERDICTS[ruling.verdict])),
       current ? [h("p", { class: "justification" }, ruling.justification), ruling.missing && h("p", {}, h("strong", {}, "What would settle it: "), ruling.missing),
         ruling.leads.length ? h("div", {}, h("strong", {}, "Records to look for next"), h("ul", {}, ruling.leads.map((x) => h("li", {}, wanted(x, p))))) : null,
-        h("p", { class: "soft small" }, `${ruling.judge}, ${when(ruling.created_at)}`),
+        h("p", { class: "soft small" }, signed(ruling)),
         h("details", {}, h("summary", {}, "Reasoning"), reasons(ruling.deductive, ruling.inductive))]
         : [h("p", {}, p.argument), p.status === "pending" && h("p", { class: "soft" }, ruling ? "The testimony has changed, so the judge will rule again." : "The judge has not ruled yet."),
           h("details", {}, h("summary", {}, "Reasoning"), reasons(p.reasoning.filter((s) => s.kind === "deductive"), p.reasoning.filter((s) => s.kind === "inductive")))],
-      earlier.length ? h("details", {}, h("summary", {}, plural(earlier.length, "earlier ruling")), h("ul", { class: "list" }, earlier.map((r) => h("li", {}, tag(VERDICTS[r.verdict]), h("p", {}, r.justification), h("div", { class: "soft small" }, when(r.created_at)))))) : null),
+      earlier.length ? h("details", {}, h("summary", {}, plural(earlier.length, "earlier ruling")), h("ul", { class: "list" }, earlier.map((r) => h("li", {}, tag(VERDICTS[r.verdict]), h("p", {}, r.justification), h("div", { class: "soft small" }, signed(r)))))) : null,
+      appeal(p)),
     h("h3", {}, "Testimony"), p.evidence.map(testify),
     p.ruled_out.length ? h("details", { class: "gap" }, h("summary", {}, `${plural(p.ruled_out.length, "other artifact")} ruled out`), h("ul", { class: "gap" }, p.ruled_out.map((x) => h("li", {}, x)))) : null,
     p.status === "pending" ? decide(p, hearsay) : p.decided_at && h("p", { class: "soft gap" }, `Decided ${when(p.decided_at)}. You can undo this in the research trail.`));
+}
+
+const signed = (r) => `${r.judge}${r.on_appeal ? ", on appeal" : ""}, ${when(r.created_at)}${r.grounds ? `. Grounds: ${r.grounds}` : ""}`;
+
+function appeal(p) {
+  if (p.appeal?.status === "open") {
+    if (p.status === "denied") return null;
+    return h("div", { class: "row between gap" }, h("span", {}, "An appeal is waiting to be heard. This ruling stands until then.", p.appeal.grounds && h("span", { class: "soft" }, ` Grounds: ${p.appeal.grounds}`)),
+      act("Withdraw the appeal", async () => {
+        await api(`proposal/${p.id}/appeal`, { method: "DELETE" });
+        toast("Withdrawn. The ruling stands.");
+        redraw();
+      }));
+  }
+  const dismissed = p.appeal && h("p", { class: "note gap" }, `The last appeal was dismissed, so the ruling stands. ${p.appeal.outcome}`);
+  if (p.cannot_appeal) return dismissed;
+  return [dismissed, h("details", { class: "gap" }, h("summary", {}, "Appeal this ruling"),
+    form({ class: "stack gap" }, async (el) => {
+      await api(`proposal/${p.id}/appeal`, { method: "POST", json: values(el) });
+      toast("Appeal filed. The ruling stands until the judge has heard it.");
+      redraw();
+    }, h("p", { class: "soft" }, "The judge hears the same testimony afresh and writes a new ruling. This one is kept below it.", p.status === "approved" && " Your approval stands whatever the judge rules."),
+    field("Grounds, if you have any", "grounds", { type: "textarea", maxLength: 1000, hint: "Your judge model reads this as argument, not as evidence. Leave out anyone living if you use a hosted model." }),
+    h("button", { type: "submit" }, "File the appeal")))];
 }
 
 function testify(e, index) {

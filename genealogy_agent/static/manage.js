@@ -6,7 +6,7 @@ const redraw = () => window.dispatchEvent(new Event("redraw"));
 // Research trail ------------------------------------------------------------------------------
 
 const KINDS = [["", "Everything"], ["search", "Searches"], ["artifact", "Artifacts"], ["reading", "Depositions"], ["proposal", "New claims"],
-  ["evidence", "More testimony"], ["ruling", "Rulings"], ["different", "Ruled out"], ["weak", "Too vague"], ["unnamed", "No parent named"], ["unresolved", "Cold cases"],
+  ["evidence", "More testimony"], ["ruling", "Rulings"], ["appeal", "Appeals"], ["different", "Ruled out"], ["weak", "Too vague"], ["unnamed", "No parent named"], ["unresolved", "Cold cases"],
   ["approve", "Approved"], ["deny", "Denied"], ["edit", "Your edits"], ["error", "Problems"]];
 
 export async function trail(person = "0", kind = "", source = "") {

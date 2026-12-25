@@ -41,6 +41,8 @@ A model that already knows the Kennedys can give right answers without reading a
 
 Two kinds of reasoning can justify a claim. **Deductive:** one record made at the time names both the person and the parents. **Inductive:** independent records each point the same way. The judge can hold a claim back, but cannot justify one that meets neither test.
 
+**Appeals.** You can appeal a ruling from its case, with grounds if you have any. The judge hears the same testimony afresh and writes a new ruling, and the earlier one is kept in the case. Until then the earlier ruling stands. Your own approvals and denials stand whatever the judge rules. After an update that changes what the judge is asked, the Cases screen offers to appeal the older rulings on open cases together. Each appeal is one more request to your judge model. An appeal waits while no judge can hear it, such as when the spending limit is reached.
+
 When a person's own records do not name the parents, the agent also looks for the records of brothers and sisters, taken from the tree or from a record that lists the children together. A sibling's record can make a claim probable but never justified by itself, because half-siblings share only one parent. Siblings are not added to the tree.
 
 ## Trees, people and artifacts

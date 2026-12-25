@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Callable
+from typing import Any
 from uuid import uuid4
 
 _COURT = """
@@ -96,6 +97,22 @@ CREATE VIEW artifact_person AS
 """
 
 
+_APPEALS = """
+-- Which edition of the judge's instructions a ruling was made under. 0 is any edition before they were counted.
+ALTER TABLE ruling ADD COLUMN edition INTEGER NOT NULL DEFAULT 0;
+UPDATE ruling SET edition = 1 WHERE leads != '[]';
+
+-- Requests to hear a claim again on the same testimony. The ruling appealed against stands until a new one is made.
+CREATE TABLE appeal (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, proposal_id INTEGER NOT NULL REFERENCES proposal(id) ON DELETE CASCADE,
+  grounds TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'heard', 'dismissed', 'withdrawn')),
+  outcome TEXT NOT NULL DEFAULT '', ruling_id INTEGER REFERENCES ruling(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL, closed_at TEXT);
+CREATE UNIQUE INDEX idx_appeal_open ON appeal(proposal_id) WHERE status = 'open';
+"""
+
+
 def _statements(script: str) -> list[str]:
     """Split a script, because executescript would commit the transaction half way."""
     result, current = [], ""
@@ -135,7 +152,7 @@ def _court(conn: sqlite3.Connection) -> None:
     conn.execute("DELETE FROM kv WHERE key = 'root'")
 
 
-def _remember(conn: sqlite3.Connection, table: str, extra: dict[str, str]) -> None:
+def _remember(conn: sqlite3.Connection, table: str, extra: dict[str, Any]) -> None:
     """Undo compares whole rows, so remembered rows need the new columns too."""
     for change_id, *sides in conn.execute("SELECT id, before, after FROM change WHERE tbl = ?", (table,)).fetchall():
         conn.execute("UPDATE change SET before = ?, after = ? WHERE id = ?", (
@@ -154,4 +171,11 @@ def _siblings(conn: sqlite3.Connection) -> None:
     _remember(conn, "evidence", {"sibling": ""})
 
 
-MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [(2, _court), (3, _follow), (4, _siblings)]
+def _appeals(conn: sqlite3.Connection) -> None:
+    for sql in _statements(_APPEALS):
+        conn.execute(sql)
+    _remember(conn, "ruling", {"edition": 0})
+
+
+MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
+    (2, _court), (3, _follow), (4, _siblings), (5, _appeals)]

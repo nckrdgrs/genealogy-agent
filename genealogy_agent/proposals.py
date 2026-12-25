@@ -254,22 +254,122 @@ def hearing(db: Database, p: Any) -> dict[str, Any]:
             "open_steps": court.reasoning(rows, [f"Another claim names {x}." for x in rivals], named(p), who)}
 
 
-def rule(db: Database, proposal_id: int, heard: dict[str, Any], ruling: dict[str, Any], judge: str) -> bool:
-    """Enter a ruling and act on it. False if the testimony changed while the judge was thinking."""
+def rule(db: Database, proposal_id: int, heard: dict[str, Any], ruling: dict[str, Any], judge: str,
+         appeal: Any = None) -> bool:
+    """Enter a ruling and act on it. False if the testimony or the appeal changed while the judge was thinking.
+
+    An approved claim can be ruled on only by appeal. Its place in the tree is the user's decision, so it stays.
+    """
     with db.tx():
-        p = db.one("SELECT * FROM proposal WHERE id = ? AND status = 'pending'", proposal_id)
-        if p is None or _docket(db, p, _rows(db, proposal_id)) != heard["docket"]:
+        p = db.one("SELECT * FROM proposal WHERE id = ?", proposal_id)
+        if p is None or p["status"] not in (("pending", "approved") if appeal else ("pending",)):
             return False
-        with db.change("agent", "ruling", f"Ruled “{ruling['verdict']}” on {heard['claim']} as the parents of "
-                                          f"{heard['child']}", person_id=p["child_id"], proposal_id=proposal_id) as c:
-            c.insert("ruling", proposal_id=proposal_id, docket=heard["docket"], verdict=ruling["verdict"],
-                     justification=ruling["justification"], deductive=json.dumps(ruling["deductive"]),
-                     inductive=json.dumps(ruling["inductive"]), missing=ruling["missing"],
-                     leads=json.dumps(ruling["leads"]), judge=judge, created_at=now())
+        if _docket(db, p, _rows(db, proposal_id)) != heard["docket"]:
+            return False
+        if appeal and not db.one("SELECT 1 FROM appeal WHERE id = ? AND status = 'open'", appeal["id"]):
+            return False
+        again = " on appeal" if appeal else ""
+        message = f"Ruled “{ruling['verdict']}”{again} on {heard['claim']} as the parents of {heard['child']}"
+        with db.change("agent", "ruling", message, person_id=p["child_id"], proposal_id=proposal_id) as c:
+            made = c.insert(
+                "ruling", proposal_id=proposal_id, docket=heard["docket"], verdict=ruling["verdict"],
+                justification=ruling["justification"], deductive=json.dumps(ruling["deductive"]),
+                inductive=json.dumps(ruling["inductive"]), missing=ruling["missing"],
+                leads=json.dumps(ruling["leads"]), judge=judge, edition=court.EDITION, created_at=now())
+            if appeal:
+                c.update("appeal", appeal["id"], status="heard", ruling_id=made, closed_at=now())
             for claim in db.all("SELECT id FROM proposal WHERE child_id = ? AND status = 'pending' "
                                 "ORDER BY id != ?, id", p["child_id"], proposal_id):
                 refresh(db, c, claim["id"])
     return True
+
+
+# Appeals ---------------------------------------------------------------------------------
+
+
+def open_appeal(db: Database, proposal_id: int) -> Any:
+    return db.one("SELECT * FROM appeal WHERE proposal_id = ? AND status = 'open'", proposal_id)
+
+
+def appealed(db: Database) -> list[Any]:
+    """Claims with an appeal waiting, oldest appeal first. A claim you denied is closed, so it is not heard."""
+    return db.all("SELECT p.* FROM proposal p JOIN appeal a ON a.proposal_id = p.id AND a.status = 'open' "
+                  "WHERE p.status IN ('pending', 'approved') ORDER BY a.id")
+
+
+def cannot_appeal(db: Database, p: Any) -> str:
+    """Why a claim's ruling cannot be appealed, or empty if it can."""
+    rows = _rows(db, p["id"])
+    if p["status"] not in ("pending", "approved"):
+        return "This claim is closed. Undo your decision in the research trail first."
+    if not db.one("SELECT 1 FROM ruling WHERE proposal_id = ?", p["id"]):
+        return "There is no ruling to appeal yet."
+    if p["status"] == "pending" and standing_ruling(db, p, rows) is None:
+        return "The testimony has changed, so the judge will rule again without an appeal."
+    if not court.records(rows):
+        return "This rests only on hearsay, so no judge can hear it."
+    if not all(r["ai_allowed"] for r in rows):
+        return "No model may see some of this evidence, so no judge can hear it."
+    return ""
+
+
+def appeal(db: Database, proposal_id: int, grounds: str = "") -> None:
+    """Ask for a claim to be heard again on the same testimony."""
+    with db.tx():
+        p = db.one("SELECT * FROM proposal WHERE id = ?", proposal_id)
+        if p is None:
+            raise DecisionError("This claim no longer exists.")
+        if open_appeal(db, proposal_id):
+            raise DecisionError("An appeal is already waiting to be heard.")
+        if why := cannot_appeal(db, p):
+            raise DecisionError(why)
+        child, grounds = db.one("SELECT given, surname FROM person WHERE id = ?", p["child_id"]), grounds.strip()
+        message = f"Appealed the ruling on {named(p)} as the parents of {full(child['given'], child['surname'])}"
+        with db.change("you", "appeal", message + (f": {grounds}" if grounds else ""), person_id=p["child_id"],
+                       proposal_id=proposal_id) as c:
+            c.insert("appeal", proposal_id=proposal_id, grounds=grounds, created_at=now())
+
+
+def older(db: Database, people: set[int] | None = None) -> list[Any]:
+    """Unsettled claims last ruled on under earlier instructions, which a judge could hear again."""
+    return [p for p in db.all(
+        "SELECT p.* FROM proposal p JOIN ruling r ON r.id = (SELECT max(id) FROM ruling WHERE proposal_id = p.id) "
+        "WHERE r.edition < ? AND p.status IN ('pending', 'approved') AND p.strength != 'proven' AND NOT EXISTS "
+        "(SELECT 1 FROM appeal a WHERE a.proposal_id = p.id AND a.status = 'open') ORDER BY p.id", court.EDITION)
+        if (people is None or p["child_id"] in people) and not cannot_appeal(db, p)]
+
+
+def appeal_older(db: Database, people: set[int] | None = None) -> int:
+    with db.tx():
+        claims = older(db, people)
+        if claims:
+            count = "1 older ruling" if len(claims) == 1 else f"{len(claims)} older rulings"
+            with db.change("you", "appeal", f"Appealed {count}") as c:
+                for p in claims:
+                    c.insert("appeal", proposal_id=p["id"], created_at=now())
+    return len(claims)
+
+
+def withdraw_appeals(db: Database, claims: list[Any]) -> int:
+    """Call off the appeals waiting on these claims. Their rulings stand."""
+    with db.tx():
+        waiting = [a for p in claims if (a := open_appeal(db, p["id"]))]
+        if waiting:
+            one = claims[0] if len(claims) == 1 else None
+            message = f"Withdrew the appeal on {named(one)}" if one else f"Withdrew {len(waiting)} appeals"
+            refs = {"person_id": one["child_id"], "proposal_id": one["id"]} if one else {}
+            with db.change("you", "appeal", message, **refs) as c:
+                for a in waiting:
+                    c.update("appeal", a["id"], status="withdrawn", closed_at=now())
+    return len(waiting)
+
+
+def dismiss(db: Database, p: Any, appeal: Any, why: str) -> None:
+    """Close an appeal no judge could hear. The earlier ruling stands."""
+    with db.change("agent", "appeal", f"Dismissed the appeal on {named(p)}: {why}", person_id=p["child_id"],
+                   proposal_id=p["id"]) as c:
+        if db.one("SELECT 1 FROM appeal WHERE id = ? AND status = 'open'", appeal["id"]):
+            c.update("appeal", appeal["id"], status="dismissed", outcome=why, closed_at=now())
 
 
 def wanted(db: Database, person: Known) -> list[Wanted]:
@@ -549,7 +649,10 @@ def details(db: Database, proposal_id: int) -> dict[str, Any]:
     replaces = [x for x in json.loads(p["conflicts"]) if x.startswith("The tree already has")]
     rows = _rows(db, proposal_id)
     standing = standing_ruling(db, p, rows)
-    rulings = [{**dict(x), "deductive": json.loads(x["deductive"]), "inductive": json.loads(x["inductive"]),
+    appeals = db.all("SELECT * FROM appeal WHERE proposal_id = ? ORDER BY id DESC", proposal_id)
+    heard = {a["ruling_id"]: a["grounds"] for a in appeals if a["status"] == "heard"}
+    rulings = [{**dict(x), "on_appeal": x["id"] in heard, "grounds": heard.get(x["id"], ""),
+                "deductive": json.loads(x["deductive"]), "inductive": json.loads(x["inductive"]),
                 "leads": json.loads(x["leads"]), "standing": bool(standing and standing["id"] == x["id"])}
                for x in db.all("SELECT * FROM ruling WHERE proposal_id = ? ORDER BY id DESC", proposal_id)]
     shared = [full(x["given"], x["surname"]) for x in db.all(
@@ -560,7 +663,8 @@ def details(db: Database, proposal_id: int) -> dict[str, Any]:
             "rulings": rulings, "names": named(p), "shared": shared,
             "reasoning": court.reasoning(rows, json.loads(p["conflicts"]), named(p),
                                          full(child["given"], child["surname"])),
-            "ruled_out": rivals, "replaces": bool(replaces)}
+            "appeal": dict(appeals[0]) if appeals and appeals[0]["status"] in ("open", "dismissed") else None,
+            "cannot_appeal": cannot_appeal(db, p), "ruled_out": rivals, "replaces": bool(replaces)}
 
 
-__all__ = ["DecisionError", "add", "approve", "deny", "details", "evidence_for", "withdraw_reading"]
+__all__ = ["DecisionError", "add", "appeal", "approve", "deny", "details", "evidence_for", "withdraw_reading"]

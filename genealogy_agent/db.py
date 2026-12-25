@@ -147,7 +147,7 @@ CREATE INDEX idx_change_event ON change(event_id);
 CREATE INDEX idx_proposal_child ON proposal(child_id);
 """
 
-TRACKED = {"person", "person_name", "fact", "parent_link", "couple", "proposal", "evidence", "ruling"}
+TRACKED = {"person", "person_name", "fact", "parent_link", "couple", "proposal", "evidence", "ruling", "appeal"}
 PUBLIC_ID = {"person": "uid", "artifact": "asset_id"}  # ids that outlive any one database
 
 UNDOABLE = {"approve", "deny", "edit"}
@@ -218,7 +218,7 @@ class Change:
                             f"SELECT id FROM {t} WHERE proposal_id = ?", (row["id"],)
                         ).fetchall():
                             self.update(t, ref["id"], proposal_id=None)
-                    for t in ("ruling", "evidence"):
+                    for t in ("appeal", "ruling", "evidence"):
                         for part in self.conn.execute(
                             f"SELECT id FROM {t} WHERE proposal_id = ?", (row["id"],)
                         ).fetchall():
