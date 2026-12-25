@@ -129,6 +129,10 @@ class PersonEdit(BaseModel):
     living: Literal["yes", "no", "unknown"] | None = None
     research_living: bool | None = None  # research them although they may be living
     notes: str | None = Field(None, max_length=20000)
+    birth_date: str | None = Field(None, max_length=80)
+    birth_place: str | None = Field(None, max_length=200)
+    death_date: str | None = Field(None, max_length=80)
+    death_place: str | None = Field(None, max_length=200)
 
 
 class FactIn(BaseModel):
@@ -156,6 +160,14 @@ class NamedIn(BaseModel):
     person: PersonIn | None = None
     person_id: int | None = None
     relations: list[RelationIn] = Field([], max_length=50)
+
+
+class RelativeIn(BaseModel):
+    """Someone new, or already here, and what they are to people in the tree."""
+
+    person: PersonIn | None = None
+    person_id: int | None = None
+    relations: list[RelationIn] = Field(min_length=1, max_length=50)
 
 
 class TreeIn(BaseModel):
@@ -551,7 +563,9 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return {"ok": True}
 
     def life(person_id: int) -> str:
-        info = tree.known(db, person_id)
+        return lifespan(tree.known(db, person_id))
+
+    def lifespan(info: tree.Known) -> str:
         def show(span: tuple[int | None, int | None]) -> str:
             low, high = span[0] or span[1], span[1] or span[0]
             return "" if low is None or high is None else str(low) if low == high else f"c. {(low + high) // 2}"
@@ -560,48 +574,53 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
 
     @app.get("/api/tree/{tid}", dependencies=private)
     def get_tree(tid: int, person_id: int = 0) -> dict[str, Any]:
-        """The ancestors of a tree's starting person, or of anyone else the user is looking up from, and the relatives
-        around them."""
+        """Everyone around a tree's starting person, or around anyone else the user is looking from: ancestors, the
+        relatives beside and below them, and what ties them together. The screen decides how to draw them."""
         t = row("SELECT * FROM tree WHERE id = ?", tid)
         base = person_id or t["root_id"]
         if base:
             row("SELECT 1 FROM person WHERE id = ?", base)
-        states = {r["person_id"]: r for r in db.all("SELECT * FROM research")}
-        result = []
-        for x in tree.slots(db, s.settings.get().generations, base) if base else []:
-            item: dict[str, Any] = {"number": x.number, "state": x.state, "person_id": x.person_id,
-                                    "child_id": x.child_id, "role": "mother" if x.number % 2 else "father"}
-            if x.person_id:
-                p = db.one("SELECT * FROM person WHERE id = ?", x.person_id)
-                link = db.one("SELECT * FROM parent_link WHERE id = ?", x.link_id) if x.link_id else None
-                item |= {"name": full(p["given"], p["surname"]), "life": life(x.person_id), "personId": p["uid"],
-                         "artifacts": db.value("SELECT count(DISTINCT artifact_id) FROM artifact_person "
-                                               "WHERE person_id = ?", x.person_id), "status": p["status"],
-                         "strength": link["strength"] if link else "", "link_status": link["status"] if link else "",
-                         "proposal_id": link["proposal_id"] if link and link["status"] == "provisional" else None}
-            elif x.child_id in states:
-                item["research"] = states[x.child_id]["state"]
-            result.append(item)
-        drawn = {x["person_id"] for x in result if x["person_id"]}
-        others = tree.around(db, drawn)
-        everyone = drawn | others
+        everyone = tree.members(db, base)
+        states = {r["person_id"]: r["state"] for r in db.all("SELECT person_id, state FROM research")}
+        links = db.all("SELECT parent_id AS a, child_id AS b, role, status, strength FROM parent_link")
+        beyond = {r["b"] for r in links if r["b"] in everyone and r["a"] not in everyone}
 
-        def ties(sql: str) -> list[dict[str, Any]]:
-            return [dict(r) for r in db.all(sql) if r["a"] in everyone and r["b"] in everyone]
+        def ties(rows: list[Any]) -> list[dict[str, Any]]:
+            return [dict(r) for r in rows if r["a"] in everyone and r["b"] in everyone]
 
-        relatives_here = []
-        for i in others:
-            p = db.one("SELECT uid, given, surname, status FROM person WHERE id = ?", i)
-            relatives_here.append((tree.known(db, i).birth_year or 9999, i, {
-                "person_id": i, "personId": p["uid"], "name": full(p["given"], p["surname"]), "life": life(i),
-                "status": p["status"]}))
-        eldest_first = [x[2] for x in sorted(relatives_here, key=lambda x: x[:2])]
-        return {"tree": dict(t), "slots": result, "relatives": eldest_first,
-                "links": ties("SELECT parent_id AS a, child_id AS b, status, strength FROM parent_link"),
-                "couples": ties("SELECT a_id AS a, b_id AS b FROM couple"),
-                "kin": ties("SELECT a_id AS a, type, b_id AS b FROM kin ORDER BY id"),
-                "generations": s.settings.get().generations,
-                "base": {"id": base, "name": person_name(base)} if base else None}
+        found = []
+        for p in db.all("SELECT id, uid, given, surname, sex, status FROM person ORDER BY id"):
+            if p["id"] in everyone:
+                info = tree.known(db, p["id"])
+                found.append((info.birth_year or 9999, p["id"], {
+                    "id": p["id"], "personId": p["uid"], "name": full(p["given"], p["surname"]), "sex": p["sex"],
+                    "surname": p["surname"], "life": lifespan(info), "status": p["status"],
+                    "research": states.get(p["id"], ""),
+                    "beyond": p["id"] in beyond}))  # has parents who are drawn only when looking from them
+        root = {"id": t["root_id"], "name": person_name(t["root_id"])} if t["root_id"] else None
+        return {"tree": dict(t), "root": root,
+                "base": base, "generations": s.settings.get().generations,
+                "people": [x[2] for x in sorted(found, key=lambda x: x[:2])],  # eldest first
+                "links": ties(links), "couples": ties(db.all("SELECT a_id AS a, b_id AS b FROM couple ORDER BY id")),
+                "kin": ties(db.all("SELECT a_id AS a, type, b_id AS b FROM kin ORDER BY id"))}
+
+    @app.post("/api/people", dependencies=private)
+    def add_relative(body: RelativeIn) -> dict[str, Any]:
+        """Add someone from the tree itself, with what they are to people already in it."""
+        if (body.person is None) == (body.person_id is None):
+            raise HTTPException(422, "Choose someone already here, or add someone new.")
+        if body.person_id is not None:
+            row("SELECT 1 FROM person WHERE id = ?", body.person_id)
+        with db.change("you", "edit", "") as c:
+            pid = add_person(c, body.person) if body.person else body.person_id
+            relatives.relate(db, c, pid, [(r.type, r.person_id) for r in body.relations])
+            to = person_name(body.relations[0].person_id)
+            c.conn.execute("UPDATE event SET message = ?, person_id = ? WHERE id = ?",
+                           (f"Added {person_name(pid)}, a relative of {to}" if body.person else
+                            f"Tied {person_name(pid)} to {to}", pid, c.event_id))
+        for x in {pid, *(r.person_id for r in body.relations)}:
+            recheck(x)
+        return {"person_id": pid, "personId": public_id(pid), "name": person_name(pid)}
 
     @app.get("/api/people", dependencies=private)
     def people(q: str = "", limit: int = Query(100, le=500)) -> dict[str, Any]:
@@ -681,15 +700,42 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         row("SELECT 1 FROM person WHERE id = ?", pid)
         changes = {k: v.strip() if isinstance(v, str) else int(v)
                    for k, v in body.model_dump(exclude_none=True).items()}
-        if changes:
+        vital = {kind: {k: changes.pop(f"{kind}_{k}") for k in ("date", "place") if f"{kind}_{k}" in changes}
+                 for kind in ("birth", "death")}
+        if changes or any(vital.values()):
             message = f"Edited {person_name(pid)}"
             if set(changes) == {"research_living"}:
                 message = (f"Allowed research on {person_name(pid)}, who is not known to have died"
                            if body.research_living else f"Stopped research on {person_name(pid)}, who may be living")
             with db.change("you", "edit", message, person_id=pid) as c:
-                c.update("person", pid, **changes)
+                for kind, given in vital.items():
+                    if given:
+                        set_vital(c, pid, kind, given)
+                if any(vital["death"].values()):
+                    changes["living"] = "no"
+                if changes:
+                    c.update("person", pid, **changes)
             recheck(pid)
         return {"ok": True}
+
+    def set_vital(c: Any, pid: int, kind: str, given: dict[str, str]) -> None:
+        """Set the birth or death shown for someone. One taken from a record is evidence, so it is never overwritten."""
+        check_date(given.get("date", ""))
+        old = db.one("SELECT * FROM fact WHERE person_id = ? AND type = ? ORDER BY "
+                     "CASE status WHEN 'confirmed' THEN 0 WHEN 'imported' THEN 1 ELSE 2 END, id", pid, kind)
+        if old is None:
+            if any(given.values()):
+                c.insert("fact", person_id=pid, type=kind, status="confirmed", source="Entered by you", **given)
+            return
+        if all(old[k] == v for k, v in given.items()):
+            return
+        if old["record_person_id"] or old["proposal_id"]:
+            raise HTTPException(422, f"The {kind} comes from {old['source'] or 'a record'}. Change it on their "
+                                     "profile.")
+        if not any({"date": old["date"], "place": old["place"], **given}.values()):
+            c.delete("fact", old["id"])
+        else:
+            c.update("fact", old["id"], status="confirmed", source="Entered by you", **given)
 
     @app.post("/api/person/{pid}/facts", dependencies=private)
     def add_fact(pid: int, body: FactIn) -> dict[str, int]:

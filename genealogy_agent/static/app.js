@@ -3,7 +3,8 @@ import { cases, oneCase, STATES } from "./cases.js";
 import { act, api, check, chooser, field, form, h, KIN, personFields, plural, strength, toast, values, when } from "./core.js";
 import { log, logBar } from "./log.js";
 import { leads, settings, sources, trail } from "./manage.js";
-import { drawTree, thumb } from "./tree.js";
+import { drawTree } from "./tree.js";
+import { thumb } from "./tree-person.js";
 
 const app = document.getElementById("app");
 const NAV = [["home", "Home"], ["tree", "Tree"], ["cases", "Cases"], ["leads", "Leads"], ["log", "Action log"], ["artifacts", "Artifacts"], ["people", "People"],

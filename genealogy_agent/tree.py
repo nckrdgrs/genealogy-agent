@@ -94,22 +94,6 @@ def members(db: Database, root: int | None) -> set[int]:
         "UNION SELECT c.a_id FROM couple c JOIN family f ON f.id = c.b_id", root)}
 
 
-def around(db: Database, drawn: set[int]) -> set[int]:
-    """The relatives of the people drawn in a tree: their descendants, relatives you recorded, and partners."""
-    found, fresh = set(drawn), set(drawn)
-    while fresh:
-        marks = ",".join(str(int(i)) for i in fresh)
-        fresh = {r[0] for r in db.all(
-            f"SELECT child_id FROM parent_link WHERE parent_id IN ({marks}) "
-            f"UNION SELECT b_id FROM kin WHERE a_id IN ({marks}) UNION SELECT a_id FROM kin WHERE b_id IN ({marks})"
-        )} - found
-        found |= fresh
-    for r in db.all("SELECT a_id, b_id FROM couple"):
-        if r["a_id"] in found or r["b_id"] in found:
-            fresh |= {r["a_id"], r["b_id"]}
-    return (found | fresh) - drawn
-
-
 def parents(db: Database, person_id: int) -> dict[str, Any]:
     return {r["role"]: r for r in db.all("SELECT * FROM parent_link WHERE child_id = ?", person_id)}
 
