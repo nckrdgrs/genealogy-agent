@@ -14,7 +14,7 @@ import httpx
 
 from .actions import ActionLog
 from .db import Database, now
-from .settings import Endpoint, Secrets, SettingsFile
+from .settings import Chosen, Endpoint, Secrets, SettingsFile
 
 
 class ModelError(Exception):
@@ -37,7 +37,7 @@ class Reply:
     truncated: bool = False
 
 
-def _explain(status: int, body: str, endpoint: Endpoint) -> ModelError:
+def _explain(status: int, body: str, endpoint: Chosen) -> ModelError:
     detail = " ".join(re.sub(r"<[^>]+>", " ", body).split())[:300]
     if status in (401, 403):
         return ModelError(f"{endpoint.name} refused the key.")
@@ -47,7 +47,7 @@ def _explain(status: int, body: str, endpoint: Endpoint) -> ModelError:
                       temporary=status in (408, 409, 429) or status >= 500)
 
 
-def _openai(endpoint: Endpoint, key: str, system: str, prompt: str, images: list[bytes]) -> Reply:
+def _openai(endpoint: Chosen, key: str, system: str, prompt: str, images: list[bytes]) -> Reply:
     content: list[dict[str, Any]] = [
         {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(i).decode()}}
         for i in images]
@@ -82,7 +82,7 @@ def _openai(endpoint: Endpoint, key: str, system: str, prompt: str, images: list
                  choice.get("finish_reason") == "length")
 
 
-def _anthropic(endpoint: Endpoint, key: str, system: str, prompt: str, images: list[bytes]) -> Reply:
+def _anthropic(endpoint: Chosen, key: str, system: str, prompt: str, images: list[bytes]) -> Reply:
     if not key:
         raise NotAvailable(f"{endpoint.name} needs an API key. Add it in Settings.")
     content: list[Any] = [
@@ -106,6 +106,50 @@ def _anthropic(endpoint: Endpoint, key: str, system: str, prompt: str, images: l
     u = message.usage
     tokens_in = u.input_tokens + (u.cache_creation_input_tokens or 0) + (u.cache_read_input_tokens or 0)
     return Reply(text, tokens_in, u.output_tokens, message.stop_reason == "max_tokens")
+
+
+def list_models(endpoint: Endpoint, key: str) -> list[dict[str, Any]]:
+    """The models an endpoint says it offers, with prices per million tokens where it gives them."""
+    if endpoint.provider == "anthropic" and not key:
+        raise NotAvailable(f"{endpoint.name} needs an API key before it can list its models.")
+    if endpoint.provider == "anthropic":
+        url = f"{endpoint.base_url or 'https://api.anthropic.com'}/v1/models?limit=1000"
+        headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
+    else:
+        url, headers = f"{endpoint.base_url}/models", {"Authorization": f"Bearer {key}"} if key else {}
+    try:
+        r = httpx.get(url, headers=headers, timeout=15)
+    except httpx.HTTPError as exc:
+        raise ModelError(f"{endpoint.name} could not be reached at {url} ({type(exc).__name__}).",
+                         temporary=True) from exc
+    if r.status_code in (401, 403):
+        raise ModelError(f"{endpoint.name} refused the key.")
+    if r.status_code != 200:
+        raise ModelError(f"{endpoint.name} does not list its models (error {r.status_code}).")
+    try:
+        data = r.json()
+    except ValueError:
+        data = None
+    rows = data.get("data") or data.get("models") or [] if isinstance(data, dict) else data
+    if not isinstance(rows, list):
+        raise ModelError(f"{endpoint.name} sent a list of models that is not in the expected format.")
+    found: dict[str, dict[str, Any]] = {}
+    for x in rows:
+        name = x if isinstance(x, str) else (x.get("id") or x.get("name")) if isinstance(x, dict) else None
+        if isinstance(name, str) and name:
+            prices = x.get("pricing") if isinstance(x, dict) else None
+            prices = prices if isinstance(prices, dict) else {}
+            found[name] = {"name": name, "price_in": _price(prices.get("prompt")),
+                           "price_out": _price(prices.get("completion"))}
+    return sorted(found.values(), key=lambda m: m["name"].lower())
+
+
+def _price(per_token: Any) -> float:
+    """OpenRouter gives dollars per token, as text. It uses -1 where the price varies."""
+    try:
+        return max(0.0, round(float(per_token) * 1e6, 6))
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def parse_json(text: str) -> dict[str, Any]:
@@ -149,21 +193,21 @@ class ModelClient:
         month = datetime.now(UTC).strftime("%Y-%m")
         return float(self.db.value("SELECT coalesce(sum(cost), 0) FROM usage WHERE at LIKE ?", month + "%"))
 
-    def check(self, purpose: str, *, private: bool = False, endpoint_id: str = "") -> Endpoint:
-        """The endpoint that would be used, or NotAvailable with the reason."""
+    def check(self, purpose: str, *, private: bool = False, endpoint_id: str = "") -> Chosen:
+        """The model that would be used, or NotAvailable with the reason."""
         s = self.settings.get()
         chosen = endpoint_id or {"read": s.reading_endpoint, "judge": s.judge_endpoint}.get(purpose) or (
             "" if purpose == "read" else s.reasoning_endpoint)
-        endpoint = s.endpoint(chosen) if chosen else None
+        endpoint = s.chosen(chosen) if chosen else None
         if endpoint is None:
             job = {"read": "taking depositions", "judge": "judging"}.get(purpose, "interrogation")
-            raise NotAvailable(f"No model is set for {job}. Add one in Settings.")
+            raise NotAvailable(f"No model is set for {job}. Choose one in Settings.")
         if endpoint.hosted:
             if private and s.withhold_living:
                 raise NotAvailable("This may be about a living person, so it is kept from hosted models.")
             if s.monthly_limit:
                 if not (endpoint.price_in or endpoint.price_out):
-                    raise NotAvailable(f"Enter the prices for {endpoint.name} in Settings so the spending "
+                    raise NotAvailable(f"Enter the prices for {endpoint.model} in Settings so the spending "
                                        "limit can work, or set the limit to 0.")
                 if self.spent() >= s.monthly_limit:
                     raise NotAvailable(f"The monthly spending limit of ${s.monthly_limit:.2f} has been reached.")
@@ -176,7 +220,7 @@ class ModelClient:
     def ask(self, purpose: str, system: str, prompt: str, images: list[bytes] | None = None,
             *, private: bool = False, endpoint_id: str = "") -> dict[str, Any]:
         endpoint = self.check(purpose, private=private, endpoint_id=endpoint_id)
-        key = self.secrets.get(f"endpoint:{endpoint.id}")
+        key = self.secrets.get(f"endpoint:{endpoint.endpoint_id}")
         call = _anthropic if endpoint.provider == "anthropic" else _openai
         for attempt in range(2):
             address = endpoint.base_url or "https://api.anthropic.com"
@@ -186,7 +230,7 @@ class ModelClient:
             cost = (reply.tokens_in * endpoint.price_in + reply.tokens_out * endpoint.price_out) / 1e6
             with self.db.tx() as conn:
                 conn.execute("INSERT INTO usage (at, endpoint, model, purpose, tokens_in, tokens_out, cost) "
-                             "VALUES (?,?,?,?,?,?,?)", (now(), endpoint.id, endpoint.model, purpose,
+                             "VALUES (?,?,?,?,?,?,?)", (now(), endpoint.endpoint_id, endpoint.model, purpose,
                                                        reply.tokens_in, reply.tokens_out, cost))
             if reply.truncated:
                 raise ModelError(f"{endpoint.name} ran out of room before finishing. "

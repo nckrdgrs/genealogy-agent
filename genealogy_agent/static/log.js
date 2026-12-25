@@ -1,7 +1,9 @@
-// The live action log: each step the agent takes, with the requests it sent beneath it.
-import { api, h } from "./core.js";
+// The live action log: each step the agent takes, with the requests it sent beneath it. New steps arrive by themselves,
+// and only what changed is redrawn, so opened steps, selected text and the place on the page stay as they are.
+import { api, field, h, plural, toast } from "./core.js";
 
 const WORD = { running: "Running", success: "Success", failed: "Failed" };
+const PAGE = 60;
 const clock = (iso) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
 function took(a) {
@@ -9,70 +11,181 @@ function took(a) {
   return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
 }
 
+function dayOf(iso) {
+  const date = new Date(iso), today = new Date(), yesterday = new Date();
+  yesterday.setDate(today.getDate() - 1);
+  if (date.toDateString() === today.toDateString()) return "Today";
+  if (date.toDateString() === yesterday.toDateString()) return "Yesterday";
+  return date.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+}
+
 // Addresses are easier to read without their %20s.
 function plain(text) {
   try { return decodeURIComponent(text.replaceAll("+", " ")); } catch { return text; }
 }
 
-const line = (a) => h("div", { class: "log-line" },
-  h("span", { class: `status ${a.status}` }, WORD[a.status]),
-  h("span", { class: "log-what" }, a.phase !== "Request" && h("strong", {}, a.phase + " "), a.phase === "Request" ? plain(a.label) : a.label,
-    a.detail && h("span", { class: a.status === "failed" ? "log-why" : "soft" }, ` ${a.detail}`)),
-  h("span", { class: "soft log-time" }, `${clock(a.started_at)} · ${took(a)}`));
-
-let entries = [];
-const views = new Set();
-let timer;
-
-async function poll() {
-  clearTimeout(timer);
-  for (const view of views) if (!view.el.isConnected && view.seen) views.delete(view);
-  if (!views.size) return;
-  if (!document.hidden) {
-    try {
-      entries = await api("actions?limit=150");
-      for (const view of views) { view.seen ||= view.el.isConnected; view.show(); }
-    } catch { /* the next try may work */ }
-  }
-  timer = setTimeout(poll, 1500);
-}
-
-function watch(el, show) {
-  views.add({ el, show, seen: false });
-  poll();
+const status = (a) => h("span", { class: `status ${a.status}` }, WORD[a.status]);
+const time = (a) => {
+  const el = h("span", { class: "soft log-time" }, `${clock(a.started_at)} · `);
+  const length = h("span", {}, took(a));
+  if (a.status === "running") { length.dataset.since = a.started_at; }
+  el.append(length);
   return el;
+};
+const outcome = (a) => a.detail && h("div", { class: a.status === "failed" ? "log-why" : "soft" }, a.detail);
+
+// Each step's requests stay folded once it has finished, unless one failed or the user decides otherwise.
+const folded = new Map();
+
+function step(a) {
+  const failed = a.requests.filter((r) => r.status === "failed").length;
+  let requests = null;
+  if (a.requests.length) {
+    requests = h("details", { class: "log-requests", open: folded.get(a.id) ?? (a.status === "running" || failed > 0) },
+      h("summary", { onclick: () => folded.set(a.id, !requests.open) }, plural(a.requests.length, "request"), failed ? `, ${failed} failed` : ""),
+      a.requests.map((r) => h("div", { class: "log-line log-request" }, status(r),
+        h("div", { class: "log-what" }, h("div", { class: "log-address" }, plain(r.label)), outcome(r)), time(r))));
+  }
+  return h("article", { class: `log-step ${a.status}` }, h("div", { class: "log-line" }, status(a),
+    h("div", { class: "log-what" }, h("div", {}, h("strong", {}, a.phase), " ", a.phase === "Request" ? h("span", { class: "log-address" }, plain(a.label)) : a.label),
+      outcome(a), a.person && h("div", { class: "small" }, h("a", { href: `#/case/${a.person_id}` }, a.person)), requests),
+    time(a)));
 }
 
-export function actionLog() {
-  let only = "";
-  const list = h("div", { class: "log", role: "log", "aria-live": "off", tabIndex: 0, "aria-label": "Live action log" });
-  const show = () => {
-    const ids = new Set(entries.map((a) => a.id));
-    const beneath = Map.groupBy(entries, (a) => a.parent_id);
-    const steps = entries.filter((a) => !ids.has(a.parent_id));
-    const shown = steps.filter((a) => !only || a.status === only || (beneath.get(a.id) || []).some((b) => b.status === only));
-    list.replaceChildren(...shown.map((a) => h("div", { class: "log-step" }, line(a),
-      (beneath.get(a.id) || []).toReversed().map((b) => h("div", { class: "log-request" }, line(b))))));
-    if (!shown.length) list.replaceChildren(h("p", { class: "soft" }, only ? "None." : "Nothing yet. Each search, deposition, interrogation and ruling appears here as it happens."));
-  };
-  const filter = h("select", { "aria-label": "Show", onchange: (e) => { only = e.target.value; show(); } },
-    [["", "Everything"], ["running", "Running"], ["failed", "Failed"], ["success", "Success"]].map(([v, t]) => h("option", { value: v }, t)));
-  show();
-  return watch(h("section", { class: "card log-card" }, h("div", { class: "row between" }, h("h2", {}, "Live action log"), h("div", { class: "log-filter" }, filter)), list), show);
+const wanted = { status: "", phase: "", person_id: "0", q: "" }; // kept while the user looks at other screens
+
+export async function log() {
+  const steps = new Map(); // id: the step as last sent
+  const drawn = new Map(); // id or day: { mark, el }
+  let more = false, asked = 0, seen = false;
+  const ask = (extra) => api("actions?" + new URLSearchParams({ ...wanted, limit: PAGE, ...extra }));
+  const choices = await api("actions/choices");
+
+  const now = h("div", {});
+  const chips = h("div", { class: "chips", role: "group", "aria-label": "Show" });
+  const list = h("div", { class: "log" });
+  const older = h("button", { type: "button", class: "hide", onclick: async () => {
+    older.disabled = true;
+    const mine = asked;
+    try {
+      const page = await ask({ before: Math.min(...steps.keys()) });
+      if (mine === asked) {
+        for (const a of page.steps) steps.set(a.id, a);
+        more = page.more;
+        show();
+      }
+    } catch (error) { toast(error.message); }
+    older.disabled = false;
+  } }, "Show older");
+
+  const chipFor = Object.fromEntries([["", "Everything"], ["running", "Running"], ["failed", "Failed"], ["success", "Success"]].map(([id, name]) => {
+    const count = h("span", { class: "chip-count" });
+    const el = h("button", { type: "button", class: `chip ${id}`, onclick: () => change({ status: id }) }, name, count);
+    chips.append(el);
+    return [id, { el, count }];
+  }));
+
+  function element(key, mark, make) {
+    if (drawn.get(key)?.mark !== mark) drawn.set(key, { mark, el: make() });
+    return drawn.get(key).el;
+  }
+
+  function show() {
+    const nodes = [];
+    let day = "";
+    for (const a of [...steps.values()].sort((x, y) => y.id - x.id)) {
+      if (dayOf(a.started_at) !== day) {
+        day = dayOf(a.started_at);
+        nodes.push(element(day, day, () => h("h2", { class: "log-day" }, day)));
+      }
+      nodes.push(element(a.id, JSON.stringify(a), () => step(a)));
+    }
+    if (!nodes.length) {
+      const text = wanted.status || wanted.phase || wanted.q || Number(wanted.person_id) ? "Nothing in the log matches."
+        : "Nothing yet. Each search, deposition, interrogation and ruling appears here as it happens.";
+      nodes.push(element("none", text, () => h("p", { class: "soft" }, text)));
+    }
+    // Whoever has scrolled down to read keeps their place when steps arrive above it.
+    const reading = window.scrollY > 0 && [...list.children].find((x) => x.getBoundingClientRect().bottom > 0 && nodes.includes(x));
+    const before = reading && reading.getBoundingClientRect().top;
+    const keep = new Set(nodes);
+    for (const child of [...list.children]) if (!keep.has(child)) child.remove();
+    nodes.forEach((node, i) => { if (list.children[i] !== node) list.insertBefore(node, list.children[i] || null); });
+    if (reading) window.scrollBy(0, reading.getBoundingClientRect().top - before);
+    older.classList.toggle("hide", !more);
+  }
+
+  function heading(page) {
+    for (const [id, { el, count }] of Object.entries(chipFor)) {
+      el.setAttribute("aria-pressed", String(wanted.status === id));
+      count.textContent = page.counts[id || "all"].toLocaleString();
+    }
+    const text = page.paused ? "The agent is paused." : page.activity;
+    if (now.dataset.text === text + page.blockers) return;
+    now.dataset.text = text + page.blockers;
+    now.replaceChildren(h("p", {}, h("strong", {}, "Now: "), text), ...page.blockers.map((b) => h("p", { class: "note" }, b)));
+  }
+
+  // Asks for the newest steps. What the answer covers replaces what was known, and older pages stay.
+  async function refresh() {
+    const mine = asked;
+    const page = await ask({});
+    if (mine !== asked) return;
+    const from = page.more ? page.steps.at(-1).id : 0;
+    if (!page.more || !steps.size) more = page.more;
+    // More than a page may have arrived while the tab was hidden. Start again rather than leave a gap.
+    if (page.more && steps.size && !page.steps.some((a) => steps.has(a.id))) { steps.clear(); more = true; }
+    for (const id of [...steps.keys()]) if (id >= from) steps.delete(id);
+    for (const a of page.steps) steps.set(a.id, a);
+    heading(page);
+    show();
+  }
+
+  function change(what) {
+    Object.assign(wanted, what);
+    asked++;
+    steps.clear();
+    refresh().catch((error) => toast(error.message));
+  }
+
+  async function poll() {
+    if (list.isConnected) seen = true; else if (seen) return;
+    if (!document.hidden) {
+      for (const el of list.querySelectorAll("[data-since]")) el.textContent = took({ started_at: el.dataset.since });
+      try { await refresh(); } catch { /* the next try may work */ }
+    }
+    setTimeout(poll, 1500);
+  }
+
+  await refresh();
+  setTimeout(poll, 1500);
+  let typing;
+  return [h("h1", {}, "Action log"), now,
+    h("div", { class: "log-tools" }, chips, h("div", { class: "fields" },
+      field("Step", "phase", { value: wanted.phase, options: [["", "Every step"], ...choices.phases.map((p) => [p, p])], onchange: (e) => change({ phase: e.target.value }) }),
+      field("Person", "person_id", { value: wanted.person_id, options: [["0", "Everyone"], ...choices.people.map((p) => [p.id, p.name])], onchange: (e) => change({ person_id: e.target.value }) }),
+      field("Search", "q", { type: "search", value: wanted.q, placeholder: "A site, a model, a name", oninput: (e) => {
+        clearTimeout(typing);
+        typing = setTimeout(() => change({ q: e.target.value }), 300);
+      } }))), list, older];
 }
 
-// One line at the foot of every screen, which opens into the whole log.
+// One line at the foot of the other screens, which leads to the log.
 export function logBar() {
-  const now = h("span", { class: "log-now" });
-  const box = h("div", { class: "log-bar" });
-  let full = null;
-  const button = h("button", { type: "button", class: "log-toggle", "aria-expanded": "false", onclick: () => {
-    if (full) { full.remove(); full = null; } else { full = actionLog(); box.prepend(full); }
-    button.setAttribute("aria-expanded", String(Boolean(full)));
-  } }, now, h("span", { class: "log-open" }, "Action log"));
-  box.append(button);
-  return watch(box, () => {
-    const a = entries.find((x) => x.status === "running" && x.phase !== "Request") || entries.find((x) => x.phase !== "Request");
-    now.replaceChildren(...(a ? [h("span", { class: `status ${a.status}` }, WORD[a.status]), ` ${a.phase}: ${a.label}`] : ["No actions yet"]));
-  });
+  const now = h("span", { class: "log-now" }, "No actions yet");
+  const box = h("a", { class: "log-bar", href: "#/log" }, now, h("span", { class: "log-open" }, "Action log"));
+  let seen = false;
+  const poll = async () => {
+    if (box.isConnected) seen = true; else if (seen) return;
+    if (!document.hidden && !box.classList.contains("hide")) {
+      try {
+        const { steps } = await api("actions?limit=5");
+        const a = steps.find((x) => x.status === "running") || steps[0];
+        if (a) now.replaceChildren(status(a), ` ${a.phase}: ${plain(a.label)}`);
+      } catch { /* the next try may work */ }
+    }
+    setTimeout(poll, 2000);
+  };
+  poll();
+  return box;
 }

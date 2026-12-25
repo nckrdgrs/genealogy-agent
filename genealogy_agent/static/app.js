@@ -1,14 +1,14 @@
 import { artifacts } from "./artifacts.js";
 import { cases, oneCase, STATES } from "./cases.js";
 import { act, api, check, field, form, h, plural, strength, toast, values, when } from "./core.js";
-import { actionLog, logBar } from "./log.js";
+import { log, logBar } from "./log.js";
 import { leads, settings, sources, trail } from "./manage.js";
 import { drawTree, thumb } from "./tree.js";
 
 const app = document.getElementById("app");
-const NAV = [["home", "Home"], ["tree", "Tree"], ["cases", "Cases"], ["leads", "Leads"], ["artifacts", "Artifacts"], ["people", "People"],
+const NAV = [["home", "Home"], ["tree", "Tree"], ["cases", "Cases"], ["leads", "Leads"], ["log", "Action log"], ["artifacts", "Artifacts"], ["people", "People"],
   ["trail", "Research trail"], ["sources", "Sources"], ["settings", "Settings"]];
-const SCREENS = { home, tree, trees, case: oneCase, cases, leads, artifacts, people, person, trail, sources, settings, start };
+const SCREENS = { home, tree, trees, case: oneCase, cases, leads, log, artifacts, people, person, trail, sources, settings, start };
 const UNDER = { person: "people", case: "cases", trees: "tree", start: "tree" }; // which menu entry lights up
 let main, links, poll, picker, bar, drawing = 0;
 
@@ -93,7 +93,7 @@ async function draw() {
     content = [h("h1", {}, "This did not load"), h("p", { class: "error" }, error.message), act("Try again", draw)];
   }
   if (mine !== drawing) return; // the user has moved on
-  bar.classList.toggle("hide", screen === "home"); // Home shows the whole log
+  bar.classList.toggle("hide", screen === "log");
   main.className = screen === "tree" ? "wide-main" : "";
   main.replaceChildren(...[content].flat(Infinity).filter(Boolean));
   document.title = `${main.querySelector("h1")?.textContent || "Genealogy agent"} · Genealogy agent`;
@@ -118,7 +118,8 @@ async function home() {
       ...d.warnings.concat(d.blockers).map((text) => h("p", { class: "note" }, text)),
       h("div", { class: "card" }, h("div", { class: "row between" },
         h("div", {}, h("h2", {}, d.paused ? "Paused" : "Working now"), h("p", {}, d.activity.text,
-          d.activity.person && !d.activity.text.includes(d.activity.person) ? ` (${d.activity.person})` : "")),
+          d.activity.person && !d.activity.text.includes(d.activity.person) ? ` (${d.activity.person})` : ""),
+          h("a", { href: "#/log" }, "Watch it work in the action log")),
         act(d.paused ? "Resume" : "Pause", async () => {
           await api("agent", { method: "POST", json: { paused: !d.paused } });
           show(await api("home"));
@@ -157,7 +158,7 @@ async function home() {
     if (document.hidden || live.contains(document.activeElement)) return;
     try { const d = await api("home"); show(d); badges(d); } catch { /* the next try may work */ }
   }, 5000);
-  return [h("div", { class: "row between" }, h("h1", {}, "Home"), info.tree && h("p", { class: "soft" }, `Working on ${info.tree.name}`)), actionLog(), live];
+  return [h("div", { class: "row between" }, h("h1", {}, "Home"), info.tree && h("p", { class: "soft" }, `Working on ${info.tree.name}`)), live];
 }
 
 // Starting out ---------------------------------------------------------------------------
@@ -320,6 +321,7 @@ async function person(id) {
       p.off_limits ? "May be living, so not searched for online" : p.maybe_living && "May be living. You allowed research"].filter(Boolean).join(" · ")),
     h("p", { class: "soft small" }, "personId ", h("code", {}, p.personId)),
     h("div", { class: "row" }, h("a", { class: "button main", href: `#/case/${id}` }, p.claims ? `Case, ${plural(p.claims, "claim")}` : "Case"),
+      h("a", { class: "button", href: `#/leads/person/${id}` }, "Leads"),
       p.trees.map((t) => h("a", { class: "button", href: `#/tree/${t.id}/${id}` }, `See in ${t.name}`)),
       act("Start a tree from here", async () => { const t = await api("trees", { method: "POST", json: { person_id: p.id } }); pick(); go("tree/" + t.id); }),
       act("Delete", async () => {

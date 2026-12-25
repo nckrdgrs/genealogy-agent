@@ -13,7 +13,7 @@ from . import court
 from .actions import ActionLog
 from .db import Database, now
 from .llm import Model, ModelError, NotAvailable
-from .settings import Endpoint
+from .settings import Chosen
 
 log = logging.getLogger(__name__)
 
@@ -152,10 +152,10 @@ class JudgeTest:
     def __init__(self, db: Database, model: Model, actions: ActionLog) -> None:
         self.db, self.model, self.actions = db, model, actions
         self._lock = threading.Lock()
-        self._running: tuple[str, int] | None = None  # endpoint id, rulings finished
+        self._running: tuple[str, int] | None = None  # model, rulings finished
         self._errors: dict[str, str] = {}
 
-    def start(self, endpoint: Endpoint) -> threading.Thread:
+    def start(self, endpoint: Chosen) -> threading.Thread:
         self.model.check("judge", endpoint_id=endpoint.id)  # says at once if it cannot be used
         with self._lock:
             if self._running:
@@ -166,7 +166,7 @@ class JudgeTest:
         thread.start()
         return thread
 
-    def _run(self, endpoint: Endpoint) -> None:
+    def _run(self, endpoint: Chosen) -> None:
         verdicts: list[str] = []
         unusable = ""
         try:
@@ -194,10 +194,13 @@ class JudgeTest:
         finally:
             self._running = None
 
-    def status(self, endpoint: Endpoint) -> dict[str, Any]:
+    def status(self, endpoint: Chosen) -> dict[str, Any]:
         running = self._running
         saved = self.db.get(f"judgetest:{endpoint.id}")
+        if not saved:  # kept under the endpoint alone before an endpoint could have several models
+            older = self.db.get(f"judgetest:{endpoint.endpoint_id}")
+            saved = older if older and older["model"] == endpoint.model else None
         if saved:
-            saved["stale"] = saved["model"] != endpoint.model or saved["fingerprint"] != fingerprint()
+            saved["stale"] = saved["fingerprint"] != fingerprint()
         return {"running": bool(running and running[0] == endpoint.id), "done": running[1] if running else 0,
                 "total": len(CASES), "error": self._errors.get(endpoint.id, ""), "result": saved}
