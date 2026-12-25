@@ -1641,7 +1641,7 @@ Records of brothers and sisters count as testimony about the parents, up to prob
   - Details: `evidence.sibling` and `lead.sibling` default to `''`. The `artifact_person` view is made again so a sibling's record is linked with the role `sibling`. Uses `_remember()` from phase 2 for evidence kept for undo.
   - Depends on: none
   - Verify: `pytest -q tests/test_court.py` -> all pass. Restoring testimony from before the upgrade is tested in 3.5
-- [ ] **3.2** Find siblings in `genealogy_agent/siblings.py` (new), `find(db, person)` and `outline(siblings)`
+- [x] **3.2** Find siblings in `genealogy_agent/siblings.py` (new), `find(db, person)` and `outline(siblings)`
   - Details: first the children who share a parent in the tree through a link that is not provisional, then people a record lists as children of the same parent as this person. Family trees and books are not used. Anyone with the same name as someone already found, or as the person, is left out. `outline` turns the result into text, so 3.5 can tell when it has changed. `Sibling.living` is true unless a death, or a birth over 110 years ago, is known.
   - Depends on: 3.1
   - Verify: `python -c "import genealogy_agent.siblings"` -> no output
