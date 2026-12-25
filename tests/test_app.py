@@ -100,15 +100,16 @@ def test_the_whole_path_from_a_typed_record_to_an_approved_parent(inside: TestCl
     assert {x["kind"] for x in detail["reasoning"]} == {"deductive", "inductive"}
     assert detail["evidence"][0]["father"]["given"] == "Nathaniel"
     assert inside.post(f"/api/proposal/{p['id']}/approve", json={}).status_code == 200
-    assert [s["state"] for s in inside.get(f"/api/tree/{tid}").json()["slots"][:3]] == ["proven"] * 3
+    links = lambda: [(k["role"], k["status"], k["strength"]) for k in inside.get(f"/api/tree/{tid}").json()["links"]]  # noqa: E731
+    assert sorted(links()) == [("father", "confirmed", "proven"), ("mother", "confirmed", "proven")]
     event = next(e for e in inside.get("/api/trail").json()["events"] if e["kind"] == "approve")
     assert event["can_undo"] and inside.post(f"/api/undo/{event['id']}").status_code == 200
-    assert inside.get(f"/api/tree/{tid}").json()["slots"][1]["state"] == "unproven"
+    assert {k[1] for k in links()} == {"provisional"}
     home = inside.get("/api/home").json()
     assert home["waiting"]["claims"] == 1 and home["total"] == 30
     doc = inside.get("/api/artifacts").json()[0]
     assert inside.delete(f"/api/artifact/{doc['id']}").status_code == 200
-    assert inside.get(f"/api/tree/{tid}").json()["slots"][1]["state"] == "missing"
+    assert links() == []
 
 
 def test_sample_import_and_people(inside: TestClient) -> None:
@@ -116,9 +117,10 @@ def test_sample_import_and_people(inside: TestClient) -> None:
     second = inside.post("/api/trees/sample").json()
     assert first["person_id"] == second["person_id"] and first["id"] != second["id"]
     assert inside.get("/api/state").json()["people"] == 3
-    slots = inside.get(f"/api/tree/{first['id']}").json()["slots"]
-    assert slots[1]["name"] == "Joseph Patrick Kennedy" and slots[1]["life"] == "1888–1969"
-    pid = slots[1]["person_id"]
+    shown = inside.get(f"/api/tree/{first['id']}").json()["people"]
+    [father] = [p for p in shown if p["name"] == "Joseph Patrick Kennedy"]
+    assert father["life"] == "1888–1969"
+    pid = father["id"]
     assert inside.get(f"/api/person/{pid}").json()["children"][0]["name"] == "John Fitzgerald Kennedy"
     assert inside.get("/api/people?q=kenn joseph").json()["people"][0]["id"] == pid
     bad = inside.post(f"/api/person/{pid}/facts", json={"type": "birth", "date": "long ago"})
