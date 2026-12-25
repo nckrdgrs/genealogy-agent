@@ -115,7 +115,7 @@ const PRESETS = {
 };
 
 export async function settings(editing) {
-  const { settings: s, fixed, keys, usage, spent, backups } = await api("settings");
+  const { settings: s, fixed, keys, usage, spent, backups, records } = await api("settings");
   const save = async (changes, newKeys = {}) => {
     await api("settings", { method: "PUT", json: { settings: changes, keys: newKeys } });
     toast("Saved.");
@@ -176,8 +176,10 @@ export async function settings(editing) {
       localStorage.setItem("theme", e.target.value);
       document.documentElement.dataset.theme = e.target.value;
     } })),
-    h("section", { class: "card" }, h("h2", {}, "Backups"), h("p", { class: "soft" }, "Trees, people and research are backed up daily to the backups folder. Uploaded files are not in these backups, so copy the whole data folder now and then."),
-      act("Back up now", async () => { await api("backup", { method: "POST" }); toast("Backed up."); redraw(); }),
+    h("section", { class: "card" }, h("h2", {}, "Backups"), h("p", { class: "soft" }, "Trees, research and original records are backed up daily to data/backups. That folder is on the same disk, so copy it to another drive now and then."),
+      records.total ? h("p", {}, `${records.saved} of ${plural(records.total, "record")} backed up.`) : null,
+      records.problem ? h("p", { class: "soft" }, records.problem) : null,
+      act("Back up now", async () => { const { problem } = await api("backup", { method: "POST" }); toast(problem || "Backed up."); redraw(); }),
       backups.length ? h("details", { class: "gap" }, h("summary", {}, plural(backups.length, "backup")), h("ul", { class: "gap" }, backups.map((b) =>
         h("li", {}, h("a", { href: "/api/backup/" + encodeURIComponent(b.name) }, b.name), ` ${(b.size / 1e6).toFixed(1)} MB`)))) : null),
     h("section", { class: "card" }, h("h2", {}, "Login"), form({ class: "stack" }, async (el) => {

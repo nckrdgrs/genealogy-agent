@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 from . import court, proposals
 from .actions import ActionLog
 from .artifacts import PAGES_PER_READ, ArtifactError, Library
+from .backup import Backups
 from .connectors import Registry
 from .connectors.base import Connector, Lead, Query, SourceError
 from .dates import years
@@ -65,11 +66,12 @@ name agrees. Leave "against" empty if nothing in the record counts against the c
 
 class Agent:
     def __init__(self, db: Database, settings: SettingsFile, library: Library, registry: Registry, model: Model,
-                 inbox: Path | None = None, actions: ActionLog | None = None,
+                 inbox: Path | None = None, actions: ActionLog | None = None, backups: Backups | None = None,
                  clock: Callable[[], datetime] = lambda: datetime.now(UTC)) -> None:
         self.db, self.settings, self.library = db, settings, library
         self.registry, self.model, self.inbox, self.clock = registry, model, inbox, clock
         self.actions = actions or ActionLog(db)
+        self.backups = backups or Backups(db, library)
         self.activity: dict[str, Any] = {"text": "Starting", "person_id": None, "since": now()}
         self.blockers: dict[str, str] = {}
         self._stop = threading.Event()
@@ -144,7 +146,7 @@ class Agent:
         last = self.db.get("last_backup")
         if last and self.clock() - datetime.fromisoformat(last) < timedelta(days=1):
             return
-        self.db.backup("daily")
+        self.backups.run("daily")
         self.db.set("last_backup", self.clock().isoformat())
 
     def _doing(self, text: str, person_id: int | None = None) -> None:

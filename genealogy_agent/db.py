@@ -368,9 +368,11 @@ class Database:
         dest = sqlite3.connect(partial)
         try:
             self.conn.backup(dest)
-        finally:
             dest.close()
-        partial.rename(target)
+            partial.rename(target)
+        finally:  # a full disk must not leave half a backup behind
+            dest.close()
+            partial.unlink(missing_ok=True)
         routine = sorted(self.backup_dir.glob("genealogy-*-daily.sqlite3"))
         for old in routine[:-keep]:
             old.unlink()
