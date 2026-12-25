@@ -1637,7 +1637,7 @@ diff --git a/docs/CONNECTORS.md b/docs/CONNECTORS.md
 
 Records of brothers and sisters count as testimony about the parents, up to probable.
 
-- [ ] **3.1** Add database format 4 in `genealogy_agent/migrations.py`, `_siblings()`
+- [x] **3.1** Add database format 4 in `genealogy_agent/migrations.py`, `_siblings()`
   - Details: `evidence.sibling` and `lead.sibling` default to `''`. The `artifact_person` view is made again so a sibling's record is linked with the role `sibling`. Uses `_remember()` from phase 2 for evidence kept for undo.
   - Depends on: none
   - Verify: `pytest -q tests/test_court.py` -> all pass. Restoring testimony from before the upgrade is tested in 3.5

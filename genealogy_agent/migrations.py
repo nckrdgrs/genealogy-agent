@@ -77,6 +77,25 @@ ALTER TABLE request_new RENAME TO request;
 """
 
 
+_SIBLINGS = """
+-- Testimony about a brother or sister, and searches made for one. Empty means the person's own.
+ALTER TABLE evidence ADD COLUMN sibling TEXT NOT NULL DEFAULT '';
+ALTER TABLE lead ADD COLUMN sibling TEXT NOT NULL DEFAULT '';
+DROP VIEW artifact_person;
+CREATE VIEW artifact_person AS
+  SELECT r.artifact_id, p.child_id AS person_id, CASE e.sibling WHEN '' THEN 'subject' ELSE 'sibling' END AS role
+    FROM evidence e JOIN proposal p ON p.id = e.proposal_id AND p.status IN ('pending', 'approved')
+    JOIN reading r ON r.id = e.reading_id
+  UNION SELECT r.artifact_id, l.parent_id, l.role FROM evidence e
+    JOIN parent_link l ON l.proposal_id = e.proposal_id
+      AND CASE l.role WHEN 'father' THEN e.father_rp ELSE e.mother_rp END IS NOT NULL
+    JOIN reading r ON r.id = e.reading_id
+  UNION SELECT r.artifact_id, f.person_id, 'named' FROM fact f
+    JOIN record_person rp ON rp.id = f.record_person_id JOIN reading r ON r.id = rp.reading_id
+  UNION SELECT artifact_id, person_id, 'linked' FROM artifact_link
+"""
+
+
 def _statements(script: str) -> list[str]:
     """Split a script, because executescript would commit the transaction half way."""
     result, current = [], ""
@@ -129,4 +148,10 @@ def _follow(conn: sqlite3.Connection) -> None:
     _remember(conn, "ruling", {"leads": "[]"})
 
 
-MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [(2, _court), (3, _follow)]
+def _siblings(conn: sqlite3.Connection) -> None:
+    for sql in _statements(_SIBLINGS):
+        conn.execute(sql)
+    _remember(conn, "evidence", {"sibling": ""})
+
+
+MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [(2, _court), (3, _follow), (4, _siblings)]
