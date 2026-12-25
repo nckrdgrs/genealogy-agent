@@ -6,7 +6,7 @@ import json
 import logging
 import threading
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -36,6 +36,7 @@ log = logging.getLogger(__name__)
 MAX_ATTEMPTS = 4
 MOST_SIBLINGS = 6  # searched for, for any one person
 SIBLING_SEARCHES = 2  # in each source, for each sibling
+PACING = timedelta(minutes=1)  # a source that waits longer than this between requests is resting, not pacing itself
 
 
 @dataclass
@@ -49,6 +50,27 @@ class Ask:
     key: str = ""
     years: str = ""
     for_judge: bool = False
+
+
+@dataclass
+class Job:
+    """One search still to run, or one lead still to open, for one person."""
+
+    connector: Connector
+    query: Query | None = None
+    sibling: Sibling | None = None
+    lead: Any = None
+
+    @property
+    def key(self) -> tuple[str, str, str]:
+        return (self.connector.id, "search", self.query.key) if self.query else (
+            self.connector.id, "lead", str(self.lead["id"]))
+
+    @property
+    def label(self) -> str:
+        """How the action log will put it."""
+        return (f"Search {self.connector.name} for {self.query.description}" if self.query
+                else f"Open {self.lead['title']} on {self.connector.name}")
 
 
 CHECK_SYSTEM = """You interrogate a record that is offered as evidence in a genealogy case, and look hard for reasons \
@@ -100,6 +122,7 @@ class Agent:
         self._model_failures = 0
         self._inbox_seen: dict[str, tuple[int, int]] = {}
         self._stumbles: Counter[tuple[int, str, str]] = Counter()  # failed tries of each search
+        self._working: tuple[int, tuple[str, str, str]] | None = None  # the person and job under way
 
     # Running --------------------------------------------------------------------
 
@@ -527,22 +550,28 @@ class Agent:
 
     def _research_one(self) -> bool:
         s = self.settings.get()
+        waiting, justified = self._lines()
+        for person_id, approved in justified.items():
+            self._state(person_id, "settled" if approved else "review",
+                        "" if approved else "Both parents are justified and wait for your approval.")
+        return any(self._research(person_id, s) for person_id in waiting)
+
+    def _lines(self) -> tuple[list[int], dict[int, bool]]:
+        """Whose parents are still sought, in the order they are worked on, and whose are justified.
+
+        The second part tells whether the user has approved both parents.
+        """
         worked = {r["person_id"]: r["worked_at"] for r in self.db.all("SELECT * FROM research")}
-        waiting = []
+        waiting, justified = [], {}
         for slot in self.targets():
-            links = {r["role"]: r for r in self.db.all("SELECT * FROM parent_link WHERE child_id = ?",
-                                                      slot.person_id)}
-            if len(links) == 2 and all(k["strength"] == "proven" for k in links.values()):
-                done = all(k["status"] == "confirmed" for k in links.values())
-                self._state(slot.person_id, "settled" if done else "review",
-                            "" if done else "Both parents are justified and wait for your approval.")
+            person_id: int = slot.person_id  # type: ignore[assignment]
+            links = self.db.all("SELECT * FROM parent_link WHERE child_id = ?", person_id)
+            if len(links) == 2 and all(k["strength"] == "proven" for k in links):
+                justified[person_id] = all(k["status"] == "confirmed" for k in links)
                 continue
-            waiting.append((worked.get(slot.person_id, ""), len(links) == 2, slot.generation, slot.person_id))
+            waiting.append((worked.get(person_id, ""), len(links) == 2, slot.generation, person_id))
         # Least recently worked first, so one stubborn line never starves the others.
-        for *_, person_id in sorted(waiting, key=lambda w: (w[0], w[1], w[2])):
-            if self._research(person_id, s):
-                return True
-        return False
+        return [w[3] for w in sorted(waiting, key=lambda w: w[:3])], justified
 
     def _state(self, person_id: int | None, state: str, reason: str) -> None:
         row = self.db.one("SELECT * FROM research WHERE person_id = ?", person_id)
@@ -565,49 +594,20 @@ class Agent:
         later = False
         if not living:
             person.hints = self._hints(person_id)
-            wanted = self._wanted(person)
-            sources = self.registry.ready("automatic")
-            for lead in self.db.all("SELECT * FROM lead WHERE person_id = ? AND status = 'new' ORDER BY id", person_id):
-                connector = next((c for c in sources if c.id == lead["source"]), None)
-                if connector is None:
-                    continue
-                if not self._source_ready(connector):
+            for job in self._jobs(person, s):
+                if not self._source_ready(job.connector):
                     later = True
                     continue
                 self._touch(person_id)
-                self._fetch(connector, lead, person)
+                self._working = person_id, job.key
+                try:
+                    if job.query:
+                        self._search(job.connector, job.query, person, job.sibling)
+                    else:
+                        self._fetch(job.connector, job.lead, person)
+                finally:
+                    self._working = None
                 return True
-            cutoff = (self.clock() - timedelta(days=s.recheck_days)).isoformat(timespec="seconds")
-            # What the judge asked for comes before the usual searches, whichever source holds it.
-            searches = [(c, [q for w in wanted for q in c.follow(person, w)]) for c in sources]
-            for connector, queries in searches + [(c, c.plan(person)) for c in sources]:
-                recent = {r["key"] for r in self.db.all(
-                    "SELECT key FROM search WHERE person_id = ? AND source = ? AND searched_at > ?",
-                    person_id, connector.id, cutoff)}
-                # One search the source keeps choking on must not hold up the others.
-                query = min((q for q in queries if q.key not in recent),
-                            key=lambda q: self._stumbles[person_id, connector.id, q.key], default=None)
-                if query is None:
-                    continue
-                if not self._source_ready(connector):
-                    later = True
-                    continue
-                self._touch(person_id)
-                self._search(connector, query, person)
-                return True
-            for sibling in siblings.find(self.db, person)[:MOST_SIBLINGS]:
-                for connector in [] if sibling.off_limits else sources:
-                    query = next((q for q in self._sibling_queries(connector, person, sibling) if not self.db.one(
-                        "SELECT 1 FROM search WHERE person_id = ? AND source = ? AND key = ? AND searched_at > ?",
-                        person_id, connector.id, q.key, cutoff)), None)
-                    if query is None:
-                        continue
-                    if not self._source_ready(connector):
-                        later = True
-                        continue
-                    self._touch(person_id)
-                    self._search(connector, query, person, sibling)
-                    return True
         # A source that is merely pacing itself will be back in seconds. One that is down may not, so ask meanwhile.
         if later and (living or not self._sources_down()):
             self._state(person_id, "searching", "Waiting for a source to be ready again.")
@@ -636,13 +636,65 @@ class Agent:
                         person_id=person_id)
         return False
 
+    def _jobs(self, person: Known, s: Any) -> Iterator[Job]:
+        """Everything the agent can still do by itself for one person, in the order it would do it."""
+        sources = self.registry.ready("automatic")
+        for lead in self.db.all("SELECT * FROM lead WHERE person_id = ? AND status = 'new' ORDER BY id", person.id):
+            if connector := next((c for c in sources if c.id == lead["source"]), None):
+                yield Job(connector, lead=lead)
+        cutoff = (self.clock() - timedelta(days=s.recheck_days)).isoformat(timespec="seconds")
+        done = {(r["source"], r["key"]) for r in self.db.all(
+            "SELECT source, key FROM search WHERE person_id = ? AND searched_at > ?", person.id, cutoff)}
+
+        def fresh(connector: Connector, queries: list[Query], sibling: Sibling | None = None) -> Iterator[Job]:
+            # One search the source keeps choking on must not hold up the others.
+            for q in sorted(queries, key=lambda q: self._stumbles[person.id, connector.id, q.key]):
+                if (connector.id, q.key) not in done:
+                    done.add((connector.id, q.key))
+                    yield Job(connector, q, sibling)
+
+        # What the judge asked for comes before the usual searches, whichever source holds it.
+        wanted = self._wanted(person)
+        for c in sources:
+            yield from fresh(c, [q for w in wanted for q in c.follow(person, w)])
+        for c in sources:
+            yield from fresh(c, c.plan(person))
+        for sibling in siblings.find(self.db, person)[:MOST_SIBLINGS]:
+            for c in [] if sibling.off_limits else sources:
+                yield from fresh(c, self._sibling_queries(c, person, sibling), sibling)
+
+    def queue(self) -> list[dict[str, Any]]:
+        """The searches and leads waiting their turn, soonest first, as things stand now.
+
+        Nothing is stored: this is worked out from the same jobs the agent picks from, so it cannot fall out of step.
+        People take turns, and what a resting source holds up comes last, because the agent passes over it.
+        """
+        s = self.settings.get()
+        resting = {r["source"]: r for r in self.db.all("SELECT * FROM source_state")
+                   if r["next_at"] and datetime.fromisoformat(r["next_at"]) > self.clock() + PACING}
+        turns = []
+        for order, person_id in enumerate(self._lines()[0]):
+            if off_limits(self.db, person_id):
+                continue
+            person = known(self.db, person_id)
+            person.hints = self._hints(person_id)
+            turn: Counter[bool] = Counter()
+            for job in self._jobs(person, s):
+                if self._working == (person_id, job.key):
+                    continue
+                rest = resting.get(job.connector.id)
+                turns.append((rest is not None, turn[rest is not None], order, {
+                    "person_id": person_id, "person": person.name, "source": job.connector.name, "label": job.label,
+                    "resting_until": rest["next_at"] if rest else "", "error": rest["error"] if rest else ""}))
+                turn[rest is not None] += 1
+        return [job for *_, job in sorted(turns, key=lambda x: x[:3])]
+
     def _sibling_queries(self, connector: Connector, person: Known, sibling: Sibling) -> list[Query]:
         """The best few searches for a sibling, kept apart from the person's own by their keys."""
         mine = {q.key for q in connector.plan(person)}  # such as one for books about a shared surname
         fresh = [q for q in connector.plan(sibling.known) if q.key not in mine][:SIBLING_SEARCHES]
-        queries = [replace(q, key=f"sibling|{sibling.key}|{q.key}",
+        return [replace(q, key=f"sibling|{sibling.key}|{q.key}",
                            description=f"{q.description}, sibling of {person.name}") for q in fresh]
-        return sorted(queries, key=lambda q: self._stumbles[person.id, connector.id, q.key])
 
     def _hints(self, person_id: int) -> list[tuple[str, str, int | None]]:
         rows = self.db.all(

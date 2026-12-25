@@ -1,4 +1,4 @@
-// The live action log: each step the agent takes, with the requests it sent beneath it. New steps arrive by themselves,
+// The live action log: what is queued, then each step the agent takes, with the requests it sent beneath it. New steps arrive by themselves,
 // and only what changed is redrawn, so opened steps, selected text and the place on the page stay as they are.
 import { api, field, h, plural, toast } from "./core.js";
 
@@ -52,6 +52,41 @@ function step(a) {
     time(a)));
 }
 
+// The searches and leads whose turn has not come. A few show at first, because hundreds may be waiting.
+const QUEUED = 5, MORE = 50;
+let unfolded = true; // kept while the user looks at other screens
+
+function queued(job) {
+  const rest = job.resting_until && `Waiting until ${new Date(job.resting_until).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })} to ask ${job.source} again. ${job.error}`;
+  return h("article", { class: "log-step" }, h("div", { class: "log-line" }, h("span", { class: "status queued" }, "Queued"),
+    h("div", { class: "log-what" }, h("div", {}, h("strong", {}, "Discovery"), " ", job.label), rest && h("div", { class: "soft" }, rest),
+      h("div", { class: "small" }, h("a", { href: `#/case/${job.person_id}` }, job.person)))));
+}
+
+function queueSection() {
+  let limit = QUEUED, asked = 0, mark = "";
+  const count = h("span", { class: "chip-count" });
+  const jobs = h("div", {});
+  const more = h("button", { type: "button", class: "hide", onclick: () => { limit += MORE; refresh().catch((error) => toast(error.message)); } }, "Show more");
+  const el = h("details", { class: "log log-queue", open: unfolded, ontoggle: () => { unfolded = el.open; } }, h("summary", {}, "Queued ", count), jobs, more);
+
+  async function refresh() {
+    const mine = ++asked;
+    // Only searches and leads queue up, so there is nothing to show beside another kind of step or a finished one.
+    const apart = Boolean(wanted.status) || !["", "Discovery"].includes(wanted.phase);
+    el.classList.toggle("hide", apart);
+    if (apart) return;
+    const page = await api("queue?" + new URLSearchParams({ person_id: wanted.person_id, q: wanted.q, limit }));
+    if (mine !== asked || mark === JSON.stringify(page)) return;
+    mark = JSON.stringify(page);
+    count.textContent = page.total.toLocaleString();
+    jobs.replaceChildren(...page.jobs.length ? page.jobs.map(queued)
+      : [h("p", { class: "soft" }, wanted.q || Number(wanted.person_id) ? "Nothing in the queue matches." : "No searches are waiting.")]);
+    more.classList.toggle("hide", page.total <= page.jobs.length || limit + MORE > 1000);
+  }
+  return { el, refresh, reset: () => { limit = QUEUED; } };
+}
+
 const wanted = { status: "", phase: "", person_id: "0", q: "" }; // kept while the user looks at other screens
 
 export async function log() {
@@ -64,6 +99,7 @@ export async function log() {
   const now = h("div", {});
   const chips = h("div", { class: "chips", role: "group", "aria-label": "Show" });
   const list = h("div", { class: "log" });
+  const queue = queueSection();
   const older = h("button", { type: "button", class: "hide", onclick: async () => {
     older.disabled = true;
     const mine = asked;
@@ -145,19 +181,24 @@ export async function log() {
     Object.assign(wanted, what);
     asked++;
     steps.clear();
-    refresh().catch((error) => toast(error.message));
+    queue.reset();
+    Promise.all([refresh(), queue.refresh()]).catch((error) => toast(error.message));
   }
 
+  let round = 0;
   async function poll() {
     if (list.isConnected) seen = true; else if (seen) return;
     if (!document.hidden) {
       for (const el of list.querySelectorAll("[data-since]")) el.textContent = took({ started_at: el.dataset.since });
-      try { await refresh(); } catch { /* the next try may work */ }
+      try {
+        await refresh();
+        if (++round % 3 === 0) await queue.refresh(); // it takes more working out than the log
+      } catch { /* the next try may work */ }
     }
     setTimeout(poll, 1500);
   }
 
-  await refresh();
+  await Promise.all([refresh(), queue.refresh()]);
   setTimeout(poll, 1500);
   let typing;
   return [h("h1", {}, "Action log"), now,
@@ -167,7 +208,7 @@ export async function log() {
       field("Search", "q", { type: "search", value: wanted.q, placeholder: "A site, a model, a name", oninput: (e) => {
         clearTimeout(typing);
         typing = setTimeout(() => change({ q: e.target.value }), 300);
-      } }))), list, older];
+      } }))), queue.el, list, older];
 }
 
 // One line at the foot of the other screens, which leads to the log.
