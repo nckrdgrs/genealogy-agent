@@ -9,11 +9,11 @@ from typing import Any, Literal
 
 import httpx
 
-from .. import __version__
 from ..court import Wanted
+from ..settings import user_agent
 from ..tree import Known
 
-USER_AGENT = f"genealogy-agent/{__version__}"
+USER_AGENT = user_agent()  # sent to every site; .env can replace it
 MAX_BYTES = 12 * 1024 * 1024
 
 

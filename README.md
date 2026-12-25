@@ -265,6 +265,7 @@ cp .env.example .env
 | `OPEN_REQUESTS` | Most prepared searches waiting for you | 5 |
 | `SOURCES_ON`, `SOURCES_OFF` | Source ids, separated by commas | see `.env.example` |
 | `SOURCES_OVERRIDE` | Source ids whose usage rules are set aside | none |
+| `USER_AGENT` | The user-agent sent to the sites the app visits. `robots.txt` is still followed. | `genealogy-agent/` and the version |
 | `NARA_API_KEY`, `TROVE_API_KEY`, `DPLA_API_KEY` | Free keys for those sources | none |
 | `WEB_SEARCH` | Search the web | false |
 | `WEB_SEARCH_PROVIDER`, `SEARXNG_URL`, `BRAVE_API_KEY` | `searxng` with its address, or `brave` with its key | `searxng` |

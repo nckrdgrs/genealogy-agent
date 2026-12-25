@@ -19,6 +19,7 @@ import yaml
 from cryptography.fernet import Fernet, InvalidToken
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
+from . import __version__
 from .db import Database
 from .ocrmodels import MODELS
 
@@ -32,6 +33,12 @@ def looks_local(url: str) -> bool:
         return ipaddress.ip_address(host).is_private
     except ValueError:
         return False
+
+
+def user_agent(env: Mapping[str, str] | None = None) -> str:
+    """The name the app gives to the sites it visits: USER_AGENT from the environment, or its own."""
+    given = (os.environ if env is None else env).get("USER_AGENT", "").strip()
+    return given if given and given.isascii() and given.isprintable() else f"genealogy-agent/{__version__}"
 
 
 class EnabledModel(BaseModel):
@@ -232,6 +239,9 @@ class Overrides:
                 self.fixed["source:web-search"] = "WEB_SEARCH"
             else:
                 self.errors.append("WEB_SEARCH in .env is not usable, so it was skipped: use true or false.")
+        if "USER_AGENT" in given and user_agent(given) != given["USER_AGENT"]:
+            self.errors.append("USER_AGENT in .env is not usable, so it was skipped: use plain letters, digits and "
+                               "punctuation.")
         if "MODEL_NAME" in given:
             chosen = {key: given[name] for name, key in ENV_ENDPOINT.items() if name in given}
             chosen.setdefault("hosted", chosen.get("provider") == "anthropic"

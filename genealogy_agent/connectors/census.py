@@ -11,7 +11,7 @@ import httpx
 from ..names import fold, same_given, same_surname, words
 from ..tree import Known
 from .assisted import Assisted
-from .base import Connector, Found, Lead, Query, SourceError
+from .base import USER_AGENT, Connector, Found, Lead, Query, SourceError
 from .open_sources import states
 
 ABBREVIATIONS = {
@@ -155,7 +155,7 @@ def page_1940(state: str, district: str, sheet: str, transport: httpx.BaseTransp
     found: dict[str, str] = {}
     rest = ""
     try:
-        with (httpx.Client(timeout=60, transport=transport) as client,
+        with (httpx.Client(timeout=60, transport=transport, headers={"User-Agent": USER_AGENT}) as client,
               client.stream("GET", f"{ARCHIVE_1940}metadata/json/{code.lower()}.json") as r):
             if r.status_code != 200:
                 raise SourceError(f"The 1940 census answered with error {r.status_code}.")
