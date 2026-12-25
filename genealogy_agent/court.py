@@ -113,7 +113,9 @@ def records(rows: list[Any]) -> list[Any]:
 
 def _clear(rows: list[Any]) -> list[Any]:
     # A model's own reading must be interrogated, or checked by a person, before it can prove anything.
-    return [r for r in records(rows) if (r["verdict"] == "yes" or r["checked"]) and not json.loads(r["against"])]
+    # A sibling's record shows the sibling's parents, and half-siblings share only one, so it never proves the link.
+    return [r for r in records(rows) if (r["verdict"] == "yes" or r["checked"]) and not json.loads(r["against"])
+            and not r["sibling"]]
 
 
 def _direct(rows: list[Any]) -> list[Any]:
@@ -138,7 +140,8 @@ def assess(rows: list[Any], conflicts: list[str]) -> str:
         return "possible"
     if _direct(rows) or _corroborated(rows):
         return "proven"
-    if any(not json.loads(r["against"]) or len(json.loads(r["supports"])) > 1 for r in records(rows)):
+    if any(not json.loads(r["against"]) or (len(json.loads(r["supports"])) > 1 and not r["sibling"])
+           for r in records(rows)):
         return "probable"
     return "possible"
 
@@ -157,14 +160,18 @@ def reasoning(rows: list[Any], conflicts: list[str], claim: str, child: str) -> 
     for r in rows:
         against = json.loads(r["against"])
         step("inductive", json.loads(r["supports"]) + against,
-             f"{r['title']} is {'possibly' if against else 'probably'} about {child}, not a stranger of that name.",
-             not against)
+             f"{r['title']} is {'possibly' if against else 'probably'} about {r['sibling'] or child}, not a stranger "
+             "of that name.", not against)
+    for name in dict.fromkeys(r["sibling"] for r in rows if r["sibling"]):
+        step("inductive", [f"{name} is a sibling of {child}.", "Half-siblings share only one parent."],
+             f"The parents of {name} are probably also the parents of {child}, which cannot justify the claim alone.",
+             False)
     direct = _direct(rows)
     if direct:
         r = direct[0]
         step("deductive", [f"{r['title']} is a {r['record_type']} record, which is made to state the parents.",
                            f"It states them, and it is about {child}."], f"The parents were {claim}.")
-    elif stated := [r for r in records(rows) if r["stated"]]:
+    elif stated := [r for r in records(rows) if r["stated"] and not r["sibling"]]:
         step("deductive", [f"{stated[0]['title']} states the relationship.", f"It is about {child}."],
              "What it states about the parents applies here, as far as the record can be trusted.")
     pair = _corroborated(rows)
@@ -200,6 +207,9 @@ def prompt(child: str, claim: str, facts: list[str], rows: list[dict[str, Any]],
     for n, r in enumerate(rows, 1):
         where = ", ".join(x for x in (r["record_type"], r["record_date"], r["record_place"]) if x)
         lines = [f"T{n}. {r['title']} ({where})" + (" [hearsay]" if r not in records(rows) else "")]
+        if r["sibling"]:
+            lines.append(f"  This is about {r['sibling']}, a sibling of {child}. It shows the sibling's parents, and "
+                         f"{child}'s only if they share both.")
         lines += [f'  It says: "{q}"' for q in r["quotes"] if q]
         lines += ["  The relationship is stated outright." if r["stated"] else "  The relationship is inferred."]
         lines += [f"  For: {x}" for x in json.loads(r["supports"])]

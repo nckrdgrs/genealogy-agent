@@ -39,7 +39,7 @@ def _row(number: int, title: str, record_type: str, date: str, place: str, quote
     return {"id": number, "doc_id": number, "version": 1, "checked": 0, "kind": kind, "record_type": record_type,
             "title": title, "record_date": date, "record_place": place, "quotes": quotes, "stated": 1,
             "transcription": "\n".join(quotes), "supports": json.dumps(supports), "against": json.dumps(against),
-            "verdict": "unsure" if against else "yes", "opinion": opinion}
+            "verdict": "unsure" if against else "yes", "opinion": opinion, "sibling": ""}
 
 
 CASES = [

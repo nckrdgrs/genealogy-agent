@@ -1645,7 +1645,7 @@ Records of brothers and sisters count as testimony about the parents, up to prob
   - Details: first the children who share a parent in the tree through a link that is not provisional, then people a record lists as children of the same parent as this person. Family trees and books are not used. Anyone with the same name as someone already found, or as the person, is left out. `outline` turns the result into text, so 3.5 can tell when it has changed. `Sibling.living` is true unless a death, or a birth over 110 years ago, is known.
   - Depends on: 3.1
   - Verify: `python -c "import genealogy_agent.siblings"` -> no output
-- [ ] **3.3** Weigh sibling testimony in `genealogy_agent/court.py`: `_clear()`, `assess()`, `reasoning()`, `prompt()`; and give the test cases the new field in `genealogy_agent/judgetest.py`, `_row()`
+- [x] **3.3** Weigh sibling testimony in `genealogy_agent/court.py`: `_clear()`, `assess()`, `reasoning()`, `prompt()`; and give the test cases the new field in `genealogy_agent/judgetest.py`, `_row()`
   - Details: sibling rows are left out of `_clear`, which both routes to `proven` use. The judge is told which testimony is about a sibling and why it is weaker.
   - Depends on: 3.1
   - Verify: `pytest -q tests/test_judge.py tests/test_court.py` -> all pass
