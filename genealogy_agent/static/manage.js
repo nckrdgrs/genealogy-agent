@@ -86,10 +86,11 @@ export async function sources() {
     return h("section", { class: "card" },
       h("div", { class: "row between" }, h("h2", {}, s.name), h("span", { class: `tag ${state[1]}` }, state[0])),
       h("p", {}, s.about), s.limits && h("p", { class: "soft small" }, s.limits + "."),
-      h("p", { class: "soft small" }, [s.kind === "clue" && "Hearsay only", !s.ai_allowed && "Kept away from models",
-        s.mode === "automatic" && `${plural(s.calls, "request")} this month`].filter(Boolean).join(" · ")),
+      h("p", { class: "soft small" }, [{ open: "Free and open", free: "Free with an account or key", paid: "Paid" }[s.cost], s.kind === "clue" && "Hearsay only", !s.ai_allowed && "Kept away from models",
+        (s.mode === "automatic" || s.overridden) && `${plural(s.calls, "request")} this month`].filter(Boolean).join(" · ")),
       s.error && h("p", { class: "note" }, s.error),
-      s.credentials.length ? form({ class: "stack" }, async (el) => { await set({ credentials: values(el) }); toast("Saved."); redraw(); },
+      usageRules(s, set),
+      s.id === "web-search" ? h("p", {}, h("a", { href: "#/settings" }, "Set it up in Settings")) : s.credentials.length ? form({ class: "stack" }, async (el) => { await set({ credentials: values(el) }); toast("Saved."); redraw(); },
         s.credentials.map((c) => h("div", {}, field(c.label, c.name, { type: "password", required: true, disabled: Boolean(c.fixed), hint: c.fixed && `Set by ${c.fixed} in .env.`, autocomplete: "off", placeholder: c.saved ? "Saved. Enter a new one to replace it." : "" }),
           outside(c.help_url, "How to get one", { class: "small" }))), h("button", { type: "submit" }, "Save key")) : null,
       h("div", { class: "row gap" }, s.fixed ? h("span", { class: "soft small" }, `${s.fixed} in .env decides this.`) : act(s.enabled ? "Turn off" : "Turn on", async () => { await set({ enabled: !s.enabled }); redraw(); }),
@@ -98,10 +99,20 @@ export async function sources() {
           toast(r.message);
         }, { busy: "Testing…" }) : null, outside(s.website, "Website")));
   };
+  // Off unless the user reads what the source asks and decides otherwise. Kept apart for each source.
+  const usageRules = (s, set) => s.rules && h("div", { class: s.overridden ? "note" : "rules" },
+    h("p", { class: "small" }, h("strong", {}, s.overridden ? "Usage rules overridden. " : "Usage rules. "), s.rules + "."),
+    s.override_fixed ? h("p", { class: "soft small" }, `${s.override_fixed} in .env decides this.`)
+      : check("Override this source’s usage rules", "override", s.overridden, async (e) => {
+        const on = e.target.checked;
+        if (on && !confirm(`${s.name}\n\n${s.rules}.\n\nIf you override this: ${s.unlocks}.\n\nAnything the site does about it falls on you. Continue?`)) { e.target.checked = false; return; }
+        try { await set({ override: on }); } catch (error) { toast(error.message); }
+        redraw();
+      }));
   const group = (mode) => h("div", { class: "columns" }, all.filter((s) => s.mode === mode).map(card));
   return [h("h1", {}, "Sources"), h("h2", {}, "Searched by the agent"), group("automatic"),
     h("h2", { class: "gap" }, "Searched by you, prepared by the agent"),
-    h("p", { class: "soft" }, "These sites do not permit programs, so a login alone would not unlock them. Turn one on and the agent prepares searches for it under Leads."),
+    h("p", { class: "soft" }, "These sites do not permit programs or offer no connection for them. Turn one on and the agent prepares searches for it under Leads. Free ones come first. Sites for one country are only used for people with a place there."),
     group("assisted")];
 }
 
@@ -115,7 +126,7 @@ const PRESETS = {
 };
 
 export async function settings(editing) {
-  const { settings: s, fixed, keys, usage, spent, backups, records, judging } = await api("settings");
+  const { settings: s, fixed, keys, web, usage, spent, backups, records, judging } = await api("settings");
   const save = async (changes, newKeys = {}) => {
     await api("settings", { method: "PUT", json: { settings: changes, keys: newKeys } });
     toast("Saved.");
@@ -193,6 +204,7 @@ export async function settings(editing) {
       setting("Repeat old searches after, in days", "recheck_days", { type: "number", min: 1, max: 365, value: s.recheck_days }),
       setting("Most prepared searches open at once", "open_requests", { type: "number", min: 1, max: 50, value: s.open_requests })),
     h("button", { type: "submit" }, "Save"))),
+    webSearch(s, web, setting, save),
     h("section", { class: "card" }, h("h2", {}, "Appearance"), field("Theme", "theme", { value: document.documentElement.dataset.theme, options: [["dark", "Dark"], ["light", "Light"]], onchange: (e) => {
       localStorage.setItem("theme", e.target.value);
       document.documentElement.dataset.theme = e.target.value;
@@ -209,6 +221,30 @@ export async function settings(editing) {
       toast("Password changed. Other devices are signed out.");
     }, field("New password", "password", { type: "password", minLength: 8, required: true, autocomplete: "new-password" }),
     h("div", { class: "row" }, h("button", { type: "submit" }, "Change password"), act("Sign out", async () => { await api("logout", { method: "POST" }); location.reload(); })))))];
+}
+
+function webSearch(s, web, setting, save) {
+  const address = h("div", { class: "fields" }, setting("SearXNG address", "web_address", { value: s.web_address, wide: true, placeholder: "http://host.docker.internal:8888",
+    hint: "Inside Docker, host.docker.internal means this computer. Its settings.yml must list json under search, formats." }));
+  const key = h("div", { class: "fields" }, field("Brave Search API key", "brave_key", { type: "password", autocomplete: "off", wide: true, disabled: Boolean(web.key_fixed),
+    placeholder: web.key ? "Saved. Enter a new one to replace it." : "", hint: web.key_fixed ? `Set by ${web.key_fixed} in .env.` : "Brave charges for searches beyond its free monthly credit." }));
+  const show = (provider) => { address.classList.toggle("hide", provider !== "searxng"); key.classList.toggle("hide", provider !== "brave"); };
+  show(s.web_provider);
+  const store = async (el) => {
+    const v = values(el);
+    await save({ web_provider: v.web_provider ?? s.web_provider, web_address: v.web_address });
+    await api("source/web-search", { method: "POST", json: { ...(web.fixed ? {} : { enabled: v.web_search }), ...(v.brave_key ? { credentials: { brave_key: v.brave_key } } : {}) } });
+  };
+  const el = form({ class: "stack" }, async (f) => { await store(f); redraw(); },
+    web.fixed ? h("p", { class: "soft" }, `Web search is ${web.enabled ? "on" : "off"}. Set by ${web.fixed} in .env.`) : check("Search the web", "web_search", web.enabled),
+    h("div", { class: "fields" }, setting("Search with", "web_provider", { value: s.web_provider, options: [["searxng", "SearXNG, your own or another"], ["brave", "Brave Search API"]], onchange: (e) => show(e.target.value) })),
+    address, key,
+    h("div", { class: "row" }, h("button", { type: "submit" }, "Save"), act("Save and test", async () => {
+      await store(el);
+      toast((await api("source/web-search/test", { method: "POST" })).message);
+    }, { busy: "Testing…" })));
+  return h("section", { class: "card" }, h("h2", {}, "Web search"),
+    h("p", {}, "Lets the agent search the open web and read the pages it finds. A web page is a lead, never proof. Names, years and places go to the search engine."), el);
 }
 
 function endpointScreen(editing, s, keys, save) {

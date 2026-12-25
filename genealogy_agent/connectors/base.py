@@ -20,10 +20,12 @@ MAX_BYTES = 12 * 1024 * 1024
 class SourceError(Exception):
     """A source did not answer properly. The agent waits, then tries again."""
 
-    def __init__(self, message: str, *, retry_after: float | None = None, permanent: bool = False) -> None:
+    def __init__(self, message: str, *, retry_after: float | None = None, permanent: bool = False,
+                 status: int = 0) -> None:
         super().__init__(message)
         self.retry_after = retry_after
         self.permanent = permanent  # this one item is gone; do not hold up the source
+        self.status = status  # the error number the site answered with, if it did
 
 
 @dataclass(frozen=True)
@@ -64,6 +66,7 @@ class Found:
     text: str = ""
     file: bytes = b""
     reading: dict[str, Any] | None = None
+    kind: str = ""  # record, newspaper or clue, when it differs from the source's own kind
 
 
 class Http:
@@ -92,11 +95,12 @@ class Http:
                 if r.status_code in (404, 410):
                     raise SourceError(f"{self.name} no longer has this item.", permanent=True)
                 if r.status_code in (401, 403) and headers:
-                    raise SourceError(f"{self.name} refused the key.")
+                    raise SourceError(f"{self.name} refused the key.", status=r.status_code)
                 if r.status_code != 200:
                     after = r.headers.get("retry-after", "")
                     wait = float(after) if after.isdigit() else (3600.0 if r.status_code == 429 else None)
-                    raise SourceError(f"{self.name} answered with error {r.status_code}.", retry_after=wait)
+                    raise SourceError(f"{self.name} answered with error {r.status_code}.", retry_after=wait,
+                                      status=r.status_code)
                 body = bytearray()
                 for chunk in r.iter_bytes():
                     body += chunk
@@ -132,10 +136,28 @@ class Connector:
     same_for_everyone: bool = False  # True when a lead's content does not depend on who it was found for
     records: tuple[str, ...] = ()  # kinds of record it is known to hold, from court.RECORDS
     ai_allowed: bool = True  # False keeps this source's records away from every model
+    cost: Literal["open", "free", "paid"] = "open"  # free needs an account or key. Paid sources always come last
+    sites: tuple[str, ...] = ()  # names of its web sites, such as "ancestry", which web search leaves alone
+    # What the source's terms ask that this app respects. Shown beside the switch that lets the user override it.
+    # Leave it empty when there is nothing to override.
+    rules: str = ""
+    unlocks: str = ""  # what overriding them lets the agent do
+    overridden: bool = False  # set by the registry from the user's settings
 
     def __init__(self, transport: httpx.BaseTransport | None = None) -> None:
         self.http = Http(self.name, transport)
         self.secrets: dict[str, str] = {}
+
+    def configure(self, settings: Any) -> None:
+        """Take what this source needs from the app's settings."""
+
+    def missing(self, has: Callable[[str], bool]) -> list[str]:
+        """What the user still has to fill in. ``has`` tells whether a credential is saved."""
+        return [c.label for c in self.credentials if not has(c.name)]
+
+    def can_open(self) -> bool:
+        """Whether the agent may open what a search finds. Otherwise leads are left for the user."""
+        return type(self).fetch is not Connector.fetch
 
     # Automatic sources
     def plan(self, person: Known) -> list[Query]:
@@ -161,6 +183,10 @@ class Connector:
     def link(self, person: Known) -> str:
         """An address that opens the prepared search."""
         return self.website
+
+    def covers(self, person: Known) -> bool:
+        """Whether a record of this person could be here at all, such as by country."""
+        return True
 
     def applies(self, person: Known) -> str:
         """Why this source could name the parents, or an empty string to skip it."""

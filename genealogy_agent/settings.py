@@ -60,7 +60,8 @@ class Endpoint(BaseModel):
 
 
 class SourceConfig(BaseModel):
-    enabled: bool = True
+    enabled: bool | None = None  # empty means the source's own default
+    override: bool = False  # set this source's own usage rules aside
 
 
 class Settings(BaseModel):
@@ -76,7 +77,17 @@ class Settings(BaseModel):
     generations: int = Field(4, ge=1, le=6)
     recheck_days: int = Field(30, ge=1, le=365)
     open_requests: int = Field(5, ge=1, le=50)
+    web_provider: Literal["searxng", "brave"] = "searxng"
+    web_address: str = Field("", description="Where SearXNG answers")
     sources: dict[str, SourceConfig] = {}
+
+    @field_validator("web_address")
+    @classmethod
+    def _web(cls, value: str) -> str:
+        value = value.strip().rstrip("/").removesuffix("/search")
+        if value and (urlsplit(value).scheme not in ("http", "https") or not urlsplit(value).hostname):
+            raise ValueError("The address must start with http:// or https://")
+        return value
 
     @field_validator("timezone")
     @classmethod
@@ -105,8 +116,11 @@ class Settings(BaseModel):
 
 ENV_SETTINGS = {"MONTHLY_LIMIT": "monthly_limit", "WITHHOLD_LIVING": "withhold_living", "TZ": "timezone",
                 "WORK_FROM": "work_from", "WORK_TO": "work_to", "GENERATIONS": "generations",
-                "RECHECK_DAYS": "recheck_days", "OPEN_REQUESTS": "open_requests"}
-ENV_SECRETS = {"endpoint:env": "MODEL_API_KEY", "source:nara-catalog:api_key": "NARA_API_KEY"}
+                "RECHECK_DAYS": "recheck_days", "OPEN_REQUESTS": "open_requests",
+                "WEB_SEARCH_PROVIDER": "web_provider", "SEARXNG_URL": "web_address"}
+ENV_SECRETS = {"endpoint:env": "MODEL_API_KEY", "source:nara-catalog:api_key": "NARA_API_KEY",
+               "source:web-search:brave_key": "BRAVE_API_KEY", "source:trove:api_key": "TROVE_API_KEY",
+               "source:dpla:api_key": "DPLA_API_KEY"}
 ENV_ENDPOINT = {"MODEL_PROVIDER": "provider", "MODEL_URL": "base_url", "MODEL_NAME": "model",
                 "MODEL_HOSTED": "hosted", "MODEL_PRICE_IN": "price_in", "MODEL_PRICE_OUT": "price_out",
                 "MODEL_MAX_TOKENS": "max_tokens", "MODEL_TIMEOUT": "timeout"}
@@ -121,6 +135,7 @@ class Overrides:
         self.values: dict[str, Any] = {}
         self.fixed: dict[str, str] = {}  # setting -> the variable that decides it
         self.sources: dict[str, bool] = {}
+        self.overrides: set[str] = set()  # sources whose usage rules are set aside
         self.errors: list[str] = []
         self.endpoint: Endpoint | None = None
         for name, key in ENV_SETTINGS.items():
@@ -135,6 +150,17 @@ class Overrides:
                 if source.strip():
                     self.sources[source.strip()] = on
                     self.fixed[f"source:{source.strip()}"] = name
+        for source in given.get("SOURCES_OVERRIDE", "").split(","):
+            if source.strip():
+                self.overrides.add(source.strip())
+                self.fixed[f"override:{source.strip()}"] = "SOURCES_OVERRIDE"
+        if "WEB_SEARCH" in given:
+            wanted = given["WEB_SEARCH"].lower()
+            if wanted in ("true", "yes", "on", "1", "false", "no", "off", "0"):
+                self.sources["web-search"] = wanted in ("true", "yes", "on", "1")
+                self.fixed["source:web-search"] = "WEB_SEARCH"
+            else:
+                self.errors.append("WEB_SEARCH in .env is not usable, so it was skipped: use true or false.")
         if "MODEL_NAME" in given:
             chosen = {key: given[name] for name, key in ENV_ENDPOINT.items() if name in given}
             chosen.setdefault("hosted", chosen.get("provider") == "anthropic"
@@ -155,7 +181,10 @@ class Overrides:
 
     def over(self, saved: Settings) -> Settings:
         data = saved.model_dump() | self.values
-        data["sources"] = data["sources"] | {k: {"enabled": on} for k, on in self.sources.items()}
+        for source, on in self.sources.items():
+            data["sources"][source] = data["sources"].get(source, {}) | {"enabled": on}
+        for source in self.overrides:
+            data["sources"][source] = data["sources"].get(source, {}) | {"override": True}
         if self.endpoint:
             data["endpoints"] = [e for e in data["endpoints"] if e["id"] != "env"] + [self.endpoint.model_dump()]
         return Settings.model_validate(data)

@@ -10,14 +10,15 @@ from .dates import years
 from .db import Database
 from .matching import birth_years
 from .names import fold, full, same_name
-from .tree import LIVING_SPAN, Known, known, maybe_living
+from .tree import LIVING_SPAN, Known, known, maybe_living, off_limits
 
 
 @dataclass
 class Sibling:
     key: str  # stays the same however often the record is read
     known: Known
-    living: bool  # may be living, so never searched for online
+    living: bool  # may be living, so kept from hosted models
+    off_limits: bool  # may be living and not cleared by the user, so never searched for
     because: str  # why they are thought to be a sibling
 
 
@@ -30,6 +31,7 @@ def find(db: Database, person: Known) -> list[Sibling]:
                     "GROUP BY o.child_id ORDER BY o.child_id", person.id):
         parent = db.one("SELECT given, surname FROM person WHERE id = ?", r["parent_id"])
         found.append(Sibling(f"p{r['child_id']}", known(db, r["child_id"]), maybe_living(db, r["child_id"]),
+                             off_limits(db, r["child_id"]),
                              f"The tree has both as children of {full(parent['given'], parent['surname'])}."))
     for r in db.all(
         "SELECT DISTINCT rp.*, r.record_date, r.record_place, a.title FROM evidence e "
@@ -53,7 +55,7 @@ def find(db: Database, person: Known) -> list[Sibling]:
         found.append(Sibling(f"{fold(full(*name))}|{high or ''}",
                              Known(person.id, *name, r["sex"], [name], (low, high), exact and low == high, died, places,
                                    birth_guess=high),
-                             living, f"{r['title']} lists both as children of the same parent."))
+                             living, living, f"{r['title']} lists both as children of the same parent."))
     return found
 
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from ..artifacts import passages
 from ..court import Wanted
@@ -313,7 +313,10 @@ class NationalArchives(Connector):
     id = "nara-catalog"
     name = "National Archives Catalog"
     about = "Military, land, court and immigration files. The agent finds items; you open them."
-    limits = "10,000 searches a month. Its terms ask programs not to store its content, so only links are kept"
+    limits = "10,000 searches a month"
+    cost = "free"
+    rules = "Its terms ask programs not to store its content, so only links are kept"
+    unlocks = "The agent downloads the scans of the files it finds and reads them"
     website = "https://catalog.archives.gov/"
     order = 45
     interval = 5.0
@@ -343,6 +346,27 @@ class NationalArchives(Connector):
                     w in fold(title).split() for w in fold(want[0]).split()[:1]):
                 leads.append(Lead(number, title[:200], f"{self.website}id/{number}"))
         return leads
+
+    def can_open(self) -> bool:
+        return self.overridden
+
+    def fetch(self, lead: Lead, person: Known) -> Found | None:
+        if not self.overridden:
+            return None
+        data = self.http.json(f"{self.website}api/v2/records/search", {"naId": lead.external_id, "limit": 1},
+                              {"x-api-key": self.secrets.get("api_key", ""), "Content-Type": "application/json"})
+        try:
+            objects = data["body"]["hits"]["hits"][0]["_source"]["record"].get("digitalObjects") or []
+        except (KeyError, IndexError, TypeError) as exc:
+            raise SourceError(f"{self.name} did not send this item.", permanent=True) from exc
+        files = [str(x.get("objectUrl") or "") for x in objects if isinstance(x, dict)]
+        for ending in (r"\.pdf", r"\.(jpe?g|png|tiff?)"):
+            for url in files:
+                parts = urlsplit(url)
+                if parts.scheme == "https" and re.search(ending + "$", parts.path, re.I) and (
+                        parts.hostname or "").endswith((".archives.gov", ".amazonaws.com")):
+                    return Found(lead.title, lead.url, file=self.http.get(url))
+        return None  # not digitized, so there is only the catalog entry
 
     def test(self) -> str:
         self.search(Query("", "", {"q": "census"}))

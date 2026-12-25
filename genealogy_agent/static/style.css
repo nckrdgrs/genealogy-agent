@@ -54,6 +54,8 @@ main.wide-main { max-width: none; padding-bottom: 1rem; }
 .between > .tag { margin-bottom: .3rem; }
 .stack > * + * { margin-top: .75rem; }
 .gap { margin-top: 1rem; }
+.rules { border-top: 1px solid var(--line); padding-top: .6rem; margin-bottom: .75rem; }
+.rules p, .note p { margin-bottom: .4rem; }
 
 button, .button { font: inherit; font-weight: 550; border: 1px solid var(--line); background: var(--card);
   color: var(--ink); border-radius: 6px; padding: .45rem .9rem; min-height: 40px; cursor: pointer;

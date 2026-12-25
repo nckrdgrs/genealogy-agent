@@ -113,6 +113,12 @@ CREATE UNIQUE INDEX idx_appeal_open ON appeal(proposal_id) WHERE status = 'open'
 """
 
 
+_LIVING = """
+-- The user's say-so to research one person who is not known to have died, as widely as anyone else.
+ALTER TABLE person ADD COLUMN research_living INTEGER NOT NULL DEFAULT 0;
+"""
+
+
 def _statements(script: str) -> list[str]:
     """Split a script, because executescript would commit the transaction half way."""
     result, current = [], ""
@@ -177,5 +183,11 @@ def _appeals(conn: sqlite3.Connection) -> None:
     _remember(conn, "ruling", {"edition": 0})
 
 
+def _living(conn: sqlite3.Connection) -> None:
+    for sql in _statements(_LIVING):
+        conn.execute(sql)
+    _remember(conn, "person", {"research_living": 0})
+
+
 MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
-    (2, _court), (3, _follow), (4, _siblings), (5, _appeals)]
+    (2, _court), (3, _follow), (4, _siblings), (5, _appeals), (6, _living)]

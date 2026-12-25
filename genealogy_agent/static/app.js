@@ -317,7 +317,7 @@ async function person(id) {
   };
   return [h("p", {}, h("a", { href: "#/people" }, "All people")),
     h("h1", {}, p.name), h("p", { class: "soft" }, [p.life, p.is_root && "Starting person",
-      p.maybe_living && "May be living, so not searched for online"].filter(Boolean).join(" · ")),
+      p.off_limits ? "May be living, so not searched for online" : p.maybe_living && "May be living. You allowed research"].filter(Boolean).join(" · ")),
     h("p", { class: "soft small" }, "personId ", h("code", {}, p.personId)),
     h("div", { class: "row" }, h("a", { class: "button main", href: `#/case/${id}` }, p.claims ? `Case, ${plural(p.claims, "claim")}` : "Case"),
       p.trees.map((t) => h("a", { class: "button", href: `#/tree/${t.id}/${id}` }, `See in ${t.name}`)),
@@ -327,6 +327,18 @@ async function person(id) {
         await api("person/" + id, { method: "DELETE" });
         go("people");
       }, { class: "danger" })),
+    p.maybe_living && h("section", { class: "card gap" }, h("h2", {}, "Research on someone who may be living"),
+      h("p", {}, p.off_limits ? "This person is not known to have died, so the agent leaves them out of every search."
+        : "You allowed this. The agent searches for them in every source that is on, as it does for someone who has died."),
+      h("p", { class: "soft small" }, "Their name, years and places go to those sources. What is found is kept from hosted models unless you change that in Settings, so it waits for a local model."),
+      check("Research this person anyway", "research_living", !p.off_limits, async (e) => {
+        const on = e.target.checked;
+        try {
+          await api("person/" + id, { method: "PATCH", json: { research_living: on } });
+          toast(on ? "The agent may now research this person." : "Searches for this person have stopped.");
+        } catch (error) { toast(error.message); }
+        draw();
+      })),
     p.research?.reason && h("p", { class: "note gap" }, p.research.reason),
     h("section", { class: "card gap" }, h("h2", {}, "Artifacts"), p.artifacts.length ? h("div", { class: "thumbs" }, p.artifacts.map(thumb)) : h("p", { class: "soft" }, "None linked yet. Open an artifact to link it to this person.")),
     h("div", { class: "columns" },

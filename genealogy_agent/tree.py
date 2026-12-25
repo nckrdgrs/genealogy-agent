@@ -166,6 +166,14 @@ def maybe_living(db: Database, person_id: int) -> bool:
     return latest is None or latest > datetime.now(UTC).year - LIVING_SPAN
 
 
+def off_limits(db: Database, person_id: int) -> bool:
+    """Whether searches must leave this person out: they may be living, and the user has not said to go ahead.
+
+    This is only about searching. What hosted models may be sent still goes by ``maybe_living``.
+    """
+    return maybe_living(db, person_id) and not db.value("SELECT research_living FROM person WHERE id = ?", person_id)
+
+
 @dataclass
 class Slot:
     number: int  # 1 is the starting person, 2n the father of n, 2n+1 the mother

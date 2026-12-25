@@ -29,7 +29,7 @@ from .names import full
 from .reading import Reading, in_text, read, save
 from .settings import SecretError, SettingsFile
 from .siblings import Sibling
-from .tree import GENERATION, LIVING_SPAN, Known, Slot, known, maybe_living, slots
+from .tree import GENERATION, LIVING_SPAN, Known, Slot, known, maybe_living, off_limits, parents, slots
 
 log = logging.getLogger(__name__)
 
@@ -556,7 +556,7 @@ class Agent:
 
     def _research(self, person_id: int, s: Any) -> bool:
         person = known(self.db, person_id)
-        living = maybe_living(self.db, person_id)
+        living = off_limits(self.db, person_id)
         later = False
         if not living:
             person.hints = self._hints(person_id)
@@ -591,7 +591,7 @@ class Agent:
                 self._search(connector, query, person)
                 return True
             for sibling in siblings.find(self.db, person)[:MOST_SIBLINGS]:
-                for connector in [] if sibling.living else sources:
+                for connector in [] if sibling.off_limits else sources:
                     query = next((q for q in self._sibling_queries(connector, person, sibling) if not self.db.one(
                         "SELECT 1 FROM search WHERE person_id = ? AND source = ? AND key = ? AND searched_at > ?",
                         person_id, connector.id, q.key, cutoff)), None)
@@ -708,7 +708,7 @@ class Agent:
             search_id = self.db.value("SELECT id FROM search WHERE person_id = ? AND source = ? AND key = ?",
                                       person.id, connector.id, query.key)
             # A source that offers no way to read its items leaves them for the user to open.
-            status = "open" if type(connector).fetch is Connector.fetch else "new"
+            status = "new" if connector.can_open() else "open"
             for lead in leads:
                 c.conn.execute(
                     "INSERT OR IGNORE INTO lead (person_id, search_id, source, external_id, title, url, detail, data, "
@@ -728,7 +728,7 @@ class Agent:
                                (artifact, row["id"]))
             return
         subject = person if not row["sibling"] else next(
-            (x.known for x in siblings.find(self.db, person) if x.key == row["sibling"] and not x.living), None)
+            (x.known for x in siblings.find(self.db, person) if x.key == row["sibling"] and not x.off_limits), None)
         if subject is None:  # the record that named this sibling was corrected or removed
             with self.db.tx() as conn:
                 conn.execute("UPDATE lead SET status = 'dismissed' WHERE id = ?", (row["id"],))
@@ -745,6 +745,9 @@ class Agent:
                 c.conn.execute("UPDATE lead SET attempts = ?, status = ? WHERE id = ?",
                                (attempts, "failed" if gone else "new", row["id"]))
             return
+        # Someone cleared for research may still be living, so what is found stays private to local models.
+        private = maybe_living(self.db, person.id) or (bool(row["sibling"]) and any(
+            x.living for x in siblings.find(self.db, person) if x.key == row["sibling"]))
         with self.db.change("agent", "artifact", f"Discovered {row['title']} on {connector.name}",
                             person_id=person.id, source=connector.name) as c:
             status = "fetched"
@@ -757,7 +760,8 @@ class Agent:
                 try:
                     doc_id, fresh = self.library.add(
                         c, found.file or found.text.encode(), found.title, source=connector.name, url=found.url,
-                        kind=connector.kind, ai_allowed=connector.ai_allowed)
+                        kind=found.kind or connector.kind, ai_allowed=self.registry.ai_allowed(connector),
+                        mentions_living=private)
                     c.conn.execute("UPDATE event SET artifact_id = ? WHERE id = ?", (doc_id, c.event_id))
                     c.conn.execute("UPDATE lead SET artifact_id = ? WHERE id = ?", (doc_id, row["id"]))
                     if fresh and found.reading:
@@ -770,10 +774,12 @@ class Agent:
             c.conn.execute("UPDATE lead SET status = ?, attempts = ? WHERE id = ?", (status, attempts, row["id"]))
 
     def _wanted(self, person: Known) -> list[Wanted]:
-        """What the judge asked for, leaving out the parents of anyone whose parents may be living."""
+        """What the judge asked for, leaving out parents who may be living unless the user cleared them."""
         born = person.birth_year or person.birth_guess
         old = born is not None and born <= self.clock().year - LIVING_SPAN + 15  # a parent is 15 years older or more
-        return [w for w in proposals.wanted(self.db, person) if w.who == "person" or old]
+        links = parents(self.db, person.id)
+        return [w for w in proposals.wanted(self.db, person) if w.who == "person" or old
+                or (w.who in links and not off_limits(self.db, links[w.who]["parent_id"]))]
 
     def _next_request(self, person: Known, living: bool) -> Ask | None:
         asked = {(r["source"], r["key"]): r["status"]
@@ -783,7 +789,7 @@ class Agent:
             if any(status != "nothing" for status in tried.values()):
                 continue  # already found, or still being looked for in one source
             connector = next((c for c in self.registry.ready("assisted")
-                              if w.record in c.records and c.id not in tried), None)
+                              if w.record in c.records and c.id not in tried and c.covers(_subject(person, w))), None)
             if connector:
                 span = "" if not w.low else str(w.low) if w.low == w.high else f"{w.low}–{w.high}"
                 return Ask(connector, _subject(person, w), w.title,
@@ -791,15 +797,18 @@ class Agent:
         for connector in self.registry.ready("assisted"):
             if (connector.id, "") in asked or (living and connector.id != "own-papers"):
                 continue
+            if connector.overridden and self.db.one("SELECT 1 FROM search WHERE person_id = ? AND source = ? "
+                                                    "AND results > 0", person.id, connector.id):
+                continue  # the agent opened this one itself
             why = connector.applies(person)
             if why:
                 return Ask(connector, person, f"Parents of {person.name}", why)
         for sibling in [] if living else siblings.find(self.db, person)[:MOST_SIBLINGS]:
             key = f"sibling|{sibling.key}"
-            if sibling.living or any(status != "nothing" for (_, k), status in asked.items() if k == key):
+            if sibling.off_limits or any(status != "nothing" for (_, k), status in asked.items() if k == key):
                 continue
             connector = next((c for c in self.registry.ready("assisted") if c.id != "own-papers"
-                              and "death" in c.records and (c.id, key) not in asked), None)
+                              and "death" in c.records and (c.id, key) not in asked and c.covers(sibling.known)), None)
             if connector:
                 return Ask(connector, sibling.known, f"Parents of {sibling.known.name}, sibling of {person.name}",
                            f"{sibling.because} A death or marriage record of a sibling often names the same parents.",

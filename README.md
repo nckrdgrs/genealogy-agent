@@ -73,13 +73,53 @@ Turn each one on or off under Sources.
 |---|---|
 | Library of Congress newspapers | The agent searches it |
 | National Archives Catalog | The agent searches it with your free key, and you open what it finds |
-| WikiTree, Internet Archive books | The agent searches them for clues, which never count as proof |
+| WikiTree, Wikidata, Internet Archive books | The agent searches them for clues, which never count as proof |
+| Digital Public Library of America | The agent searches it with your free key, and you open what it finds |
+| Web search | The agent searches the web and reads what it finds, for clues. [Off until you turn it on](#web-search) |
 | 1950 census | The agent searches the names and downloads the pages that fit |
 | 1940 census | You look up where the family is listed, and the agent downloads the page |
 | Your own papers, FamilySearch, Find a Grave | The agent prepares the search and you bring back the result |
-| Ancestry, Newspapers.com, MyHeritage | The same, off until you turn them on |
+| Old Fulton New York Postcards | The same, for people who died in New York |
+| Ancestry, Newspapers.com, MyHeritage | The same, off until you turn them on, and always after the free ones |
 
-A login does not make the last two groups automatic, because those sites do not permit programs. FamilySearch and Newspapers.com also bar AI use, so you type in what those records say and it never goes to a model.
+These are used only for people with a place in that country:
+
+| Country | Searched by the agent | Prepared for you |
+|---|---|---|
+| Netherlands, Belgium | Open Archives, whose records name both parents | |
+| Australia | Trove newspapers, with your free key | |
+| UK, Ireland | UK National Archives catalog | FreeREG, FreeBMD, Irish Genealogy, Irish census 1901 and 1911 |
+| Canada | | Library and Archives Canada |
+| Italy, Germany, Austria, Poland, Norway | | Antenati, Matricula, Geneteka, Digitalarkivet |
+| Any of these in Europe | | Statue of Liberty passenger lists |
+
+A login does not make the prepared sources automatic, because those sites do not permit programs or offer no connection for them. FamilySearch and Newspapers.com also bar AI use, so you type in what those records say and it never goes to a model.
+
+### Web search
+
+Turn it on under Settings, Web search. It works with:
+
+- **SearXNG**, your own or another. Enter its address, such as `http://host.docker.internal:8888` for one on this computer. SearXNG refuses programs by default, so add `json` to its `settings.yml` and restart it:
+
+  ```yaml
+  search:
+    formats: [html, json]
+  ```
+
+  If SearXNG listens only on `127.0.0.1`, Docker cannot reach it on Linux. If you have none, run `docker compose --profile searxng up -d` and use `http://searxng:8080`.
+- **Brave Search API**, with a key. Brave charges for searches beyond its free monthly credit.
+
+The agent opens up to five pages from each search and keeps the part near the name. It follows each site's `robots.txt`, never opens addresses on your own network, and skips people-finder and social sites. Pages of a source whose rules keep programs out are left as links for you. A web page is hearsay and never proves a parent by itself.
+
+### Override a source's usage rules
+
+FamilySearch, Find a Grave, Ancestry, Newspapers.com, MyHeritage and the National Archives Catalog each have a switch under Sources, off by default. It shows what the site's terms ask and what changes:
+
+- What you bring from the source can go to your model. This applies to what you add while the switch is on.
+- The agent opens the prepared search itself and reads what it finds, as clues. If it gets anything, that search is not prepared for you.
+- For the National Archives Catalog, it downloads the scans instead of only listing them.
+
+It does not sign in, solve puzzles or hide that it is a program. Most of these sites need a sign-in or a real browser, so expect many searches to come back to you. The site may act on a breach of its terms, such as by blocking your address or closing your account, and that risk is yours.
 
 To add a source, see [docs/CONNECTORS.md](docs/CONNECTORS.md).
 
@@ -90,6 +130,7 @@ To add a source, see [docs/CONNECTORS.md](docs/CONNECTORS.md).
 - Clues never place anyone in the tree unless you approve them.
 - Denied links are remembered. Approvals and denials can be undone from the research trail.
 - It does not search online for people who may be living, siblings included, and it keeps them from hosted models unless you change that.
+- You can allow research on one such person from their page. The agent then searches for them as widely as for someone who has died, web search included. The records it finds stay away from hosted models while that privacy setting is on, so they wait for a local model.
 - Hosted models do receive the records and family details they are asked about. That includes published pages, such as the 1950 census, which can name strangers who are still living. Local models keep them on your network.
 
 ## Your files
@@ -157,7 +198,10 @@ cp .env.example .env
 | `RECHECK_DAYS` | Days before an old search is repeated | 30 |
 | `OPEN_REQUESTS` | Most prepared searches waiting for you | 5 |
 | `SOURCES_ON`, `SOURCES_OFF` | Source ids, separated by commas | see `.env.example` |
-| `NARA_API_KEY` | National Archives Catalog key | none |
+| `SOURCES_OVERRIDE` | Source ids whose usage rules are set aside | none |
+| `NARA_API_KEY`, `TROVE_API_KEY`, `DPLA_API_KEY` | Free keys for those sources | none |
+| `WEB_SEARCH` | Search the web | false |
+| `WEB_SEARCH_PROVIDER`, `SEARXNG_URL`, `BRAVE_API_KEY` | `searxng` with its address, or `brave` with its key | `searxng` |
 
 ### Open it from another device
 
