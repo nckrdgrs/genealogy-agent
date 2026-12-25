@@ -8,10 +8,11 @@ from pathlib import Path
 
 from conftest import World, certificate
 
-from genealogy_agent import court
+from genealogy_agent import court, proposals
 from genealogy_agent.court import Wanted, same_record
 from genealogy_agent.db import SCHEMA, Database, now
 from genealogy_agent.migrations import MIGRATIONS
+from genealogy_agent.tree import known
 
 OBITUARY = {"record": "obituary", "who": "father", "from": 1875, "to": "1880", "place": "Ohio",
             "why": "It would list his children."}
@@ -52,6 +53,20 @@ def test_the_judge_is_told_which_records_it_may_ask_for(world: World) -> None:
     world.run()
     [asked] = [p for purpose, p, _ in world.model.prompts if purpose == "judge"]
     assert ", ".join(court.RECORDS) in asked and "RECORD_KINDS" not in asked
+
+
+def test_a_mother_is_looked_for_under_the_name_a_record_would_carry(world: World) -> None:
+    child = thin_case(world, [{"record": "death", "who": "mother"}, {"record": "marriage", "who": "mother"}])
+    world.run()
+    found = proposals.wanted(world.db, known(world.db, child))
+    assert [(w.given, w.surname) for w in found] == [("Hannah", "Hawthorne"), ("Hannah", "Pell")]
+
+
+def test_parents_the_judge_turned_away_are_not_looked_for(world: World) -> None:
+    child = thin_case(world, [OBITUARY, {**OBITUARY, "who": "person"}])
+    world.model.ruling["ruling"] = "not justified"
+    world.run()
+    assert [w.who for w in proposals.wanted(world.db, known(world.db, child))] == ["person"]
 
 
 def test_an_older_ruling_can_still_be_undone_after_the_upgrade(tmp_path: Path) -> None:

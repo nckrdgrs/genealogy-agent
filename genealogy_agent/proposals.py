@@ -7,11 +7,11 @@ import re
 from typing import Any
 
 from . import court
-from .court import ORDER, assess
+from .court import ORDER, Wanted, assess, same_record
 from .db import Change, Database, now
 from .matching import Match, agrees, birth_years, parent_name
 from .names import fold, full, words
-from .tree import find_couple, find_partner, is_ancestor, known, link_parent, parents
+from .tree import Known, find_couple, find_partner, is_ancestor, known, link_parent, parents
 
 ROLES = ("father", "mother")
 
@@ -230,12 +230,42 @@ def rule(db: Database, proposal_id: int, heard: dict[str, Any], ruling: dict[str
                                           f"{heard['child']}", person_id=p["child_id"], proposal_id=proposal_id) as c:
             c.insert("ruling", proposal_id=proposal_id, docket=heard["docket"], verdict=ruling["verdict"],
                      justification=ruling["justification"], deductive=json.dumps(ruling["deductive"]),
-                     inductive=json.dumps(ruling["inductive"]), missing=ruling["missing"], judge=judge,
-                     created_at=now())
+                     inductive=json.dumps(ruling["inductive"]), missing=ruling["missing"],
+                     leads=json.dumps(ruling["leads"]), judge=judge, created_at=now())
             for claim in db.all("SELECT id FROM proposal WHERE child_id = ? AND status = 'pending' "
                                 "ORDER BY id != ?, id", p["child_id"], proposal_id):
                 refresh(db, c, claim["id"])
     return True
+
+
+def wanted(db: Database, person: Known) -> list[Wanted]:
+    """The records that would settle this person's open claims, named so a source can look them up."""
+    found: list[Wanted] = []
+    for p in db.all("SELECT * FROM proposal WHERE child_id = ? AND status IN ('pending', 'approved') "
+                    "AND strength != 'proven' ORDER BY id", person.id):
+        ruling = db.one("SELECT * FROM ruling WHERE proposal_id = ? ORDER BY id DESC LIMIT 1", p["id"])
+        if ruling is None:
+            continue
+        for x in json.loads(ruling["leads"]):
+            if ruling["verdict"] == "not justified" and x["who"] != "person":
+                continue  # nobody should spend searches on parents the judge has turned away
+            given, surname = _filed_under(person, p, x["who"], x["record"])
+            if fold(given) and surname:
+                w = Wanted(x["record"], x["who"], given, surname, x["from"], x["to"], x["place"], x["why"])
+                if not any(same_record(w.key, other.key) for other in found):
+                    found.append(w)
+    return found
+
+
+def _filed_under(person: Known, p: Any, who: str, record: str) -> tuple[str, str]:
+    """The name a record would carry. Women are usually filed under a husband's surname once married."""
+    if who == "person":
+        given, surname = person.given, person.surname
+        husband = next((s for _, s in person.spouses if s), "") if person.sex == "F" else ""
+    else:
+        given, surname = names(p)[who]
+        husband = p["father_surname"] if who == "mother" else ""
+    return given, surname if record in ("birth", "baptism", "marriage") else husband or surname
 
 
 def _argument(db: Database, p: Any, rows: list[Any], strength: str) -> str:
@@ -465,7 +495,7 @@ def details(db: Database, proposal_id: int) -> dict[str, Any]:
     rows = _rows(db, proposal_id)
     standing = standing_ruling(db, p, rows)
     rulings = [{**dict(x), "deductive": json.loads(x["deductive"]), "inductive": json.loads(x["inductive"]),
-                "standing": bool(standing and standing["id"] == x["id"])}
+                "leads": json.loads(x["leads"]), "standing": bool(standing and standing["id"] == x["id"])}
                for x in db.all("SELECT * FROM ruling WHERE proposal_id = ? ORDER BY id DESC", proposal_id)]
     shared = [full(x["given"], x["surname"]) for x in db.all(
         "SELECT DISTINCT q.given, q.surname FROM parent_link l JOIN parent_link o ON o.parent_id = l.parent_id "

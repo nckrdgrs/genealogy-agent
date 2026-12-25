@@ -619,7 +619,7 @@ The judge names the records that would settle a case, and the agent looks for th
   - Details: new `RECORDS`, `WHO`, `MOST_LEADS`, dataclass `Wanted`, `same_record()` and `_leads()`. Two keys mean the same record when the kind, whose record it is and the first name match and the years overlap or are missing, so a later ruling with slightly other years does not ask again. An entry with a kind or person not on the lists is dropped. One year alone is used as both ends, reversed years are swapped, and a span over 60 years loses its years. `by_rules()` returns an empty list. Changing the prompt marks earlier judge tests as out of date, which is intended.
   - Depends on: none
   - Verify: `python -c "from genealogy_agent.court import parse; print(parse({'leads':[{'record':'Death','who':'mother','from':1890,'to':1880},{'record':'ufo','who':'father'}]},1)['leads'])"` -> one entry: `death`, `mother`, from 1880, to 1890. Then `pytest -q tests/test_follow.py` -> all pass
-- [ ] **2.3** Store the leads and name them in `genealogy_agent/proposals.py`: `rule()`, `details()`, new `wanted()` and `_filed_under()`
+- [x] **2.3** Store the leads and name them in `genealogy_agent/proposals.py`: `rule()`, `details()`, new `wanted()` and `_filed_under()`
   - Details: `wanted(db, person)` returns the records asked for by the latest ruling on each open or approved claim that is not yet proven. Parents named in a claim ruled "not justified" are not looked for. Names come from the claim. A mother, or a married woman, is looked for under her husband's surname except in birth, baptism and marriage records.
   - Depends on: 2.1, 2.2
   - Verify: `pytest -q` -> all pass, including `test_a_mother_is_looked_for_under_the_name_a_record_would_carry`
