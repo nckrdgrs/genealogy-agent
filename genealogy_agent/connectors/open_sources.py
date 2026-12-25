@@ -8,6 +8,7 @@ from typing import Any
 from urllib.parse import quote
 
 from ..artifacts import passages
+from ..court import Wanted
 from ..names import fold, full, search_forms
 from ..tree import Known
 from .base import Connector, Credential, Found, Lead, Query, SourceError
@@ -48,6 +49,7 @@ class Newspapers(Connector):
     kind = "newspaper"
     order = 40
     interval = 4.0
+    records = ("marriage", "death", "burial", "obituary")
     LAST_YEAR = 1963
 
     def plan(self, person: Known) -> list[Query]:
@@ -79,8 +81,19 @@ class Newspapers(Connector):
                 for form in search_forms(given, surname)[:2]:
                     result.append(Query(f"{fold(form)}|{died}-{died + 1}|", f"“{form}”, {died}–{died + 1} "
                                         "(obituary of a possible parent)",
-                                        {"q": form, "from": died, "to": min(died + 1, self.LAST_YEAR), "state": ""}))
+                                        {"q": form, "from": died, "to": min(died + 1, self.LAST_YEAR), "state": "",
+                                         "names": [[given, surname]]}))
         return result
+
+    def follow(self, person: Known, wanted: Wanted) -> list[Query]:
+        if wanted.record not in self.records or not wanted.low or not wanted.high or wanted.low > self.LAST_YEAR:
+            return []
+        low, high = wanted.low, min(wanted.high + 1, self.LAST_YEAR)  # notices can appear the year after
+        state = (states([wanted.place]) or states(person.places) or [""])[0]
+        return [Query(f"{fold(form)}|{low}-{high}|{state}",
+                      f"“{form}”, {low}–{high}{', ' + state.title() if state else ''} (the judge asked for this)",
+                      {"q": form, "from": low, "to": high, "state": state, "names": [[wanted.given, wanted.surname]]})
+                for form in search_forms(wanted.given, wanted.surname)[:2]]
 
     def search(self, query: Query) -> list[Lead]:
         p = query.params
@@ -100,7 +113,8 @@ class Newspapers(Connector):
             paper = _first(item.get("partof_title")) or _first(item.get("title")) or "Newspaper"
             date = _first(item.get("date"))
             leads.append(Lead(url.split("&q=")[0].split("?q=")[0], f"{paper}, {date}".strip(", "),
-                              url.replace("http://", "https://"), date))
+                              url.replace("http://", "https://"), date,
+                              {"names": p["names"]} if p.get("names") else {}))
         return leads
 
     def fetch(self, lead: Lead, person: Known) -> Found | None:
@@ -110,7 +124,9 @@ class Newspapers(Connector):
             address = _find(data, "fulltext_file")
             if address.startswith(("https://tile.loc.gov/", "https://www.loc.gov/")):
                 text = self._text(address)
-        near = passages(text, person.names) if text else ""
+        # A notice about a parent may call the children by first name only, so look near whoever was searched for.
+        names = person.names + [(given, surname) for given, surname in lead.data.get("names", [])]
+        near = passages(text, names) if text else ""
         if not near:
             return None
         return Found(lead.title, lead.url, text=f"{lead.title}\n\n{near}")

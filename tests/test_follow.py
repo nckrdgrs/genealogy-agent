@@ -6,9 +6,11 @@ import json
 import sqlite3
 from pathlib import Path
 
+import httpx
 from conftest import World, certificate
 
 from genealogy_agent import court, proposals
+from genealogy_agent.connectors.open_sources import Newspapers
 from genealogy_agent.court import Wanted, same_record
 from genealogy_agent.db import SCHEMA, Database, now
 from genealogy_agent.migrations import MIGRATIONS
@@ -67,6 +69,20 @@ def test_parents_the_judge_turned_away_are_not_looked_for(world: World) -> None:
     world.model.ruling["ruling"] = "not justified"
     world.run()
     assert [w.who for w in proposals.wanted(world.db, known(world.db, child))] == ["person"]
+
+
+def test_newspapers_look_in_the_years_the_judge_gave(world: World) -> None:
+    child = known(world.db, world.person("Thomas", "Hawthorne", "M", "1842", "Millbrook, Ohio", death="1910"))
+
+    def follow(record: str, low: int | None, high: int | None, place: str = "") -> list:
+        return Newspapers().follow(child, Wanted(record, "father", "Nathaniel", "Hawthorne", low, high, place, ""))
+
+    [query] = follow("obituary", 1875, 1880, "Indiana")
+    assert query.params == {"q": "Nathaniel Hawthorne", "from": 1875, "to": 1881, "state": "indiana",
+                            "names": [["Nathaniel", "Hawthorne"]]}
+    assert follow("death", 1960, 1990)[0].params["to"] == 1963
+    assert follow("death", 1875, 1880)[0].params["state"] == "ohio"
+    assert not follow("death", None, None) and not follow("census", 1880, 1880) and not follow("death", 1970, 1980)
 
 
 def test_an_older_ruling_can_still_be_undone_after_the_upgrade(tmp_path: Path) -> None:

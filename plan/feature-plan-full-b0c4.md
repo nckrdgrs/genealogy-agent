@@ -623,7 +623,7 @@ The judge names the records that would settle a case, and the agent looks for th
   - Details: `wanted(db, person)` returns the records asked for by the latest ruling on each open or approved claim that is not yet proven. Parents named in a claim ruled "not justified" are not looked for. Names come from the claim. A mother, or a married woman, is looked for under her husband's surname except in birth, baptism and marriage records.
   - Depends on: 2.1, 2.2
   - Verify: `pytest -q` -> all pass, including `test_a_mother_is_looked_for_under_the_name_a_record_would_carry`
-- [ ] **2.4** Teach sources about wanted records in `genealogy_agent/connectors/base.py`, `open_sources.py` and `assisted.py`
+- [x] **2.4** Teach sources about wanted records in `genealogy_agent/connectors/base.py`, `open_sources.py` and `assisted.py`
   - Details: `Connector.records` (default empty) and `Connector.follow(person, wanted)` (default no searches). `Newspapers.follow` covers marriage, death, burial and obituary, only with years, up to 1963 and one year past the last, in the state the judge named or else the person's own. A search for a parent carries the parent's name in `names`, `search` copies it to the lead, and `fetch` keeps the text near that name too, because a father's obituary may call his children by first name only. The existing searches for a possible parent's obituary in `plan` get the same. The other automatic sources keep the default, because their usual search already covers the name. The 1940 census keeps no `records`, because it needs a district and sheet.
   - Depends on: 2.2
   - Verify: `pytest -q tests/test_parts.py tests/test_follow.py` -> all pass, including `test_newspapers_look_in_the_years_the_judge_gave`

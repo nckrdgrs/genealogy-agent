@@ -10,6 +10,7 @@ from typing import Any, Literal
 import httpx
 
 from .. import __version__
+from ..court import Wanted
 from ..tree import Known
 
 USER_AGENT = f"genealogy-agent/{__version__}"
@@ -129,6 +130,7 @@ class Connector:
     interval: float = 5.0  # seconds between requests
     enabled_by_default: bool = True
     same_for_everyone: bool = False  # True when a lead's content does not depend on who it was found for
+    records: tuple[str, ...] = ()  # kinds of record it is known to hold, from court.RECORDS
     ai_allowed: bool = True  # False keeps this source's records away from every model
 
     def __init__(self, transport: httpx.BaseTransport | None = None) -> None:
@@ -138,6 +140,10 @@ class Connector:
     # Automatic sources
     def plan(self, person: Known) -> list[Query]:
         """Every search worth trying for this person's parents, best first."""
+        return []
+
+    def follow(self, person: Known, wanted: Wanted) -> list[Query]:
+        """Searches for one record the judge asked for. Give a search the same key ``plan`` would."""
         return []
 
     def search(self, query: Query) -> list[Lead]:
