@@ -1,0 +1,7 @@
+# For the optional SearXNG in compose.yaml. Only the genealogy app can reach it, so it needs no limiter.
+use_default_settings: true
+search:
+  formats: [html, json]   # the app asks for json, which SearXNG refuses by default
+server:
+  limiter: false
+  secret_key: only-reachable-inside-docker

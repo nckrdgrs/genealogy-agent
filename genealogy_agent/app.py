@@ -30,7 +30,7 @@ from .actions import ActionLog
 from .agent import Agent
 from .artifacts import MAX_BYTES, ArtifactError, Library
 from .backup import Backups
-from .connectors import Registry
+from .connectors import Registry, rank
 from .connectors.base import USER_AGENT, SourceError
 from .connectors.census import page_1940
 from .dates import DateParseError, parse_date, years
@@ -126,6 +126,7 @@ class PersonEdit(BaseModel):
     surname: str | None = Field(None, max_length=120)
     sex: Literal["", "M", "F"] | None = None
     living: Literal["yes", "no", "unknown"] | None = None
+    research_living: bool | None = None  # research them although they may be living
     notes: str | None = Field(None, max_length=20000)
 
 
@@ -199,6 +200,7 @@ class Closed(BaseModel):
 
 class SourceIn(BaseModel):
     enabled: bool | None = None
+    override: bool | None = None  # set the source's own usage rules aside
     credentials: dict[str, str] = {}
 
 
@@ -347,6 +349,11 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         warnings = list(s.registry.errors) + s.settings.env.errors
         warnings += [f"{s.settings.env.fixed['source:' + x]} in .env names a source that does not exist: {x}."
                      for x in s.settings.env.sources if x not in s.registry.connectors]
+        for x in sorted(s.settings.env.overrides):
+            if x not in s.registry.connectors:
+                warnings.append(f"SOURCES_OVERRIDE in .env names a source that does not exist: {x}.")
+            elif not s.registry.connectors[x].rules:
+                warnings.append(f"SOURCES_OVERRIDE in .env names a source with no usage rules to override: {x}.")
         if s.settings.error:
             warnings.append(s.settings.error)
         if network_share(s.data):
@@ -586,6 +593,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                 "names": [dict(n) for n in db.all("SELECT * FROM person_name WHERE person_id = ?", pid)],
                 "parents": links, "is_root": db.one("SELECT 1 FROM tree WHERE root_id = ?", pid) is not None,
                 "maybe_living": tree.maybe_living(db, pid),
+                "off_limits": tree.off_limits(db, pid),
                 "children": [{"id": r["child_id"], "name": person_name(r["child_id"])} for r in db.all(
                     "SELECT child_id FROM parent_link WHERE parent_id = ?", pid)],
                 "spouses": [{"id": r["o"], "name": person_name(r["o"]), "date": r["date"], "place": r["place"]}
@@ -608,9 +616,14 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     @app.patch("/api/person/{pid}", dependencies=private)
     def edit_person(pid: int, body: PersonEdit) -> dict[str, bool]:
         row("SELECT 1 FROM person WHERE id = ?", pid)
-        changes = {k: v.strip() for k, v in body.model_dump(exclude_none=True).items()}
+        changes = {k: v.strip() if isinstance(v, str) else int(v)
+                   for k, v in body.model_dump(exclude_none=True).items()}
         if changes:
-            with db.change("you", "edit", f"Edited {person_name(pid)}", person_id=pid) as c:
+            message = f"Edited {person_name(pid)}"
+            if set(changes) == {"research_living"}:
+                message = (f"Allowed research on {person_name(pid)}, who is not known to have died"
+                           if body.research_living else f"Stopped research on {person_name(pid)}, who may be living")
+            with db.change("you", "edit", message, person_id=pid) as c:
                 c.update("person", pid, **changes)
             recheck(pid)
         return {"ok": True}
@@ -704,6 +717,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return {
             "person_id": pid, "personId": p["uid"], "name": full(p["given"], p["surname"]), "life": life(pid),
             "research": dict(research) if research else None, "maybe_living": tree.maybe_living(db, pid),
+                "off_limits": tree.off_limits(db, pid),
             "searches": every("SELECT source, description, results, searched_at FROM search WHERE person_id = ? "
                               "ORDER BY searched_at DESC LIMIT 100"),
             "leads": every("SELECT id, title, url, source, status, artifact_id FROM lead WHERE person_id = ? "
@@ -822,7 +836,8 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
 
     @app.post("/api/artifacts/typed", dependencies=private)
     def typed(body: Typed) -> dict[str, int]:
-        """A record the user typed in. It never goes to a model."""
+        """A record the user typed in. It never goes to a model, unless the user overrode the rules of its source."""
+        named_source = s.registry.named(body.source)
         if not body.reading.people:
             raise HTTPException(422, "Add at least one person from the record.")
         r = body.reading
@@ -834,7 +849,8 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         link = body.url if urlsplit(body.url).scheme in ("http", "https") else ""
         text = f"{body.title}\n{body.source}\n{body.url}\n\n{r.transcription}"
         with db.change("you", "artifact", f"Typed in {body.title}", source=body.source) as c:
-            doc, fresh = s.library.add(c, text.encode(), body.title, source=body.source, url=link, ai_allowed=False)
+            doc, fresh = s.library.add(c, text.encode(), body.title, source=body.source, url=link,
+                                       ai_allowed=bool(named_source and s.registry.overridden(named_source)))
             if not fresh:
                 raise ArtifactError("This record is already here.")
             save(c.conn, doc, r, "you", checked=True)
@@ -991,7 +1007,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         for r in mine(db.all("SELECT * FROM request ORDER BY status != 'open', id DESC LIMIT 500")):
             c = s.registry.connectors.get(r["source"])
             rows.append({**dict(r), "person": person_name(r["person_id"]), "source_name": c.name if c else r["source"],
-                         "limits": c.limits if c else "", "ai_allowed": c.ai_allowed if c else True})
+                         "limits": c.limits if c else "", "ai_allowed": s.registry.ai_allowed(c) if c else True})
         found = [{**dict(x), "person": person_name(x["person_id"]), "source_name": source_name(x["source"])}
                  for x in mine(db.all("SELECT id, person_id, source, title, url, detail, status, artifact_id FROM lead "
                                       "ORDER BY id DESC LIMIT 1000"))]
@@ -1024,10 +1040,12 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     def sources() -> list[dict[str, Any]]:
         month = datetime.now(UTC).strftime("%Y-%m")
         result = []
-        for c in sorted(s.registry.connectors.values(), key=lambda c: c.order):
+        for c in sorted(s.registry.connectors.values(), key=rank):
             used = db.one("SELECT * FROM source_state WHERE source = ?", c.id)
             result.append({"id": c.id, "name": c.name, "mode": c.mode, "about": c.about, "limits": c.limits,
-                           "website": c.website, "kind": c.kind, "ai_allowed": c.ai_allowed,
+                           "website": c.website, "kind": c.kind, "ai_allowed": s.registry.ai_allowed(c), "cost": c.cost,
+                           "rules": c.rules, "unlocks": c.unlocks, "overridden": s.registry.overridden(c),
+                           "override_fixed": s.settings.env.fixed.get(f"override:{c.id}", ""),
                            "enabled": s.registry.enabled(c), "fixed": s.settings.env.fixed.get(f"source:{c.id}", ""),
                            "missing": s.registry.missing(c),
                            "credentials": [{"name": x.name, "label": x.label, "help_url": x.help_url,
@@ -1052,12 +1070,25 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                 s.secrets.set(f"source:{cid}:{name}", value.strip())
         if body.enabled is not None and (var := s.settings.env.fixed.get(f"source:{cid}")):
             raise HTTPException(422, f"{var} in .env decides this. Change it there and restart the app.")
-        if body.enabled is not None:
-            config = s.settings.saved()
-            chosen = {k: v.model_dump() for k, v in config.sources.items()} | {cid: {"enabled": body.enabled}}
+        if body.override is not None and (var := s.settings.env.fixed.get(f"override:{cid}")):
+            raise HTTPException(422, f"{var} in .env decides this. Change it there and restart the app.")
+        if body.override and not c.rules:
+            raise HTTPException(422, "This source has no usage rules to override.")
+        changes = body.model_dump(include={"enabled", "override"}, exclude_none=True)
+        if changes:
+            chosen = {k: v.model_dump() for k, v in s.settings.saved().sources.items()}
+            chosen[cid] = chosen.get(cid, {}) | changes
             s.settings.update({"sources": chosen})
+        if body.enabled is not None:
             db.log("you", "source", f"Turned {c.name} {'on' if body.enabled else 'off'}", source=c.name)
+        if body.override is not None:
+            db.log("you", "source", f"{'Overrode' if body.override else 'Went back to'} the usage rules of {c.name}",
+                   source=c.name)
+        s.registry.refresh(c)
         with db.tx() as conn:  # a new key or a fresh start deserves an immediate try
+            if body.override and c.can_open():  # links left for the user are now the agent's to follow
+                conn.execute("UPDATE lead SET status = 'new', attempts = 0 WHERE source = ? AND status = 'open'",
+                             (cid,))
             conn.execute("UPDATE source_state SET next_at = '', failures = 0, error = '' WHERE source = ?", (cid,))
         s.agent.wake()
         return {"ok": True}
@@ -1078,6 +1109,10 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return {"settings": config.model_dump(exclude={"sources"}), "fixed": s.settings.env.fixed,
                 "keys": {e.id: s.secrets.has(f"endpoint:{e.id}") for e in config.endpoints},
                 "judging": {e.id: s.judge_test.status(e) for e in config.endpoints},
+                "web": {"enabled": s.registry.enabled(s.registry.connectors["web-search"]),
+                        "fixed": s.settings.env.fixed.get("source:web-search", ""),
+                        "key": s.secrets.has("source:web-search:brave_key"),
+                        "key_fixed": s.secrets.variable("source:web-search:brave_key")},
                 "spent": s.model.spent(),
                 "usage": [dict(r) for r in db.all(
                     "SELECT endpoint, model, count(*) AS calls, sum(tokens_in) AS tokens_in, sum(tokens_out) AS "

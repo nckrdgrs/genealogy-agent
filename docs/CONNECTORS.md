@@ -40,6 +40,12 @@ Set `records` to the kinds of record the site holds, such as `records = ("death"
 
 Set `ai_allowed = False` if the site bars AI use. You then type in what its records say and nothing goes to a model.
 
+Write `covers(self, person)` if the site only holds some places or people, and return `False` for the rest.
+
+Set `cost` to `"open"`, `"free"` (needs an account or key) or `"paid"`. Paid sources come after all others.
+
+If the site's terms keep the agent out, say so in `rules`, say in `unlocks` what changes when they are set aside, and list the site's names in `sites`, such as `sites = ("ancestry",)`. The user then gets a switch to override the rules, and web search leaves the site's pages alone until they do. While it is on, `self.overridden` is true and the agent opens `link` by itself.
+
 ## Automatic
 
 ```python
@@ -78,6 +84,7 @@ CONNECTOR = StateArchive
 - To look for a record the judge asked for, add `follow(self, person, wanted)`, which returns searches like `plan` does. `wanted` has `record`, `given`, `surname`, `low` and `high` (years, or `None`) and `place`. Without it, only `plan` is used.
 - `Found` takes `text`, or `file` with the bytes of an image or PDF. Return `None` if the agent may only show you the link.
 - Set `same_for_everyone = True` if a lead holds the same content no matter who it was found for, such as a census page. The agent then reuses the artifact instead of fetching it again.
+- To leave what a search finds for the user to open, do not write `fetch`, or return `False` from `can_open`.
 - Set `kind = "clue"` for family trees and published books. Clues never count as proof.
 - Use `self.http` for requests. It sets a timeout and a size limit, and turns failures into errors the agent waits out. Raise `SourceError` for anything else that goes wrong.
 

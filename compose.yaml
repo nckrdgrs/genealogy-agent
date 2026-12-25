@@ -36,9 +36,16 @@ services:
       OPEN_REQUESTS: ${OPEN_REQUESTS:-}
       SOURCES_ON: ${SOURCES_ON:-}
       SOURCES_OFF: ${SOURCES_OFF:-}
+      SOURCES_OVERRIDE: ${SOURCES_OVERRIDE:-}
       NARA_API_KEY: ${NARA_API_KEY:-}
+      TROVE_API_KEY: ${TROVE_API_KEY:-}
+      DPLA_API_KEY: ${DPLA_API_KEY:-}
+      WEB_SEARCH: ${WEB_SEARCH:-}
+      WEB_SEARCH_PROVIDER: ${WEB_SEARCH_PROVIDER:-}
+      SEARXNG_URL: ${SEARXNG_URL:-}
+      BRAVE_API_KEY: ${BRAVE_API_KEY:-}
     extra_hosts:
-      - "host.docker.internal:host-gateway"   # lets the app reach Ollama running on this computer
+      - "host.docker.internal:host-gateway"   # lets the app reach Ollama or SearXNG running on this computer
 
   # Optional: docker compose --profile ollama up -d, then use the address http://ollama:11434/v1
   ollama:
@@ -49,6 +56,15 @@ services:
       OLLAMA_CONTEXT_LENGTH: 16384   # the usual default is too short for a page of records
     volumes:
       - ollama:/root/.ollama
+
+  # Optional: docker compose --profile searxng up -d, then use the address http://searxng:8080
+  # Not needed if you already run SearXNG.
+  searxng:
+    image: searxng/searxng
+    profiles: [searxng]
+    restart: unless-stopped
+    volumes:
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
 
 volumes:
   ollama:

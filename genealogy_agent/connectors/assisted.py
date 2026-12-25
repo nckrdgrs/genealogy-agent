@@ -1,11 +1,20 @@
-"""Sources whose terms do not permit programs. The agent prepares a search and you run it yourself."""
+"""Sources whose terms do not permit programs. The agent prepares a search and you run it yourself.
+
+For a source with ``rules``, the user can override them. The agent then opens the prepared search itself, without
+signing in, and gives up at the first sign-in page, puzzle or refusal. The search is then prepared for the
+user as usual.
+"""
 
 from __future__ import annotations
 
-from urllib.parse import urlencode
+from typing import Any
+from urllib.parse import urlencode, urlsplit
 
+from ..artifacts import passages
+from ..names import fold, same_name, split_full
 from ..tree import Known
-from .base import Connector
+from .base import Connector, Found, Lead, Query, SourceError
+from .pages import open_page, public
 
 VITAL = ("birth", "baptism", "marriage", "death", "burial", "census", "probate", "military", "immigration")
 
@@ -23,6 +32,48 @@ class Assisted(Connector):
 
     def applies(self, person: Known) -> str:
         return "It may hold a record that names the parents." if person.given and person.surname else ""
+
+    # Only used once the user has overridden the source's rules ----------------------------
+
+    def _own(self, url: str) -> None:
+        public(url)
+        if not set(self.sites) & set((urlsplit(url).hostname or "").lower().split(".")):
+            raise SourceError(f"That address is not part of {self.name}.", permanent=True)
+
+    def plan(self, person: Known) -> list[Query]:
+        if not self.overridden or not self.applies(person):
+            return []
+        url = self.link(person)
+        names: dict[str, Any] = {"given": person.given, "surname": person.surname}
+        return [Query(fold(url), f"“{person.name}”, opened by the agent", {"url": url, **names})]
+
+    def search(self, query: Query) -> list[Lead]:
+        p = query.params
+        page = open_page(self.http, p["url"], self._own)
+        leads: dict[str, Lead] = {}
+        for url, label in page.links:
+            if not url.startswith("https://") or not set(self.sites) & set((urlsplit(url).hostname or "").split(".")):
+                continue
+            words = " ".join(label.split()[:6])
+            if any(same_name(split_full(" ".join(words.split()[:n])), (p["given"], p["surname"]))
+                   for n in range(2, 1 + len(words.split()))):
+                leads.setdefault(url, Lead(url, f"{words}, {self.name}", url))
+        if not leads and len(page.text) < 1500 and fold(p["surname"]) not in fold(page.text):
+            raise SourceError(f"{self.name} shows nothing without a browser or a sign-in, so this is left for you.",
+                              permanent=True)
+        return list(leads.values())[:5]
+
+    def fetch(self, lead: Lead, person: Known) -> Found | None:
+        if not self.overridden:
+            return None
+        page = open_page(self.http, lead.url, self._own)
+        near = passages(page.text, person.names)
+        # A web page about a record is not the record, so it can only be a clue.
+        return Found(lead.title, page.url, text=f"{lead.title}\n\n{near}", kind="clue") if near else None
+
+
+UNLOCKS = ("What you bring from it can go to your model, and the agent opens its searches itself. It does not sign in, "
+           "and it stops at any sign-in page, puzzle or refusal")
 
 
 class OwnPapers(Assisted):
@@ -43,7 +94,11 @@ class FamilySearch(Assisted):
     id = "familysearch"
     name = "FamilySearch"
     about = "The most useful free source: census, birth, marriage and death records."
-    limits = "Free account. Its developer rules bar AI use of its content, so you type in what a record says"
+    limits = "Free account"
+    cost = "free"
+    sites = ("familysearch",)
+    rules = "Its terms bar bulk copying, and its developer rules bar AI use of its content"
+    unlocks = UNLOCKS
     website = "https://www.familysearch.org/en/search/"
     order = 20
     records = VITAL
@@ -68,7 +123,9 @@ class FindAGrave(Assisted):
     id = "find-a-grave"
     name = "Find a Grave"
     about = "Gravestone photos and family links. A photo of a stone is a record; the family links are clues."
-    limits = "Its terms bar automated copying"
+    sites = ("findagrave",)
+    rules = "It is under Ancestry's terms, which bar AI, bots and scrapers and allow accounts to be suspended or closed"
+    unlocks = UNLOCKS
     website = "https://www.findagrave.com/memorial/search"
     order = 35
     records = ("burial",)
@@ -82,13 +139,16 @@ class FindAGrave(Assisted):
 
 class Paid(Assisted):
     enabled_by_default = False
+    cost = "paid"
+    unlocks = UNLOCKS
 
 
 class Ancestry(Paid):
     id = "ancestry"
     name = "Ancestry"
     about = "Large record collections. Many public libraries offer it free on their computers."
-    limits = "Paid. Its terms bar automated use, so you search in your own browser"
+    sites = ("ancestry", "fold3")
+    rules = "Its terms bar AI, bots and scrapers and allow accounts to be suspended or closed"
     website = "https://www.ancestry.com/search/"
     order = 70
     records = (*VITAL, "obituary")
@@ -104,7 +164,8 @@ class NewspapersCom(Paid):
     id = "newspapers-com"
     name = "Newspapers.com"
     about = "Newspaper pages, including the years after 1963 that free sources lack."
-    limits = "Paid. Its terms bar automated and AI access, so its clippings are kept from the model"
+    sites = ("newspapers",)
+    rules = "It is under Ancestry's terms, which bar AI, bots and scrapers and allow accounts to be suspended or closed"
     website = "https://www.newspapers.com/search/"
     order = 80
     records = ("marriage", "death", "burial", "obituary")
@@ -121,7 +182,9 @@ class MyHeritage(Paid):
     id = "myheritage"
     name = "MyHeritage"
     about = "Records and trees, strongest for families with European roots."
-    limits = "Paid. No public connection for programs"
+    sites = ("myheritage", "geni")
+    rules = ("Its terms bar AI agents and bots, and say a breach means immediate closing of your account and possible "
+             "legal action")
     website = "https://www.myheritage.com/research"
     order = 90
     records = VITAL
@@ -132,3 +195,160 @@ class MyHeritage(Paid):
                         (("fn", person.given), ("ln", person.surname)) if text)
         return self.website + "?" + urlencode({"action": "query", "formId": "master", "formMode": 1,
                                                "qname": f"Name {name}", "qevents": "List"})
+
+
+class Abroad(Assisted):
+    """A free site for one country, prepared only for people with a place there."""
+
+    places: tuple[str, ...] = ()
+    years: tuple[int, int] = (1500, 2100)
+    why = "Birth, marriage and church records there usually name both parents."
+
+    def applies(self, person: Known) -> str:
+        from .world import countries
+
+        born = person.birth_year or person.birth_guess
+        fits = born is None or self.years[0] <= born <= self.years[1]
+        named = person.given and person.surname and set(self.places) & set(countries(person.places))
+        return self.why if named and fits else ""
+
+    def covers(self, person: Known) -> bool:
+        return bool(self.applies(person))
+
+
+class IrishGenealogy(Abroad):
+    id = "irish-genealogy"
+    name = "Irish Genealogy"
+    about = "Irish civil and church records with free page images, run by the Irish government."
+    website = "https://www.irishgenealogy.ie/"
+    places = ("ireland",)
+    order = 21
+    records = ("birth", "baptism", "marriage", "death", "burial")
+
+
+class IrishCensus(Abroad):
+    id = "irish-census"
+    name = "Irish census 1901 and 1911"
+    about = "Free household forms from the National Archives of Ireland, which list children with their parents."
+    website = "https://nationalarchives.ie/collections/search-the-census/"
+    places = ("ireland",)
+    years = (1882, 1911)
+    why = "They were probably a child at home in 1901 or 1911."
+    order = 22
+    records = ("census",)
+
+
+class FreeReg(Abroad):
+    id = "freereg"
+    name = "FreeREG"
+    about = "Baptisms, marriages and burials from UK parish registers, typed in by volunteers."
+    website = "https://www.freereg.org.uk/"
+    places = ("england", "wales", "scotland")
+    years = (1530, 1900)
+    order = 23
+    records = ("baptism", "marriage", "burial")
+
+
+class FreeBmd(Abroad):
+    id = "freebmd"
+    name = "FreeBMD"
+    about = "The index of births, marriages and deaths in England and Wales from 1837."
+    limits = "Its terms allow searches only by hand, so type the names in yourself"
+    website = "https://www.freebmd.org.uk/search"
+    places = ("england", "wales")
+    years = (1837, 1995)
+    why = "From 1911 its birth index gives the mother's maiden name, and it leads to the certificate."
+    order = 24
+    records = ("birth", "marriage", "death")
+
+
+class LibraryCanada(Abroad):
+    id = "library-canada"
+    name = "Library and Archives Canada"
+    about = "Free Canadian censuses, immigration, land and military records."
+    website = "https://library-archives.canada.ca/eng/collection/research-help/genealogy-family-history"
+    places = ("canada",)
+    why = "Its censuses list children with their parents."
+    order = 25
+    records = ("census", "military", "immigration")
+
+
+class Antenati(Abroad):
+    id = "antenati"
+    name = "Antenati"
+    about = "Free images of Italian birth, marriage and death registers from the state archives."
+    website = "https://antenati.cultura.gov.it/"
+    places = ("italy",)
+    years = (1800, 1945)
+    order = 26
+    records = ("birth", "marriage", "death")
+
+
+class Matricula(Abroad):
+    id = "matricula"
+    name = "Matricula"
+    about = "Free images of church books from Germany, Austria and neighboring countries."
+    limits = "Has no name index, so you need the parish"
+    website = "https://data.matricula-online.eu/en/"
+    places = ("germany", "austria")
+    years = (1550, 1940)
+    order = 27
+    records = ("baptism", "marriage", "burial")
+
+
+class Geneteka(Abroad):
+    id = "geneteka"
+    name = "Geneteka"
+    about = "A free index of Polish parish and civil registers, made by volunteers."
+    website = "https://geneteka.genealodzy.pl/"
+    places = ("poland",)
+    years = (1600, 1940)
+    order = 28
+    records = ("birth", "baptism", "marriage", "death")
+
+
+class Digitalarkivet(Abroad):
+    id = "digitalarkivet"
+    name = "Digitalarkivet"
+    about = "Free Norwegian church books and censuses from the national archives."
+    website = "https://www.digitalarkivet.no/en/"
+    places = ("norway",)
+    order = 29
+    records = ("birth", "baptism", "marriage", "burial", "census")
+
+
+class PassengerLists(Abroad):
+    id = "ellis-island"
+    name = "Statue of Liberty passenger lists"
+    about = "Arrivals in New York from 1820 to 1957. Later lists name a relative left behind, often a parent."
+    limits = "Free account"
+    cost = "free"
+    website = "https://heritage.statueofliberty.org/passenger"
+    places = ("ireland", "england", "wales", "scotland", "italy", "germany", "austria", "poland", "norway",
+              "netherlands", "belgium")
+    years = (1840, 1945)
+    why = "If they came through New York from 1907 on, the list may name a parent left behind."
+    order = 36
+    records = ("immigration",)
+
+
+class OldFulton(Assisted):
+    id = "old-fulton"
+    name = "Old Fulton New York Postcards"
+    about = "Millions of free newspaper pages, mostly from New York, including years after 1963."
+    website = "https://www.fultonhistory.com/Fulton.html"
+    order = 41
+    records = ("marriage", "death", "burial", "obituary")
+
+    def applies(self, person: Known) -> str:
+        died = person.death_year
+        near = any("new york" in fold(p) for p in person.places)
+        return "An obituary often names the parents, or brothers and sisters who lead to them." \
+            if near and died and 1830 <= died <= 2010 and person.surname else ""
+
+    def covers(self, person: Known) -> bool:
+        return any("new york" in fold(p) for p in person.places)
+
+
+FREE = (IrishGenealogy, IrishCensus, FreeReg, FreeBmd, LibraryCanada, Antenati, Matricula, Geneteka, Digitalarkivet,
+        PassengerLists, OldFulton)

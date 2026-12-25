@@ -53,7 +53,7 @@ export async function oneCase(id) {
     ["Your decision", decided ? "Approved" : open.length ? "Needed" : "None yet", decided]];
   return [h("p", {}, h("a", { href: "#/cases" }, "Back to cases")),
     h("h1", {}, `Who were the parents of ${c.name}?`),
-    h("p", { class: "soft" }, [c.life, c.maybe_living && "May be living, so not searched for online"].filter(Boolean).join(" · "), " ", h("a", { href: `#/person/${id}` }, "Open the person")),
+    h("p", { class: "soft" }, [c.life, c.off_limits ? "May be living, so not searched for online" : c.maybe_living && "May be living. You allowed research"].filter(Boolean).join(" · "), " ", h("a", { href: `#/person/${id}` }, "Open the person")),
     h("ol", { class: "stages" }, stages.map(([name, text, done]) => h("li", { class: done ? "done" : "" }, h("strong", {}, name), h("span", { class: "soft small" }, text)))),
     c.research?.reason && h("p", { class: "note" }, c.research.reason),
     c.claims.length ? c.claims.map(claim) : h("p", { class: "soft" }, "No one has testified yet."),

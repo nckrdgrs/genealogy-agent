@@ -1,0 +1,233 @@
+"""Opening ordinary web pages: safely, politely, and turned into plain text."""
+
+from __future__ import annotations
+
+import ipaddress
+import re
+import socket
+from collections.abc import Callable
+from contextlib import nullcontext
+from dataclasses import dataclass, field
+from html.parser import HTMLParser
+from urllib.parse import urldefrag, urljoin, urlsplit
+from urllib.robotparser import RobotFileParser
+
+import httpx
+import pypdfium2 as pdfium
+
+from .base import MAX_BYTES, USER_AGENT, Http, SourceError
+
+_SKIP = {"script", "style", "noscript", "template", "svg", "head"}
+_BLOCK = {"p", "div", "br", "li", "tr", "table", "section", "article", "h1", "h2", "h3", "h4", "h5", "h6", "dt", "dd",
+          "ul", "ol", "header", "footer", "blockquote", "pre"}
+_LOGIN = re.compile(r"/(log-?in|sign-?in|auth|sso|oauth2?|account/login|captcha)\b", re.I)
+_CHALLENGE = re.compile(r"cf-challenge|cf_chl_|captcha-delivery|<title>\s*(just a moment|access denied"
+                        r"|attention required|are you a robot)", re.I)
+PDF_PAGES = 400
+
+
+class TurnedAway(SourceError):
+    """The site asked for a sign-in or a puzzle, or refused outright. The agent never tries to get past that."""
+
+    def __init__(self, host: str) -> None:
+        super().__init__(f"{host} turned the agent away or asked for a sign-in.", permanent=True)
+
+
+@dataclass
+class Page:
+    url: str
+    mime: str
+    body: bytes
+    charset: str = ""
+    title: str = ""
+    text: str = ""
+    links: list[tuple[str, str]] = field(default_factory=list)  # address, words
+
+
+class _Text(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self.links: list[tuple[str, str]] = []
+        self.title = ""
+        self._skip: list[str] = []
+        self._in_title = False
+        self._link: tuple[str, list[str]] | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "title":
+            self._in_title = not self.title
+        elif tag == "body":
+            self._skip.clear()  # a head that was never closed
+        elif tag in _SKIP:
+            self._skip.append(tag)
+        elif tag == "a":
+            self._link = (dict(attrs).get("href") or "", [])
+        if tag in _BLOCK:
+            self.parts.append("\n")
+        elif tag in ("td", "th"):
+            self.parts.append(" ")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "title":
+            self._in_title = False
+        elif tag in self._skip:
+            del self._skip[self._skip.index(tag):]
+        elif tag == "a" and self._link:
+            self.links.append((self._link[0], " ".join("".join(self._link[1]).split())))
+            self._link = None
+        if tag in _BLOCK:
+            self.parts.append("\n")
+
+    def handle_data(self, data: str) -> None:
+        if self._in_title:
+            self.title += data
+        elif not self._skip:
+            self.parts.append(data)
+            if self._link:
+                self._link[1].append(data)
+
+
+def parse(page: Page) -> Page:
+    """Fill in the title, text and links of an HTML page."""
+    for charset in (page.charset, "utf-8", "cp1252"):
+        try:
+            source = page.body.decode(charset) if charset else None
+        except (LookupError, UnicodeDecodeError):
+            source = None
+        if source is not None:
+            break
+    else:
+        source = page.body.decode("utf-8", "replace")
+    reader = _Text()
+    reader.feed(source)
+    reader.close()
+    lines = (" ".join(line.split()) for line in "".join(reader.parts).splitlines())
+    page.text = "\n".join(line for line in lines if line)
+    page.title = " ".join(reader.title.split())[:200]
+    for address, label in reader.links:
+        try:
+            target = urldefrag(urljoin(page.url, address.strip())).url
+        except ValueError:
+            continue
+        if target.startswith(("http://", "https://")):
+            page.links.append((target, label))
+    return page
+
+
+def public(url: str) -> None:
+    """Refuse addresses on this computer or the home network, which a search result must never reach."""
+    try:
+        parts = urlsplit(url)
+        host, port = parts.hostname or "", parts.port or (443 if parts.scheme == "https" else 80)
+    except ValueError as exc:
+        raise SourceError("That is not a web address.", permanent=True) from exc
+    if parts.scheme not in ("http", "https") or not host or port not in (80, 443):
+        raise SourceError("That is not an ordinary web address.", permanent=True)
+    try:
+        found = {str(x[4][0]) for x in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)}
+    except (OSError, UnicodeError) as exc:
+        raise SourceError(f"{host} could not be found.", permanent=True) from exc
+    for address in found:
+        ip = ipaddress.ip_address(address.split("%")[0])
+        ip = getattr(ip, "ipv4_mapped", None) or ip
+        if not ip.is_global or ip.is_multicast:
+            raise SourceError(f"{host} is on a private network, so it was not opened.", permanent=True)
+
+
+def open_page(http: Http, url: str, allowed: Callable[[str], None]) -> Page:
+    """Download one page. ``allowed`` sees every address first, redirects included, and raises to refuse it.
+
+    One bad page says nothing about the others, so every failure here is permanent for that page alone.
+    """
+    with http.watch(f"GET {url}") if http.watch else nullcontext() as action:
+        page = _open(http, url, allowed)
+        if action:
+            action.detail = f"{len(page.body) / 1024:,.0f} KB"
+        return page
+
+
+def _open(http: Http, url: str, allowed: Callable[[str], None]) -> Page:
+    for _ in range(6):
+        allowed(url)
+        host = urlsplit(url).hostname or ""
+        try:
+            with (httpx.Client(timeout=45, follow_redirects=False, transport=http.transport,
+                               headers={"User-Agent": USER_AGENT, "Accept": "text/html,application/pdf,text/plain"})
+                  as client, client.stream("GET", url) as r):
+                if r.is_redirect:
+                    url = urljoin(url, r.headers["location"])
+                    if _LOGIN.search(urlsplit(url).path):
+                        raise TurnedAway(host)
+                    continue
+                if r.status_code in (401, 403, 407, 429, 451):
+                    raise TurnedAway(host)
+                body = bytearray()
+                for chunk in r.iter_bytes():
+                    body += chunk
+                    if len(body) > MAX_BYTES:
+                        raise SourceError(f"The page on {host} is too large.", permanent=True)
+                if _CHALLENGE.search(bytes(body[:200_000]).decode("latin-1")):
+                    raise TurnedAway(host)
+                if r.status_code != 200:
+                    raise SourceError(f"{host} answered with error {r.status_code}.", permanent=True)
+                mime = r.headers.get("content-type", "").split(";")[0].strip().lower()
+                page = Page(str(r.url), mime, bytes(body), r.charset_encoding or "")
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
+            raise SourceError(f"{host} could not be opened ({type(exc).__name__}).", permanent=True) from exc
+        if page.body.startswith(b"%PDF"):
+            page.mime = "application/pdf"
+            page.text = _pdf_text(page.body)
+        elif mime in ("text/html", "application/xhtml+xml", "") or page.body.lstrip()[:1] == b"<":
+            page.mime = "text/html"
+            parse(page)
+        elif mime == "text/plain":
+            page.text = page.body.decode(page.charset or "utf-8", "replace")
+        return page
+    raise SourceError("The address redirects too many times.", permanent=True)
+
+
+def _pdf_text(body: bytes) -> str:
+    try:
+        with pdfium.PdfDocument(body) as pdf:
+            return "\n".join(pdf[n].get_textpage().get_text_range() for n in range(min(len(pdf), PDF_PAGES)))
+    except pdfium.PdfiumError as exc:
+        raise SourceError("This PDF is damaged or locked.", permanent=True) from exc
+
+
+class Robots:
+    """What each site's robots.txt lets programs open. Remembered while the app runs."""
+
+    def __init__(self, http: Http) -> None:
+        self.http = http
+        self._known: dict[str, RobotFileParser] = {}
+
+    def check(self, url: str) -> None:
+        parts = urlsplit(url)
+        site = f"{parts.scheme}://{parts.netloc}"
+        if site not in self._known:
+            if len(self._known) > 500:
+                self._known.clear()
+            self._known[site] = self._read(site)
+        if not self._known[site].can_fetch(USER_AGENT, url):
+            raise SourceError(f"{parts.hostname} asks programs not to open this page.", permanent=True)
+
+    def _read(self, site: str) -> RobotFileParser:
+        rules = RobotFileParser()
+        try:
+            address = f"{site}/robots.txt"
+            for _ in range(4):
+                public(address)
+                with httpx.Client(timeout=20, transport=self.http.transport,
+                                  headers={"User-Agent": USER_AGENT}) as client:
+                    r = client.get(address)
+                if not r.is_redirect:
+                    break
+                address = urljoin(address, r.headers["location"])
+        except httpx.HTTPError as exc:
+            raise SourceError(f"{urlsplit(site).hostname} could not be reached.", permanent=True) from exc
+        if r.status_code >= 500 or r.status_code == 429:
+            raise SourceError(f"{urlsplit(site).hostname} is not answering properly.", permanent=True)
+        html = r.text.lstrip()[:1] == "<"
+        rules.parse(r.text.splitlines() if r.status_code == 200 and not html else [])
+        return rules
