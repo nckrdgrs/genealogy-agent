@@ -137,8 +137,8 @@ def test_the_tree_page_gets_the_relatives_around_the_ancestors(app: TestClient) 
     edith = add(app, did, people(app, did)["Edith"])["person_id"]
     lone = ok(app.post("/api/trees", json={"person": {"given": "Someone Else"}, "activate": False}))["person_id"]
     shown = ok(app.get("/api/tree/1"))
-    walter = shown["slots"][1]["person_id"]
-    assert {r["person_id"] for r in shown["relatives"]} == {susan, edith} and lone not in {robert, susan, edith}
+    walter = shown["links"][0]["a"]
+    assert {p["id"] for p in shown["people"]} == {robert, walter, susan, edith} and lone not in {robert, susan, edith}
     assert {(k["a"], k["b"]) for k in shown["links"]} == {(walter, robert), (walter, susan)}
     assert [{k["a"], k["b"]} for k in shown["kin"]] == [{walter, edith}]
 
@@ -213,3 +213,49 @@ def test_relationships_from_before_the_upgrade_are_kept(tmp_path: Path) -> None:
     assert json.dumps(kept) == json.dumps({"id": 7, "reading_id": 1, "a_id": 1, "type": "parent_of", "b_id": 2,
                                            "stated": 1, "quote": "B, son of A", "quote_ok": 1})
     assert db.all("PRAGMA foreign_key_check") == [] and db.all("SELECT * FROM artifact_person") == []
+
+
+def test_relatives_are_added_from_the_tree(app: TestClient) -> None:
+    robert = begin(app)
+
+    def put(given: str, sex: str, *relations: tuple[str, int]) -> int:
+        person = {"given": given, "surname": "Hawthorne", "sex": sex}
+        return ok(app.post("/api/people", json={"person": person, "relations": [
+            {"type": t, "person_id": i} for t, i in relations]}))["person_id"]
+
+    father, mother = put("Walter", "M", ("parent_of", robert)), put("Clara", "F", ("parent_of", robert))
+    wife = put("Helen", "F", ("spouse_of", robert))
+    child = put("Avery", "", ("child_of", robert), ("child_of", wife))
+    sister = put("Susan", "F", ("sibling_of", robert))
+    shown = ok(app.get("/api/tree/1"))
+    assert {(k["a"], k["b"], k["role"]) for k in shown["links"]} == {
+        (father, robert, "father"), (mother, robert, "mother"), (father, sister, "father"), (mother, sister, "mother"),
+        (robert, child, "father"), (wife, child, "mother")}
+    assert {frozenset((c["a"], c["b"])) for c in shown["couples"]} == {
+        frozenset((father, mother)), frozenset((robert, wife))}
+    # Looking from the wife, her husband's parents are out of view, and the screen can say so.
+    away = {p["id"]: p["beyond"] for p in ok(app.get(f"/api/tree/1?person_id={wife}"))["people"]}
+    assert away == {wife: False, child: False, robert: True}
+    people_before = ok(app.get("/api/people"))["total"]
+    again = app.post("/api/people", json={"person": {"given": "Other", "sex": "M"}, "relations": [
+        {"type": "parent_of", "person_id": robert}]})
+    assert again.status_code == 422 and "already has" in again.json()["detail"]
+    assert ok(app.get("/api/people"))["total"] == people_before  # a refused relationship leaves no one behind
+    assert app.post("/api/people", json={"person": {"given": "Nobody"}, "relations": []}).status_code == 422
+
+
+def test_birth_and_death_are_edited_from_the_tree(app: TestClient) -> None:
+    robert, did = begin(app), obituary(app)
+    edit = lambda pid, **v: app.patch(f"/api/person/{pid}", json=v)  # noqa: E731
+    ok(edit(robert, birth_date="1945", birth_place="Millbrook"))
+    ok(edit(robert, birth_date="3 May 1945", birth_place="Millbrook"))
+    page = ok(app.get(f"/api/person/{robert}"))
+    assert [(f["type"], f["date"], f["place"]) for f in page["facts"]] == [("birth", "3 May 1945", "Millbrook")]
+    assert edit(robert, birth_date="long ago").status_code == 422
+    ok(edit(robert, birth_date="", birth_place="", death_date="2001"))
+    page = ok(app.get(f"/api/person/{robert}"))
+    assert [f["type"] for f in page["facts"]] == ["death"] and page["living"] == "no"
+    walter = add(app, did, people(app, did)["Walter"])["person_id"]
+    refused = edit(walter, death_date="1999", given="Wally")
+    assert refused.status_code == 422 and "profile" in refused.json()["detail"]
+    assert ok(app.get(f"/api/person/{walter}"))["given"] == "Walter"
