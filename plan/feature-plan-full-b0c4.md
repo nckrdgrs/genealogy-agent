@@ -1649,7 +1649,7 @@ Records of brothers and sisters count as testimony about the parents, up to prob
   - Details: sibling rows are left out of `_clear`, which both routes to `proven` use. The judge is told which testimony is about a sibling and why it is weaker.
   - Depends on: 3.1
   - Verify: `pytest -q tests/test_judge.py tests/test_court.py` -> all pass
-- [ ] **3.4** File sibling testimony in `genealogy_agent/proposals.py`: `add()`, `refresh()`, `_rivals()`, `_place()`, `details()`, new `_open_claim()`, `welcome()`, `_own()` and `siblings_changed()`
+- [x] **3.4** File sibling testimony in `genealogy_agent/proposals.py`: `add()`, `refresh()`, `_rivals()`, `_place()`, `details()`, new `_open_claim()`, `welcome()`, `_own()` and `siblings_changed()`
   - Details: `add()` takes `sibling=""` and returns 0 if the testimony is not welcome. A sibling's dates and places are never added to the person. A claim resting only on siblings does not count as a rival to one with a record of the person's own, and it leaves the tree when such a rival appears. `siblings_changed(db, child_id, siblings)` drops testimony about anyone whose name is not in `siblings`, and clears `silent` and `unnamed` comparisons so records read earlier are compared again.
   - Depends on: 3.1
   - Verify: `pytest -q` -> all pass. This shows that nothing old broke. Nothing files sibling testimony until 3.5, whose tests cover this step
