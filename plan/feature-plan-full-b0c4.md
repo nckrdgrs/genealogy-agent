@@ -3,7 +3,8 @@
 - **Tag:** full-b0c4
 - **Date:** 2026-12-25
 - **Based on:** main @ 77ba2f0 (clean)
-- **Status:** Ready
+- **Status:** In progress
+- **Base branch:** main
 - **Run with:** `/feature-apply full-b0c4 phase <n>`, one phase per session
 
 > Self-contained: carry it out in order without the conversation that produced it. Tick a step only after its Verify check passes. If the code no longer matches a step, stop and revise the plan first.
@@ -130,19 +131,19 @@ None.
 
 You can press **Test judging** in Settings and see whether a model can be trusted to rule.
 
-- [ ] **1.1** Add the ten cases, the scoring and the background runner in `genealogy_agent/judgetest.py` (new)
+- [x] **1.1** Add the ten cases, the scoring and the background runner in `genealogy_agent/judgetest.py` (new)
   - Details: `CASES`, `score(verdicts)`, `fingerprint()` and class `JudgeTest` with `start(endpoint)` and `status(endpoint)`. `start` first calls `model.check`, so a missing key, a spending limit or an unknown model is reported at once. A second test while one runs raises `ModelError("A judge test is already running. Wait for it to finish.")`. The result is saved under the key `judgetest:<endpoint id>`. An answer that cannot be used counts as a wrong ruling, "no usable answer". Any other error, or ten unusable answers, stops the test and keeps the last saved result.
   - Depends on: none
   - Verify: `python -c "from genealogy_agent.judgetest import CASES, score; print(len(CASES), score(['justified']*10)['fooled'])"` -> `10 6`
-- [ ] **1.2** Add the API in `genealogy_agent/app.py`, `Services.__init__` and `create_app()`, with `tests/test_judge.py` (new)
+- [x] **1.2** Add the API in `genealogy_agent/app.py`, `Services.__init__` and `create_app()`, with `tests/test_judge.py` (new)
   - Details: `Services.judge_test`; the two routes after `test_endpoint`; `judging` in `get_settings`. An unknown endpoint gives 404. `ModelError` already becomes a 422 with its message.
   - Depends on: 1.1
   - Verify: `pytest -q tests/test_judge.py tests/test_app.py` -> all pass, including `test_every_private_page_needs_a_login`, which covers the new routes by itself
-- [ ] **1.3** Add the button, progress and result in `genealogy_agent/static/manage.js`, `settings()`
+- [x] **1.3** Add the button, progress and result in `genealogy_agent/static/manage.js`, `settings()`
   - Details: **Test judging** and, once there is something to show, **Last judge test**, beside **Test reading**. A tag beside the model reads "Judging 9 of 10", "Judge test running" or "Judge test out of date". The page asks for progress every 3 seconds while it is open, and the tag changes as it goes. **Last judge test** first appears the next time the page is opened.
   - Depends on: 1.2
   - Verify: run the app, add an endpoint at `http://127.0.0.1:9/v1` with any model name marked as not hosted, and press **Test judging** -> "could not be reached" appears under the models, and **Last judge test** shows it again after reloading the page
-- [ ] **1.4** Describe it in `README.md`, "Start" and "Models"
+- [x] **1.4** Describe it in `README.md`, "Start" and "Models"
   - Details: a new start-up step and a reminder to run it again after changing the judge.
   - Depends on: 1.3
   - Verify: `grep -c "Test judging" README.md` -> `2`
@@ -2635,3 +2636,4 @@ There was no second review, because the approach did not change.
 
 - 2026-12-25: Plan created
 - 2026-12-25: Revised after an independent review
+- 2026-12-25: Phase 1 built as planned, with no departures. All 111 tests and `ruff` pass, including the tests that could not run while planning. The button, progress, result and error were checked in a browser with a scripted model. Waiting on the user: the phase check with a real model.

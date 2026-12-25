@@ -35,6 +35,7 @@ from .connectors.base import USER_AGENT, SourceError
 from .connectors.census import page_1940
 from .dates import DateParseError, parse_date, years
 from .db import Database, UndoError, now
+from .judgetest import JudgeTest
 from .llm import ModelClient, ModelError
 from .names import full, same_name
 from .reading import Reading, save
@@ -67,6 +68,7 @@ class Services:
         self.actions = ActionLog(self.db)
         self.registry = Registry(self.settings, self.secrets, data / "connectors")
         self.model = ModelClient(self.db, self.settings, self.secrets, self.actions)
+        self.judge_test = JudgeTest(self.db, self.model, self.actions)
         self.agent = Agent(self.db, self.settings, self.library, self.registry, self.model, inbox,
                            self.actions, self.backups)
 
@@ -1040,6 +1042,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         month = datetime.now(UTC).strftime("%Y-%m")
         return {"settings": config.model_dump(exclude={"sources"}), "fixed": s.settings.env.fixed,
                 "keys": {e.id: s.secrets.has(f"endpoint:{e.id}") for e in config.endpoints},
+                "judging": {e.id: s.judge_test.status(e) for e in config.endpoints},
                 "spent": s.model.spent(),
                 "usage": [dict(r) for r in db.all(
                     "SELECT endpoint, model, count(*) AS calls, sum(tokens_in) AS tokens_in, sum(tokens_out) AS "
@@ -1075,6 +1078,21 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     @app.post("/api/endpoint/{eid}/test", dependencies=private)
     def test_endpoint(eid: str) -> dict[str, Any]:
         return modeltest.run(s.model, eid)
+
+    def endpoint(eid: str) -> Any:
+        found = s.settings.get().endpoint(eid)
+        if found is None:
+            raise HTTPException(404, "There is no such endpoint.")
+        return found
+
+    @app.post("/api/endpoint/{eid}/judge-test", dependencies=private)
+    def start_judge_test(eid: str) -> dict[str, Any]:
+        s.judge_test.start(endpoint(eid))
+        return s.judge_test.status(endpoint(eid))
+
+    @app.get("/api/endpoint/{eid}/judge-test", dependencies=private)
+    def judge_test(eid: str) -> dict[str, Any]:
+        return s.judge_test.status(endpoint(eid))
 
     @app.post("/api/password", dependencies=private)
     def change_password(body: Password, request: Request, response: Response) -> dict[str, bool]:

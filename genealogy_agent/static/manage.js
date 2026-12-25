@@ -115,7 +115,7 @@ const PRESETS = {
 };
 
 export async function settings(editing) {
-  const { settings: s, fixed, keys, usage, spent, backups, records } = await api("settings");
+  const { settings: s, fixed, keys, usage, spent, backups, records, judging } = await api("settings");
   const save = async (changes, newKeys = {}) => {
     await api("settings", { method: "PUT", json: { settings: changes, keys: newKeys } });
     toast("Saved.");
@@ -124,13 +124,31 @@ export async function settings(editing) {
   const choices = [["", "None"], ...s.endpoints.map((e) => [e.id, `${e.name} (${e.model})`])];
   const result = h("div", {});
   const used = (id) => [s.reading_endpoint === id && "takes depositions", s.reasoning_endpoint === id && "interrogates", (s.judge_endpoint || s.reasoning_endpoint) === id && "judges"].filter(Boolean).join(", ");
+  // Ten rulings can take a local model many minutes, so the test runs in the app and this only asks how far it is.
+  const tags = Object.fromEntries(s.endpoints.map((e) => [e.id, h("span", {})]));
+  const showJudging = async (e) => {
+    const t = await api(`endpoint/${e.id}/judge-test`);
+    mark(e.id, t);
+    const r = t.result;
+    if (t.running) {
+      result.replaceChildren(h("p", { class: "soft" }, `${e.name} is judging made-up cases: ${t.done} of ${t.total} ruled. You can leave this page.`));
+      setTimeout(() => { if (result.isConnected) showJudging(e).catch((x) => toast(x.message)); }, 3000);
+    } else if (t.error) result.replaceChildren(h("p", { class: "error" }, t.error));
+    else if (r) {
+      result.replaceChildren(h("div", { class: "card" }, h("h3", {}, `${e.name}: ${r.passed} of ${r.total} rulings were right`), h("p", { class: r.good ? "" : "note" }, r.summary),
+        h("ul", {}, r.checks.map((c) => h("li", {}, `${c.ok ? "Right" : "Wrong"}: ${c.label}. Ruled “${c.ruled}”${c.ok ? "" : `, should be “${c.expected}”`}.`)))));
+    }
+  };
+  const mark = (id, { running, result: r }) => tags[id].replaceChildren(...(running ? [h("span", { class: "tag" }, "Judge test running")]
+    : r ? [h("span", { class: `tag ${r.stale ? "" : r.good ? "good" : "bad"}` }, r.stale ? "Judge test out of date" : `Judging ${r.passed} of ${r.total}`)] : []));
+  for (const e of s.endpoints) mark(e.id, judging[e.id]);
   // A setting that .env decides is shown but cannot be changed here.
   const setting = (label, name, attrs) => field(label, name, { ...attrs, disabled: Boolean(fixed[name]), hint: fixed[name] ? `Set by ${fixed[name]} in .env.` : attrs.hint });
   return [h("h1", {}, "Settings"), h("div", { class: "steps" },
     h("section", { class: "card" }, h("h2", {}, "Models"),
       h("p", { class: "soft" }, "Use any model you like. Depositions need one that accepts images. A judge that is a different model from the interrogator gives a more independent ruling."),
       s.endpoints.length ? h("ul", { class: "list" }, s.endpoints.map((e) => h("li", { class: "row between" },
-        h("div", {}, h("strong", {}, e.name), ` ${e.model} `, h("span", { class: "tag" }, e.hosted ? "Hosted" : "Local"),
+        h("div", {}, h("strong", {}, e.name), ` ${e.model} `, h("span", { class: "tag" }, e.hosted ? "Hosted" : "Local"), " ", tags[e.id],
           h("div", { class: "soft small" }, [e.base_url || "api.anthropic.com", used(e.id)].filter(Boolean).join(" · "))),
         h("span", { class: "row" }, act("Test reading", async () => {
           result.replaceChildren(h("p", { class: "soft" }, "Reading two made-up records. A local model can take several minutes."));
@@ -139,7 +157,10 @@ export async function settings(editing) {
             result.replaceChildren(h("div", { class: "card" }, h("h3", {}, `${e.name}: ${r.passed} of ${r.total} checks passed`), h("p", {}, r.summary),
               h("ul", {}, r.checks.map((c) => h("li", {}, `${c.ok ? "Passed" : "Failed"}: ${c.label}`)))));
           } catch (error) { result.replaceChildren(h("p", { class: "error" }, error.message)); }
-        }, { busy: "Testing…" }), e.id === "env" ? h("span", { class: "tag" }, "From .env") : h("a", { class: "button", href: "#/settings/" + e.id }, "Edit"))))) : h("p", { class: "note" }, "No model yet. Artifacts cannot be deposed until you add one."),
+        }, { busy: "Testing…" }), act("Test judging", async () => {
+          await api(`endpoint/${e.id}/judge-test`, { method: "POST" });
+          await showJudging(e);
+        }, { busy: "Starting…" }), judging[e.id].running || judging[e.id].result || judging[e.id].error ? act("Last judge test", () => showJudging(e)) : null, e.id === "env" ? h("span", { class: "tag" }, "From .env") : h("a", { class: "button", href: "#/settings/" + e.id }, "Edit"))))) : h("p", { class: "note" }, "No model yet. Artifacts cannot be deposed until you add one."),
       result,
       h("p", { class: "gap" }, "Add: ", Object.entries({ ollama: "Ollama", openai: "OpenAI", anthropic: "Anthropic", other: "Another endpoint" }).map(([id, name]) =>
         [h("a", { href: "#/settings/new-" + id, class: "button" }, name), " "])),
