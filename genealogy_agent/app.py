@@ -29,6 +29,7 @@ from . import __version__, gedcom, modeltest, proposals, tree
 from .agent import Agent
 from .connectors import Registry
 from .connectors.base import USER_AGENT, SourceError
+from .connectors.census import page_1940
 from .dates import DateParseError, parse_date
 from .db import Database, UndoError, now
 from .documents import MAX_BYTES, DocumentError, Library
@@ -42,7 +43,8 @@ SESSION_DAYS = 30
 FACT_TYPES = ("birth", "baptism", "death", "burial", "residence", "occupation", "immigration", "naturalization",
               "military", "probate")
 # Public record hosts the "add by address" box may download from. Anything else must be uploaded.
-RECORD_HOSTS = ("archives.gov", "loc.gov", "archive.org", "jfklibrary.org", "wikimedia.org")
+RECORD_HOSTS = ("archives.gov", "loc.gov", "archive.org", "jfklibrary.org", "wikimedia.org",
+                "nara-1940-census.s3.us-east-2.amazonaws.com", "nara-1950-census.s3.us-east-2.amazonaws.com")
 
 
 class Services:
@@ -158,6 +160,12 @@ class Typed(BaseModel):
 class Address(BaseModel):
     url: str = Field(max_length=2000)
     title: str = Field("", max_length=200)
+
+
+class CensusPage(BaseModel):
+    state: str = Field(max_length=40)
+    district: str = Field(max_length=20)
+    sheet: str = Field(max_length=10)
 
 
 class Closed(BaseModel):
@@ -597,10 +605,22 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
 
     @app.post("/api/documents/address", dependencies=private)
     def from_address(body: Address) -> dict[str, int]:
-        content, url = download(body.url.strip()), body.url.strip()
-        title = body.title.strip() or Path(urlsplit(url).path).stem or "Record"
-        with db.change("you", "document", f"Added {title} from {urlsplit(url).hostname}") as c:
-            doc, fresh = s.library.add(c, content, title, source=urlsplit(url).hostname or "", url=url)
+        url = body.url.strip()
+        return add_from(download(url), url, body.title.strip() or Path(urlsplit(url).path).stem or "Record")
+
+    @app.post("/api/documents/census", dependencies=private)
+    def from_census(body: CensusPage) -> dict[str, int]:
+        """A 1940 census page, found by the district and sheet the user looked up."""
+        try:
+            title, url = page_1940(body.state, body.district, body.sheet)
+        except SourceError as exc:
+            raise DocumentError(str(exc)) from exc
+        return add_from(download(url), url, title, "National Archives")
+
+    def add_from(content: bytes, url: str, title: str, source: str = "") -> dict[str, int]:
+        source = source or urlsplit(url).hostname or ""
+        with db.change("you", "document", f"Added {title} from {source}", source=source) as c:
+            doc, fresh = s.library.add(c, content, title, source=source, url=url)
             if not fresh:
                 raise DocumentError("This record is already here.")
             c.conn.execute("UPDATE event SET document_id = ? WHERE id = ?", (doc, c.event_id))

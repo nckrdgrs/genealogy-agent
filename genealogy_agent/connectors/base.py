@@ -73,9 +73,9 @@ class Http:
     def get(self, url: str, params: dict[str, Any] | None = None, headers: dict[str, str] | None = None) -> bytes:
         try:
             with (
-                httpx.Client(timeout=45, follow_redirects=True, transport=self.transport,
+                httpx.Client(timeout=75, follow_redirects=True, transport=self.transport,
                              headers={"User-Agent": USER_AGENT, **(headers or {})}) as client,
-                client.stream("GET", url, params=params) as r,
+                client.stream("GET", httpx.URL(url).copy_merge_params(params or {})) as r,
             ):
                 if r.status_code in (404, 410):
                     raise SourceError(f"{self.name} no longer has this item.", permanent=True)

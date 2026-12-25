@@ -7,13 +7,14 @@ import logging
 from pathlib import Path
 
 from ..settings import Secrets, SettingsFile
-from . import assisted, open_sources
+from . import assisted, census, open_sources
 from .base import Connector
 
 log = logging.getLogger(__name__)
 
 BUILT_IN: tuple[type[Connector], ...] = (
-    assisted.OwnPapers, assisted.FamilySearch, assisted.Census1950, assisted.FindAGrave, open_sources.Newspapers,
+    assisted.OwnPapers, assisted.FamilySearch, census.Census1950, census.Census1940,
+    assisted.FindAGrave, open_sources.Newspapers,
     open_sources.NationalArchives, open_sources.WikiTree, open_sources.InternetArchive, assisted.Ancestry,
     assisted.NewspapersCom, assisted.MyHeritage)
 

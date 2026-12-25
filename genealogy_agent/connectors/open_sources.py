@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from typing import Any
+from urllib.parse import quote
 
 from ..documents import passages
 from ..names import fold, full, search_forms
@@ -273,7 +274,14 @@ class InternetArchive(Connector):
 
     def fetch(self, lead: Lead, person: Known) -> Found | None:
         name = lead.external_id
-        text = self.http.get(f"{self.website}download/{name}/{name}_djvu.txt").decode("utf-8", "replace")
+        # The text file is often named after the original scan rather than the item.
+        item = self.http.json(f"{self.website}metadata/{name}")
+        files = item.get("files") if isinstance(item, dict) else None
+        text_file = next((f["name"] for f in files or [] if str(f.get("name", "")).endswith("_djvu.txt")
+                          and f.get("private") != "true"), "")
+        if not text_file:
+            raise SourceError("The text of this book is not open.", permanent=True)
+        text = self.http.get(f"{self.website}download/{name}/{quote(text_file)}").decode("utf-8", "replace")
         near = passages(text, person.names)
         if not near:
             raise SourceError("The person is not named in this book.", permanent=True)

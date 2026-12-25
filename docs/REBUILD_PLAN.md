@@ -62,9 +62,10 @@ Using your login to automate an assisted source could get your account suspended
 | [Library of Congress newspapers](https://www.loc.gov/apis/json-and-yaml/working-within-limits/) | Automatic | Nothing | 20 requests a minute |
 | [WikiTree](https://github.com/wikitree/wikitree-api) | Automatic | Nothing for public profiles | Clues only, never proof |
 | [Internet Archive](https://archive.org/help/aboutsearch.htm) | Automatic | Nothing found to be required | The documented search covers item descriptions, not the text inside books |
-| National Archives [1940](https://www.archives.gov/developer/1940-census) and [1950](https://www.archives.gov/developer/1950-census) census images | Automatic download | The page, found with the 1950 census site's name search | No name index described in the bulk data |
+| National Archives [1950 census](https://www.archives.gov/developer/1950-census) | Automatic search and download | Nothing | Names were read by a computer, so some are garbled |
+| National Archives [1940 census](https://www.archives.gov/developer/1940-census) | Automatic download | The enumeration district and sheet, found with the free FamilySearch index | No name index of its own |
 | [National Archives Catalog](https://www.archives.gov/research/catalog/help/api) | Automatic with a key | A free key | 10,000 queries a month; census name coverage unconfirmed |
-| [Geni](https://www.geni.com/platform/developer/help/terms?version=1) | Needs checking | A developer account | Its terms restrict automated search and stored data |
+| [Geni](https://www.geni.com/platform/developer/help/terms?version=1) | Left out | Nothing | Its terms bar robots and showing one user's data to others, and it holds family trees rather than records |
 | [Ancestry](https://www.ancestry.com/legal/terms.aspx) | Assisted | Your subscription, used in your browser | Terms bar automated use beyond normal human use |
 | [Newspapers.com](https://app.newspapers.com/copyright/) | Assisted | Your subscription, used in your browser | Terms bar bulk or unpermitted automated access, naming AI |
 | [MyHeritage](https://apis.io/providers/myheritage/) | Assisted | Your subscription, used in your browser | Its public connection for programs is reported as retired |

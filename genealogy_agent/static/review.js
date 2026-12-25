@@ -143,6 +143,16 @@ async function record(id) {
     d.status === "new" && !d.readings.length ? (scan(d) || highlighted(d.text, [])) : null];
 }
 
+const census = (done) => h("section", { class: "card" }, h("h2", {}, "Get a 1940 census page"),
+  h("p", { class: "soft" }, "Enter where the family is listed and the page is downloaded from the National Archives. The free FamilySearch index gives the enumeration district and sheet number."),
+  form({ class: "stack" }, async (el) => {
+    await api("documents/census", { method: "POST", json: values(el) });
+    done("Page added. Check that the sheet number at its top right is the one you wanted.");
+  }, h("div", { class: "fields" }, field("State", "state", { required: true, placeholder: "Massachusetts" }),
+    field("Enumeration district", "district", { required: true, placeholder: "11-87" }),
+    field("Sheet", "sheet", { required: true, placeholder: "5B" })),
+  h("button", { type: "submit" }, "Get the page")));
+
 function add(kind) {
   const done = (message) => {
     toast(message);
@@ -150,6 +160,7 @@ function add(kind) {
   };
   return [h("p", {}, h("a", { href: "#/records" }, "Back to records")), h("h1", {}, "Add records"),
     h("div", { class: "steps" },
+      kind === "1940" && census(done),
       kind !== "type" && h("section", { class: "card" }, h("h2", {}, "Upload photos, scans or PDFs"), form({ class: "stack" }, async (el) => {
         const data = new FormData();
         for (const f of el.elements.files.files) data.append("files", f);
@@ -171,6 +182,7 @@ function add(kind) {
           done("Saved. The agent will compare it with the tree.");
         }, extra: h("div", { class: "fields" }, field("Title", "title", { required: true, placeholder: "Death certificate of Thomas Hawthorne" }),
           field("Source", "source", { value: "FamilySearch" }), field("Web address", "url", { type: "url" })) })),
+      kind !== "type" && kind !== "1940" && census(done),
       kind !== "type" && h("section", { class: "card" }, h("h2", {}, "Add from a public archive"),
         h("p", { class: "soft" }, "Paste the address of an image or PDF at the National Archives, Library of Congress, Internet Archive, JFK Library or Wikimedia."),
         form({ class: "stack" }, async (el) => {
