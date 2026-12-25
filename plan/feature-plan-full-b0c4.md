@@ -139,7 +139,7 @@ You can press **Test judging** in Settings and see whether a model can be truste
   - Details: `Services.judge_test`; the two routes after `test_endpoint`; `judging` in `get_settings`. An unknown endpoint gives 404. `ModelError` already becomes a 422 with its message.
   - Depends on: 1.1
   - Verify: `pytest -q tests/test_judge.py tests/test_app.py` -> all pass, including `test_every_private_page_needs_a_login`, which covers the new routes by itself
-- [ ] **1.3** Add the button, progress and result in `genealogy_agent/static/manage.js`, `settings()`
+- [x] **1.3** Add the button, progress and result in `genealogy_agent/static/manage.js`, `settings()`
   - Details: **Test judging** and, once there is something to show, **Last judge test**, beside **Test reading**. A tag beside the model reads "Judging 9 of 10", "Judge test running" or "Judge test out of date". The page asks for progress every 3 seconds while it is open, and the tag changes as it goes. **Last judge test** first appears the next time the page is opened.
   - Depends on: 1.2
   - Verify: run the app, add an endpoint at `http://127.0.0.1:9/v1` with any model name marked as not hosted, and press **Test judging** -> "could not be reached" appears under the models, and **Last judge test** shows it again after reloading the page
