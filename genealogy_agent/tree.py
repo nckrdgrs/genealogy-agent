@@ -1,4 +1,8 @@
-"""Reading the tree: ancestor slots, what is known about a person, and who may be living."""
+"""Trees and the people in them.
+
+People live in one registry shared by every tree. A tree is only a name and a starting person, so someone who belongs
+to two trees is one person, and whatever was learned about them for one tree already serves the other.
+"""
 
 from __future__ import annotations
 
@@ -7,8 +11,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 from .dates import years
-from .db import Change, Database
-from .names import full, same_name
+from .db import Change, Database, insert, now
+from .names import fold, full, same_name
 
 LIVING_SPAN = 110
 GENERATION = 27
@@ -51,9 +55,40 @@ class Known:
         return low if low and low == high else None
 
 
+def active(db: Database) -> Any:
+    """The tree the agent is working on, or None before the first one is made."""
+    return db.one("SELECT * FROM tree WHERE active = 1")
+
+
 def root_id(db: Database) -> int | None:
-    value = db.get("root")
-    return value if value and db.one("SELECT 1 FROM person WHERE id = ?", value) else None
+    tree = active(db)
+    return tree["root_id"] if tree else None
+
+
+def create(c: Change, name: str, root: int | None, *, activate: bool = True) -> int:
+    first = c.conn.execute("SELECT 1 FROM tree").fetchone() is None
+    tree_id = insert(c.conn, "tree", name=name.strip()[:120] or "Untitled tree", root_id=root, created_at=now())
+    if activate or first:
+        set_active(c, tree_id)
+    return tree_id
+
+
+def set_active(c: Change, tree_id: int) -> None:
+    c.conn.execute("UPDATE tree SET active = 0 WHERE active = 1")
+    c.conn.execute("UPDATE tree SET active = 1 WHERE id = ?", (tree_id,))
+
+
+def members(db: Database, root: int | None) -> set[int]:
+    """Everyone in the tree grown from this person: ancestors, all their descendants, and those they had families with.
+    """
+    if root is None:
+        return set()
+    return {r[0] for r in db.all(
+        "WITH RECURSIVE "
+        "up(id) AS (SELECT ? UNION SELECT l.parent_id FROM parent_link l JOIN up ON l.child_id = up.id), "
+        "kin(id) AS (SELECT id FROM up UNION SELECT l.child_id FROM parent_link l JOIN kin ON l.parent_id = kin.id) "
+        "SELECT id FROM kin UNION SELECT c.b_id FROM couple c JOIN kin ON kin.id = c.a_id "
+        "UNION SELECT c.a_id FROM couple c JOIN kin ON kin.id = c.b_id", root)}
 
 
 def parents(db: Database, person_id: int) -> dict[str, Any]:
@@ -145,9 +180,9 @@ class Slot:
         return self.number.bit_length() - 1
 
 
-def slots(db: Database, generations: int) -> list[Slot]:
-    """The starting person and every ancestor place above them."""
-    root = root_id(db)
+def slots(db: Database, generations: int, root: int | None = None) -> list[Slot]:
+    """A person and every ancestor place above them. Starts from the active tree unless told otherwise."""
+    root = root or root_id(db)
     if root is None:
         return []
     result = {1: Slot(1, root, "proven", 0)}
@@ -201,11 +236,30 @@ def find_partner(db: Database, person_id: int, name: tuple[str, str]) -> int | N
     return None
 
 
-def replace_tree(db: Database, c: Change) -> None:
-    """Empty the tree and its research. Uploaded records stay."""
-    for table in ("comparison", "evidence", "lead", "search", "request", "research"):
-        c.conn.execute(f"DELETE FROM {table}")
-    for table in ("fact", "person_name", "couple", "parent_link", "proposal", "person"):
-        c.conn.execute(f"DELETE FROM {table}")
-    c.conn.execute("DELETE FROM change")
-    c.conn.execute("DELETE FROM kv WHERE key = 'root'")
+def find_couple(db: Database, child: Known, father: tuple[str, str], mother: tuple[str, str]) -> tuple[int, int] | None:
+    """The one couple already in the registry who could be these parents, so a second tree joins the first.
+
+    Asks for both full names, including the mother's maiden name, and for the child to fit among their other children.
+    """
+    if not (all(father) and all(mother) and child.birth_year):
+        return None
+    found = []
+    for r in db.all("SELECT f.id AS f, f.given AS fg, f.surname AS fs, m.id AS m, m.given AS mg, m.surname AS ms "
+                    "FROM couple c JOIN person f ON f.id IN (c.a_id, c.b_id) AND f.sex = 'M' "
+                    "JOIN person m ON m.id IN (c.a_id, c.b_id) AND m.sex = 'F'"):
+        if not (r["fg"] and r["mg"] and r["ms"] and same_name(father, (r["fg"], r["fs"]))
+                and same_name(mother, (r["mg"], r["ms"]))):
+            continue
+        siblings = [known(db, x["child_id"]) for x in db.all(
+            "SELECT a.child_id FROM parent_link a JOIN parent_link b ON b.child_id = a.child_id "
+            "WHERE a.parent_id = ? AND b.parent_id = ? AND a.child_id != ?", r["f"], r["m"], child.id)]
+        born = [s.birth_year for s in siblings if s.birth_year]
+        places = {p for s in siblings for p in _localities(s)} & _localities(child)
+        if born and max(abs(b - child.birth_year) for b in born) <= 25 and places:
+            found.append((int(r["f"]), int(r["m"])))
+    return found[0] if len(found) == 1 else None
+
+
+def _localities(person: Known) -> set[str]:
+    """The first part of each place, such as a town, which is where same-name couples usually differ."""
+    return {fold(p.split(",")[0]) for p in person.places if p.strip()} - {""}

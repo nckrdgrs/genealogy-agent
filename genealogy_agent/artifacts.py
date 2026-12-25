@@ -1,0 +1,217 @@
+"""Storing artifacts and turning them into page images or text a model can read.
+
+Files are laid out the way Immich lays out its assets: every artifact has a permanent random assetId, the original
+is kept untouched under that id, and smaller copies made from it sit in a separate folder that can be rebuilt.
+
+    library/originals/ab/cd/abcd….jpg
+    library/thumbs/ab/cd/abcd…_thumbnail.jpg
+    library/thumbs/ab/cd/abcd…_preview_1.jpg
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import re
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import pypdfium2 as pdfium
+from PIL import Image, ImageOps
+
+from .db import Change, Database, now
+
+MAX_BYTES = 60 * 1024 * 1024
+MAX_PAGES = 200
+MAX_TEXT = 60_000
+PAGES_PER_READ = 3
+THUMB_SIDE = 360
+MODEL_SIDE = 2400  # long side sent to a model; enough for census handwriting
+Image.MAX_IMAGE_PIXELS = 250_000_000
+
+
+class ArtifactError(ValueError):
+    pass
+
+
+def sniff(data: bytes) -> str:
+    if data.startswith(b"%PDF"):
+        return "application/pdf"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith(b"\x89PNG"):
+        return "image/png"
+    if data[:4] in (b"II*\0", b"MM\0*"):
+        return "image/tiff"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if data[4:12] in (b"ftypheic", b"ftypheix", b"ftypmif1", b"ftyphevc"):
+        raise ArtifactError("HEIC photos are not supported. Save the photo as JPEG and try again.")
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        text = "\0"
+    if "\0" in text or not text.strip():
+        raise ArtifactError("This file type is not supported. Use JPEG, PNG, TIFF, WebP, PDF or plain text.")
+    return "text/plain"
+
+
+EXTENSION = {"application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/tiff": "tif",
+             "image/webp": "webp", "image/gif": "gif", "text/plain": "txt"}
+
+
+def count_pages(data: bytes, mime: str) -> int:
+    try:
+        if mime == "application/pdf":
+            with pdfium.PdfDocument(data) as pdf:
+                return len(pdf)
+        if mime.startswith("image/"):
+            with Image.open(io.BytesIO(data)) as image:
+                image.load()
+                return getattr(image, "n_frames", 1) if mime == "image/tiff" else 1
+    except Exception as exc:
+        raise ArtifactError("This file is damaged or locked with a password.") from exc
+    return 1
+
+
+def nested(folder: str, asset_id: str, name: str) -> str:
+    """Two levels of folders from the start of the id, so no folder grows huge."""
+    return f"{folder}/{asset_id[:2]}/{asset_id[2:4]}/{name}"
+
+
+def original_path(asset_id: str, mime: str) -> str:
+    return nested("originals", asset_id, f"{asset_id}.{EXTENSION[mime]}")
+
+
+class Library:
+    """Files under /data/library. The checksum of the content collapses duplicates."""
+
+    def __init__(self, db: Database, folder: Path, old: Path | None = None) -> None:
+        self.db, self.folder = db, folder
+        folder.mkdir(parents=True, exist_ok=True)
+        if old and old.is_dir():
+            self._move_in(old)
+
+    def _move_in(self, old: Path) -> None:
+        """Bring files over from the version 2 folder. Safe to stop and repeat at any point."""
+        for a in self.db.all("SELECT * FROM artifact WHERE file NOT LIKE 'originals/%'"):
+            name = original_path(a["asset_id"], a["mime"])
+            source, target = old / a["file"], self.folder / name
+            if source.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                source.replace(target)
+            if target.exists():
+                with self.db.tx() as conn:
+                    conn.execute("UPDATE artifact SET file = ? WHERE id = ?", (name, a["id"]))
+        for folder in [*old.iterdir(), old]:
+            if folder.is_dir() and not any(folder.iterdir()):
+                folder.rmdir()
+
+    def add(self, c: Change, data: bytes, title: str, *, source: str = "", url: str = "", kind: str = "record",
+            ai_allowed: bool = True, mentions_living: bool = False, manual: bool = False,
+            original_name: str = "") -> tuple[int, bool]:
+        """Store a file. Returns its id and whether it is new."""
+        if len(data) > MAX_BYTES:
+            raise ArtifactError(f"Files can be up to {MAX_BYTES // 1024 // 1024} MB.")
+        mime = sniff(data)
+        if mime == "text/plain" and len(data) > MAX_TEXT:
+            raise ArtifactError(f"Text files can be up to {MAX_TEXT // 1000} KB. Keep only the part about the family.")
+        digest = hashlib.sha256(data).hexdigest()
+        existing = self.db.value("SELECT id FROM artifact WHERE sha256 = ?", digest)
+        if existing:
+            return existing, False
+        pages = count_pages(data, mime)
+        if pages > MAX_PAGES:
+            raise ArtifactError(f"This file has {pages} pages. Split it into parts of up to {MAX_PAGES}.")
+        asset_id = str(uuid4())
+        name = original_path(asset_id, mime)
+        self._write(self.folder / name, data)
+        doc_id = c.insert("artifact", asset_id=asset_id, original_name=(original_name or title)[:200], sha256=digest,
+                          file=name, mime=mime, title=title.strip()[:200] or "Untitled",
+                          source=source, url=url, kind=kind, ai_allowed=int(ai_allowed),
+                          mentions_living=int(mentions_living), pages=pages,
+                          status="manual" if manual or not ai_allowed else "new", created_at=now())
+        return doc_id, True
+
+    @staticmethod
+    def _write(path: Path, data: bytes) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        partial = path.with_name(f"{path.name}.{uuid4().hex[:8]}.partial")
+        partial.write_bytes(data)
+        partial.replace(path)
+
+    def delete(self, doc: Any) -> None:
+        """Remove an artifact's original and everything made from it."""
+        (self.folder / doc["file"]).unlink(missing_ok=True)
+        thumbs = (self.folder / nested("thumbs", doc["asset_id"], "x")).parent
+        for path in thumbs.glob(f"{doc['asset_id']}_*"):
+            path.unlink(missing_ok=True)
+
+    def text(self, doc: Any) -> str:
+        return (self.folder / doc["file"]).read_text(encoding="utf-8")
+
+    def _made(self, doc: Any, kind: str, page: int, side: int) -> bytes:
+        path = self.folder / nested("thumbs", doc["asset_id"], f"{doc['asset_id']}_{kind}.jpg")
+        if path.exists():
+            return path.read_bytes()
+        data = self._render(doc, page, side)
+        self._write(path, data)
+        return data
+
+    def thumbnail(self, doc: Any) -> bytes:
+        return self._made(doc, "thumbnail", 1, THUMB_SIDE)
+
+    def page_image(self, doc: Any, page: int) -> bytes:
+        """One page as an upright JPEG, counted from 1."""
+        return self._made(doc, f"preview_{page}", page, MODEL_SIDE)
+
+    def _render(self, doc: Any, page: int, side: int) -> bytes:
+        path, mime = self.folder / doc["file"], doc["mime"]
+        if mime == "application/pdf":
+            with pdfium.PdfDocument(path) as pdf:
+                p = pdf[page - 1]
+                width, height = p.get_size()
+                image = p.render(scale=min(side / max(width, height), 8)).to_pil()
+        else:
+            with Image.open(path) as opened:
+                if page > 1:
+                    opened.seek(page - 1)
+                image = ImageOps.exif_transpose(opened)
+                image.load()
+        if image.mode not in ("RGB", "L"):
+            rgba = image.convert("RGBA")
+            image = Image.new("RGB", rgba.size, "white")
+            image.paste(rgba, mask=rgba.getchannel("A"))
+        image.thumbnail((side, side))
+        out = io.BytesIO()
+        image.convert("RGB").save(out, "JPEG", quality=88)
+        return out.getvalue()
+
+
+def passages(text: str, names: list[tuple[str, str]], *, around: int = 1500, limit: int = 9000) -> str:
+    """The parts of a long page or book near a name, so a model is not sent the whole thing."""
+    patterns = []
+    for given, surname in names:
+        if given.split() and surname:
+            first, last = re.escape(given.split()[0]), re.escape(surname)
+            patterns.append(rf"\b{first}\b[^;,]{{0,25}}\s+{last}\b|\b{last},?\s+{first}\b")
+    if not patterns:
+        return ""
+    spans: list[list[int]] = []
+    for m in re.finditer("|".join(patterns), text, re.I):
+        start, end = max(0, m.start() - around), min(len(text), m.end() + around)
+        if spans and start <= spans[-1][1]:
+            spans[-1][1] = end
+        else:
+            spans.append([start, end])
+    out, used = [], 0
+    for start, end in spans:
+        piece = text[start:end][: limit - used]
+        if len(piece) < 80:
+            break
+        out.append(piece)
+        used += len(piece)
+    return "\n[...]\n".join(out)

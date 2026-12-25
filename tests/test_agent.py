@@ -217,7 +217,7 @@ def test_correcting_a_reading_replaces_what_it_proved(world: World) -> None:
     world.run()
     from genealogy_agent.reading import Reading, save
 
-    reading = world.db.one("SELECT * FROM reading WHERE document_id = ?", doc)
+    reading = world.db.one("SELECT * FROM reading WHERE artifact_id = ?", doc)
     text, fixed = certificate(father="Nehemiah Hawthorne")
     with world.db.change("you", "check", "Checked") as c:
         proposals.withdraw_reading(world.db, c, reading["id"])
@@ -328,7 +328,7 @@ def test_a_model_outage_loses_nothing(world: World) -> None:
     doc = world.record(*certificate())
     world.model.error = ModelError("not reachable", temporary=True)
     world.run()
-    assert world.db.one("SELECT * FROM document WHERE id = ?", doc)["status"] == "new"
+    assert world.db.one("SELECT * FROM artifact WHERE id = ?", doc)["status"] == "new"
     assert world.agent.blockers
     world.model.error = None
     world.time += timedelta(hours=2)
@@ -341,7 +341,7 @@ def test_an_unreadable_record_is_set_aside(world: World) -> None:
     doc = world.record(*certificate())
     world.model.error = ModelError("nonsense")
     world.run()
-    row = world.db.one("SELECT * FROM document WHERE id = ?", doc)
+    row = world.db.one("SELECT * FROM artifact WHERE id = ?", doc)
     assert row["status"] == "failed" and row["attempts"] == 4
 
 
@@ -350,7 +350,7 @@ def test_the_inbox_waits_for_a_file_to_finish_copying(world: World) -> None:
     text, reading = certificate()
     (world.inbox / "death.txt").write_text(text[:20])
     world.run()
-    assert not world.db.one("SELECT 1 FROM document")
+    assert not world.db.one("SELECT 1 FROM artifact")
     (world.inbox / "death.txt").write_text(text)
     world.model.readings.append({"transcription": text, **reading})
     world.run()
@@ -364,7 +364,7 @@ def test_records_no_model_may_see_are_compared_without_one(world: World) -> None
 
     thomas(world)
     text, reading = certificate()
-    with world.db.change("you", "document", "Typed") as c:
+    with world.db.change("you", "artifact", "Typed") as c:
         doc, _ = world.library.add(c, text.encode(), "FamilySearch death record", ai_allowed=False)
         save(c.conn, doc, Reading.model_validate({"transcription": text, **reading}), "you", checked=True)
     world.run()

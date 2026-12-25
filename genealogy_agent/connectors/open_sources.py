@@ -7,7 +7,7 @@ import re
 from typing import Any
 from urllib.parse import quote
 
-from ..documents import passages
+from ..artifacts import passages
 from ..names import fold, full, search_forms
 from ..tree import Known
 from .base import Connector, Credential, Found, Lead, Query, SourceError
@@ -161,6 +161,7 @@ class WikiTree(Connector):
     kind = "clue"
     order = 50
     interval = 3.0
+    same_for_everyone = True
     API = "https://api.wikitree.com/api.php"
     FIELDS = ("Id,Name,FirstName,MiddleName,LastNameAtBirth,LastNameCurrent,Gender,BirthDate,BirthLocation,"
               "DeathDate,DeathLocation,Father,Mother,IsLiving")

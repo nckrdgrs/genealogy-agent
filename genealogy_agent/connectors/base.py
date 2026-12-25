@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -69,13 +71,22 @@ class Http:
     def __init__(self, name: str, transport: httpx.BaseTransport | None = None) -> None:
         self.name = name
         self.transport = transport
+        self.watch: Callable[[str], AbstractContextManager[Any]] | None = None  # the agent's action log
 
     def get(self, url: str, params: dict[str, Any] | None = None, headers: dict[str, str] | None = None) -> bytes:
+        address = httpx.URL(url).copy_merge_params(params or {})
+        with self.watch(f"GET {address}") if self.watch else nullcontext() as action:
+            body = self._get(address, headers)
+            if action:
+                action.detail = f"{len(body) / 1024:,.0f} KB"
+            return body
+
+    def _get(self, address: httpx.URL, headers: dict[str, str] | None) -> bytes:
         try:
             with (
                 httpx.Client(timeout=75, follow_redirects=True, transport=self.transport,
                              headers={"User-Agent": USER_AGENT, **(headers or {})}) as client,
-                client.stream("GET", httpx.URL(url).copy_merge_params(params or {})) as r,
+                client.stream("GET", address) as r,
             ):
                 if r.status_code in (404, 410):
                     raise SourceError(f"{self.name} no longer has this item.", permanent=True)
@@ -117,6 +128,7 @@ class Connector:
     credentials: tuple[Credential, ...] = ()
     interval: float = 5.0  # seconds between requests
     enabled_by_default: bool = True
+    same_for_everyone: bool = False  # True when a lead's content does not depend on who it was found for
     ai_allowed: bool = True  # False keeps this source's records away from every model
 
     def __init__(self, transport: httpx.BaseTransport | None = None) -> None:

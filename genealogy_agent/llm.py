@@ -12,6 +12,7 @@ from typing import Any, Protocol
 import anthropic
 import httpx
 
+from .actions import ActionLog
 from .db import Database, now
 from .settings import Endpoint, Secrets, SettingsFile
 
@@ -130,6 +131,8 @@ def parse_json(text: str) -> dict[str, Any]:
 class Model(Protocol):
     def check(self, purpose: str, *, private: bool = False, endpoint_id: str = "") -> Any: ...
 
+    def name(self, purpose: str) -> str: ...
+
     def ask(self, purpose: str, system: str, prompt: str, images: list[bytes] | None = None,
             *, private: bool = False, endpoint_id: str = "") -> dict[str, Any]: ...
 
@@ -137,8 +140,10 @@ class Model(Protocol):
 class ModelClient:
     """Chooses the endpoint for a job, applies the privacy and spending rules, and records usage."""
 
-    def __init__(self, db: Database, settings: SettingsFile, secrets: Secrets) -> None:
+    def __init__(self, db: Database, settings: SettingsFile, secrets: Secrets,
+                 actions: ActionLog | None = None) -> None:
         self.db, self.settings, self.secrets = db, settings, secrets
+        self.actions = actions or ActionLog(db)
 
     def spent(self) -> float:
         month = datetime.now(UTC).strftime("%Y-%m")
@@ -147,10 +152,11 @@ class ModelClient:
     def check(self, purpose: str, *, private: bool = False, endpoint_id: str = "") -> Endpoint:
         """The endpoint that would be used, or NotAvailable with the reason."""
         s = self.settings.get()
-        chosen = endpoint_id or (s.reading_endpoint if purpose == "read" else s.reasoning_endpoint)
+        chosen = endpoint_id or {"read": s.reading_endpoint, "judge": s.judge_endpoint}.get(purpose) or (
+            "" if purpose == "read" else s.reasoning_endpoint)
         endpoint = s.endpoint(chosen) if chosen else None
         if endpoint is None:
-            job = "reading records" if purpose == "read" else "checking matches"
+            job = {"read": "taking depositions", "judge": "judging"}.get(purpose, "interrogation")
             raise NotAvailable(f"No model is set for {job}. Add one in Settings.")
         if endpoint.hosted:
             if private and s.withhold_living:
@@ -163,13 +169,20 @@ class ModelClient:
                     raise NotAvailable(f"The monthly spending limit of ${s.monthly_limit:.2f} has been reached.")
         return endpoint
 
+    def name(self, purpose: str) -> str:
+        """The model that does a job, for signing its work."""
+        return self.check(purpose).model
+
     def ask(self, purpose: str, system: str, prompt: str, images: list[bytes] | None = None,
             *, private: bool = False, endpoint_id: str = "") -> dict[str, Any]:
         endpoint = self.check(purpose, private=private, endpoint_id=endpoint_id)
         key = self.secrets.get(f"endpoint:{endpoint.id}")
         call = _anthropic if endpoint.provider == "anthropic" else _openai
         for attempt in range(2):
-            reply = call(endpoint, key, system, prompt, images or [])
+            address = endpoint.base_url or "https://api.anthropic.com"
+            with self.actions.run("Request", f"POST {address} · {endpoint.model}") as action:
+                reply = call(endpoint, key, system, prompt, images or [])
+                action.detail = f"{reply.tokens_in:,} tokens in, {reply.tokens_out:,} out"
             cost = (reply.tokens_in * endpoint.price_in + reply.tokens_out * endpoint.price_out) / 1e6
             with self.db.tx() as conn:
                 conn.execute("INSERT INTO usage (at, endpoint, model, purpose, tokens_in, tokens_out, cost) "

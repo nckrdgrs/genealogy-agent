@@ -2,6 +2,13 @@
 
 Status: built as version 2.0.0, December 25, 2026. Phase 0, the model comparison, was skipped at the owner's request, so how well any model reads handwritten records is still unproven. The reading test in Settings is a quick first check.
 
+Version 3.0.0 changed the following, so where this plan differs, the [README](../README.md) is right:
+
+- Each parent link is a court case: discovery, deposition, interrogation, testimony, a ruling by an AI judge with a written justification, then your decision.
+- There can be many trees, one of them active. People and artifacts are shared by all of them.
+- The Review screen became Cases and Artifacts, and Requests became Leads. A live action log shows every request.
+- Environment variables override saved settings at every start, not just the first.
+
 In this plan, "you" means the person running the app.
 
 Rebuild it as a web app that you open in your browser, with a research agent that runs continuously on your own computer, uses whichever AI model you configure, and proves one parent link at a time. The old project had the right values, but it could not do its main job: it had no way to add an ancestor.

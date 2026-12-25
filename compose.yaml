@@ -12,14 +12,31 @@ services:
       - ./secrets:/secrets    # the key that encrypts your saved logins. Back it up apart from ./data.
       - ./inbox:/inbox:ro     # drop scans here and the agent picks them up
     environment:
-      TZ: ${TZ:-UTC}
+      # Defaults live in the program. Anything set in .env arrives here and wins over both the default and whatever was
+      # saved in the browser. Left empty, it changes nothing. See .env.example.
+      TZ: ${TZ:-}
       PUID: ${PUID:-1000}
       PGID: ${PGID:-1000}
       GENEALOGY_HOSTS: ${GENEALOGY_HOSTS:-}
-      # Used on the first start only. Everything can also be set in the browser.
       MODEL_PROVIDER: ${MODEL_PROVIDER:-}
       MODEL_URL: ${MODEL_URL:-}
       MODEL_NAME: ${MODEL_NAME:-}
+      MODEL_API_KEY: ${MODEL_API_KEY:-}
+      MODEL_HOSTED: ${MODEL_HOSTED:-}
+      MODEL_PRICE_IN: ${MODEL_PRICE_IN:-}
+      MODEL_PRICE_OUT: ${MODEL_PRICE_OUT:-}
+      MODEL_MAX_TOKENS: ${MODEL_MAX_TOKENS:-}
+      MODEL_TIMEOUT: ${MODEL_TIMEOUT:-}
+      MONTHLY_LIMIT: ${MONTHLY_LIMIT:-}
+      WITHHOLD_LIVING: ${WITHHOLD_LIVING:-}
+      WORK_FROM: ${WORK_FROM:-}
+      WORK_TO: ${WORK_TO:-}
+      GENERATIONS: ${GENERATIONS:-}
+      RECHECK_DAYS: ${RECHECK_DAYS:-}
+      OPEN_REQUESTS: ${OPEN_REQUESTS:-}
+      SOURCES_ON: ${SOURCES_ON:-}
+      SOURCES_OFF: ${SOURCES_OFF:-}
+      NARA_API_KEY: ${NARA_API_KEY:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"   # lets the app reach Ollama running on this computer
 

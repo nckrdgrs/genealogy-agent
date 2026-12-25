@@ -7,11 +7,11 @@ from typing import Any
 import pytest
 
 from genealogy_agent.agent import Agent
+from genealogy_agent.artifacts import Library
 from genealogy_agent.connectors import Registry
 from genealogy_agent.db import Database, now
-from genealogy_agent.documents import Library
 from genealogy_agent.settings import Secrets, SettingsFile
-from genealogy_agent.tree import link_parent
+from genealogy_agent.tree import create, link_parent
 
 
 class FakeModel:
@@ -21,18 +21,23 @@ class FakeModel:
         self.readings: list[dict[str, Any]] = []
         self.verdict: dict[str, Any] = {"same_person": "yes", "relationship_shown": True, "against": [],
                                         "argument": "The dates and place agree."}
+        self.ruling: dict[str, Any] = {"ruling": "justified", "relies_on": ["T1"], "missing": "",
+                                       "justification": "The record states the parents and fits what was known."}
         self.prompts: list[tuple[str, str, bool]] = []
         self.error: Exception | None = None
 
     def check(self, purpose: str, *, private: bool = False, endpoint_id: str = "") -> None:
         pass
 
+    def name(self, purpose: str) -> str:
+        return "fake-judge"
+
     def ask(self, purpose: str, system: str, prompt: str, images: list[bytes] | None = None, *,
             private: bool = False, endpoint_id: str = "") -> dict[str, Any]:
         self.prompts.append((purpose, prompt, private))
         if self.error:
             raise self.error
-        return self.readings.pop(0) if purpose == "read" else self.verdict
+        return self.readings.pop(0) if purpose == "read" else self.ruling if purpose == "judge" else self.verdict
 
 
 class World:
@@ -41,9 +46,9 @@ class World:
     def __init__(self, folder: Path) -> None:
         self.time = datetime(2026, 1, 1, tzinfo=UTC)
         self.db = Database(folder / "genealogy.sqlite3")
-        self.settings = SettingsFile(folder / "config.yaml")
-        self.secrets = Secrets(self.db, folder / "secrets" / "key")
-        self.library = Library(self.db, folder / "documents")
+        self.settings = SettingsFile(folder / "config.yaml", env={})
+        self.secrets = Secrets(self.db, folder / "secrets" / "key", env={})
+        self.library = Library(self.db, folder / "library")
         self.registry = Registry(self.settings, self.secrets)
         for connector in self.registry.connectors.values():
             connector.enabled_by_default = False
@@ -63,7 +68,8 @@ class World:
             if death:
                 c.insert("fact", person_id=pid, type="death", date=death, status="confirmed")
         if root:
-            self.db.set("root", pid)
+            with self.db.change("you", "tree", "Started") as c:
+                create(c, f"{surname} family", pid)
         return pid
 
     def parent(self, child: int, parent: int, role: str, status: str = "imported") -> None:
@@ -72,7 +78,7 @@ class World:
 
     def record(self, text: str, reading: dict[str, Any], *, title: str = "A record", kind: str = "record") -> int:
         self.model.readings.append({"transcription": text, **reading})
-        with self.db.change("you", "document", f"Uploaded {title}") as c:
+        with self.db.change("you", "artifact", f"Uploaded {title}") as c:
             doc, _ = self.library.add(c, text.encode(), title, kind=kind)
         return doc
 

@@ -74,6 +74,7 @@ CONNECTOR = StateArchive
 
 - A query's `key` identifies it for good. The agent never repeats a key it has finished, so the same search must always give the same key.
 - `Found` takes `text`, or `file` with the bytes of an image or PDF. Return `None` if the agent may only show you the link.
+- Set `same_for_everyone = True` if a lead holds the same content no matter who it was found for, such as a census page. The agent then reuses the artifact instead of fetching it again.
 - Set `kind = "clue"` for family trees and published books. Clues never count as proof.
 - Use `self.http` for requests. It sets a timeout and a size limit, and turns failures into errors the agent waits out. Raise `SourceError` for anything else that goes wrong.
 

@@ -1,11 +1,12 @@
+import { LEAD } from "./cases.js";
 import { act, api, check, field, form, h, outside, plural, toast, values, when } from "./core.js";
 
 const redraw = () => window.dispatchEvent(new Event("redraw"));
 
 // Research trail ------------------------------------------------------------------------------
 
-const KINDS = [["", "Everything"], ["search", "Searches"], ["document", "Records added"], ["reading", "Records read"], ["proposal", "Links proposed"],
-  ["evidence", "More evidence"], ["different", "Ruled out"], ["weak", "Too vague"], ["unnamed", "No parent named"], ["unresolved", "Unresolved"],
+const KINDS = [["", "Everything"], ["search", "Searches"], ["artifact", "Artifacts"], ["reading", "Depositions"], ["proposal", "New claims"],
+  ["evidence", "More testimony"], ["ruling", "Rulings"], ["different", "Ruled out"], ["weak", "Too vague"], ["unnamed", "No parent named"], ["unresolved", "Cold cases"],
   ["approve", "Approved"], ["deny", "Denied"], ["edit", "Your edits"], ["error", "Problems"]];
 
 export async function trail(person = "0", kind = "", source = "") {
@@ -21,8 +22,8 @@ export async function trail(person = "0", kind = "", source = "") {
     list.append(...d.events.map((e) => h("li", { class: "row between" }, h("div", {}, e.message, " ",
       e.undone ? h("span", { class: "tag" }, "Undone") : null,
       h("div", { class: "soft small" }, [when(e.at), { agent: "Agent", you: "You", app: "App" }[e.actor], e.source].filter(Boolean).join(" · "), " ",
-        e.document_id && h("a", { href: `#/records/doc/${e.document_id}` }, "Record"), " ",
-        e.proposal_id && h("a", { href: `#/review/${e.proposal_id}` }, "Link"), " ",
+        e.artifact_id && h("a", { href: `#/artifacts/item/${e.artifact_id}` }, "Artifact"), " ",
+        e.proposal_id && h("a", { href: `#/case/${e.person_id}` }, "Case"), " ",
         e.person && h("a", { href: `#/person/${e.person_id}` }, e.person))),
     e.can_undo ? act("Undo", async () => {
       await api("undo/" + e.id, { method: "POST" });
@@ -40,10 +41,10 @@ export async function trail(person = "0", kind = "", source = "") {
   data.events.length ? list : h("p", { class: "soft" }, "Nothing here yet."), more];
 }
 
-// Requests ------------------------------------------------------------------------------------
+// Leads ---------------------------------------------------------------------------------------
 
-export async function requests() {
-  const { requests: all, leads } = await api("requests");
+export async function leads(which = "active") {
+  const { requests: all, leads: open_, followed } = await api("leads?trees=" + (which === "all" ? "all" : "active"));
   const open = all.filter((r) => r.status === "open");
   const closed = all.filter((r) => r.status !== "open");
   const close = (r, status, message) => async () => {
@@ -51,20 +52,25 @@ export async function requests() {
     toast(message);
     redraw();
   };
-  return [h("h1", {}, "Requests"),
-    h("p", {}, "These sources do not let programs search them, or need papers only you have. Open the prepared search, then bring back what you find. The agent keeps working on other lines meanwhile."),
+  return [h("h1", {}, "Leads"),
+    h("div", { class: "tabs" }, [["active", "Active tree"], ["all", "Every tree"]].map(([id, name]) => h("a", { href: "#/leads/" + id, "aria-current": (which === "all") === (id === "all") ? "page" : null }, name))),
+    h("h2", {}, "For you to investigate"),
+    h("p", {}, "These sources do not let programs search them, or need papers only you have. Open the prepared search, then bring back what you find. The agent keeps working on other cases meanwhile."),
     open.length ? open.map((r) => h("section", { class: "card" }, h("p", { class: "soft" }, r.source_name),
       h("h2", {}, r.title), h("p", {}, r.why), h("pre", { class: "terms" }, r.terms),
       r.limits && h("p", { class: "soft small" }, r.limits + "."),
       h("div", { class: "row" }, outside(r.url, "Open the search", { class: "button main" }),
-        r.source === "census-1940" ? h("a", { class: "button", href: "#/records/add/1940" }, "Get the page") : h("a", { class: "button", href: r.ai_allowed ? "#/records/add" : "#/records/add/type" }, r.ai_allowed ? "Upload what I found" : "Type in what I found"),
+        r.source === "census-1940" ? h("a", { class: "button", href: "#/artifacts/add/1940" }, "Get the page") : h("a", { class: "button", href: r.ai_allowed ? "#/artifacts/add" : "#/artifacts/add/type" }, r.ai_allowed ? "Upload what I found" : "Type in what I found"),
         act("I have added it", close(r, "done", "Thanks. The next search will be prepared.")),
         act("Found nothing", close(r, "nothing", "Noted. This search will not be asked for again."))))) : h("p", { class: "soft" }, "Nothing to look up right now."),
-    leads.length ? h("section", { class: "card" }, h("h2", {}, "Catalog items that might help"),
-      h("p", { class: "soft" }, "The agent found these but may not copy them, or could not read them."),
-      h("ul", { class: "list" }, leads.map((x) => h("li", { class: "row between" }, h("div", {}, outside(x.url, x.title) || x.title,
+    open_.length ? h("section", { class: "card" }, h("h2", {}, "Catalog items that might help"),
+      h("p", { class: "soft" }, "The agent found these but may not copy them, or could not open them."),
+      h("ul", { class: "list" }, open_.map((x) => h("li", { class: "row between" }, h("div", {}, outside(x.url, x.title) || x.title,
         h("div", { class: "soft small" }, `${x.source_name} · for ${x.person}`)),
       act("Dismiss", async () => { await api(`lead/${x.id}/dismiss`, { method: "POST" }); redraw(); }))))) : null,
+    followed.length ? h("section", { class: "card" }, h("h2", {}, "Investigated by the agent"), h("ul", { class: "list" }, followed.map((x) => h("li", { class: "row between" }, h("div", {},
+      x.artifact_id ? h("a", { href: `#/artifacts/item/${x.artifact_id}` }, x.title) : outside(x.url, x.title) || x.title,
+      h("div", { class: "soft small" }, `${x.source_name} · for ${x.person}`)), h("span", { class: `tag ${x.status === "failed" ? "bad" : ""}` }, LEAD[x.status]))))) : null,
     closed.length ? h("details", { class: "card" }, h("summary", {}, `${closed.length} finished`), h("ul", { class: "list gap" }, closed.map((r) =>
       h("li", { class: "row between" }, h("span", {}, `${r.title}, ${r.source_name}`, h("span", { class: "soft small" }, r.status === "done" ? " · Added" : " · Nothing found")),
         act("Reopen", close(r, "open", "Reopened.")))))) : null];
@@ -80,13 +86,13 @@ export async function sources() {
     return h("section", { class: "card" },
       h("div", { class: "row between" }, h("h2", {}, s.name), h("span", { class: `tag ${state[1]}` }, state[0])),
       h("p", {}, s.about), s.limits && h("p", { class: "soft small" }, s.limits + "."),
-      h("p", { class: "soft small" }, [s.kind === "clue" && "Clues only", !s.ai_allowed && "Kept away from models",
+      h("p", { class: "soft small" }, [s.kind === "clue" && "Hearsay only", !s.ai_allowed && "Kept away from models",
         s.mode === "automatic" && `${plural(s.calls, "request")} this month`].filter(Boolean).join(" · ")),
       s.error && h("p", { class: "note" }, s.error),
       s.credentials.length ? form({ class: "stack" }, async (el) => { await set({ credentials: values(el) }); toast("Saved."); redraw(); },
-        s.credentials.map((c) => h("div", {}, field(c.label, c.name, { type: "password", required: true, autocomplete: "off", placeholder: c.saved ? "Saved. Enter a new one to replace it." : "" }),
+        s.credentials.map((c) => h("div", {}, field(c.label, c.name, { type: "password", required: true, disabled: Boolean(c.fixed), hint: c.fixed && `Set by ${c.fixed} in .env.`, autocomplete: "off", placeholder: c.saved ? "Saved. Enter a new one to replace it." : "" }),
           outside(c.help_url, "How to get one", { class: "small" }))), h("button", { type: "submit" }, "Save key")) : null,
-      h("div", { class: "row gap" }, act(s.enabled ? "Turn off" : "Turn on", async () => { await set({ enabled: !s.enabled }); redraw(); }),
+      h("div", { class: "row gap" }, s.fixed ? h("span", { class: "soft small" }, `${s.fixed} in .env decides this.`) : act(s.enabled ? "Turn off" : "Turn on", async () => { await set({ enabled: !s.enabled }); redraw(); }),
         s.mode === "automatic" && !s.missing.length ? act("Test", async () => {
           const r = await api(`source/${s.id}/test`, { method: "POST" });
           toast(r.message);
@@ -95,7 +101,7 @@ export async function sources() {
   const group = (mode) => h("div", { class: "columns" }, all.filter((s) => s.mode === mode).map(card));
   return [h("h1", {}, "Sources"), h("h2", {}, "Searched by the agent"), group("automatic"),
     h("h2", { class: "gap" }, "Searched by you, prepared by the agent"),
-    h("p", { class: "soft" }, "These sites do not permit programs, so a login alone would not unlock them. Turn one on and the agent prepares searches for it under Requests."),
+    h("p", { class: "soft" }, "These sites do not permit programs, so a login alone would not unlock them. Turn one on and the agent prepares searches for it under Leads."),
     group("assisted")];
 }
 
@@ -109,7 +115,7 @@ const PRESETS = {
 };
 
 export async function settings(editing) {
-  const { settings: s, keys, usage, spent, backups } = await api("settings");
+  const { settings: s, fixed, keys, usage, spent, backups } = await api("settings");
   const save = async (changes, newKeys = {}) => {
     await api("settings", { method: "PUT", json: { settings: changes, keys: newKeys } });
     toast("Saved.");
@@ -117,10 +123,12 @@ export async function settings(editing) {
   if (editing) return endpointScreen(editing, s, keys, save);
   const choices = [["", "None"], ...s.endpoints.map((e) => [e.id, `${e.name} (${e.model})`])];
   const result = h("div", {});
-  const used = (id) => [s.reading_endpoint === id && "reads records", s.reasoning_endpoint === id && "checks matches"].filter(Boolean).join(" and ");
+  const used = (id) => [s.reading_endpoint === id && "takes depositions", s.reasoning_endpoint === id && "interrogates", (s.judge_endpoint || s.reasoning_endpoint) === id && "judges"].filter(Boolean).join(", ");
+  // A setting that .env decides is shown but cannot be changed here.
+  const setting = (label, name, attrs) => field(label, name, { ...attrs, disabled: Boolean(fixed[name]), hint: fixed[name] ? `Set by ${fixed[name]} in .env.` : attrs.hint });
   return [h("h1", {}, "Settings"), h("div", { class: "steps" },
     h("section", { class: "card" }, h("h2", {}, "Models"),
-      h("p", { class: "soft" }, "Use any model you like. Reading needs one that accepts images. Checking can use a different one."),
+      h("p", { class: "soft" }, "Use any model you like. Depositions need one that accepts images. A judge that is a different model from the interrogator gives a more independent ruling."),
       s.endpoints.length ? h("ul", { class: "list" }, s.endpoints.map((e) => h("li", { class: "row between" },
         h("div", {}, h("strong", {}, e.name), ` ${e.model} `, h("span", { class: "tag" }, e.hosted ? "Hosted" : "Local"),
           h("div", { class: "soft small" }, [e.base_url || "api.anthropic.com", used(e.id)].filter(Boolean).join(" · "))),
@@ -131,21 +139,23 @@ export async function settings(editing) {
             result.replaceChildren(h("div", { class: "card" }, h("h3", {}, `${e.name}: ${r.passed} of ${r.total} checks passed`), h("p", {}, r.summary),
               h("ul", {}, r.checks.map((c) => h("li", {}, `${c.ok ? "Passed" : "Failed"}: ${c.label}`)))));
           } catch (error) { result.replaceChildren(h("p", { class: "error" }, error.message)); }
-        }, { busy: "Testing…" }), h("a", { class: "button", href: "#/settings/" + e.id }, "Edit"))))) : h("p", { class: "note" }, "No model yet. Records cannot be read until you add one."),
+        }, { busy: "Testing…" }), e.id === "env" ? h("span", { class: "tag" }, "From .env") : h("a", { class: "button", href: "#/settings/" + e.id }, "Edit"))))) : h("p", { class: "note" }, "No model yet. Artifacts cannot be deposed until you add one."),
       result,
       h("p", { class: "gap" }, "Add: ", Object.entries({ ollama: "Ollama", openai: "OpenAI", anthropic: "Anthropic", other: "Another endpoint" }).map(([id, name]) =>
         [h("a", { href: "#/settings/new-" + id, class: "button" }, name), " "])),
       s.endpoints.length ? form({ class: "stack" }, async (el) => { await save(values(el)); redraw(); }, h("div", { class: "fields" },
-        field("Reads records", "reading_endpoint", { value: s.reading_endpoint, options: choices }),
-        field("Checks matches", "reasoning_endpoint", { value: s.reasoning_endpoint, options: choices })), h("button", { type: "submit" }, "Save")) : null),
+        setting("Takes depositions", "reading_endpoint", { value: s.reading_endpoint, options: choices }),
+        setting("Interrogates", "reasoning_endpoint", { value: s.reasoning_endpoint, options: choices }),
+        setting("Judges", "judge_endpoint", { value: s.judge_endpoint, options: [["", "Same as interrogates"], ...choices.slice(1)] })), h("button", { type: "submit" }, "Save")) : null),
     h("section", { class: "card" }, h("h2", {}, "Privacy and spending"),
       h("p", {}, "Hosted models receive the records and family details they are asked about. Local models keep everything on your own network."),
       form({ class: "stack" }, async (el) => {
         const v = values(el);
-        await save({ withhold_living: v.withhold_living, monthly_limit: Number(v.monthly_limit) });
+        await save({ withhold_living: v.withhold_living ?? s.withhold_living, monthly_limit: Number(v.monthly_limit) });
         redraw();
-      }, check("Keep people who may be living from hosted models", "withhold_living", s.withhold_living),
-      h("div", { class: "fields" }, field("Monthly limit for hosted models, in US dollars", "monthly_limit", { type: "number", min: 0, step: "0.01", value: s.monthly_limit, hint: "0 means no limit. One request may go slightly over." })),
+      }, fixed.withhold_living ? h("p", { class: "soft" }, `People who may be living are ${s.withhold_living ? "kept from" : "sent to"} hosted models. Set by ${fixed.withhold_living} in .env.`)
+        : check("Keep people who may be living from hosted models", "withhold_living", s.withhold_living),
+      h("div", { class: "fields" }, setting("Monthly limit for hosted models, in US dollars", "monthly_limit", { type: "number", min: 0, step: "0.01", value: s.monthly_limit, hint: "0 means no limit. One request may go slightly over." })),
       h("p", { class: "soft" }, `Spent this month: $${spent.toFixed(2)}`),
       usage.length ? h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ["Model", "Requests", "Tokens in", "Tokens out", "Cost"].map((t) => h("th", {}, t)))),
         h("tbody", {}, usage.map((u) => h("tr", {}, h("td", {}, u.model), h("td", {}, u.calls), h("td", {}, u.tokens_in.toLocaleString()), h("td", {}, u.tokens_out.toLocaleString()), h("td", {}, `$${u.cost.toFixed(2)}`)))))) : null,
@@ -155,14 +165,18 @@ export async function settings(editing) {
       await save({ timezone: v.timezone, ...Object.fromEntries(["work_from", "work_to", "generations", "recheck_days", "open_requests"].map((k) => [k, Number(v[k])])) });
       redraw();
     }, h("div", { class: "fields" },
-      field("Work from", "work_from", { value: s.work_from, options: [...Array(24).keys()].map((n) => [n, `${String(n).padStart(2, "0")}:00`]) }),
-      field("Work until", "work_to", { value: s.work_to, options: [...Array(24).keys()].map((n) => [n + 1, `${String(n + 1).padStart(2, "0")}:00`]) }),
-      field("Time zone", "timezone", { value: s.timezone, hint: `Yours is ${Intl.DateTimeFormat().resolvedOptions().timeZone}` }),
-      field("Generations to find", "generations", { value: s.generations, options: [1, 2, 3, 4, 5, 6].map((n) => [n, `${n} (${2 ** (n + 1) - 2} ancestors)`]) }),
-      field("Repeat old searches after, in days", "recheck_days", { type: "number", min: 1, max: 365, value: s.recheck_days }),
-      field("Most prepared searches open at once", "open_requests", { type: "number", min: 1, max: 50, value: s.open_requests })),
+      setting("Work from", "work_from", { value: s.work_from, options: [...Array(24).keys()].map((n) => [n, `${String(n).padStart(2, "0")}:00`]) }),
+      setting("Work until", "work_to", { value: s.work_to, options: [...Array(24).keys()].map((n) => [n + 1, `${String(n + 1).padStart(2, "0")}:00`]) }),
+      setting("Time zone", "timezone", { value: s.timezone, hint: `Yours is ${Intl.DateTimeFormat().resolvedOptions().timeZone}` }),
+      setting("Generations to find", "generations", { value: s.generations, options: [1, 2, 3, 4, 5, 6].map((n) => [n, `${n} (${2 ** (n + 1) - 2} ancestors)`]) }),
+      setting("Repeat old searches after, in days", "recheck_days", { type: "number", min: 1, max: 365, value: s.recheck_days }),
+      setting("Most prepared searches open at once", "open_requests", { type: "number", min: 1, max: 50, value: s.open_requests })),
     h("button", { type: "submit" }, "Save"))),
-    h("section", { class: "card" }, h("h2", {}, "Backups"), h("p", { class: "soft" }, "The tree and research are backed up daily to the backups folder. Uploaded files are not in these backups, so copy the whole data folder now and then."),
+    h("section", { class: "card" }, h("h2", {}, "Appearance"), field("Theme", "theme", { value: document.documentElement.dataset.theme, options: [["dark", "Dark"], ["light", "Light"]], onchange: (e) => {
+      localStorage.setItem("theme", e.target.value);
+      document.documentElement.dataset.theme = e.target.value;
+    } })),
+    h("section", { class: "card" }, h("h2", {}, "Backups"), h("p", { class: "soft" }, "Trees, people and research are backed up daily to the backups folder. Uploaded files are not in these backups, so copy the whole data folder now and then."),
       act("Back up now", async () => { await api("backup", { method: "POST" }); toast("Backed up."); redraw(); }),
       backups.length ? h("details", { class: "gap" }, h("summary", {}, plural(backups.length, "backup")), h("ul", { class: "gap" }, backups.map((b) =>
         h("li", {}, h("a", { href: "/api/backup/" + encodeURIComponent(b.name) }, b.name), ` ${(b.size / 1e6).toFixed(1)} MB`)))) : null),
@@ -202,7 +216,7 @@ function endpointScreen(editing, s, keys, save) {
       field("Longest answer, in tokens", "max_tokens", { type: "number", min: 256, value: e.max_tokens || 16000 }), field("Give up after, in seconds", "timeout", { type: "number", min: 10, max: 3600, value: e.timeout || 600 })),
     h("div", { class: "row" }, h("button", { type: "submit", class: "main" }, "Save"), !preset && act("Remove", async () => {
       if (!confirm(`Remove ${e.name}?`)) return;
-      await save({ endpoints: others, reading_endpoint: s.reading_endpoint === e.id ? "" : s.reading_endpoint, reasoning_endpoint: s.reasoning_endpoint === e.id ? "" : s.reasoning_endpoint });
+      await save({ endpoints: others, reading_endpoint: s.reading_endpoint === e.id ? "" : s.reading_endpoint, reasoning_endpoint: s.reasoning_endpoint === e.id ? "" : s.reasoning_endpoint, judge_endpoint: s.judge_endpoint === e.id ? "" : s.judge_endpoint });
       location.hash = "#/settings";
     }, { class: "danger" })))];
 }
