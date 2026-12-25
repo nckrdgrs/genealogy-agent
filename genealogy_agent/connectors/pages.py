@@ -209,7 +209,8 @@ class Robots:
             if len(self._known) > 500:
                 self._known.clear()
             self._known[site] = self._read(site)
-        if not self._known[site].can_fetch(USER_AGENT, url):
+        # Another name in .env does not set aside a rule that names this app.
+        if not all(self._known[site].can_fetch(name, url) for name in (USER_AGENT, "genealogy-agent")):
             raise SourceError(f"{parts.hostname} asks programs not to open this page.", permanent=True)
 
     def _read(self, site: str) -> RobotFileParser:
