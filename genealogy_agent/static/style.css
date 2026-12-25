@@ -281,3 +281,7 @@ pre.terms { white-space: pre-wrap; font: inherit; background: var(--fill); borde
   #toast { top: auto; bottom: 1.2rem; }
   .compare { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* OCR */
+.bar { width: 100%; height: .5rem; accent-color: var(--accent); }
+.ocr-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .875rem; }

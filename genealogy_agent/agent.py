@@ -161,6 +161,10 @@ class Agent:
             return s.work_from <= hour < s.work_to
         return hour >= s.work_from or hour < s.work_to
 
+    def resting(self) -> bool:
+        """True while the user has paused the work, or outside its hours."""
+        return self.db.get("paused", False) or not self._working_hours()
+
     def _daily_backup(self) -> None:
         last = self.db.get("last_backup")
         if last and self.clock() - datetime.fromisoformat(last) < timedelta(days=1):

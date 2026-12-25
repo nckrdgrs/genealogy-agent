@@ -172,6 +172,7 @@ export function endpointScreen(editing, s, keys, save) {
     h("div", { class: "row" }, h("button", { type: "submit", class: "main" }, "Save"), !preset && act("Remove", async () => {
       if (!confirm(`Remove ${e.name}?`)) return;
       const freed = Object.fromEntries(JOBS.filter(([job]) => s[job].split("/")[0] === e.id).map(([job]) => [job, ""]));
+      if (s.ocr_model.startsWith(e.id + "/")) freed.ocr_model = "";
       await save({ endpoints: s.endpoints.filter((x) => x.id !== e.id), ...freed });
       location.hash = "#/settings";
     }, { class: "danger" })))];

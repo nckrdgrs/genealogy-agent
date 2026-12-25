@@ -69,6 +69,26 @@ For Ollama outside Docker, set `OLLAMA_CONTEXT_LENGTH=16384`. The usual default 
 
 One model can take depositions, another can interrogate, and a third can judge. A judge that differs from the interrogator gives a more independent ruling. Run "Test judging" again after you change the judge. Hosted models have a monthly spending limit, which you set in Settings along with each model's prices. OpenRouter's prices are filled in when you enable a model.
 
+## OCR
+
+OCR is an optional second reader for scans and photos, off by default. An OCR model copies the text of each image by itself, and the artifact's page then shows its copy and points out where a name, age or year differs from the deposition. A difference means one of the two is wrong, so look at the scan. OCR never changes a deposition or a ruling.
+
+Turn it on under Settings, OCR, and choose a model. **Nothing is downloaded until you do both.** The model and the program that runs it ([llama.cpp](https://github.com/ggml-org/llama.cpp), about 25 MB) then go into the `models` volume, not into the image.
+
+| Model | Download | Memory | License | Names right in our test |
+|---|---|---|---|---|
+| LightOnOCR-2 1B | 1.1 GB | 3 GB | Apache 2.0 | 18 of 38 |
+| GLM-OCR | 1.4 GB | 3 GB | MIT | 23 of 38 |
+| Chandra OCR 2 | 3.4 GB | 6 GB | Modified OpenRAIL-M: personal use, research and small companies | 21 of 38 |
+| Churro 3B | 2.8 GB | 4 GB | Qwen Research License: non-commercial research only | 20 of 38 |
+
+The test was one handwritten 1950 census sheet, so small differences mean little. You accept a model's license when you choose it, and it binds you even though this app is MIT.
+
+- **It is slow without a graphics card.** Downloaded models run on the processor, and a census page can take a quarter of an hour or more. The agent carries on with its research meanwhile. OCR keeps to the working hours and stops while the agent is paused.
+- **To use your graphics card,** enable an OCR model on an endpoint of yours, such as `glm-ocr` in Ollama, and choose it from the same list. Nothing is downloaded by the app then. On a Mac this is the only way to use the graphics chip, because Docker cannot reach it.
+- **What it reads:** images that have a deposition you have not checked yet. Records kept away from models are left alone, and the privacy and spending rules apply to a hosted endpoint.
+- **To free the space,** turn OCR off or switch model, then choose **Delete its files**.
+
 ## Sources
 
 Turn each one on or off under Sources. Select a source's name for its key, usage rules and details.
@@ -145,6 +165,8 @@ To add a source, see [docs/CONNECTORS.md](docs/CONNECTORS.md).
 | `secrets` | The key that unlocks your saved API keys. Back it up apart from `data`. |
 | `inbox` | Drop scans here and the agent picks them up. It never changes them. |
 
+OCR models are kept in a Docker volume called `models`. They can be downloaded again, so they are not backed up.
+
 Artifacts are filed by `assetId`, with the original untouched and previews kept apart:
 
 ```
@@ -179,6 +201,8 @@ The backups sit on the same disk as the app, so **copy `data/backups` and `secre
 
 **From version 3.2 to 3.3:** the database changes format at the first start, after a backup. Version 3.2 cannot open it afterwards, so going back needs your copy of `data`.
 
+**From version 3.4 to 3.5:** the database changes format at the first start, after a backup. Version 3.4 cannot open it afterwards, so going back needs your copy of `data`.
+
 ## Settings in a .env file
 
 The defaults are built into the program, so you need no file. To change some, copy the template and remove the `#` in front of the ones you want:
@@ -199,6 +223,7 @@ cp .env.example .env
 | `MODEL_HOSTED` | Whether the privacy and spending rules apply | from the address |
 | `MODEL_PRICE_IN`, `MODEL_PRICE_OUT` | US dollars per million tokens | 0 |
 | `MODEL_MAX_TOKENS`, `MODEL_TIMEOUT` | Longest answer, and seconds to wait | 16000, 600 |
+| `OCR`, `OCR_MODEL` | Turn OCR on, and the model to download: `lightonocr-2`, `glm-ocr`, `chandra-ocr-2` or `churro-3b`. Naming one accepts its license. | false, none |
 | `MONTHLY_LIMIT` | US dollars a month for hosted models | 10 |
 | `WITHHOLD_LIVING` | Keep people who may be living from hosted models | true |
 | `TZ`, `WORK_FROM`, `WORK_TO` | Time zone and working hours | UTC, 0, 24 |

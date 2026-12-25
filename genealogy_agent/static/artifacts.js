@@ -1,6 +1,7 @@
 // Artifacts: every piece of evidence, its deposition, and the people it is linked to.
 import { act, api, check, field, form, h, highlighted, outside, plural, scan, toast, values, when } from "./core.js";
 import { readingForm } from "./reading.js";
+import { ocrReading } from "./ocr.js";
 import { namedPeople } from "./relatives.js";
 
 const redraw = () => window.dispatchEvent(new Event("redraw"));
@@ -59,6 +60,7 @@ async function artifact(id) {
             await api(`artifact/${id}/reading/${r.id}`, { method: "PUT", json: reading });
             after("Saved. Matches built on this record are being worked out again.");
           } }))),
+      ocrReading(d, r),
       r.compared.length ? h("details", { class: "card gap" }, h("summary", {}, "Who it was compared with"),
         h("ul", { class: "gap" }, r.compared.map((c) => h("li", {}, `${c.name}: `, c.outcome === "match" ? "testified" : c.detail)))) : null)),
     d.status === "new" ? h("p", { class: "gap soft" }, "Waiting to be deposed.") : null,
