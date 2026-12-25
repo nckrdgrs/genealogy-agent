@@ -6,13 +6,13 @@ to two trees is one person, and whatever was learned about them for one tree alr
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 
 from .dates import years
 from .db import Change, Database, insert, now
-from .names import fold, full, same_name
+from .names import fold, full, same_name, same_surname
 
 LIVING_SPAN = 110
 GENERATION = 27
@@ -37,6 +37,12 @@ class Known:
     birth_guess: int | None = None
     # Possible parents from clues: given name, surname, year of death. Used to aim searches only.
     hints: list[tuple[str, str, int | None]] = field(default_factory=list)
+    married: list[str] = field(default_factory=list)  # a woman's surnames by marriage, latest first
+
+    def by_surname(self) -> list[Known]:
+        """This person once for each surname to search under. A woman's married names come before her maiden name."""
+        names = {fold(s): s for s in [*self.married, self.surname]}
+        return [replace(self, surname=s) for s in names.values()]
 
     @property
     def name(self) -> str:
@@ -129,12 +135,29 @@ def known(db: Database, person_id: int) -> Known:
         "SELECT p.given, p.surname FROM parent_link l JOIN person p ON p.id = l.child_id "
         "WHERE l.parent_id = ?", person_id)]
     result = Known(person_id, p["given"], p["surname"], p["sex"], names, birth, exact, death, places,
-                   spouses, children)
-    if not result.surname and p["sex"] == "F":
+                   spouses, children, married=married_names(db, p) if p["sex"] == "F" else [])
+    if not result.surname and result.married:
         # Maiden name unknown, so records have to be searched under the married name.
-        result.surname = next((s for _, s in spouses if s), "")
+        result.surname = result.married[0]
     result.birth_guess = result.birth_year or _guess_birth(db, person_id)
     return result
+
+
+def married_names(db: Database, woman: Any) -> list[str]:
+    """Surnames a woman took by marriage, latest marriage first. Empty when only her surname at birth is known."""
+    husbands = db.all(
+        "SELECT p.surname, c.date FROM couple c JOIN person p ON p.id = "
+        "CASE WHEN c.a_id = ?1 THEN c.b_id ELSE c.a_id END "
+        "WHERE (c.a_id = ?1 OR c.b_id = ?1) AND p.sex != 'F' ORDER BY c.id DESC", woman["id"])
+    found = [r["surname"] for r in sorted(husbands, key=lambda r: -(years(r["date"])[0] or 0))]
+    other = db.all("SELECT surname, kind FROM person_name WHERE person_id = ? ORDER BY id DESC", woman["id"])
+    found += [n["surname"] for n in other if n["kind"] == "married"]
+    if not any(found) and woman["surname"]:
+        # A record that used another surname most likely used her married one. A near spelling is only a variant.
+        found = [n["surname"] for n in other if n["kind"] == "as recorded"
+                 and not same_surname(n["surname"], woman["surname"])]
+    names = {fold(s): s for s in found if fold(s) and fold(s) != fold(woman["surname"])}
+    return list(names.values())
 
 
 def _guess_birth(db: Database, person_id: int, depth: int = 0) -> int | None:

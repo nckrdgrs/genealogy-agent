@@ -1,12 +1,15 @@
 // The family as a graph, and where everyone goes on the page. Nothing here touches the screen.
 import { KIN } from "./core.js";
 
-export const W = 212, H = 72, GAP = 28, RISE = 146; // a card, the space between two, and one generation
+export const W = 212, H = 82, GAP = 28, RISE = 156; // a card, the space between two, and one generation
 const MANY = 300; // with more people than this, only the nearest are open at first
 const SAME = new Set(["sibling_of", "half_sibling_of"]);
 const RISES = { step_parent_of: 1, aunt_uncle_of: 1, grandparent_of: 2, step_child_of: -1, niece_nephew_of: -1, grandchild_of: -2 }; // generations above the other person
 const BACK = { step_parent_of: "step_child_of", aunt_uncle_of: "niece_nephew_of", grandparent_of: "grandchild_of" };
 
+// A woman is shown under her married name, with the maiden name below it when both are known.
+export const shown = (p) => p.married || p.name;
+export const maiden = (p) => p.married ? `née ${p.surname}` : "";
 export const generation = (n) => Math.floor(Math.log2(n) + 1e-9);
 
 export function graph(data) {
