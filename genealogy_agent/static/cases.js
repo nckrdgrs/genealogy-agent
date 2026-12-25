@@ -95,7 +95,7 @@ function testify(e, index) {
   const said = [e.father && ["father", e.father], e.mother && ["mother", e.mother]].filter(Boolean).map(([role, p]) => `${role} ${full(p)}`).join(", ");
   return h("details", { class: "testimony", open: index === 0 },
     h("summary", {}, h("span", { class: "testimony-title" }, d.title), h("span", { class: "soft small" }, ` names ${said}`),
-      h("span", { class: "row" }, d.kind === "clue" ? h("span", { class: "tag warn" }, "Hearsay") : tag(HELD[e.verdict]), h("span", { class: "tag" }, e.reading.checked ? "Deposition checked" : "Deposition not checked"))),
+      h("span", { class: "row" }, e.sibling && h("span", { class: "tag" }, `About a sibling, ${e.sibling}`), d.kind === "clue" ? h("span", { class: "tag warn" }, "Hearsay") : tag(HELD[e.verdict]), h("span", { class: "tag" }, e.reading.checked ? "Deposition checked" : "Deposition not checked"))),
     h("p", { class: "soft small" }, [d.source, e.reading.record_type, e.reading.record_date, e.reading.record_place].filter(Boolean).join(" · "), " ", h("a", { href: `#/artifacts/item/${d.id}` }, "Open the artifact"), " ", outside(d.url, "Open the source")),
     h("div", { class: image ? "compare" : "" }, image, words),
     h("div", { class: "columns gap" },
@@ -105,7 +105,7 @@ function testify(e, index) {
     e.interrogation.length || e.opinion ? h("section", {}, h("h4", {}, "Interrogation"),
       e.interrogation.length ? h("dl", { class: "interrogation" }, e.interrogation.flatMap((q) => [h("dt", {}, q.question), h("dd", {}, q.answer, q.quote && h("span", { class: "soft" }, ` “${q.quote}”`))])) : null,
       e.opinion && h("p", {}, e.opinion)) : null,
-    [["Child", e.child], ["Father", e.father], ["Mother", e.mother]].flatMap(([label, p]) => (p?.flags || []).map((f) => h("p", { class: "note small" }, `${label}: ${f}`))));
+    [[e.sibling ? "Sibling" : "Child", e.child], ["Father", e.father], ["Mother", e.mother]].flatMap(([label, p]) => (p?.flags || []).map((f) => h("p", { class: "note small" }, `${label}: ${f}`))));
 }
 
 function decide(p, hearsay) {

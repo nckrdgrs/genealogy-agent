@@ -1657,7 +1657,7 @@ Records of brothers and sisters count as testimony about the parents, up to prob
   - Details: before comparing, `_check_siblings` compares the person's siblings with those saved under the key `siblings:<person id>` and calls `siblings_changed` if they differ. That one place covers the upgrade, new records, edits, approvals, removed links and undo. It ends the step, because it may have removed people from the tree. A record is tried against siblings only when it says nothing of the person's own parents. Siblings are searched for after the person's own searches are spent, and not at all if they may be living. A prepared search for a sibling comes last, from the first assisted source that holds death records, leaving out "Your own papers". A search the person's own plan already has, such as one for books about the surname, is not repeated. A judge outside your network never hears testimony about a sibling who cannot be shown to have died. The same finding about a record is not logged twice.
   - Depends on: 3.2, 3.3, 3.4
   - Verify: `pytest -q` -> all pass, including `test_the_persons_own_certificate_outranks_a_half_sisters` and `test_testimony_comes_and_goes_with_the_link_that_makes_them_siblings`
-- [ ] **3.6** Mark sibling testimony in `genealogy_agent/static/cases.js`, `testify()`
+- [x] **3.6** Mark sibling testimony in `genealogy_agent/static/cases.js`, `testify()`
   - Details: the tag "About a sibling, Abigail Hawthorne", and "Sibling" instead of "Child" on reading warnings.
   - Depends on: 3.4
   - Verify: `cp genealogy_agent/static/cases.js /tmp/cases.mjs && node --check /tmp/cases.mjs` -> no output
