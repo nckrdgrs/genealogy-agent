@@ -34,6 +34,7 @@ class Outcome:
     kind: str  # match, different, weak, unnamed, silent
     detail: str = ""
     match: Match | None = None
+    person: Any = None  # who on the page was taken for this person
 
 
 def birth_years(rp: Any, record_date: str) -> tuple[int | None, int | None, bool]:
@@ -70,6 +71,7 @@ def compare(db: Database, reading: Any, person: Known) -> Outcome:
         if rp["sex"] and person.sex and rp["sex"] != person.sex:
             continue
         outcome = _judge(reading, person, rp, people, relations)
+        outcome.person = rp
         better = rank.index(outcome.kind) - rank.index(best.kind)
         if better > 0 or (better == 0 and outcome.match and best.match
                           and len(outcome.match.supports) > len(best.match.supports)):

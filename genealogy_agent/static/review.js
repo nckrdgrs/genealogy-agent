@@ -31,7 +31,8 @@ function conflict(c) {
     toast(done + " Undo is in the research trail.");
     redraw();
   };
-  const side = (s) => h("li", { class: "row between side-of" }, h("div", {}, h("span", { class: "name" }, s.text), " ", s.claimed && h("span", { class: "tag warn" }, "Claimed"),
+  const favored = (s) => c.advice?.side_id && c.advice.side_kind === s.kind && c.advice.side_id === s.id;
+  const side = (s) => h("li", { class: "row between" }, h("div", {}, h("span", { class: "name" }, s.text), " ", favored(s) && h("span", { class: `tag ${c.pick === "right" ? "good" : "warn"}` }, `Judge: likely ${c.pick}`), " ", s.claimed && h("span", { class: "tag warn" }, "Claimed"),
     s.kind === "fact" && h("div", { class: "soft small" }, s.artifact_id ? h("a", { href: `#/artifacts/item/${s.artifact_id}` }, s.source || "Artifact") : s.source || "No source given", s.quote && ` “${s.quote}”`)),
   h("div", { class: "row" }, s.sibling && act("They are half-siblings", () => settle({ action: "half", kind: s.kind, id: s.id }, "Changed to half-siblings.")), choose(s)));
   const choose = (s) => {
@@ -43,6 +44,7 @@ function conflict(c) {
     return act("This is wrong", () => settle({ action: "wrong", kind: s.kind, id: s.id }, { fact: "Set aside.", sex: "Corrected.", living: "Marked as no longer living." }[s.kind] || "Removed from the tree."), label);
   };
   return h("article", { class: "card" }, h("h3", {}, c.title), people(c.people), h("p", {}, c.detail), h("ul", { class: "list" }, c.sides.map(side)),
+    c.advised && help(c),
     c.pick ? h("div", { class: "gap" },
       c.fact && h("details", {}, h("summary", {}, "None of these is right"), form({ class: "stack gap" }, (el) => settle({ action: "enter", ...values(el) }, "Settled with what you entered."),
         h("div", { class: "fields" }, field("Date", "date", { placeholder: "12 Mar 1842, or abt 1842" }), field("Place", "place", { placeholder: "Town, county, state" })), h("button", { type: "submit" }, "Use this instead"))),
@@ -51,15 +53,39 @@ function conflict(c) {
       : h("a", { class: "button main gap", href: `#/case/${c.case}` }, "Weigh the evidence in the case"));
 }
 
+// What the judge makes of a conflict, other records that speak to it, and what the agent is looking for.
+function help(c) {
+  const a = c.advice;
+  return h("div", { class: "gap" },
+    c.records.length ? [h("h4", {}, "Other records that speak to this"), h("p", { class: "soft small" }, "Check that each is about the right person before you rely on it."), h("ul", { class: "list" }, c.records.map((r) =>
+      h("li", { class: "row between" }, h("div", {}, h("span", { class: "name" }, r.text), " ", r.hearsay && h("span", { class: "tag warn" }, "Hearsay"),
+        h("div", { class: "soft small" }, h("a", { href: `#/artifacts/item/${r.artifact_id}` }, r.title), r.made && `, ${r.made}`, r.quote && ` “${r.quote}”`)),
+      act("Go by this record", async () => {
+        await api(`conflicts/${c.key}/record`, { method: "POST", json: { reading_id: r.reading_id, type: r.type } });
+        toast("Settled by this record. Undo is in the research trail.");
+        redraw();
+      }, { "aria-label": `Go by this record: ${r.title}` }))))] : null,
+    h("h4", { class: "gap" }, "The judge’s advice"),
+    a ? [h("p", {}, !a.side_id && h("strong", {}, "Not sure. "), a.justification), h("div", { class: "row soft small" }, `${a.judge}, ${when(a.created_at)}`, act("Ask again", async () => {
+      await api(`conflicts/${c.key}/advice`, { method: "DELETE" });
+      toast("The judge will weigh it again.");
+      redraw();
+    }, { class: "link" }))]
+      : h("p", { class: "soft" }, c.why_not ? `The judge cannot advise on this. ${c.why_not}` : "The judge has not weighed this yet."),
+    c.looking.length ? [h("h4", { class: "gap" }, "Records that would settle it"), h("ul", {}, c.looking.map((x) => h("li", {}, [x.title, x.years].filter(Boolean).join(", "), x.why && `. ${x.why}`,
+      x.held && h("span", { class: "soft" }, " Not searched for, because they may be living.")))), h("p", { class: "soft small" }, "The agent searches the sources that hold these. Those only you can open are prepared under ", h("a", { href: "#/leads" }, "Leads"), ".")] : null);
+}
+
 // Deductions ----------------------------------------------------------------------------------
 
 export async function deductions(which = "start", limit = 50) {
+  if (which === "estimates") return estimated();
   const everyone = which === "everyone";
   const data = await api(`deductions?about=${everyone ? "everyone" : "start"}&limit=${Number(limit) || 50}`);
   const fills = data.waiting.filter((x) => x.fills), rest = data.waiting.filter((x) => !x.fills);
   return [h("h1", {}, "Deductions"),
     h("p", {}, "If the relationships in your tree are right, these must be true too. Accept each one, or reject it if you know better. A rejection means something it rests on is wrong, so it goes to the conflicts page with everything behind it."),
-    h("div", { class: "tabs" }, [["start", data.start ? `About ${data.start}` : "About the starting person"], ["everyone", "About everyone in the tree"]].map(([id, name]) => h("a", { href: "#/deductions/" + id, "aria-current": everyone === (id === "everyone") ? "page" : null }, name))),
+    tabs(everyone ? "everyone" : "start"),
     fills.length ? h("section", {}, h("h2", { class: "gap" }, "Missing from the tree"), h("p", { class: "soft" }, "Accepting one of these adds it to the tree."), fills.map(deduction)) : null,
     rest.length ? h("section", {}, h("h2", { class: "gap" }, "Relationships"), rest.map(deduction)) : null,
     data.total ? null : h("p", { class: "soft" }, "Nothing is waiting. More conclusions appear as parents, brothers, sisters and couples are confirmed."),
@@ -68,6 +94,19 @@ export async function deductions(which = "start", limit = 50) {
       h("li", { class: "row between" }, h("div", {}, d.text, " ", h("span", { class: `tag ${d.status === "accepted" ? "good" : "bad"}` }, d.status === "accepted" ? "Accepted" : "Rejected"),
         h("div", { class: "soft small" }, [d.premises.join("; "), when(d.decided_at)].join(" · "))),
       d.fills ? h("a", { class: "small", href: "#/trail/0/deduction" }, "Undo in the research trail") : act("Ask again", async () => { await api("deductions/" + d.id, { method: "DELETE" }); redraw(); }))))) : null];
+}
+
+const tabs = (here) => h("div", { class: "tabs" }, [["start", "About the starting person"], ["everyone", "About everyone in the tree"], ["estimates", "Estimated dates"]].map(([id, name]) =>
+  h("a", { href: "#/deductions/" + id, "aria-current": here === id ? "page" : null }, name)));
+
+export const estimate = (x) => h("div", {}, h("strong", {}, `${x.type === "birth" ? "Born" : "Died"} ${x.text}`), " ", h("span", { class: "tag" }, "Estimate"), h("ul", { class: "premises" }, x.reasons.map((r) => h("li", {}, r + "."))));
+
+async function estimated() {
+  const list = await api("estimates");
+  return [h("h1", {}, "Deductions"),
+    h("p", {}, "Likely years for people whose dates are missing, worked out from their family. These are estimates, not facts: they are never stored or used as evidence, and each one goes away once a date is known."),
+    tabs("estimates"),
+    list.length ? h("ul", { class: "list card" }, list.map((p) => h("li", {}, h("a", { class: "name", href: `#/person/${p.personId}` }, p.name), p.estimates.map(estimate)))) : h("p", { class: "soft" }, "Nobody here is missing a date that their family could help with.")];
 }
 
 function deduction(x) {

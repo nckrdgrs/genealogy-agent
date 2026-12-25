@@ -8,7 +8,7 @@ const redraw = () => window.dispatchEvent(new Event("redraw"));
 
 const KINDS = [["", "Everything"], ["search", "Searches"], ["artifact", "Artifacts"], ["reading", "Depositions"], ["proposal", "New claims"],
   ["evidence", "More testimony"], ["ruling", "Rulings"], ["appeal", "Appeals"], ["different", "Ruled out"], ["weak", "Too vague"], ["unnamed", "No parent named"], ["unresolved", "Cold cases"],
-  ["approve", "Approved"], ["deny", "Denied"], ["conflict", "Conflicts settled"], ["deduction", "Deductions"], ["edit", "Your edits"], ["error", "Problems"]];
+  ["approve", "Approved"], ["deny", "Denied"], ["conflict", "Conflicts settled"], ["advice", "Advice on conflicts"], ["deduction", "Deductions"], ["edit", "Your edits"], ["error", "Problems"]];
 
 export async function trail(person = "0", kind = "", source = "") {
   const query = (before = 0) => `trail?person_id=${Number(person) || 0}&kind=${encodeURIComponent(kind === "-" ? "" : kind)}&source=${encodeURIComponent(source)}&before=${before}`;

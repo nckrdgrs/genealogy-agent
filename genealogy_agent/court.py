@@ -247,14 +247,14 @@ def _year(value: Any) -> int | None:
     return int(m[1]) if m else None
 
 
-def _leads(value: Any) -> list[dict[str, Any]]:
+def read_leads(value: Any, people: tuple[str, ...] = WHO) -> list[dict[str, Any]]:
     """The records the judge asked for. Anything not on the lists is dropped, not guessed at."""
     result = []
     for item in value if isinstance(value, list) else []:
         if not isinstance(item, dict):
             continue
         record, who = (str(item.get(k) or "").strip().lower() for k in ("record", "who"))
-        if record not in RECORDS or who not in WHO:
+        if record not in RECORDS or who not in people:
             continue
         low, high = _year(item.get("from")), _year(item.get("to"))
         low, high = low or high, high or low
@@ -283,7 +283,7 @@ def parse(answer: dict[str, Any], heard: int) -> dict[str, Any]:
     return {"verdict": verdict, "justification": justification or "The judge gave no reasons.",
             "deductive": _arguments(answer.get("deductive")), "inductive": _arguments(answer.get("inductive")),
             "missing": str(answer.get("missing") or "").strip()[:600],
-            "leads": _leads(answer.get("leads"))}
+            "leads": read_leads(answer.get("leads"))}
 
 
 def by_rules(rows: list[Any], strength: str, steps: list[dict[str, Any]], why: str) -> dict[str, Any]:

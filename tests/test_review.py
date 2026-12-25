@@ -12,7 +12,7 @@ import pytest
 from conftest import World, certificate
 from fastapi.testclient import TestClient
 
-from genealogy_agent import conflicts, deductions, proposals, tree
+from genealogy_agent import advice, conflicts, deductions, proposals, tree
 from genealogy_agent.app import create_app
 from genealogy_agent.conflicts import dates_differ, places_differ
 from genealogy_agent.db import SCHEMA, Database
@@ -349,3 +349,50 @@ def test_an_edit_from_before_the_upgrade_can_still_be_undone(tmp_path: Path) -> 
     assert db.value("SELECT set_aside FROM fact") == 0
     db.undo(9)
     assert db.all("SELECT * FROM fact") == []
+
+
+def test_a_database_from_before_the_judge_advised_is_upgraded(tmp_path: Path) -> None:
+    path = tmp_path / "genealogy.sqlite3"
+    old = sqlite3.connect(path, isolation_level=None)
+    old.executescript(SCHEMA)
+    old.execute("BEGIN")
+    for number, upgrade in MIGRATIONS:
+        if number > 9:
+            break
+        upgrade(old)
+        old.execute(f"PRAGMA user_version = {number}")
+    old.execute("COMMIT")
+    old.close()
+    db = Database(path)
+    assert db.value("SELECT (SELECT count(*) FROM advice) + (SELECT count(*) FROM witness)") == 0
+
+
+def test_the_conflicts_page_carries_the_advice(app: TestClient) -> None:
+    robert = start(app, birth_date="1841", death_date="1910")
+    fact(app, robert, "birth", "1846")
+    [x] = found(app)
+    assert x["advised"] and x["advice"] is None and x["looking"] == [] and x["records"] == []
+    s = app.app.state.services  # type: ignore[attr-defined]
+    [conflict] = s.agent.review.conflicts()
+    lead = {"record": "death", "who": "P1", "from": 1905, "to": 1912, "place": "Ohio", "why": "It gives his birth."}
+    given = advice.parse({"choice": "S1", "justification": "It is exact.", "leads": [lead]}, conflict)
+    advice.enter(s.db, conflict, advice.case(s.db, conflict).heard, given, "a-model")
+    [x] = found(app)
+    assert (x["advice"]["side_id"], x["advice"]["judge"]) == (x["sides"][0]["id"], "a-model")
+    assert x["looking"][0]["years"] == "1905–1912" and not x["looking"][0]["held"]
+    ok(app.delete(f"/api/conflicts/{x['key']}/advice"))
+    assert found(app)[0]["advice"] is None
+    refused = app.post(f"/api/conflicts/{x['key']}/record", json={"reading_id": 1, "type": "birth"})
+    assert refused.status_code == 422 and "already settled" in refused.text
+
+
+def test_estimates_are_shown_as_estimates(app: TestClient) -> None:
+    robert = start(app, birth_date="1842", death_date="1910")
+    mother = join(app, "Hannah", "F", "parent_of", robert)
+    [e] = [x for x in ok(app.get("/api/estimates")) if x["id"] == mother]
+    assert e["estimates"][0]["text"] == "1797–1826"
+    page = ok(app.get(f"/api/person/{mother}"))
+    assert page["estimates"] == e["estimates"] and page["facts"] == []
+    tree_id = ok(app.get("/api/trees"))[0]["id"]
+    drawn = {p["id"]: p for p in ok(app.get(f"/api/tree/{tree_id}"))["people"]}
+    assert drawn[mother]["estimate"] == "1797–1826" and not drawn[robert].get("estimate")

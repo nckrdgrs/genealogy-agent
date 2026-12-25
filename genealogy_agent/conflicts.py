@@ -107,7 +107,8 @@ def facts_differ(a: Any, b: Any) -> bool:
 def _fact_side(f: Any, name: str = "") -> dict[str, Any]:
     said = ", ".join(x for x in (f["date"], f["value"], f["place"]) if x) or "no details"
     word = WORDS.get(f["type"], f["type"].capitalize() + ":")
-    return {"kind": "fact", "id": f["id"], "text": f"{name + ': ' if name else ''}{word} {said}",
+    return {"kind": "fact", "id": f["id"], "person": f["person_id"], "type": f["type"], "date": f["date"],
+            "place": f["place"], "text": f"{name + ': ' if name else ''}{word} {said}",
             "source": f["source"], "artifact_id": f["artifact_id"], "quote": f["quote"] or "",
             "claimed": f["status"] == "provisional"}
 

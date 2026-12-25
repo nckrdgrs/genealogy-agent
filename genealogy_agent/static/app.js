@@ -3,7 +3,7 @@ import { cases, oneCase, STATES } from "./cases.js";
 import { act, api, check, chooser, field, form, h, KIN, personFields, plural, strength, toast, values, when } from "./core.js";
 import { log, logBar } from "./log.js";
 import { leads, settings, sources, trail } from "./manage.js";
-import { conflicts, deductions } from "./review.js";
+import { conflicts, deductions, estimate } from "./review.js";
 import { drawTree } from "./tree.js";
 import { thumb } from "./tree-person.js";
 
@@ -352,6 +352,7 @@ async function person(key) {
         field("Notes", "notes", { type: "textarea", wide: true, value: p.notes })),
       h("button", { type: "submit" }, "Save")),
       p.names.length ? h("p", { class: "soft gap" }, "Also: " + p.names.map((n) => `${n.given} ${n.surname} (${n.kind})`).join("; ")) : null)),
+    p.estimates.length ? h("section", { class: "card gap" }, h("h2", {}, "Estimated dates"), h("p", { class: "soft" }, "Worked out from their family. An estimate is not a fact and is never used as evidence."), p.estimates.map(estimate)) : null,
     h("section", { class: "card gap" }, h("h2", {}, "Facts and where they come from"),
       p.facts.length ? h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ["Fact", "Date", "Place or detail", "Source", ""].map((t) => h("th", {}, t)))),
         h("tbody", {}, p.facts.map((f) => h("tr", {}, h("td", {}, cap(f.type), " ", f.status === "provisional" && h("span", { class: "tag warn" }, "Claimed"), f.set_aside ? h("span", { class: "tag" }, "Set aside") : null),
