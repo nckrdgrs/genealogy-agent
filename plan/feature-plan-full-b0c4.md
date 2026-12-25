@@ -3,7 +3,8 @@
 - **Tag:** full-b0c4
 - **Date:** 2026-12-25
 - **Based on:** main @ 77ba2f0 (clean)
-- **Status:** Ready
+- **Status:** In progress
+- **Base branch:** main
 - **Run with:** `/feature-apply full-b0c4 phase <n>`, one phase per session
 
 > Self-contained: carry it out in order without the conversation that produced it. Tick a step only after its Verify check passes. If the code no longer matches a step, stop and revise the plan first.
