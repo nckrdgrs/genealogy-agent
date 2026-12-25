@@ -42,6 +42,7 @@ class Page:
     title: str = ""
     text: str = ""
     links: list[tuple[str, str]] = field(default_factory=list)  # address, words
+    cells: str = ""  # the text again, with a tab between the cells of a table
 
 
 class _Text(HTMLParser):
@@ -66,7 +67,7 @@ class _Text(HTMLParser):
         if tag in _BLOCK:
             self.parts.append("\n")
         elif tag in ("td", "th"):
-            self.parts.append(" ")
+            self.parts.append("\t")
 
     def handle_endtag(self, tag: str) -> None:
         if tag == "title":
@@ -102,8 +103,10 @@ def parse(page: Page) -> Page:
     reader = _Text()
     reader.feed(source)
     reader.close()
-    lines = (" ".join(line.split()) for line in "".join(reader.parts).splitlines())
+    raw = "".join(reader.parts).splitlines()
+    lines = (" ".join(line.split()) for line in raw)
     page.text = "\n".join(line for line in lines if line)
+    page.cells = "\n".join(line.strip(" ").removeprefix("\t") for line in raw if line.strip())
     page.title = " ".join(reader.title.split())[:200]
     for address, label in reader.links:
         try:

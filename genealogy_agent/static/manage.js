@@ -1,3 +1,4 @@
+import { searching } from "./paste.js";
 import { act, api, check, field, form, h, outside, plural, toast, values, when } from "./core.js";
 import { endpointScreen, modelSection } from "./models.js";
 import { ocrSection } from "./ocr.js";
@@ -83,14 +84,15 @@ async function personLeads(id) {
     return shut ? h("details", { class: "card" }, h("summary", {}, `${title} (${found.length})`), body) : h("section", { class: "card" }, h("h2", {}, `${title} (${found.length})`), body);
   };
   return [h("p", {}, h("a", { href: "#/leads" }, "Back to leads")), h("h1", {}, `Leads for ${p.name || "No name"}`),
-    h("p", { class: "soft" }, p.life, " ", h("a", { href: `#/case/${id}` }, "Open the case"), " ", h("a", { href: `#/person/${p.personId}` }, "Open the person")),
+    h("p", { class: "soft" }, p.life, " ", h("a", { href: `#/case/${id}` }, "Open the case"), " ", h("a", { href: `#/person/${p.personId}` }, "Open the person"), " ", h("a", { href: `#/artifacts/paste/person/${id}` }, "Paste a link or record")),
     open.length ? [h("h2", {}, "For you to search"),
-      h("p", {}, "These sources do not let programs search them, or need papers only you have. Open the prepared search, then bring back what you find."),
+      h("p", {}, "These sources do not let programs search them, or need papers only you have. Open the prepared search, then paste the record's link or the copied page. Saving it finishes the search."),
       open.map((r) => h("section", { class: "card" }, h("p", { class: "soft" }, r.source_name),
         h("h2", {}, r.title), h("p", {}, r.why), h("pre", { class: "terms" }, r.terms),
         r.limits && h("p", { class: "soft small" }, r.limits + "."),
-        h("div", { class: "row" }, outside(r.url, "Open the search", { class: "button main" }),
-          r.source === "census-1940" ? h("a", { class: "button", href: "#/artifacts/add/1940" }, "Get the page") : h("a", { class: "button", href: r.ai_allowed ? "#/artifacts/add" : "#/artifacts/add/type" }, r.ai_allowed ? "Upload what I found" : "Type in what I found"),
+        h("div", { class: "row" }, outside(r.url, "Open the search", { class: "button main", onclick: () => searching(r.id) }),
+          h("a", { class: "button", href: `#/artifacts/paste/search/${r.id}` }, "Paste what I found"),
+          r.source === "census-1940" ? h("a", { class: "button", href: "#/artifacts/add/1940" }, "Get the page") : h("a", { class: "button", href: r.ai_allowed ? "#/artifacts/add" : "#/artifacts/add/type" }, r.ai_allowed ? "Upload a file" : "Type it in"),
           act("I have added it", close(r, "done", "Thanks. The next search will be prepared.")),
           act("Found nothing", close(r, "nothing", "Noted. This search will not be asked for again.")))))] : null,
     group("open", "For you to open", "The agent found these but may not copy them, or could not open them."),
