@@ -213,6 +213,20 @@ def test_open_archives_records_name_both_parents() -> None:
     assert all(r.quote in reading.transcription for r in reading.relations)
 
 
+def test_open_archives_puts_the_likely_record_first_and_drops_namesakes() -> None:
+    def doc(number: str, event: str, year: int) -> dict[str, Any]:
+        role = "Overledene" if event == "Overlijden" else "Bruidegom" if event == "Huwelijk" else "Kind"
+        return {"archive_code": "elo", "identifier": number, "personname": "Jan de Vries", "relationtype": role,
+                "eventtype": event, "eventdate": {"year": year}}
+
+    born = JAN.birth_year
+    assert born
+    source = OpenArchives(site({"search.json": {"response": {"docs": [
+        doc("later", "Geboorte", born + 30), doc("wedding", "Huwelijk", born + 25),
+        doc("near", "Geboorte", born + 1), doc("exact", "Geboorte", born)]}}}))
+    assert [x.data["number"] for x in source.search(source.plan(JAN)[0])] == ["exact", "near", "wedding"]
+
+
 def test_open_archives_keeps_the_two_families_of_a_marriage_apart() -> None:
     roles = {"p1": "Bruidegom", "p2": "Bruid", "p3": "Vader van de bruidegom", "p4": "Moeder van de bruid"}
     source = OpenArchives(site({"show.json": {

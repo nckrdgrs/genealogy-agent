@@ -82,7 +82,8 @@ class OpenArchives(Connector):
             return []
         name = f"{person.given.split()[0]} {person.surname}"
         return [Query(f"{fold(name)}|{span[0]}-{span[1]}", f"“{name}”, {span[0]}–{span[1]}",
-                      {"name": f"{name} {span[0]}-{span[1]}", "given": person.given, "surname": person.surname})]
+                      {"name": f"{name} {span[0]}-{span[1]}", "given": person.given, "surname": person.surname,
+                       "born": person.birth_year, "died": person.death_year})]
 
     def search(self, query: Query) -> list[Lead]:
         data = self.http.json(f"{self.API}search.json", {"name": query.params["name"], "lang": "en",
@@ -90,7 +91,8 @@ class OpenArchives(Connector):
         answer = data.get("response") if isinstance(data, dict) else None
         if not isinstance(answer, dict) or not isinstance(answer.get("docs", []), list):
             raise SourceError(f"{self.name} did not send usable data.")
-        leads: dict[str, Lead] = {}
+        born, died = query.params.get("born"), query.params.get("died")
+        leads: dict[str, tuple[int, Lead]] = {}
         for d in answer.get("docs", []):
             role, archive, number = _role(d.get("relationtype")), d.get("archive_code"), d.get("identifier")
             if not archive or not number or role not in self.CHILD | self.GROOM | self.BRIDE or not same_name(
@@ -99,10 +101,14 @@ class OpenArchives(Connector):
             year = (d.get("eventdate") or {}).get("year") if isinstance(d.get("eventdate"), dict) else ""
             place = ", ".join(str(p) for p in _many(d.get("eventplace")))
             what = self.EVENTS.get(fold(str(d.get("eventtype") or "")), "record")
-            leads.setdefault(f"{archive}:{number}", Lead(
+            known = {"birth": born, "baptism": born, "death": died, "burial": died}.get(what)
+            apart = abs(int(year) - known) if known and str(year or "").isdigit() else None
+            if apart is not None and apart > 5:  # a namesake: born or died in another year
+                continue
+            leads.setdefault(f"{archive}:{number}", (3 if apart is None else min(apart, 4), Lead(
                 f"{archive}:{number}", f"{what.capitalize()} of {d['personname']}, {place} {year or ''}".strip(" ,"),
-                f"{self.website}{archive}:{number}", data={"archive": archive, "number": number}))
-        return list(leads.values())[:10]
+                f"{self.website}{archive}:{number}", data={"archive": archive, "number": number})))
+        return [lead for _, lead in sorted(leads.values(), key=lambda x: x[0])][:10]
 
     def fetch(self, lead: Lead, person: Known) -> Found | None:
         data = self.http.json(f"{self.API}show.json", {
