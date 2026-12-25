@@ -41,6 +41,8 @@ A model that already knows the Kennedys can give right answers without reading a
 
 Two kinds of reasoning can justify a claim. **Deductive:** one record made at the time names both the person and the parents. **Inductive:** independent records each point the same way. The judge can hold a claim back, but cannot justify one that meets neither test.
 
+When a person's own records do not name the parents, the agent also looks for the records of brothers and sisters, taken from the tree or from a record that lists the children together. A sibling's record can make a claim probable but never justified by itself, because half-siblings share only one parent. Siblings are not added to the tree.
+
 ## Trees, people and artifacts
 
 - **Trees.** Keep as many as you like. One is active, and that is the one the agent researches.
@@ -85,7 +87,7 @@ To add a source, see [docs/CONNECTORS.md](docs/CONNECTORS.md).
 - A claimed ancestor appears in the tree as claimed once the judge has ruled. The agent looks one generation past it and then waits for you.
 - Clues never place anyone in the tree unless you approve them.
 - Denied links are remembered. Approvals and denials can be undone from the research trail.
-- It does not search online for people who may be living, and it keeps them from hosted models unless you change that.
+- It does not search online for people who may be living, siblings included, and it keeps them from hosted models unless you change that.
 - Hosted models do receive the records and family details they are asked about. That includes published pages, such as the 1950 census, which can name strangers who are still living. Local models keep them on your network.
 
 ## Your files

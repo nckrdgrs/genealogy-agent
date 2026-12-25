@@ -1661,7 +1661,7 @@ Records of brothers and sisters count as testimony about the parents, up to prob
   - Details: the tag "About a sibling, Abigail Hawthorne", and "Sibling" instead of "Child" on reading warnings.
   - Depends on: 3.4
   - Verify: `cp genealogy_agent/static/cases.js /tmp/cases.mjs && node --check /tmp/cases.mjs` -> no output
-- [ ] **3.7** Describe it in `README.md`, "How a case works" and "What it will and will not do"
+- [x] **3.7** Describe it in `README.md`, "How a case works" and "What it will and will not do"
   - Details: what a sibling's record can and cannot do, and that siblings who may be living are not searched for.
   - Depends on: 3.5
   - Verify: `grep -c "brothers and sisters" README.md` -> `1`
