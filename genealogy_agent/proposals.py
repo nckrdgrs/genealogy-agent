@@ -58,17 +58,38 @@ def evidence_for(db: Database, child_id: int, reading_id: int) -> Any:
                   "WHERE p.child_id = ? AND e.reading_id = ? AND p.status != 'withdrawn'", child_id, reading_id)
 
 
+def _open_claim(db: Database, child_id: int, wanted: dict[str, tuple[str, str]], sibling: str) -> tuple[Any, bool]:
+    """The open claim this testimony belongs to, and whether it may be heard at all.
+
+    A sibling's record may back an open claim, or open the first one. It never starts a rival to a claim made by the
+    person's own records, nor revives one the user denied, because a same-name sibling is an easy mistake.
+    """
+    claims = db.all("SELECT * FROM proposal WHERE child_id = ? AND status != 'withdrawn' ORDER BY status, id", child_id)
+    fits = [p for p in claims if _compatible(p, wanted) and (not sibling or True in _agreement(p, wanted))]
+    live = [p for p in claims if p["status"] != "denied"]
+    claim = next((p for p in fits if p["status"] != "denied"), None)
+    return claim, not sibling or claim is not None or not (live or fits)
+
+
+def welcome(db: Database, child_id: int, m: Match, sibling: str) -> bool:
+    """Whether testimony about a sibling may be heard, asked before a model is troubled with it."""
+    return _open_claim(db, child_id, match_names(m), sibling)[1]
+
+
 def add(db: Database, child: Any, reading: Any, doc: Any, m: Match, verdict: str, opinion: str,
-        questions: list[dict[str, str]] | None = None) -> int:
-    """Hear testimony for an agreeing claim, or open a new claim. The judge rules on it afterwards."""
+        questions: list[dict[str, str]] | None = None, sibling: str = "") -> int:
+    """Hear testimony for an agreeing claim, or open a new claim. The judge rules on it afterwards.
+
+    Returns 0 when a sibling's testimony is not welcome.
+    """
     wanted = match_names(m)
-    existing = db.all("SELECT * FROM proposal WHERE child_id = ? AND status IN ('approved', 'pending') "
-                      "ORDER BY status, id", child["id"])
-    proposal = next((p for p in existing if _compatible(p, wanted)), None)
+    proposal, heard = _open_claim(db, child["id"], wanted, sibling)
+    if not heard:
+        return 0
     who = full(child["given"], child["surname"])
     pair = " and ".join(full(*n) for n in wanted.values() if n[0])
-    message = (f"{doc['title']} also testified that the parents of {who} were {pair}" if proposal
-               else f"{doc['title']} testified that the parents of {who} were {pair}")
+    about = f", about their sibling {sibling}," if sibling else ""
+    message = f"{doc['title']}{about} {'also ' if proposal else ''}testified that the parents of {who} were {pair}"
     with db.change("agent", "evidence" if proposal else "proposal", message, person_id=child["id"],
                    artifact_id=doc["id"], source=doc["source"]) as c:
         if proposal is None:
@@ -90,12 +111,15 @@ def add(db: Database, child: Any, reading: Any, doc: Any, m: Match, verdict: str
         c.insert("evidence", proposal_id=pid, reading_id=reading["id"], child_rp=m.child["id"],
                  father_rp=m.father["id"] if m.father else None, mother_rp=m.mother["id"] if m.mother else None,
                  stated=int(m.stated), supports=json.dumps(m.supports), against=json.dumps(m.against),
-                 verdict=verdict, opinion=opinion, interrogation=json.dumps(questions or []))
+                 verdict=verdict, opinion=opinion, interrogation=json.dumps(questions or []),
+                 sibling=sibling)
         c.conn.execute("UPDATE event SET proposal_id = ? WHERE id = ?", (pid, c.event_id))
-        refresh(db, c, pid)
-        for other in db.all("SELECT id FROM proposal WHERE child_id = ? AND id != ? AND status = 'pending'",
-                            child["id"], pid):
-            refresh(db, c, other["id"])
+        others = [x["id"] for x in db.all("SELECT id FROM proposal WHERE child_id = ? AND id != ? AND status = "
+                                          "'pending'", child["id"], pid)]
+        # Claims without a record of the person's own go first, so any that must yield leave the tree before this one.
+        lesser = [x for x in others if not _own(_rows(db, x))]
+        for x in [*lesser, pid, *(x for x in others if x not in lesser)]:
+            refresh(db, c, x)
     return pid
 
 
@@ -104,6 +128,11 @@ def _rows(db: Database, proposal_id: int) -> list[Any]:
         "SELECT e.*, r.transcription, r.record_type, r.record_date, r.record_place, r.reader, r.checked, r.version, "
         "d.kind, d.title, d.id AS doc_id, d.ai_allowed FROM evidence e JOIN reading r ON r.id = e.reading_id "
         "JOIN artifact d ON d.id = r.artifact_id WHERE e.proposal_id = ? ORDER BY e.id", proposal_id)
+
+
+def _own(rows: list[Any]) -> bool:
+    """Whether any record here is about the person, rather than a sibling."""
+    return any(r["kind"] != "clue" and not r["sibling"] for r in rows)
 
 
 def by_role(rows: list[Any], conflicts: list[str]) -> dict[str, str]:
@@ -128,8 +157,11 @@ def _rivals(db: Database, p: Any, rows: list[Any]) -> list[Any]:
                         p["child_id"], p["id"]):
         if _compatible(other, names(p)):
             continue
-        if has_record and not any(r["kind"] != "clue" for r in _rows(db, other["id"])):
+        theirs = _rows(db, other["id"])
+        if has_record and not any(r["kind"] != "clue" for r in theirs):
             continue  # a clue does not cast doubt on a record
+        if _own(rows) and other["status"] == "pending" and not _own(theirs):
+            continue  # nor does a sibling's record on the person's own
         found.append(other)
     return found
 
@@ -171,7 +203,9 @@ def refresh(db: Database, c: Change, proposal_id: int) -> None:
     strength = _weakest(strengths)
     c.update("proposal", proposal_id, strength=strength, conflicts=json.dumps(conflicts),
              argument=_argument(db, p, rows, strength))
-    if p["placed"] and ruling and ruling["verdict"] == "not justified":
+    yields = p["status"] == "pending" and any(r["sibling"] for r in rows) and not _own(rows) and any(
+        _own(_rows(db, x["id"])) for x in _rivals(db, p, rows))
+    if p["placed"] and (yields or (ruling and ruling["verdict"] == "not justified")):
         _remove_from_tree(db, c, proposal_id)
         c.update("proposal", proposal_id, placed=0)
     elif p["status"] == "approved" or p["placed"]:
@@ -323,7 +357,8 @@ def _place(db: Database, c: Change, proposal_id: int) -> None:
                     proposal_id=proposal_id)
         placed[role] = pid
     for row in _rows(db, proposal_id):
-        _add_facts(db, c, p["child_id"], row, row["child_rp"], proposal_id)
+        if not row["sibling"]:  # a sibling's dates are not this person's
+            _add_facts(db, c, p["child_id"], row, row["child_rp"], proposal_id)
         for role in ROLES:
             if row[f"{role}_rp"] and role in placed:
                 _add_facts(db, c, placed[role], row, row[f"{role}_rp"], proposal_id)
@@ -467,6 +502,25 @@ def withdraw_reading(db: Database, c: Change, reading_id: int) -> None:
         refresh(db, c, e["proposal_id"])
 
 
+def siblings_changed(db: Database, child_id: int, siblings: set[str]) -> None:
+    """Drop testimony about anyone no longer known as a sibling, and give silent records another hearing."""
+    gone = [e for e in db.all("SELECT e.*, p.child_id FROM evidence e JOIN proposal p ON p.id = e.proposal_id WHERE "
+                              "p.child_id = ? AND e.sibling != '' AND p.status IN ('pending', 'approved')", child_id)
+            if e["sibling"] not in siblings]
+    if gone:
+        who = db.one("SELECT given, surname FROM person WHERE id = ?", child_id)
+        lost = " and ".join(dict.fromkeys(e["sibling"] for e in gone))
+        with db.change("agent", "evidence", f"Set aside testimony about {lost}, who is no longer known as a sibling of "
+                                            f"{full(who['given'], who['surname'])}", person_id=child_id) as c:
+            for e in gone:
+                c.delete("evidence", e["id"])
+                c.conn.execute("DELETE FROM comparison WHERE reading_id = ? AND person_id = ?",
+                               (e["reading_id"], child_id))
+                refresh(db, c, e["proposal_id"])
+    with db.tx() as conn:
+        conn.execute("DELETE FROM comparison WHERE person_id = ? AND outcome IN ('silent', 'unnamed')", (child_id,))
+
+
 def details(db: Database, proposal_id: int) -> dict[str, Any]:
     """Everything the Cases screen shows for one claim."""
     p = db.one("SELECT * FROM proposal WHERE id = ?", proposal_id)
@@ -485,6 +539,7 @@ def details(db: Database, proposal_id: int) -> dict[str, Any]:
         doc = db.one("SELECT * FROM artifact WHERE id = ?", r["doc_id"])
         items.append({"id": r["id"], "stated": bool(r["stated"]), "supports": json.loads(r["supports"]),
                       "against": json.loads(r["against"]), "verdict": r["verdict"], "opinion": r["opinion"],
+                      "sibling": r["sibling"],
                       "interrogation": json.loads(r["interrogation"]),
                       "reading": dict(reading), "artifact": dict(doc), "child": quote(r["child_rp"]),
                       "father": quote(r["father_rp"]), "mother": quote(r["mother_rp"])})

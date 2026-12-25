@@ -14,7 +14,7 @@ from typing import Any
 from urllib.parse import quote, quote_plus
 from zoneinfo import ZoneInfo
 
-from . import court, proposals
+from . import court, proposals, siblings
 from .actions import ActionLog
 from .artifacts import PAGES_PER_READ, ArtifactError, Library
 from .backup import Backups
@@ -24,15 +24,18 @@ from .court import Wanted, same_record
 from .dates import years
 from .db import Database, insert, now
 from .llm import Model, ModelError, NotAvailable
-from .matching import Match, compare
+from .matching import Match, Outcome, compare
 from .names import full
 from .reading import Reading, in_text, read, save
 from .settings import SecretError, SettingsFile
+from .siblings import Sibling
 from .tree import GENERATION, LIVING_SPAN, Known, Slot, known, maybe_living, slots
 
 log = logging.getLogger(__name__)
 
 MAX_ATTEMPTS = 4
+MOST_SIBLINGS = 6  # searched for, for any one person
+SIBLING_SEARCHES = 2  # in each source, for each sibling
 
 
 @dataclass
@@ -296,6 +299,8 @@ class Agent:
     def _compare_one(self) -> bool:
         for slot in self.targets():
             person = known(self.db, slot.person_id)  # type: ignore[arg-type]
+            if self._check_siblings(person):
+                return True  # it may have changed who is in the tree
             for reading in self.db.all(
                 "SELECT r.* FROM reading r WHERE NOT EXISTS (SELECT 1 FROM comparison c "
                 "WHERE c.reading_id = r.id AND c.person_id = ?) ORDER BY r.id", slot.person_id
@@ -307,7 +312,9 @@ class Agent:
     def _compare(self, person: Known, reading: Any) -> bool:
         """Compare one reading with one person. True if anything worth a step happened."""
         done = proposals.evidence_for(self.db, person.id, reading["id"])
-        outcome = compare(self.db, reading, person)
+        outcome, sibling = compare(self.db, reading, person), None
+        if not done and outcome.kind in ("silent", "unnamed"):
+            outcome, sibling = self._about_a_sibling(person, reading) or (outcome, None)
         doc = self.db.one("SELECT * FROM artifact WHERE id = ?", reading["artifact_id"])
         if done or outcome.match is None:
             kind = "match" if done else outcome.kind
@@ -315,18 +322,24 @@ class Agent:
                 self._note_comparison(conn, reading["id"], person.id, kind, outcome.detail)
             if kind in ("different", "weak", "unnamed"):
                 verb = {"different": "Ruled out", "weak": "Set aside", "unnamed": "Checked"}[kind]
-                self.db.log("agent", kind, f"{verb} {doc['title']} for {person.name}: {outcome.detail}",
-                            person_id=person.id, artifact_id=doc["id"], source=doc["source"])
+                message = f"{verb} {doc['title']} for {person.name}: {outcome.detail}"
+                if not self.db.one("SELECT 1 FROM event WHERE person_id = ? AND artifact_id = ? AND message = ?",
+                                   person.id, doc["id"], message):  # a second look may find the same
+                    self.db.log("agent", kind, message, person_id=person.id, artifact_id=doc["id"],
+                                source=doc["source"])
             return False
         match = outcome.match
-        self._doing(f"Interrogating {doc['title']} about {person.name}", person.id)
+        subject = sibling.known if sibling else person
+        if sibling:
+            match.supports.insert(0, sibling.because)
+        self._doing(f"Interrogating {doc['title']} about {subject.name}", person.id)
         verdict, opinion, against, questions = "not asked", "", [], []
         if doc["ai_allowed"] and doc["kind"] != "clue":
             if not self._model_ready():
                 return False
             try:
-                with self.actions.run("Interrogation", f"{doc['title']}: is this {person.name}?", person.id) as action:
-                    verdict, opinion, against, questions = self._interrogate(person, reading, doc, match)
+                with self.actions.run("Interrogation", f"{doc['title']}: is this {subject.name}?", person.id) as action:
+                    verdict, opinion, against, questions = self._interrogate(person, reading, doc, match, sibling)
                     action.detail = {"yes": "It holds up", "no": "It is about someone else"}.get(verdict, "Not sure")
             except NotAvailable as exc:
                 opinion = f"It was not interrogated. {exc}"
@@ -341,22 +354,41 @@ class Agent:
             return True  # corrected or removed meanwhile; it will be compared afresh
         match.against += against
         with self.db.tx() as conn:
+            if verdict != "no" and not proposals.add(self.db, child, reading, doc, match, verdict, opinion, questions,
+                                                     subject.name if sibling else ""):
+                verdict, opinion = "no", "It names other parents than the claim already open."
             if verdict == "no":
                 self._note_comparison(conn, reading["id"], person.id, "different", opinion)
                 self.db.log("agent", "different", f"Ruled out {doc['title']} for {person.name}: {opinion}",
                             person_id=person.id, artifact_id=doc["id"], source=doc["source"])
             else:
-                proposals.add(self.db, child, reading, doc, match, verdict, opinion, questions)
                 self._note_comparison(conn, reading["id"], person.id, "match", "")
         return True
+
+    def _check_siblings(self, person: Known) -> bool:
+        """Notice new, changed or lost siblings however it came about: a record, an edit, an approval or an undo."""
+        found = siblings.find(self.db, person)
+        key, seen = f"siblings:{person.id}", siblings.outline(found)
+        if self.db.get(key, "[]") == seen:
+            return False
+        proposals.siblings_changed(self.db, person.id, {x.known.name for x in found})
+        self.db.set(key, seen)
+        return True
+
+    def _about_a_sibling(self, person: Known, reading: Any) -> tuple[Outcome, Sibling] | None:
+        """Whether a record that says nothing of this person's parents names those of a brother or sister."""
+        for sibling in siblings.find(self.db, person):
+            outcome = compare(self.db, reading, sibling.known)
+            if outcome.match and proposals.welcome(self.db, person.id, outcome.match, sibling.known.name):
+                return outcome, sibling
+        return None
 
     @staticmethod
     def _note_comparison(conn: Any, reading_id: int, person_id: int, outcome: str, detail: str) -> None:
         conn.execute("INSERT OR REPLACE INTO comparison VALUES (?,?,?,?)", (reading_id, person_id, outcome, detail))
 
-    def _interrogate(self, person: Known, reading: Any, doc: Any,
-                     m: Match) -> tuple[str, str, list[str], list[dict[str, str]]]:
-        """Ask the model to argue against the match. It can weaken a link but never strengthen one by itself."""
+    def _facts(self, person: Known) -> list[str]:
+        """What the tree knows of someone, for the interrogation."""
         facts = [f"Name: {person.name}"]
         facts += [f"Also known as: {full(g, s)}" for g, s in person.names[1:4]]
         for f in self.db.all("SELECT type, date, place FROM fact WHERE person_id = ? AND status != 'provisional' "
@@ -364,6 +396,12 @@ class Agent:
             facts.append(f"{f['type'].capitalize()}: {', '.join(x for x in (f['date'], f['place']) if x)}")
         facts += [f"Spouse: {full(*n)}" for n in person.spouses[:3]]
         facts += [f"Child: {full(*n)}" for n in person.children[:8]]
+        return facts
+
+    def _interrogate(self, person: Known, reading: Any, doc: Any, m: Match,
+                     sibling: Sibling | None = None) -> tuple[str, str, list[str], list[dict[str, str]]]:
+        """Ask the model to argue against the match. It can weaken a link but never strengthen one by itself."""
+        facts = _sibling_facts(sibling.known, person) if sibling else self._facts(person)
         # Parents already in the tree are left out on purpose, so the model cannot simply agree with them.
         claim = " and ".join(f"that the {role} was {full(rp['given'], rp['surname'])}"
                              for role, rp in (("father", m.father), ("mother", m.mother)) if rp)
@@ -375,7 +413,8 @@ class Agent:
         answer = self.model.ask("check", CHECK_SYSTEM, CHECK_PROMPT.format(
             person="\n".join(facts), title=doc["title"], record=f"({head})\n{text}",
             who=full(m.child["given"], m.child["surname"]), claim=claim),
-            private=bool(doc["mentions_living"]) or maybe_living(self.db, person.id))
+            private=bool(doc["mentions_living"]) or maybe_living(self.db, person.id)
+            or bool(sibling and sibling.living))
         self._model_failures = 0
         self.blockers.pop("model", None)
         verdict = str(answer.get("same_person", "")).strip().lower()
@@ -417,7 +456,9 @@ class Agent:
         elif not self._model_ready():
             return False
         else:
-            private = maybe_living(self.db, child.id) or any(self.db.value(
+            dead = {"", *(x.known.name for x in siblings.find(self.db, child) if not x.living)}
+            private = maybe_living(self.db, child.id) or any(
+                r["sibling"] not in dead for r in rows) or any(self.db.value(
                 "SELECT mentions_living FROM artifact WHERE id = ?", r["doc_id"]) for r in rows)
             facts = [f"Name: {child.name}"] + [
                 f"{f['type'].capitalize()}: {', '.join(x for x in (f['date'], f['place']) if x)}" for f in self.db.all(
@@ -516,6 +557,19 @@ class Agent:
                 self._touch(person_id)
                 self._search(connector, query, person)
                 return True
+            for sibling in siblings.find(self.db, person)[:MOST_SIBLINGS]:
+                for connector in [] if sibling.living else sources:
+                    query = next((q for q in self._sibling_queries(connector, person, sibling) if not self.db.one(
+                        "SELECT 1 FROM search WHERE person_id = ? AND source = ? AND key = ? AND searched_at > ?",
+                        person_id, connector.id, q.key, cutoff)), None)
+                    if query is None:
+                        continue
+                    if not self._source_ready(connector):
+                        later = True
+                        continue
+                    self._touch(person_id)
+                    self._search(connector, query, person, sibling)
+                    return True
         # A source that is merely pacing itself will be back in seconds. One that is down may not, so ask meanwhile.
         if later and (living or not self._sources_down()):
             self._state(person_id, "searching", "Waiting for a source to be ready again.")
@@ -543,6 +597,14 @@ class Agent:
             self.db.log("agent", "unresolved", f"The parents of {person.name} are unresolved for now. {reason}",
                         person_id=person_id)
         return False
+
+    def _sibling_queries(self, connector: Connector, person: Known, sibling: Sibling) -> list[Query]:
+        """The best few searches for a sibling, kept apart from the person's own by their keys."""
+        mine = {q.key for q in connector.plan(person)}  # such as one for books about a shared surname
+        fresh = [q for q in connector.plan(sibling.known) if q.key not in mine][:SIBLING_SEARCHES]
+        queries = [replace(q, key=f"sibling|{sibling.key}|{q.key}",
+                           description=f"{q.description}, sibling of {person.name}") for q in fresh]
+        return sorted(queries, key=lambda q: self._stumbles[person.id, connector.id, q.key])
 
     def _hints(self, person_id: int) -> list[tuple[str, str, int | None]]:
         rows = self.db.all(
@@ -588,7 +650,7 @@ class Agent:
                 conn.execute("INSERT OR REPLACE INTO source_state VALUES (?,?,?,?,?,?)",
                              (connector.id, next_at, failures, error, month, calls))
 
-    def _search(self, connector: Connector, query: Query, person: Known) -> None:
+    def _search(self, connector: Connector, query: Query, person: Known, sibling: Sibling | None = None) -> None:
         self._doing(f"Investigating {connector.name}: {query.description}", person.id)
         try:
             with self.actions.run("Discovery", f"Search {connector.name} for {query.description}", person.id) as action:
@@ -617,9 +679,9 @@ class Agent:
             for lead in leads:
                 c.conn.execute(
                     "INSERT OR IGNORE INTO lead (person_id, search_id, source, external_id, title, url, detail, data, "
-                    "status) VALUES (?,?,?,?,?,?,?,?,?)",
+                    "status, sibling) VALUES (?,?,?,?,?,?,?,?,?,?)",
                     (person.id, search_id, connector.id, lead.external_id, lead.title, lead.url, lead.detail,
-                     json.dumps(lead.data), status))
+                     json.dumps(lead.data), status, sibling.key if sibling else ""))
 
     def _fetch(self, connector: Connector, row: Any, person: Known) -> None:
         self._doing(f"Following a lead: {row['title']}", person.id)
@@ -632,11 +694,17 @@ class Agent:
                 c.conn.execute("UPDATE lead SET status = 'fetched', artifact_id = ? WHERE id = ?",
                                (artifact, row["id"]))
             return
+        subject = person if not row["sibling"] else next(
+            (x.known for x in siblings.find(self.db, person) if x.key == row["sibling"] and not x.living), None)
+        if subject is None:  # the record that named this sibling was corrected or removed
+            with self.db.tx() as conn:
+                conn.execute("UPDATE lead SET status = 'dismissed' WHERE id = ?", (row["id"],))
+            return
         lead = Lead(row["external_id"], row["title"], row["url"], row["detail"], json.loads(row["data"]))
         attempts = row["attempts"] + 1
         try:
             with self.actions.run("Discovery", f"Open {row['title']} on {connector.name}", person.id):
-                found = self.call_source(connector, lambda: connector.fetch(lead, person))
+                found = self.call_source(connector, lambda: connector.fetch(lead, subject))
         except SourceError as exc:
             gone = exc.permanent or attempts >= MAX_ATTEMPTS
             with self.db.change("agent", "source", f"Could not use {row['title']}: {exc}", person_id=person.id,
@@ -693,6 +761,16 @@ class Agent:
             why = connector.applies(person)
             if why:
                 return Ask(connector, person, f"Parents of {person.name}", why)
+        for sibling in [] if living else siblings.find(self.db, person)[:MOST_SIBLINGS]:
+            key = f"sibling|{sibling.key}"
+            if sibling.living or any(status != "nothing" for (_, k), status in asked.items() if k == key):
+                continue
+            connector = next((c for c in self.registry.ready("assisted") if c.id != "own-papers"
+                              and "death" in c.records and (c.id, key) not in asked), None)
+            if connector:
+                return Ask(connector, sibling.known, f"Parents of {sibling.known.name}, sibling of {person.name}",
+                           f"{sibling.because} A death or marriage record of a sibling often names the same parents.",
+                           key)
         return None
 
     def _ask_for_records(self, person: Known, living: bool, limit: int) -> bool:
@@ -725,6 +803,16 @@ class Agent:
             insert(c.conn, "request", person_id=person.id, source=connector.id, key=chosen.key, title=title,
                    why=chosen.why, terms="\n".join(terms), url=connector.link(subject), created_at=now())
         return True
+
+
+def _sibling_facts(sibling: Known, person: Known) -> list[str]:
+    """What is known of a brother or sister, for the interrogation."""
+    facts = [f"Name: {sibling.name}"]
+    for label, (low, high) in (("Birth", sibling.birth), ("Death", sibling.death)):
+        if low or high:
+            facts.append(f"{label}: {low if low == high else f'{low or high}–{high or low}'}")
+    facts += [f"Place: {x}" for x in sibling.places[:3]] + [f"Spouse: {full(*n)}" for n in sibling.spouses[:3]]
+    return [*facts, f"Sibling: {person.name}" + (f", born {person.birth_year}" if person.birth_year else "")]
 
 
 def _subject(person: Known, wanted: Wanted) -> Known:

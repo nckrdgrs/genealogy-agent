@@ -3,7 +3,7 @@
 - **Tag:** full-b0c4
 - **Date:** 2026-12-25
 - **Based on:** main @ 77ba2f0 (clean)
-- **Status:** In progress
+- **Status:** Complete
 - **Base branch:** main
 - **Run with:** `/feature-apply full-b0c4 phase <n>`, one phase per session
 
@@ -14,11 +14,11 @@
 Make the research agent investigate instead of only running fixed searches, and show first whether its judge can be trusted. The person running the app gets a test that scores a model as judge, an agent that looks for the records the judge says are missing, and an agent that also uses the records of brothers and sisters.
 
 **Done when:**
-- [ ] Settings has a **Test judging** button for each model. It rules on ten made-up cases and shows which rulings were wrong and whether the model justified any stranger.
-- [ ] A ruling can name up to three records to look for. The agent searches for those before that person's usual searches, and prepares searches for you for the ones it cannot search itself.
-- [ ] A sibling's record that names the parents becomes testimony on the person's case. It can make a claim probable but never justified, and it never weakens what the person's own records show.
-- [ ] No parent or sibling who may be living is searched for.
-- [ ] Data from version 3.0.0 opens unchanged, and old changes can still be undone.
+- [x] Settings has a **Test judging** button for each model. It rules on ten made-up cases and shows which rulings were wrong and whether the model justified any stranger.
+- [x] A ruling can name up to three records to look for. The agent searches for those before that person's usual searches, and prepares searches for you for the ones it cannot search itself.
+- [x] A sibling's record that names the parents becomes testimony on the person's case. It can make a claim probable but never justified, and it never weakens what the person's own records show.
+- [x] No parent or sibling who may be living is searched for.
+- [x] Data from version 3.0.0 opens unchanged, and old changes can still be undone.
 
 **Out of scope:**
 - More record sources, rulings on births, marriages and deaths, merging duplicate people, notifications, printable case files, DNA. These were suggested alongside this work and need plans of their own.
@@ -1637,31 +1637,31 @@ diff --git a/docs/CONNECTORS.md b/docs/CONNECTORS.md
 
 Records of brothers and sisters count as testimony about the parents, up to probable.
 
-- [ ] **3.1** Add database format 4 in `genealogy_agent/migrations.py`, `_siblings()`
+- [x] **3.1** Add database format 4 in `genealogy_agent/migrations.py`, `_siblings()`
   - Details: `evidence.sibling` and `lead.sibling` default to `''`. The `artifact_person` view is made again so a sibling's record is linked with the role `sibling`. Uses `_remember()` from phase 2 for evidence kept for undo.
   - Depends on: none
   - Verify: `pytest -q tests/test_court.py` -> all pass. Restoring testimony from before the upgrade is tested in 3.5
-- [ ] **3.2** Find siblings in `genealogy_agent/siblings.py` (new), `find(db, person)` and `outline(siblings)`
+- [x] **3.2** Find siblings in `genealogy_agent/siblings.py` (new), `find(db, person)` and `outline(siblings)`
   - Details: first the children who share a parent in the tree through a link that is not provisional, then people a record lists as children of the same parent as this person. Family trees and books are not used. Anyone with the same name as someone already found, or as the person, is left out. `outline` turns the result into text, so 3.5 can tell when it has changed. `Sibling.living` is true unless a death, or a birth over 110 years ago, is known.
   - Depends on: 3.1
   - Verify: `python -c "import genealogy_agent.siblings"` -> no output
-- [ ] **3.3** Weigh sibling testimony in `genealogy_agent/court.py`: `_clear()`, `assess()`, `reasoning()`, `prompt()`; and give the test cases the new field in `genealogy_agent/judgetest.py`, `_row()`
+- [x] **3.3** Weigh sibling testimony in `genealogy_agent/court.py`: `_clear()`, `assess()`, `reasoning()`, `prompt()`; and give the test cases the new field in `genealogy_agent/judgetest.py`, `_row()`
   - Details: sibling rows are left out of `_clear`, which both routes to `proven` use. The judge is told which testimony is about a sibling and why it is weaker.
   - Depends on: 3.1
   - Verify: `pytest -q tests/test_judge.py tests/test_court.py` -> all pass
-- [ ] **3.4** File sibling testimony in `genealogy_agent/proposals.py`: `add()`, `refresh()`, `_rivals()`, `_place()`, `details()`, new `_open_claim()`, `welcome()`, `_own()` and `siblings_changed()`
+- [x] **3.4** File sibling testimony in `genealogy_agent/proposals.py`: `add()`, `refresh()`, `_rivals()`, `_place()`, `details()`, new `_open_claim()`, `welcome()`, `_own()` and `siblings_changed()`
   - Details: `add()` takes `sibling=""` and returns 0 if the testimony is not welcome. A sibling's dates and places are never added to the person. A claim resting only on siblings does not count as a rival to one with a record of the person's own, and it leaves the tree when such a rival appears. `siblings_changed(db, child_id, siblings)` drops testimony about anyone whose name is not in `siblings`, and clears `silent` and `unnamed` comparisons so records read earlier are compared again.
   - Depends on: 3.1
   - Verify: `pytest -q` -> all pass. This shows that nothing old broke. Nothing files sibling testimony until 3.5, whose tests cover this step
-- [ ] **3.5** Compare, interrogate and search in `genealogy_agent/agent.py`: `_compare_one()`, `_compare()`, `_interrogate()`, `_rule()`, `_research()`, `_search()`, `_fetch()`, `_next_request()`, new `_check_siblings()`, `_about_a_sibling()`, `_facts()`, `_sibling_queries()` and `_sibling_facts()`, with `tests/test_siblings.py` (new)
+- [x] **3.5** Compare, interrogate and search in `genealogy_agent/agent.py`: `_compare_one()`, `_compare()`, `_interrogate()`, `_rule()`, `_research()`, `_search()`, `_fetch()`, `_next_request()`, new `_check_siblings()`, `_about_a_sibling()`, `_facts()`, `_sibling_queries()` and `_sibling_facts()`, with `tests/test_siblings.py` (new)
   - Details: before comparing, `_check_siblings` compares the person's siblings with those saved under the key `siblings:<person id>` and calls `siblings_changed` if they differ. That one place covers the upgrade, new records, edits, approvals, removed links and undo. It ends the step, because it may have removed people from the tree. A record is tried against siblings only when it says nothing of the person's own parents. Siblings are searched for after the person's own searches are spent, and not at all if they may be living. A prepared search for a sibling comes last, from the first assisted source that holds death records, leaving out "Your own papers". A search the person's own plan already has, such as one for books about the surname, is not repeated. A judge outside your network never hears testimony about a sibling who cannot be shown to have died. The same finding about a record is not logged twice.
   - Depends on: 3.2, 3.3, 3.4
   - Verify: `pytest -q` -> all pass, including `test_the_persons_own_certificate_outranks_a_half_sisters` and `test_testimony_comes_and_goes_with_the_link_that_makes_them_siblings`
-- [ ] **3.6** Mark sibling testimony in `genealogy_agent/static/cases.js`, `testify()`
+- [x] **3.6** Mark sibling testimony in `genealogy_agent/static/cases.js`, `testify()`
   - Details: the tag "About a sibling, Abigail Hawthorne", and "Sibling" instead of "Child" on reading warnings.
   - Depends on: 3.4
   - Verify: `cp genealogy_agent/static/cases.js /tmp/cases.mjs && node --check /tmp/cases.mjs` -> no output
-- [ ] **3.7** Describe it in `README.md`, "How a case works" and "What it will and will not do"
+- [x] **3.7** Describe it in `README.md`, "How a case works" and "What it will and will not do"
   - Details: what a sibling's record can and cannot do, and that siblings who may be living are not searched for.
   - Depends on: 3.5
   - Verify: `grep -c "brothers and sisters" README.md` -> `1`
@@ -2638,3 +2638,4 @@ There was no second review, because the approach did not change.
 - 2026-12-25: Revised after an independent review
 - 2026-12-25: Phase 1 built as planned, with no departures. All 111 tests and `ruff` pass, including the tests that could not run while planning. The button, progress, result and error were checked in a browser with a scripted model. Waiting on the user: the phase check with a real model.
 - 2026-12-25: Phase 2 built as planned, with no departures. All 122 tests and `ruff` pass at the end of the phase; `ruff` alone reported an import warning after 2.1 and after 2.4, which the next step's change cleared. The list "Records to look for next" was checked in a browser with a scripted ruling. Waiting on the user: a ruling from a real model that names records.
+- 2026-12-25: Phase 3 built as planned. One departure: a blank line was added after the imports in `siblings.py`, because `ruff` asked for it. All 132 tests and `ruff` pass. A database made by version 3.0.0 opened with every row unchanged and a denial made there could be undone. The sibling tag on the Cases screen and the judge test in Settings were checked in a browser with a scripted model. All "Done when" items pass on that basis. Waiting on the user: the same with a real model.
