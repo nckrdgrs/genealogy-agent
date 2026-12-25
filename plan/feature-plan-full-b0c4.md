@@ -635,7 +635,7 @@ The judge names the records that would settle a case, and the agent looks for th
   - Details: a list headed "Records to look for next", for example "Obituary record of the father, 1875–1880, Ohio. It would list his children."
   - Depends on: 2.3
   - Verify: `cp genealogy_agent/static/cases.js /tmp/cases.mjs && node --check /tmp/cases.mjs` -> no output. Then open a case that has a ruling in the running app -> the page loads (the list itself needs a ruling from a real model: needs manual check)
-- [ ] **2.7** Update `README.md`, "How a case works", and `docs/CONNECTORS.md`
+- [x] **2.7** Update `README.md`, "How a case works", and `docs/CONNECTORS.md`
   - Details: one table row, and how an added source uses `records` and `follow`.
   - Depends on: 2.5
   - Verify: `grep -c "Next leads" README.md && grep -c "follow(self, person, wanted)" docs/CONNECTORS.md` -> `1` and `1`

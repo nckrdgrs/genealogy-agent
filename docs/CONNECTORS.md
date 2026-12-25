@@ -36,6 +36,8 @@ class CountyDeaths(Connector):
 CONNECTOR = CountyDeaths
 ```
 
+Set `records` to the kinds of record the site holds, such as `records = ("death",)`, and the agent also prepares a search there when the judge asks for one of them. The kinds are listed as `RECORDS` in `genealogy_agent/court.py`. `link` then receives whoever the record is about, who may be a claimed parent.
+
 Set `ai_allowed = False` if the site bars AI use. You then type in what its records say and nothing goes to a model.
 
 ## Automatic
@@ -73,6 +75,7 @@ CONNECTOR = StateArchive
 ```
 
 - A query's `key` identifies it for good. The agent never repeats a key it has finished, so the same search must always give the same key.
+- To look for a record the judge asked for, add `follow(self, person, wanted)`, which returns searches like `plan` does. `wanted` has `record`, `given`, `surname`, `low` and `high` (years, or `None`) and `place`. Without it, only `plan` is used.
 - `Found` takes `text`, or `file` with the bytes of an image or PDF. Return `None` if the agent may only show you the link.
 - Set `same_for_everyone = True` if a lead holds the same content no matter who it was found for, such as a census page. The agent then reuses the artifact instead of fetching it again.
 - Set `kind = "clue"` for family trees and published books. Clues never count as proof.
