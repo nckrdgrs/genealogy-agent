@@ -213,13 +213,14 @@ def _share_parents(db: Database, c: Change, person_id: int, sibling: int) -> Non
         if link["status"] == "provisional":
             continue
         if role not in ours:
-            _parent_like(db, c, person_id, link)
+            share_parent(db, c, person_id, link)
         elif ours[role]["parent_id"] != link["parent_id"]:
             raise DecisionError(f"{_name(db, person_id)} and {_name(db, sibling)} have a different {role} in the "
                                 "tree. Choose half-brother or half-sister instead.")
 
 
-def _parent_like(db: Database, c: Change, child: int, link: Any) -> None:
+def share_parent(db: Database, c: Change, child: int, link: Any) -> None:
+    """Give someone a parent their full brother or sister has."""
     if is_ancestor(db, child, link["parent_id"]):
         raise DecisionError(f"{_name(db, link['parent_id'])} cannot be a parent of {_name(db, child)}, who is their "
                             "ancestor.")
@@ -253,4 +254,4 @@ def relatives(db: Database, person_id: int) -> list[dict[str, Any]]:
     return found
 
 
-__all__ = ["identified", "identify", "keep_name", "named", "relate", "relatives"]
+__all__ = ["flip", "identified", "identify", "keep_name", "named", "relate", "relatives", "share_parent"]

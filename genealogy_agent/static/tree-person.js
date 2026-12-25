@@ -18,7 +18,7 @@ export async function profile(ctx) {
       h("button", { type: "button", onclick: () => ctx.to("add") }, "Add relative"), h("button", { type: "button", onclick: () => ctx.to("edit", p) }, "Edit"),
       h("a", { class: "button", href: `#/case/${claim ? claim.b : p.id}` }, claim ? "Rule on the claim" : "Case"),
       p.id !== g.data.base && h("a", { class: "button", href: `#/tree/${tid}/${p.id}` }, "View their tree")),
-    p.facts.length ? h("ul", { class: "list small gap" }, p.facts.slice(0, 5).map((f) => h("li", {}, h("strong", {}, cap(f.type) + " "), [f.date, f.value, f.place].filter(Boolean).join(", ")))) : null,
+    p.facts.some((f) => !f.set_aside) ? h("ul", { class: "list small gap" }, p.facts.filter((f) => !f.set_aside).slice(0, 5).map((f) => h("li", {}, h("strong", {}, cap(f.type) + " "), [f.date, f.value, f.place].filter(Boolean).join(", ")))) : null,
     family.length ? h("section", { class: "gap" }, h("h3", {}, "Family"), h("ul", { class: "list small" }, family.map(([what, id, name]) =>
       h("li", {}, h("span", { class: "soft" }, what + ": "), h("button", { type: "button", class: "link", onclick: () => ctx.show(id) }, name))))) : null,
     h("section", { class: "gap" }, h("h3", {}, "Artifacts"), p.artifacts.length ? h("div", { class: "thumbs" }, p.artifacts.slice(0, 6).map(thumb)) : h("p", { class: "soft small" }, "None yet."))];
@@ -70,7 +70,7 @@ export function adding(ctx, role) {
 
 // Birth and death can be changed here when you entered them, or an imported file did. One from a record is evidence, so it stays.
 export function editing(ctx, p) {
-  const shown = (kind) => p.facts.filter((f) => f.type === kind).sort((a, b) => ["confirmed", "imported", "provisional"].indexOf(a.status) - ["confirmed", "imported", "provisional"].indexOf(b.status) || a.id - b.id)[0];
+  const shown = (kind) => p.facts.filter((f) => f.type === kind && !f.set_aside).sort((a, b) => ["confirmed", "imported", "provisional"].indexOf(a.status) - ["confirmed", "imported", "provisional"].indexOf(b.status) || a.id - b.id)[0];
   const vital = (kind, on, at) => {
     const f = shown(kind);
     if (f?.record_person_id || f?.proposal_id) return h("p", { class: "soft small wide" }, `${on} ${[f.date, f.place].filter(Boolean).join(", ")}, from ${f.source || "a record"}. `, h("a", { href: `#/person/${p.personId}` }, "Change it on the profile"));

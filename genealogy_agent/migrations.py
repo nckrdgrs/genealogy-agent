@@ -166,6 +166,25 @@ CREATE VIEW artifact_person AS
 """
 
 
+_REVIEW = """
+-- A fact that lost a conflict. It keeps its place beside its source, but nothing goes by it any more.
+ALTER TABLE fact ADD COLUMN set_aside INTEGER NOT NULL DEFAULT 0;
+
+-- What you decided about conclusions drawn from the tree. ``text`` and ``premises`` are as they read at the time.
+CREATE TABLE deduction (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, a_id INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+  type TEXT NOT NULL, b_id INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+  status TEXT NOT NULL CHECK (status IN ('accepted', 'rejected')), text TEXT NOT NULL,
+  premises TEXT NOT NULL DEFAULT '[]', decided_at TEXT NOT NULL, UNIQUE (a_id, type, b_id));
+CREATE INDEX idx_deduction_b ON deduction(b_id);
+
+-- Conflicts you said are fine as they are. ``key`` is made from what each side says.
+CREATE TABLE settled (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE, text TEXT NOT NULL,
+  reason TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
+"""
+
+
 def _statements(script: str) -> list[str]:
     """Split a script, because executescript would commit the transaction half way."""
     result, current = [], ""
@@ -247,6 +266,12 @@ def _ocr(conn: sqlite3.Connection) -> None:
         conn.execute(f"ALTER TABLE reading ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
 
 
+def _review(conn: sqlite3.Connection) -> None:
+    for sql in _statements(_REVIEW):
+        conn.execute(sql)
+    _remember(conn, "fact", {"set_aside": 0})
+
+
 MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (2, _court), (3, _follow), (4, _siblings), (5, _appeals), (6, _living), (7, _kin),
-    (8, _ocr)]
+    (8, _ocr), (9, _review)]

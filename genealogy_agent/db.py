@@ -148,10 +148,10 @@ CREATE INDEX idx_proposal_child ON proposal(child_id);
 """
 
 TRACKED = {"person", "person_name", "fact", "parent_link", "couple", "proposal", "evidence", "ruling", "appeal", "kin",
-           "record_link"}
+           "record_link", "deduction", "settled"}
 PUBLIC_ID = {"person": "uid", "artifact": "asset_id"}  # ids that outlive any one database
 
-UNDOABLE = {"approve", "deny", "edit"}
+UNDOABLE = {"approve", "deny", "edit", "conflict", "deduction"}
 
 
 def now() -> str:
@@ -206,6 +206,7 @@ class Change:
             ("parent_link", "child_id = :p OR parent_id = :p"),
             ("couple", "a_id = :p OR b_id = :p"),
             ("kin", "a_id = :p OR b_id = :p"),
+            ("deduction", "a_id = :p OR b_id = :p"),
             ("record_link", "person_id = :p"),
             ("fact", "person_id = :p"),
             ("person_name", "person_id = :p"),

@@ -98,7 +98,7 @@ def import_file(db: Database, c: Change, data: bytes) -> dict[str, object]:
     ids: dict[str, int] = {}
     here = {}
     for f in db.all("SELECT p.id, p.given, p.surname, f.date FROM fact f JOIN person p ON p.id = f.person_id "
-                    "WHERE f.type = 'birth'"):
+                    "WHERE f.type = 'birth' AND f.set_aside = 0"):
         if key := _identity(f["given"], f["surname"], f["date"]):
             here[key] = f["id"]
     reused = 0
@@ -277,7 +277,7 @@ def export(db: Database, *, provisional: bool = False, living: bool = False, onl
         if p["sex"]:
             out.append(f"1 SEX {p['sex']}")
         if pid not in private:
-            for f in db.all("SELECT * FROM fact WHERE person_id = ?", pid):
+            for f in db.all("SELECT * FROM fact WHERE person_id = ? AND set_aside = 0", pid):
                 if f["status"] == "provisional" and not provisional:
                     continue
                 tag = TAGS.get(f["type"])
