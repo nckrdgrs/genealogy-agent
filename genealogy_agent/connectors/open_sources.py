@@ -125,7 +125,7 @@ class Newspapers(Connector):
 
     def test(self) -> str:
         found = self.search(Query("", "", {"q": "town council", "from": 1910, "to": 1910, "state": "ohio"}))
-        return f"Connected. A sample search returned {len(found)} pages."
+        return f"Connected. Pages found by a sample search: {len(found)}."
 
 
 def _find(data: Any, key: str) -> str:
@@ -300,11 +300,13 @@ class NationalArchives(Connector):
                 for f in search_forms(person.given, person.surname)[:2]]
 
     def search(self, query: Query) -> list[Lead]:
-        data = self.http.json(f"{self.website}api/v2/records/search", {"q": query.params["q"], "limit": 10},
-                              {"x-api-key": self.secrets.get("api_key", ""), "Content-Type": "application/json"})
+        body = self.http.get(f"{self.website}api/v2/records/search", {"q": query.params["q"], "limit": 10},
+                             {"x-api-key": self.secrets.get("api_key", ""), "Content-Type": "application/json"})
+        if body.lstrip()[:1] == b"<":  # without a valid key the catalog answers with its web page
+            raise SourceError(f"{self.name} did not accept the key, or is down.")
         try:
-            hits = data["body"]["hits"]["hits"]
-        except (KeyError, TypeError) as exc:
+            hits = json.loads(body)["body"]["hits"]["hits"]
+        except (KeyError, TypeError, ValueError) as exc:
             raise SourceError(f"{self.name} did not send usable data.") from exc
         leads = []
         want = tuple(query.params.get("names") or ("", ""))
