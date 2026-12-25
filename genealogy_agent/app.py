@@ -26,7 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import __version__, conflicts, deductions, gedcom, modeltest, proposals, relatives, tree
+from . import __version__, advice, conflicts, deductions, gedcom, modeltest, proposals, relatives, tree
 from .actions import ActionLog
 from .agent import Agent
 from .artifacts import MAX_BYTES, ArtifactError, Library
@@ -221,6 +221,11 @@ class SettleIn(BaseModel):
     reason: str = Field("", max_length=1000)
 
 
+class RecordUse(BaseModel):
+    reading_id: int
+    type: Literal["birth", "death"]
+
+
 class DeductionIn(BaseModel):
     a: int
     type: str = Field(max_length=40)
@@ -366,24 +371,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     def public_id(person_id: int | None) -> str:
         return db.value("SELECT uid FROM person WHERE id = ?", person_id) or "" if person_id else ""
 
-    reviewed: dict[str, tuple[Any, Any]] = {}  # the last answer to each question below, and what it was worked out from
-
-    def review(question: str, work: Any) -> Any:
-        """Work something out from the tree, or give the last answer if nothing in the tree has changed since."""
-        state = (db.value("SELECT max(id) FROM change"), tree.root_id(db))  # read first, so a late change is noticed
-        if question not in reviewed or reviewed[question][0] != state:
-            reviewed[question] = (state, work())
-        return reviewed[question][1]
-
-    def open_conflicts(trees: str = "active") -> list[conflicts.Conflict]:
-        return review("conflicts " + trees, lambda: conflicts.find(db, tree_people(trees)))
-
-    def undecided(about: str = "start") -> list[deductions.Conclusion]:
-        def work() -> list[deductions.Conclusion]:
-            root, everyone = tree.root_id(db), tree_people() or set()
-            focus = [root] if about == "start" and root else sorted(everyone)
-            return deductions.waiting(db, deductions.Family(db), focus, everyone)
-        return review("deductions " + about, work)
+    review = s.agent.review
 
     # Start-up and login -----------------------------------------------------------------
 
@@ -474,7 +462,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                     "SELECT person_id FROM request WHERE status = 'open'")),
                 "leads": sum(r["person_id"] in here for r in db.all(
                     "SELECT person_id FROM lead WHERE status = 'open'")),
-                "conflicts": len(open_conflicts()), "deductions": len(undecided()),
+                "conflicts": len(review.conflicts()), "deductions": len(review.deductions()),
                 "failed": db.value("SELECT count(*) FROM artifact WHERE status = 'failed'")},
             "queue": db.value("SELECT count(*) FROM artifact WHERE status = 'new'"),
             "week": {"searches": counts.get("search", 0), "records": counts.get("artifact", 0),
@@ -653,13 +641,14 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         def ties(rows: list[Any]) -> list[dict[str, Any]]:
             return [dict(r) for r in rows if r["a"] in everyone and r["b"] in everyone]
 
-        found = []
+        found, guesses = [], review.estimates()
         for p in db.all("SELECT id, uid, given, surname, sex, status FROM person ORDER BY id"):
             if p["id"] in everyone:
                 info = tree.known(db, p["id"])
                 found.append((info.birth_year or 9999, p["id"], {
                     "id": p["id"], "personId": p["uid"], "name": full(p["given"], p["surname"]), "sex": p["sex"],
                     "surname": p["surname"], "life": lifespan(info), "status": p["status"],
+                    "estimate": next((x.text for x in guesses.get(p["id"], []) if x.type == "birth"), ""),
                     "research": states.get(p["id"], ""),
                     "beyond": p["id"] in beyond}))  # has parents who are drawn only when looking from them
         root = {"id": t["root_id"], "name": person_name(t["root_id"])} if t["root_id"] else None
@@ -727,7 +716,8 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                  for k in db.all("SELECT * FROM parent_link WHERE child_id = ? ORDER BY role", pid)]
         research = db.one("SELECT * FROM research WHERE person_id = ?", pid)
         return {**dict(p), "personId": p["uid"], "name": full(p["given"], p["surname"]), "life": life(pid),
-                "facts": facts, "artifacts": [dict(a) for a in db.all(
+                "facts": facts, "estimates": told(review.estimates().get(pid, [])),
+                "artifacts": [dict(a) for a in db.all(
                     "SELECT a.id, a.asset_id, a.title, a.source, a.mime, a.kind, group_concat(x.role) AS roles "
                     "FROM artifact_person x JOIN artifact a ON a.id = x.artifact_id WHERE x.person_id = ? "
                     "GROUP BY a.id ORDER BY a.id", pid)],
@@ -972,9 +962,44 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     def who(ids: list[int]) -> list[dict[str, Any]]:
         return [{"id": i, "personId": public_id(i), "name": person_name(i), "life": life(i)} for i in ids]
 
+    def help_with(x: conflicts.Conflict) -> dict[str, Any]:
+        """The judge's advice on a conflict, the other records that speak to it, and what is being looked for."""
+        if x.kind not in advice.ADVISED:
+            return {}
+        given = advice.standing(db, x)
+        why_not = s.agent.unadvised.get(x.key, "")
+        looking = advice.wanted(db, x, no_judge=bool(why_not))
+        return {"advised": True, "advice": dict(given) if given else None, "why_not": "" if given else why_not,
+                "records": advice.witnesses(db, x),
+                "looking": [{"person_id": i, "title": w.title, "why": w.why,
+                             "years": "–".join(dict.fromkeys(str(y) for y in (w.low, w.high) if y)),
+                             "held": tree.off_limits(db, i)} for i, found in looking.items() for w in found]}
+
+    @app.post("/api/conflicts/{key}/record", dependencies=private)
+    def use_record(key: str, body: RecordUse) -> dict[str, bool]:
+        """Settle a conflict by what another record says."""
+        for person_id in advice.use(db, key, body.reading_id, body.type):
+            recheck(person_id)
+        return {"ok": True}
+
+    @app.delete("/api/conflicts/{key}/advice", dependencies=private)
+    def ask_judge_again(key: str) -> dict[str, bool]:
+        advice.ask_again(db, key)
+        s.agent.wake()
+        return {"ok": True}
+
+    @app.get("/api/estimates", dependencies=private)
+    def get_estimates() -> list[dict[str, Any]]:
+        """Likely years for people in the active tree who have no date."""
+        here = tree_people() or set()
+        return [{**who([i])[0], "estimates": told(found)} for i, found in review.estimates().items() if i in here]
+
+    def told(found: list[Any]) -> list[dict[str, Any]]:
+        return [{"type": x.type, "text": x.text, "reasons": x.reasons} for x in found]
+
     @app.get("/api/conflicts", dependencies=private)
     def get_conflicts(trees: Literal["active", "all"] = "active") -> dict[str, Any]:
-        return {"conflicts": [{**vars(x), "people": who(x.people)} for x in open_conflicts(trees)],
+        return {"conflicts": [{**vars(x), "people": who(x.people), **help_with(x)} for x in review.conflicts(trees)],
                 "fine": [dict(r) for r in db.all("SELECT * FROM settled ORDER BY id DESC")]}
 
     @app.post("/api/conflicts/{key}", dependencies=private)
@@ -994,7 +1019,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     def get_deductions(about: Literal["start", "everyone"] = "start",
                        limit: int = Query(50, ge=1, le=1000)) -> dict[str, Any]:
         """Conclusions waiting for you, about the starting person or about everyone in the active tree."""
-        found, here = undecided(about), tree_people() or set()
+        found, here = review.deductions(about), tree_people() or set()
         decided = [{**dict(d), "premises": json.loads(d["premises"]),
                     "fills": d["status"] == "accepted" and d["type"] in deductions.FILLS}
                    for d in db.all("SELECT * FROM deduction ORDER BY decided_at DESC, id DESC")

@@ -185,6 +185,22 @@ CREATE TABLE settled (
 """
 
 
+_ADVICE = """
+-- The judge's advice on a conflict, by the conflict's key. ``heard`` fingerprints the other records it was given.
+CREATE TABLE advice (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, conflict_key TEXT NOT NULL UNIQUE, heard TEXT NOT NULL,
+  side_kind TEXT NOT NULL DEFAULT '', side_id INTEGER NOT NULL DEFAULT 0, justification TEXT NOT NULL,
+  leads TEXT NOT NULL DEFAULT '[]', judge TEXT NOT NULL, created_at TEXT NOT NULL);
+
+-- Which readings were compared with the people in a conflict, and the name in each that speaks to it, if any does.
+CREATE TABLE witness (
+  conflict_key TEXT NOT NULL, person_id INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+  reading_id INTEGER NOT NULL REFERENCES reading(id) ON DELETE CASCADE, version INTEGER NOT NULL,
+  record_person_id INTEGER REFERENCES record_person(id) ON DELETE CASCADE,
+  PRIMARY KEY (conflict_key, person_id, reading_id));
+"""
+
+
 def _statements(script: str) -> list[str]:
     """Split a script, because executescript would commit the transaction half way."""
     result, current = [], ""
@@ -272,6 +288,11 @@ def _review(conn: sqlite3.Connection) -> None:
     _remember(conn, "fact", {"set_aside": 0})
 
 
+def _advice(conn: sqlite3.Connection) -> None:
+    for sql in _statements(_ADVICE):
+        conn.execute(sql)
+
+
 MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (2, _court), (3, _follow), (4, _siblings), (5, _appeals), (6, _living), (7, _kin),
-    (8, _ocr), (9, _review)]
+    (8, _ocr), (9, _review), (10, _advice)]

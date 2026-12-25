@@ -384,7 +384,7 @@ def wanted(db: Database, person: Known) -> list[Wanted]:
         for x in json.loads(ruling["leads"]):
             if ruling["verdict"] == "not justified" and x["who"] != "person":
                 continue  # nobody should spend searches on parents the judge has turned away
-            given, surname = _filed_under(person, p, x["who"], x["record"])
+            given, surname = filed_under(person, p, x["who"], x["record"])
             if fold(given) and surname:
                 w = Wanted(x["record"], x["who"], given, surname, x["from"], x["to"], x["place"], x["why"])
                 if not any(same_record(w.key, other.key) for other in found):
@@ -392,8 +392,11 @@ def wanted(db: Database, person: Known) -> list[Wanted]:
     return found
 
 
-def _filed_under(person: Known, p: Any, who: str, record: str) -> tuple[str, str]:
-    """The name a record would carry. Women are usually filed under a husband's surname once married."""
+def filed_under(person: Known, p: Any, who: str, record: str) -> tuple[str, str]:
+    """The name a record would carry. A claim is needed only for a parent.
+
+    Women are usually filed under a husband's surname once married.
+    """
     if who == "person":
         given, surname = person.given, person.surname
         husband = next((s for _, s in person.spouses if s), "") if person.sex == "F" else ""

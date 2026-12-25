@@ -26,7 +26,9 @@ function icon(name) {
 }
 
 export async function drawTree(tid, personId) {
-  const g = graph(await api(`tree/${tid}${personId ? `?person_id=${personId}` : ""}`));
+  const data = await api(`tree/${tid}${personId ? `?person_id=${personId}` : ""}`);
+  for (const p of data.people) if (!p.life && p.estimate) p.life = `est. b. ${p.estimate}`; // worked out from their family, not a fact
+  const g = graph(data);
   if (!g.data.base) return h("p", {}, "This tree has no starting person yet. ", h("a", { href: `#/start/root/${tid}` }, "Choose one"));
   const canvas = h("div", { class: "tree-canvas" });
   const view = h("div", { class: "tree-view", role: "group", "aria-label": "Family tree. Use the arrow keys to move between people." }, canvas);
