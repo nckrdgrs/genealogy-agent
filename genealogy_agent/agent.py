@@ -440,18 +440,28 @@ class Agent:
             for claim in proposals.awaiting_judge(self.db, slot.person_id):  # type: ignore[arg-type]
                 if self._rule(claim):
                     return True
-        return False
+        self.blockers.pop("appeals", None)
+        # The user asked for these by name, so they are heard whichever tree the person is in.
+        return any(self._rule(claim) for claim in proposals.appealed(self.db))
 
     def _rule(self, claim: Any) -> bool:
-        """Put a claim before the judge. The rules of evidence rule alone when no model may hear it."""
+        """Put a claim before the judge. The rules of evidence rule alone when no model may hear it.
+
+        On appeal only a judge will do, because a ruling by the rules alone would replace a better one.
+        """
+        appeal = proposals.open_appeal(self.db, claim["id"])
+        due = claim["status"] == "pending" and proposals.standing_ruling(self.db, claim) is None
         heard = proposals.hearing(self.db, claim)
         child = known(self.db, claim["child_id"])
         rows = heard["rows"]
-        self._doing(f"Ruling on the parents of {child.name}", child.id)
         why, ruling, judge = "", None, "The rules of evidence"
+        problem = ""  # what kept a judge from hearing it, for an appeal
+        waits = False  # whether the appeal can still be heard later
         if not court.records(rows):
+            problem = "Only hearsay is left."
             why = "No judge was asked, because hearsay alone cannot justify a claim."
         elif not all(r["ai_allowed"] for r in rows):
+            problem = "No model may see some of this evidence."
             why = "No model may see some of this evidence, so the rules of evidence decided."
         elif not self._model_ready():
             return False
@@ -464,7 +474,15 @@ class Agent:
                 f"{f['type'].capitalize()}: {', '.join(x for x in (f['date'], f['place']) if x)}" for f in self.db.all(
                     "SELECT type, date, place FROM fact WHERE person_id = ? AND status != 'provisional' LIMIT 12",
                     child.id)]
-            asked = court.prompt(heard["child"], heard["claim"], facts, rows, heard["rivals"], heard["open_steps"])
+            asked = court.prompt(heard["child"], heard["claim"], facts, rows, heard["rivals"], heard["open_steps"],
+                                 appeal["grounds"] if appeal else "")
+            if appeal and (barred := self._no_judge(private)):
+                waits = True
+                self.blockers["appeals"] = f"An appeal is waiting to be heard. {barred}"
+                if not due:
+                    return False
+            self._doing(f"{'Hearing an appeal' if appeal and not waits else 'Ruling'} on the parents of {child.name}",
+                        child.id)
             try:
                 name = self.model.name("judge")
                 with self.actions.run("Ruling", f"{heard['claim']} as the parents of {child.name}", child.id) as action:
@@ -474,16 +492,31 @@ class Agent:
                 self._model_failures = 0
                 self.blockers.pop("model", None)
             except NotAvailable as exc:
+                problem = str(exc)
                 why = f"No judge heard this, so the rules of evidence decided. {exc}"
             except ModelError as exc:
                 if exc.temporary:
                     self._model_failed(exc)
                     return False
+                problem = str(exc)
                 why = f"The judge could not rule, so the rules of evidence decided. {exc}"
-        if ruling is None:
+        if ruling:
+            proposals.rule(self.db, claim["id"], heard, ruling, judge, appeal)
+            return True
+        if due:
             ruling = court.by_rules(rows, heard["strength"], heard["steps"], why)
-        proposals.rule(self.db, claim["id"], heard, ruling, judge)
+            proposals.rule(self.db, claim["id"], heard, ruling, judge)
+        if appeal and not waits:
+            proposals.dismiss(self.db, claim, appeal, problem)
         return True
+
+    def _no_judge(self, private: bool) -> str:
+        """Why no judge may be asked now, or empty. Asked before an appeal, so a waiting one does not fill the log."""
+        try:
+            self.model.check("judge", private=private)
+        except NotAvailable as exc:
+            return str(exc)
+        return ""
 
     # Searching ----------------------------------------------------------------------
 

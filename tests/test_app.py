@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from genealogy_agent.app import create_app, download
 from genealogy_agent.artifacts import ArtifactError
+from genealogy_agent.reading import Reading, save
 
 HEAD = {"x-genealogy": "1"}
 
@@ -190,3 +191,31 @@ def test_a_restored_backup_gets_its_records_back_at_the_next_start(tmp_path: Pat
     with open_app() as c:
         assert c.post("/api/login", json={"password": "correct horse"}).status_code == 200
         assert c.get("/api/artifact/1/file").content == b"Thomas, born 1842"
+
+
+def test_appeals_are_filed_and_withdrawn_from_the_cases_screen(inside: TestClient) -> None:
+    start(inside)
+    s = inside.app.state.services  # type: ignore[attr-defined]
+    text, reading = certificate(kind="obituary")
+    with s.db.change("you", "artifact", "Added") as c:
+        doc, _ = s.library.add(c, text.encode(), "Obituary", kind="newspaper")
+        save(c.conn, doc, Reading.model_validate({**reading, "transcription": text}), "model")
+        c.conn.execute("UPDATE artifact SET status = 'read' WHERE id = ?", (doc,))
+    work(inside)
+    [claim] = s.db.all("SELECT * FROM proposal")
+    s.db.conn.execute("UPDATE ruling SET edition = 0")
+    assert inside.get("/api/appeals").json() == {"older": 1, "waiting": 0}
+    assert inside.post("/api/appeals").json() == {"filed": 1}
+    assert inside.get("/api/appeals").json() == {"older": 0, "waiting": 1}
+    assert inside.get("/api/cases").json()[0]["on_appeal"]
+    work(inside)  # no model is set, so it waits and says so
+    assert any("appeal is waiting" in b for b in inside.get("/api/home").json()["blockers"])
+    assert inside.delete("/api/appeals").json() == {"withdrawn": 1}
+    url = f"/api/proposal/{claim['id']}/appeal"
+    assert inside.post(url, json={"grounds": "x" * 1001}).status_code == 422
+    assert inside.post(url, json={"grounds": "The dates agree."}).status_code == 200
+    assert inside.post(url, json={}).status_code == 422
+    shown = inside.get(f"/api/case/{claim['child_id']}").json()["claims"][0]
+    assert shown["appeal"]["grounds"] == "The dates agree."
+    assert inside.delete(url).status_code == 200 and inside.get("/api/appeals").json()["waiting"] == 0
+    assert inside.delete("/api/proposal/999/appeal").status_code == 404
