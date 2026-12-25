@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from . import __version__
 from .dates import DateParseError, parse_date
 from .db import Change, Database
-from .names import split_full
+from .names import fold, split_full
 from .tree import is_ancestor, maybe_living
 
 EVENTS = {"BIRT": "birth", "BAPM": "baptism", "CHR": "baptism", "DEAT": "death", "BURI": "burial",
@@ -86,12 +86,21 @@ def _name(value: str) -> tuple[str, str]:
 
 
 def import_file(db: Database, c: Change, data: bytes) -> dict[str, object]:
-    """Add every person in a family file to an empty tree."""
+    """Add every person in a family file to the registry.
+
+    Someone already here under the same full name and the same exact day of birth is reused, not added twice.
+    """
     records = parse(decode(data))
     titles = {r.xref: r.get("TITL") or r.get("ABBR") for r in records if r.tag == "SOUR"}
     notes = {r.xref: r.value for r in records if r.tag in ("NOTE", "SNOTE")}
     skipped: Counter[str] = Counter()
     ids: dict[str, int] = {}
+    here = {}
+    for f in db.all("SELECT p.id, p.given, p.surname, f.date FROM fact f JOIN person p ON p.id = f.person_id "
+                    "WHERE f.type = 'birth'"):
+        if key := _identity(f["given"], f["surname"], f["date"]):
+            here[key] = f["id"]
+    reused = 0
 
     def source(node: Node) -> str:
         cited = []
@@ -103,6 +112,12 @@ def import_file(db: Database, c: Change, data: bytes) -> dict[str, object]:
     for r in (r for r in records if r.tag == "INDI"):
         name_nodes = r.every("NAME")
         given, surname = _name(name_nodes[0].value) if name_nodes else ("", "")
+        born = next((n.get("DATE") for n in r.every("BIRT")), "")
+        match = here.get(_identity(given, surname, born))
+        if match and match not in ids.values():
+            ids[r.xref] = match
+            reused += 1
+            continue
         sex = r.get("SEX").strip().upper()[:1]
         living = "no" if r.every("DEAT", "BURI", "PROB") else "unknown"
         text = "\n".join(notes.get(n.value, n.value) for n in r.every("NOTE", "SNOTE"))
@@ -126,7 +141,7 @@ def import_file(db: Database, c: Change, data: bytes) -> dict[str, object]:
     for r in (r for r in records if r.tag == "FAM"):
         husb, wife = ids.get(r.get("HUSB")), ids.get(r.get("WIFE"))
         if husb and wife and husb != wife and not db.one(
-            "SELECT 1 FROM couple WHERE a_id = ? AND b_id = ?", husb, wife
+            "SELECT 1 FROM couple WHERE (a_id = ?1 AND b_id = ?2) OR (a_id = ?2 AND b_id = ?1)", husb, wife
         ):
             marr = next(iter(r.every("MARR")), Node(1, "", "MARR", ""))
             c.insert("couple", a_id=husb, b_id=wife, date=marr.get("DATE"), place=marr.get("PLAC"))
@@ -135,7 +150,10 @@ def import_file(db: Database, c: Change, data: bytes) -> dict[str, object]:
             for role, parent in (("father", husb), ("mother", wife)):
                 if not cid or not parent:
                     continue
-                if db.one("SELECT 1 FROM parent_link WHERE child_id = ? AND role = ?", cid, role):
+                link = db.one("SELECT parent_id FROM parent_link WHERE child_id = ? AND role = ?", cid, role)
+                if link and link["parent_id"] == parent:
+                    continue
+                if link:
                     skipped["second set of parents"] += 1
                     continue
                 if is_ancestor(db, cid, parent):
@@ -147,7 +165,18 @@ def import_file(db: Database, c: Change, data: bytes) -> dict[str, object]:
     warnings = [f"{tag}: {n} not imported" for tag, n in sorted(skipped.items())]
     if loops:
         warnings.append(f"{loops} links left out because they made someone their own ancestor")
-    return {"people": len(ids), "warnings": warnings}
+    return {"people": len(ids), "reused": reused, "ids": list(ids.values()), "warnings": warnings}
+
+
+def _identity(given: str, surname: str, born: str) -> tuple[str, str, str] | None:
+    """A key two entries share only if they are surely one person, or None when too little is known."""
+    try:
+        day = parse_date(born).norm
+    except DateParseError:
+        return None
+    if not (given and surname and re.fullmatch(r"\d{4}-\d{2}-\d{2}", day)):
+        return None
+    return fold(given), fold(surname), day
 
 
 def _now() -> str:
@@ -181,9 +210,10 @@ def _date(raw: str) -> str:
     return parsed.norm
 
 
-def export(db: Database, *, provisional: bool = False, living: bool = False) -> str:
-    """The tree as GEDCOM 5.5.1, which other family tree programs open."""
-    people = {p["id"]: p for p in db.all("SELECT * FROM person ORDER BY id")}
+def export(db: Database, *, provisional: bool = False, living: bool = False, only: set[int] | None = None) -> str:
+    """The tree, or everyone, as GEDCOM 5.5.1, which other family tree programs open."""
+    people = {p["id"]: p for p in db.all("SELECT * FROM person ORDER BY id")
+              if only is None or p["id"] in only}
     if not provisional:
         people = {i: p for i, p in people.items() if p["status"] == "confirmed"}
     private = set() if living else {i for i in people if maybe_living(db, i)}

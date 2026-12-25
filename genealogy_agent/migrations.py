@@ -1,0 +1,103 @@
+"""Changes to the database format since version 1. Each runs once, in one transaction, after a backup."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections.abc import Callable
+from uuid import uuid4
+
+_COURT = """
+-- A tree is a starting person. People, facts and artifacts are shared by every tree.
+CREATE TABLE tree (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+  root_id INTEGER REFERENCES person(id) ON DELETE SET NULL,
+  active INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+CREATE UNIQUE INDEX idx_tree_active ON tree(active) WHERE active = 1;
+
+ALTER TABLE person ADD COLUMN uid TEXT NOT NULL DEFAULT '';
+
+ALTER TABLE document RENAME TO artifact;
+ALTER TABLE artifact ADD COLUMN asset_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE artifact ADD COLUMN original_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE reading RENAME COLUMN document_id TO artifact_id;
+ALTER TABLE event RENAME COLUMN document_id TO artifact_id;
+ALTER TABLE lead ADD COLUMN artifact_id INTEGER REFERENCES artifact(id) ON DELETE SET NULL;
+UPDATE event SET kind = 'artifact' WHERE kind = 'document';
+
+-- Artifacts a user attached to a person by hand.
+CREATE TABLE artifact_link (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, artifact_id INTEGER NOT NULL REFERENCES artifact(id) ON DELETE CASCADE,
+  person_id INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE, UNIQUE (artifact_id, person_id));
+
+ALTER TABLE evidence ADD COLUMN interrogation TEXT NOT NULL DEFAULT '[]';
+
+-- The judge's rulings. ``docket`` fingerprints the testimony heard, so new testimony calls for a new ruling.
+CREATE TABLE ruling (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, proposal_id INTEGER NOT NULL REFERENCES proposal(id) ON DELETE CASCADE,
+  docket TEXT NOT NULL, verdict TEXT NOT NULL CHECK (verdict IN ('justified', 'insufficient', 'not justified')),
+  justification TEXT NOT NULL, deductive TEXT NOT NULL DEFAULT '[]', inductive TEXT NOT NULL DEFAULT '[]',
+  missing TEXT NOT NULL DEFAULT '', judge TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE INDEX idx_ruling_proposal ON ruling(proposal_id);
+
+-- The live action log: what the agent did and every request it sent.
+CREATE TABLE action (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, parent_id INTEGER, phase TEXT NOT NULL, label TEXT NOT NULL,
+  detail TEXT NOT NULL DEFAULT '', status TEXT NOT NULL CHECK (status IN ('running', 'success', 'failed')),
+  person_id INTEGER, started_at TEXT NOT NULL, finished_at TEXT);
+
+-- Which people each artifact is about.
+CREATE VIEW artifact_person AS
+  SELECT r.artifact_id, p.child_id AS person_id, 'subject' AS role FROM evidence e
+    JOIN proposal p ON p.id = e.proposal_id AND p.status IN ('pending', 'approved')
+    JOIN reading r ON r.id = e.reading_id
+  UNION SELECT r.artifact_id, l.parent_id, l.role FROM evidence e
+    JOIN parent_link l ON l.proposal_id = e.proposal_id
+      AND CASE l.role WHEN 'father' THEN e.father_rp ELSE e.mother_rp END IS NOT NULL
+    JOIN reading r ON r.id = e.reading_id
+  UNION SELECT r.artifact_id, f.person_id, 'named' FROM fact f
+    JOIN record_person rp ON rp.id = f.record_person_id JOIN reading r ON r.id = rp.reading_id
+  UNION SELECT artifact_id, person_id, 'linked' FROM artifact_link
+"""
+
+
+def _statements(script: str) -> list[str]:
+    """Split a script, because executescript would commit the transaction half way."""
+    result, current = [], ""
+    for line in script.splitlines(keepends=True):
+        current += line
+        if sqlite3.complete_statement(current):
+            result.append(current)
+            current = ""
+    return [*result, current] if current.strip() else result
+
+
+def _court(conn: sqlite3.Connection) -> None:
+    for sql in _statements(_COURT):
+        conn.execute(sql)
+    # Permanent ids for the people and artifacts already here.
+    uids = {r[0]: str(uuid4()) for r in conn.execute("SELECT id FROM person").fetchall()}
+    conn.executemany("UPDATE person SET uid = ? WHERE id = ?", [(u, i) for i, u in uids.items()])
+    conn.executemany("UPDATE artifact SET asset_id = ?, original_name = title WHERE id = ?",
+                     [(str(uuid4()), r[0]) for r in conn.execute("SELECT id FROM artifact").fetchall()])
+    conn.execute("CREATE UNIQUE INDEX idx_person_uid ON person(uid)")
+    conn.execute("CREATE UNIQUE INDEX idx_artifact_asset ON artifact(asset_id)")
+    # Undo compares whole rows, so remembered rows need the new columns too.
+    for change_id, table, row_id, *sides in conn.execute(
+        "SELECT id, tbl, row_id, before, after FROM change WHERE tbl IN ('person', 'evidence')"
+    ).fetchall():
+        extra = {"uid": uids.setdefault(row_id, str(uuid4()))} if table == "person" else {"interrogation": "[]"}
+        conn.execute("UPDATE change SET before = ?, after = ? WHERE id = ?", (
+            *(json.dumps(json.loads(s) | extra) if s else None for s in sides), change_id))
+    # The one tree there was becomes the active tree.
+    if conn.execute("SELECT 1 FROM person").fetchone():
+        saved = conn.execute("SELECT value FROM kv WHERE key = 'root'").fetchone()
+        root = conn.execute("SELECT id, trim(given || ' ' || surname) FROM person WHERE id = ?",
+                            (json.loads(saved[0]) if saved else None,)).fetchone()
+        conn.execute("INSERT INTO tree (name, root_id, active, created_at) "
+                     "VALUES (?, ?, 1, strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now'))",
+                     (f"{root[1]}’s family" if root else "My family", root[0] if root else None))
+    conn.execute("DELETE FROM kv WHERE key = 'root'")
+
+
+MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [(2, _court)]

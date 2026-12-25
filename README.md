@@ -1,6 +1,6 @@
 # Genealogy agent
 
-A research agent that works on your family tree around the clock, on your own computer, with the AI model you choose. It looks for the parents of each ancestor, reads the records it finds, and proposes one parent link at a time with the evidence beside it. You approve, correct or deny.
+A research agent that works on your family tree around the clock, on your own computer, with the AI model you choose. It treats each question of who someone's parents were as a court case: it follows leads, takes testimony from the records it finds, and an AI judge rules on the match with a written justification. You can overrule the judge.
 
 You use it in your browser. Everything it learns stays in one folder on your computer.
 
@@ -22,9 +22,28 @@ Open <http://localhost:8080>, choose a password, then:
 3. **Press "Test reading".** It shows the model two made-up records and scores 12 details. Look for 10 or more.
 4. **Add records** you already have. Certificates, family Bible pages and obituaries are the best start.
 
-The agent then works by itself. Home shows what it is doing and what is waiting for you.
+The agent then works by itself. The live action log shows every step and request as it happens, marked running, success or failed.
 
 A model that already knows the Kennedys can give right answers without reading anything. Use the sample to learn the app, and the reading test or your own records to judge a model.
+
+## How a case works
+
+| Stage | What happens |
+|---|---|
+| Discovery | The agent searches your sources for leads and collects the artifacts worth examining |
+| Deposed | A model reads each artifact and writes down what it says |
+| Interrogated | The agent questions the artifact against what is known: dates, places, relatives, and whether this could be someone else of the same name |
+| Testimony | What the artifact says about the parents, with the points for and against |
+| Ruling | The judge finds the claim justified, not justified, or short of evidence, and writes the justification |
+| Your decision | Approve, correct or deny. Your word is final, and it can be undone |
+
+Two kinds of reasoning can justify a claim. **Deductive:** one record made at the time names both the person and the parents. **Inductive:** independent records each point the same way. The judge can hold a claim back, but cannot justify one that meets neither test.
+
+## Trees, people and artifacts
+
+- **Trees.** Keep as many as you like. One is active, and that is the one the agent researches.
+- **People** are shared by every tree. Each has a `personId`. When a second tree reaches someone already researched, it uses that person with everything known about them.
+- **Artifacts** are the evidence: scans, pages and typed records. Each has an `assetId` and links to the people it concerns.
 
 ## Models
 
@@ -38,7 +57,7 @@ A model that already knows the Kennedys can give right answers without reading a
 
 For Ollama outside Docker, set `OLLAMA_CONTEXT_LENGTH=16384`. The usual default is too short for a page of records.
 
-One model can read records and another can check matches. Hosted models have a monthly spending limit, which you set in Settings along with each model's prices.
+One model can take depositions, another can interrogate, and a third can judge. A judge that differs from the interrogator gives a more independent ruling. Hosted models have a monthly spending limit, which you set in Settings along with each model's prices.
 
 ## Sources
 
@@ -60,8 +79,8 @@ To add a source, see [docs/CONNECTORS.md](docs/CONNECTORS.md).
 
 ## What it will and will not do
 
-- Each link is marked possible, probable or proven, with the record, the reading, and what counts for and against it.
-- A proposed ancestor appears in the tree as proposed. The agent looks one generation past it and then waits for you.
+- Each link is marked possible, probable or justified, with the artifact, the testimony and the ruling.
+- A claimed ancestor appears in the tree as claimed once the judge has ruled. The agent looks one generation past it and then waits for you.
 - Clues never place anyone in the tree unless you approve them.
 - Denied links are remembered. Approvals and denials can be undone from the research trail.
 - It does not search online for people who may be living, and it keeps them from hosted models unless you change that.
@@ -71,27 +90,53 @@ To add a source, see [docs/CONNECTORS.md](docs/CONNECTORS.md).
 
 | Folder | Holds |
 |---|---|
-| `data` | The tree, records, settings and daily backups. Keep it on a local disk, not a network share. |
+| `data` | Trees, people, artifacts, settings and daily backups. Keep it on a local disk, not a network share. |
 | `secrets` | The key that unlocks your saved API keys. Back it up apart from `data`. |
 | `inbox` | Drop scans here and the agent picks them up. It never changes them. |
 
-Daily backups cover the tree and research, not the uploaded files, so copy the whole `data` folder now and then.
+Artifacts are filed by `assetId`, with the original untouched and previews kept apart:
+
+```
+data/library/originals/ab/cd/<assetId>.jpg
+data/library/thumbs/ab/cd/<assetId>_thumbnail.jpg
+```
+
+Daily backups cover the trees and research, not the uploaded files, so copy the whole `data` folder now and then.
 
 **Restore a backup:** run `docker compose down`, delete `data/genealogy.sqlite3-wal` and `data/genealogy.sqlite3-shm` if they exist, replace `data/genealogy.sqlite3` with a file from `data/backups`, and start again.
 
-**Update:** `git pull`, then `docker compose up -d --build`.
+**Update:** run `docker compose down`, copy the `data` folder, then `git pull` and `docker compose up -d --build`.
 
-## Settings outside the browser
+**From version 2 to 3:** your tree, records and decisions carry over at the first start, and your tree becomes the active one. Uploaded files move into `data/library`, so version 2 can only be used again with the copy of `data` you made first.
 
-Put these in a file named `.env` beside `compose.yaml`.
+## Settings in a .env file
 
-| Name | Use |
-|---|---|
-| `PORT` | Port on your computer. Default 8080. |
-| `TZ` | Your time zone, such as `America/New_York`. Used for working hours. |
-| `PUID`, `PGID` | The user and group that own the files. Default 1000. |
-| `MODEL_PROVIDER`, `MODEL_URL`, `MODEL_NAME` | A first model, used on the first start only. |
-| `GENEALOGY_HOSTS` | Names other devices use to reach the app. |
+The defaults are built into the program, so you need no file. To change some, copy the template and remove the `#` in front of the ones you want:
+
+```sh
+cp .env.example .env
+```
+
+`.env` wins over what was set in the browser, which wins over the program's default. The browser shows which settings `.env` has fixed. Run `docker compose up -d` to apply a change.
+
+| Name | Use | Default |
+|---|---|---|
+| `PORT` | Port on your computer | 8080 |
+| `PUID`, `PGID` | The user and group that own the files | 1000 |
+| `GENEALOGY_HOSTS` | Names other devices use to reach the app | none |
+| `MODEL_NAME` | One model for every job. The other `MODEL_` settings need it. | none |
+| `MODEL_PROVIDER`, `MODEL_URL`, `MODEL_API_KEY` | `openai` for any OpenAI-style endpoint, or `anthropic` | `openai` |
+| `MODEL_HOSTED` | Whether the privacy and spending rules apply | from the address |
+| `MODEL_PRICE_IN`, `MODEL_PRICE_OUT` | US dollars per million tokens | 0 |
+| `MODEL_MAX_TOKENS`, `MODEL_TIMEOUT` | Longest answer, and seconds to wait | 16000, 600 |
+| `MONTHLY_LIMIT` | US dollars a month for hosted models | 10 |
+| `WITHHOLD_LIVING` | Keep people who may be living from hosted models | true |
+| `TZ`, `WORK_FROM`, `WORK_TO` | Time zone and working hours | UTC, 0, 24 |
+| `GENERATIONS` | Generations of ancestors to find | 4 |
+| `RECHECK_DAYS` | Days before an old search is repeated | 30 |
+| `OPEN_REQUESTS` | Most prepared searches waiting for you | 5 |
+| `SOURCES_ON`, `SOURCES_OFF` | Source ids, separated by commas | see `.env.example` |
+| `NARA_API_KEY` | National Archives Catalog key | none |
 
 ### Open it from another device
 

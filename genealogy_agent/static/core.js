@@ -121,8 +121,8 @@ export function when(iso) {
   return date.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 }
 
-const STRENGTH = { proven: "good", probable: "warn", possible: "" };
-export const strength = (word) => word && h("span", { class: `tag ${STRENGTH[word] || ""}` }, word[0].toUpperCase() + word.slice(1));
+const STRENGTH = { proven: ["Justified", "good"], probable: ["Probable", "warn"], possible: ["Possible", ""] };
+export const strength = (word) => STRENGTH[word] && h("span", { class: `tag ${STRENGTH[word][1]}` }, STRENGTH[word][0]);
 
 export const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
@@ -155,10 +155,10 @@ export function scan(doc, first = 1, last = doc.pages) {
   const box = h("div", { class: "scan", tabIndex: 0, "aria-label": "Record image" });
   for (let n = first; n <= last; n++) {
     box.append(h("img", {
-      src: `/api/document/${doc.id}/page/${n}`, alt: `${doc.title}, page ${n}`, loading: "lazy",
+      src: `/api/artifact/${doc.id}/page/${n}`, alt: `${doc.title}, page ${n}`, loading: "lazy",
       onclick: () => box.classList.toggle("zoomed"),
     }));
   }
   return h("div", {}, box, h("p", { class: "small soft" }, "Select the image to zoom. ",
-    h("a", { href: `/api/document/${doc.id}/file` }, "Download the original")));
+    h("a", { href: `/api/artifact/${doc.id}/file` }, "Download the original")));
 }

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "genealogy-agent"
 dynamic = ["version"]
-description = "An always-on research agent that proves a family tree one parent link at a time"
+description = "An always-on research agent that treats each parent link in a family tree as a court case"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"

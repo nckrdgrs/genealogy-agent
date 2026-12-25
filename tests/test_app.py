@@ -8,7 +8,7 @@ from conftest import certificate
 from fastapi.testclient import TestClient
 
 from genealogy_agent.app import create_app, download
-from genealogy_agent.documents import DocumentError
+from genealogy_agent.artifacts import ArtifactError
 
 HEAD = {"x-genealogy": "1"}
 
@@ -25,6 +25,16 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
 def inside(client: TestClient) -> TestClient:
     assert client.post("/api/setup", json={"password": "correct horse"}).status_code == 200
     return client
+
+
+THOMAS = {"given": "Thomas", "surname": "Hawthorne", "sex": "M", "birth_date": "12 Mar 1842",
+          "birth_place": "Millbrook, Ohio", "death_date": "1910"}
+
+
+def start(client: TestClient) -> int:
+    r = client.post("/api/trees", json={"person": THOMAS})
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
 
 
 def work(client: TestClient) -> None:
@@ -45,7 +55,8 @@ def test_every_private_page_needs_a_login(client: TestClient) -> None:
             continue
         for method in route.methods:
             url = path.replace("{pid}", "1").replace("{did}", "1").replace("{rid}", "1").replace("{number}", "1")
-            url = url.replace("{lid}", "1").replace("{fid}", "1").replace("{eid}", "1").replace("{cid}", "x")
+            url = url.replace("{lid}", "1").replace("{fid}", "1").replace("{tid}", "1").replace("{cid}", "x")
+            url = url.replace("{eid}", "1")
             assert client.request(method, url.replace("{name}", "x")).status_code == 401, (method, path)
             checked += 1
     assert checked > 35
@@ -69,34 +80,37 @@ def test_forged_and_misdirected_requests_are_refused(inside: TestClient) -> None
 
 
 def test_the_whole_path_from_a_typed_record_to_an_approved_parent(inside: TestClient) -> None:
-    inside.post("/api/start", json={"given": "Thomas", "surname": "Hawthorne", "sex": "M", "birth_date": "12 Mar 1842",
-                                    "birth_place": "Millbrook, Ohio", "death_date": "1910"})
+    tid = start(inside)
     text, reading = certificate()
-    r = inside.post("/api/documents/typed", json={"title": "Death record", "source": "FamilySearch",
+    r = inside.post("/api/artifacts/typed", json={"title": "Death record", "source": "FamilySearch",
                                                   "reading": {**reading, "transcription": ""}})
     assert r.status_code == 200, r.text
     work(inside)
-    [p] = inside.get("/api/proposals").json()
-    assert p["strength"] == "proven"
-    detail = inside.get(f"/api/proposal/{p['id']}").json()
+    c = inside.get("/api/cases").json()[0]
+    assert c["pending"] == 1 and c["strength"] == "proven" and c["ruling"] == "justified"
+    case = inside.get(f"/api/case/{c['person_id']}").json()
+    [p] = detail, = case["claims"]
+    assert detail["rulings"][0]["judge"] == "The rules of evidence"  # typed records never go to a model
+    assert {x["kind"] for x in detail["reasoning"]} == {"deductive", "inductive"}
     assert detail["evidence"][0]["father"]["given"] == "Nathaniel"
     assert inside.post(f"/api/proposal/{p['id']}/approve", json={}).status_code == 200
-    assert [s["state"] for s in inside.get("/api/tree").json()["slots"][:3]] == ["proven"] * 3
+    assert [s["state"] for s in inside.get(f"/api/tree/{tid}").json()["slots"][:3]] == ["proven"] * 3
     event = next(e for e in inside.get("/api/trail").json()["events"] if e["kind"] == "approve")
     assert event["can_undo"] and inside.post(f"/api/undo/{event['id']}").status_code == 200
-    assert inside.get("/api/tree").json()["slots"][1]["state"] == "unproven"
+    assert inside.get(f"/api/tree/{tid}").json()["slots"][1]["state"] == "unproven"
     home = inside.get("/api/home").json()
-    assert home["waiting"]["proposals"] == 1 and home["total"] == 30
-    doc = inside.get("/api/documents").json()[0]
-    assert inside.delete(f"/api/document/{doc['id']}").status_code == 200
-    assert inside.get("/api/tree").json()["slots"][1]["state"] == "missing"
+    assert home["waiting"]["claims"] == 1 and home["total"] == 30
+    doc = inside.get("/api/artifacts").json()[0]
+    assert inside.delete(f"/api/artifact/{doc['id']}").status_code == 200
+    assert inside.get(f"/api/tree/{tid}").json()["slots"][1]["state"] == "missing"
 
 
 def test_sample_import_and_people(inside: TestClient) -> None:
-    assert inside.post("/api/sample").status_code == 200
-    assert inside.post("/api/sample").status_code == 409
-    assert inside.post("/api/sample?replace=true").status_code == 200
-    slots = inside.get("/api/tree").json()["slots"]
+    first = inside.post("/api/trees/sample").json()
+    second = inside.post("/api/trees/sample").json()
+    assert first["person_id"] == second["person_id"] and first["id"] != second["id"]
+    assert inside.get("/api/state").json()["people"] == 3
+    slots = inside.get(f"/api/tree/{first['id']}").json()["slots"]
     assert slots[1]["name"] == "Joseph Patrick Kennedy" and slots[1]["life"] == "1888–1969"
     pid = slots[1]["person_id"]
     assert inside.get(f"/api/person/{pid}").json()["children"][0]["name"] == "John Fitzgerald Kennedy"
@@ -109,12 +123,12 @@ def test_sample_import_and_people(inside: TestClient) -> None:
 def test_uploads_and_pages(inside: TestClient) -> None:
     from genealogy_agent.modeltest import CERTIFICATE, render
 
-    r = inside.post("/api/documents", files=[("files", ("death.jpg", render(CERTIFICATE), "image/jpeg")),
+    r = inside.post("/api/artifacts", files=[("files", ("death.jpg", render(CERTIFICATE), "image/jpeg")),
                                              ("files", ("virus.exe", b"MZ\0\0", "image/jpeg"))]).json()
     assert len(r["added"]) == 1 and "virus.exe" in r["problems"][0]
-    page = inside.get(f"/api/document/{r['added'][0]}/page/1")
+    page = inside.get(f"/api/artifact/{r['added'][0]}/page/1")
     assert page.headers["content-type"] == "image/jpeg"
-    assert inside.get(f"/api/document/{r['added'][0]}/page/2").status_code == 404
+    assert inside.get(f"/api/artifact/{r['added'][0]}/page/2").status_code == 404
 
 
 def test_settings_and_sources(inside: TestClient) -> None:
@@ -142,5 +156,15 @@ def test_one_copy_of_the_app_per_data_folder(inside: TestClient, tmp_path: Path)
 @pytest.mark.parametrize("url", ["http://www.loc.gov/x.jpg", "https://localhost/x", "https://evilloc.gov/x",
                                  "https://169.254.169.254/latest", "https://loc.gov.evil.example/x"])
 def test_records_are_fetched_only_from_known_archives(url: str) -> None:
-    with pytest.raises(DocumentError, match="only from"):
+    with pytest.raises(ArtifactError, match="only from"):
         download(url)
+
+
+def test_home_reports_a_misspelled_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SOURCES_OFF", "wikitree,wikitee")
+    app = create_app(tmp_path / "data", tmp_path / "inbox", tmp_path / "secrets" / "key", run_agent=False,
+                     hosts=["testserver"])
+    with TestClient(app, headers=HEAD) as c:
+        c.post("/api/setup", json={"password": "correct horse"})
+        assert [w for w in c.get("/api/home").json()["warnings"] if "SOURCES_OFF" in w] == [
+            "SOURCES_OFF in .env names a source that does not exist: wikitee."]

@@ -61,6 +61,7 @@ class Census1950(Connector):
     website = "https://1950census.archives.gov/search/"
     order = 30
     interval = 5.0
+    same_for_everyone = True
     API = "https://1950census.archives.gov/api/search"
     MOST = 3  # pages kept from one search, because each has to be read
 

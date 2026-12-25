@@ -1,17 +1,22 @@
-"""Settings live in a readable YAML file; keys and logins are kept apart, encrypted."""
+"""Settings live in a readable YAML file; keys and logins are kept apart, encrypted.
+
+A setting's value comes from the first of these that has one: an environment variable (set in .env and passed through
+compose.yaml), what was saved in the browser, and the default written in ``Settings`` below.
+"""
 
 from __future__ import annotations
 
 import ipaddress
 import os
 import threading
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import yaml
 from cryptography.fernet import Fernet, InvalidToken
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from .db import Database
 
@@ -62,6 +67,7 @@ class Settings(BaseModel):
     endpoints: list[Endpoint] = []
     reading_endpoint: str = ""
     reasoning_endpoint: str = ""
+    judge_endpoint: str = ""  # empty means the reasoning one
     monthly_limit: float = Field(10.0, ge=0, description="US dollars; 0 means no limit")
     withhold_living: bool = True
     timezone: str = "UTC"
@@ -88,7 +94,7 @@ class Settings(BaseModel):
         ids = [e.id for e in self.endpoints]
         if len(ids) != len(set(ids)):
             raise ValueError("Two endpoints have the same id")
-        for chosen in (self.reading_endpoint, self.reasoning_endpoint):
+        for chosen in (self.reading_endpoint, self.reasoning_endpoint, self.judge_endpoint):
             if chosen and chosen not in ids:
                 raise ValueError(f"No endpoint is called {chosen!r}")
         return self
@@ -97,67 +103,121 @@ class Settings(BaseModel):
         return next((e for e in self.endpoints if e.id == endpoint_id), None)
 
 
-def _first_start() -> Settings:
-    """Initial values from the environment, used only when no settings file exists."""
-    env = os.environ
-    settings = Settings(timezone=env.get("TZ") or "UTC")
-    if env.get("MODEL_NAME"):
-        provider = env.get("MODEL_PROVIDER") or "openai"
-        url = env.get("MODEL_URL", "")
-        endpoint = Endpoint.model_validate({
-            "id": "default", "name": env["MODEL_NAME"], "provider": provider, "base_url": url,
-            "model": env["MODEL_NAME"], "hosted": provider == "anthropic" or not looks_local(url)})
-        settings = settings.model_copy(update={
-            "endpoints": [endpoint], "reading_endpoint": "default", "reasoning_endpoint": "default"})
-    return settings
+ENV_SETTINGS = {"MONTHLY_LIMIT": "monthly_limit", "WITHHOLD_LIVING": "withhold_living", "TZ": "timezone",
+                "WORK_FROM": "work_from", "WORK_TO": "work_to", "GENERATIONS": "generations",
+                "RECHECK_DAYS": "recheck_days", "OPEN_REQUESTS": "open_requests"}
+ENV_SECRETS = {"endpoint:env": "MODEL_API_KEY", "source:nara-catalog:api_key": "NARA_API_KEY"}
+ENV_ENDPOINT = {"MODEL_PROVIDER": "provider", "MODEL_URL": "base_url", "MODEL_NAME": "model",
+                "MODEL_HOSTED": "hosted", "MODEL_PRICE_IN": "price_in", "MODEL_PRICE_OUT": "price_out",
+                "MODEL_MAX_TOKENS": "max_tokens", "MODEL_TIMEOUT": "timeout"}
+JOBS = ("reading_endpoint", "reasoning_endpoint", "judge_endpoint")
+
+
+class Overrides:
+    """What the environment sets. A value that makes no sense is reported and skipped, so the app still starts."""
+
+    def __init__(self, env: Mapping[str, str]) -> None:
+        given = {k: v.strip() for k, v in env.items() if v.strip()}
+        self.values: dict[str, Any] = {}
+        self.fixed: dict[str, str] = {}  # setting -> the variable that decides it
+        self.sources: dict[str, bool] = {}
+        self.errors: list[str] = []
+        self.endpoint: Endpoint | None = None
+        for name, key in ENV_SETTINGS.items():
+            if name in given:
+                try:
+                    self.values[key] = getattr(Settings.model_validate({key: given[name]}), key)
+                    self.fixed[key] = name
+                except ValidationError as exc:
+                    self._bad(name, exc)
+        for name, on in (("SOURCES_OFF", False), ("SOURCES_ON", True)):
+            for source in given.get(name, "").split(","):
+                if source.strip():
+                    self.sources[source.strip()] = on
+                    self.fixed[f"source:{source.strip()}"] = name
+        if "MODEL_NAME" in given:
+            chosen = {key: given[name] for name, key in ENV_ENDPOINT.items() if name in given}
+            chosen.setdefault("hosted", chosen.get("provider") == "anthropic"
+                              or not looks_local(chosen.get("base_url", "")))
+            try:
+                self.endpoint = Endpoint.model_validate(
+                    {"id": "env", "name": f"{given['MODEL_NAME']} (.env)", **chosen})
+                self.values |= dict.fromkeys(JOBS, "env")
+                self.fixed |= dict.fromkeys(JOBS, "MODEL_NAME")
+            except ValidationError as exc:
+                self._bad("MODEL_NAME", exc)
+        elif any(name in given for name in ENV_ENDPOINT):
+            self.errors.append("The MODEL_ variables in .env need MODEL_NAME as well, so they are not in use.")
+
+    def _bad(self, name: str, exc: ValidationError) -> None:
+        why = exc.errors()[0]["msg"].removeprefix("Value error, ")
+        self.errors.append(f"{name} in .env is not usable, so it was skipped: {why}.")
+
+    def over(self, saved: Settings) -> Settings:
+        data = saved.model_dump() | self.values
+        data["sources"] = data["sources"] | {k: {"enabled": on} for k, on in self.sources.items()}
+        if self.endpoint:
+            data["endpoints"] = [e for e in data["endpoints"] if e["id"] != "env"] + [self.endpoint.model_dump()]
+        return Settings.model_validate(data)
 
 
 class SettingsFile:
-    """Loads config.yaml, and notices when someone edits it by hand."""
+    """Loads config.yaml, notices when someone edits it by hand, and lays the environment over it."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, env: Mapping[str, str] | None = None) -> None:
         self.path = path
+        self.env = Overrides(os.environ if env is None else env)
         self._lock = threading.RLock()
         self._mtime = 0
-        self._value = Settings()
+        self._saved = Settings()
         self.error = ""
         if not path.exists():
-            self.save(_first_start())
+            self.save(self._saved)
 
-    def get(self) -> Settings:
+    def saved(self) -> Settings:
+        """What the file says, before the environment has its say."""
         with self._lock:
             try:
                 mtime = self.path.stat().st_mtime_ns
                 if mtime != self._mtime:
                     self._mtime = mtime
-                    self._value = Settings.model_validate(yaml.safe_load(self.path.read_text()) or {})
+                    self._saved = Settings.model_validate(yaml.safe_load(self.path.read_text()) or {})
                     self.error = ""
             except (OSError, ValueError, yaml.YAMLError) as exc:
                 self.error = f"config.yaml could not be read, so the last good settings are in use: {exc}"
-            return self._value.model_copy(deep=True)
+            return self._saved.model_copy(deep=True)
+
+    def get(self) -> Settings:
+        return self.env.over(self.saved())
 
     def save(self, settings: Settings) -> None:
         with self._lock:
-            header = "# Genealogy agent settings. Keys and passwords are not stored here.\n"
+            header = ("# Genealogy agent settings. Keys and passwords are not stored here.\n"
+                      "# Variables set in .env win over what is written here.\n")
             partial = self.path.with_suffix(".partial")
             partial.write_text(header + yaml.safe_dump(settings.model_dump(), sort_keys=False))
             partial.replace(self.path)
             self._mtime = self.path.stat().st_mtime_ns
-            self._value = settings.model_copy(deep=True)
+            self._saved = settings.model_copy(deep=True)
             self.error = ""
 
     def update(self, changes: dict[str, Any]) -> Settings:
+        """Save changes, leaving out whatever the environment decides."""
         with self._lock:
-            merged = Settings.model_validate({**self.get().model_dump(), **changes})
-            self.save(merged)
-            return merged
+            changes = {k: v for k, v in changes.items() if k not in self.env.fixed}
+            if "endpoints" in changes:
+                changes["endpoints"] = [e for e in changes["endpoints"] if e.get("id") != "env"]
+            self.save(Settings.model_validate({**self.saved().model_dump(), **changes}))
+            return self.get()
 
 
 class Secrets:
     """Encrypted key store. The encryption key is never written beside the data it protects."""
 
-    def __init__(self, db: Database, key_file: Path) -> None:
+    def __init__(self, db: Database, key_file: Path, env: Mapping[str, str] | None = None) -> None:
         self.db = db
+        env = os.environ if env is None else env
+        self.fixed = {name: env[var].strip() for name, var in ENV_SECRETS.items() if env.get(var, "").strip()}
         key = os.environ.get("GENEALOGY_SECRET_KEY", "").encode()
         if not key:
             if not key_file.exists():
@@ -182,6 +242,8 @@ class Secrets:
                 conn.execute("DELETE FROM secret WHERE key = ?", (name,))
 
     def get(self, name: str) -> str:
+        if name in self.fixed:
+            return self.fixed[name]
         blob = self.db.value("SELECT value FROM secret WHERE key = ?", name)
         if blob is None:
             return ""
@@ -193,8 +255,12 @@ class Secrets:
                 "Enter it again in Settings or Sources."
             ) from exc
 
+    def variable(self, name: str) -> str:
+        """The environment variable that supplies this key, if one does."""
+        return ENV_SECRETS[name] if name in self.fixed else ""
+
     def has(self, name: str) -> bool:
-        return self.db.value("SELECT 1 FROM secret WHERE key = ?", name) is not None
+        return name in self.fixed or self.db.value("SELECT 1 FROM secret WHERE key = ?", name) is not None
 
 
 class SecretError(Exception):

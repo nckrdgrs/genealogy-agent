@@ -1,4 +1,4 @@
-"""Parent links the agent proposes: gathering evidence, judging strength, and your decisions."""
+"""Claims about who someone's parents were: the testimony, the judge's rulings, and your decisions."""
 
 from __future__ import annotations
 
@@ -6,13 +6,14 @@ import json
 import re
 from typing import Any
 
+from . import court
+from .court import ORDER, assess
 from .db import Change, Database, now
-from .matching import NAMES_PARENTS, Match, agrees, birth_years, independent, parent_name
+from .matching import Match, agrees, birth_years, parent_name
 from .names import fold, full, words
-from .tree import find_partner, is_ancestor, link_parent, parents
+from .tree import find_couple, find_partner, is_ancestor, known, link_parent, parents
 
 ROLES = ("father", "mother")
-ORDER = {"possible": 0, "probable": 1, "proven": 2}
 
 
 class DecisionError(ValueError):
@@ -57,18 +58,19 @@ def evidence_for(db: Database, child_id: int, reading_id: int) -> Any:
                   "WHERE p.child_id = ? AND e.reading_id = ? AND p.status != 'withdrawn'", child_id, reading_id)
 
 
-def add(db: Database, child: Any, reading: Any, doc: Any, m: Match, verdict: str, opinion: str) -> int:
-    """Attach evidence to an agreeing proposal, or start a new one, then place it if it is strong enough."""
+def add(db: Database, child: Any, reading: Any, doc: Any, m: Match, verdict: str, opinion: str,
+        questions: list[dict[str, str]] | None = None) -> int:
+    """Hear testimony for an agreeing claim, or open a new claim. The judge rules on it afterwards."""
     wanted = match_names(m)
     existing = db.all("SELECT * FROM proposal WHERE child_id = ? AND status IN ('approved', 'pending') "
                       "ORDER BY status, id", child["id"])
     proposal = next((p for p in existing if _compatible(p, wanted)), None)
     who = full(child["given"], child["surname"])
     pair = " and ".join(full(*n) for n in wanted.values() if n[0])
-    message = (f"More evidence that the parents of {who} were {pair}: {doc['title']}" if proposal
-               else f"Proposed parents for {who}: {pair}, from {doc['title']}")
+    message = (f"{doc['title']} also testified that the parents of {who} were {pair}" if proposal
+               else f"{doc['title']} testified that the parents of {who} were {pair}")
     with db.change("agent", "evidence" if proposal else "proposal", message, person_id=child["id"],
-                   document_id=doc["id"], source=doc["source"]) as c:
+                   artifact_id=doc["id"], source=doc["source"]) as c:
         if proposal is None:
             earlier = [p for p in db.all("SELECT * FROM proposal WHERE child_id = ? AND status = 'denied'",
                                          child["id"]) if _compatible(p, wanted) and True in _agreement(p, wanted)]
@@ -88,7 +90,7 @@ def add(db: Database, child: Any, reading: Any, doc: Any, m: Match, verdict: str
         c.insert("evidence", proposal_id=pid, reading_id=reading["id"], child_rp=m.child["id"],
                  father_rp=m.father["id"] if m.father else None, mother_rp=m.mother["id"] if m.mother else None,
                  stated=int(m.stated), supports=json.dumps(m.supports), against=json.dumps(m.against),
-                 verdict=verdict, opinion=opinion)
+                 verdict=verdict, opinion=opinion, interrogation=json.dumps(questions or []))
         c.conn.execute("UPDATE event SET proposal_id = ? WHERE id = ?", (pid, c.event_id))
         refresh(db, c, pid)
         for other in db.all("SELECT id FROM proposal WHERE child_id = ? AND id != ? AND status = 'pending'",
@@ -99,30 +101,9 @@ def add(db: Database, child: Any, reading: Any, doc: Any, m: Match, verdict: str
 
 def _rows(db: Database, proposal_id: int) -> list[Any]:
     return db.all(
-        "SELECT e.*, r.transcription, r.record_type, r.record_date, r.record_place, r.reader, r.checked, "
+        "SELECT e.*, r.transcription, r.record_type, r.record_date, r.record_place, r.reader, r.checked, r.version, "
         "d.kind, d.title, d.id AS doc_id, d.ai_allowed FROM evidence e JOIN reading r ON r.id = e.reading_id "
-        "JOIN document d ON d.id = r.document_id WHERE e.proposal_id = ? ORDER BY e.id", proposal_id)
-
-
-def assess(rows: list[Any], conflicts: list[str]) -> str:
-    """Proven needs two independent records, or one that names the parents outright, and no open conflict."""
-    records = [r for r in rows if r["kind"] != "clue" and r["record_type"] != "family tree"]
-    if not records or conflicts:
-        return "possible"
-    # A model's own reading needs a second look, by a model or by a person, before it can prove anything.
-    solid = [r for r in records if r["verdict"] == "yes" or r["checked"]]
-    clear = [r for r in solid if not json.loads(r["against"])]
-    direct = [r for r in clear if r["stated"] and r["kind"] == "record" and r["record_type"] in NAMES_PARENTS
-              and len(json.loads(r["supports"])) >= 2]
-    if direct:
-        return "proven"
-    for i, a in enumerate(clear):
-        if any(a["doc_id"] != b["doc_id"] and independent(a["transcription"], b["transcription"])
-               for b in clear[i + 1:]):
-            return "proven"
-    if any(not json.loads(r["against"]) or len(json.loads(r["supports"])) > 1 for r in records):
-        return "probable"
-    return "possible"
+        "JOIN artifact d ON d.id = r.artifact_id WHERE e.proposal_id = ? ORDER BY e.id", proposal_id)
 
 
 def by_role(rows: list[Any], conflicts: list[str]) -> dict[str, str]:
@@ -137,6 +118,20 @@ def _weakest(strengths: dict[str, str]) -> str:
 def _set_strength(db: Database, c: Change, proposal_id: int, strengths: dict[str, str]) -> None:
     for link in db.all("SELECT * FROM parent_link WHERE proposal_id = ? AND status != 'imported'", proposal_id):
         c.update("parent_link", link["id"], strength=strengths.get(link["role"], "possible"))
+
+
+def _rivals(db: Database, p: Any, rows: list[Any]) -> list[Any]:
+    """Other open claims that name different parents."""
+    has_record = any(r["kind"] != "clue" for r in rows)
+    found = []
+    for other in db.all("SELECT * FROM proposal WHERE child_id = ? AND id != ? AND status IN ('pending','approved')",
+                        p["child_id"], p["id"]):
+        if _compatible(other, names(p)):
+            continue
+        if has_record and not any(r["kind"] != "clue" for r in _rows(db, other["id"])):
+            continue  # a clue does not cast doubt on a record
+        found.append(other)
+    return found
 
 
 def _conflicts(db: Database, p: Any, rows: list[Any]) -> list[str]:
@@ -155,16 +150,7 @@ def _conflicts(db: Database, p: Any, rows: list[Any]) -> list[str]:
                 verdict = agrees(ours[role], theirs)
             if verdict is False:
                 found.append(f"The tree already has {full(*theirs)} as the {role}.")
-    has_record = any(r["kind"] != "clue" for r in rows)
-    for other in db.all("SELECT * FROM proposal WHERE child_id = ? AND id != ? AND status IN ('pending','approved')",
-                        p["child_id"], p["id"]):
-        if _compatible(other, ours):
-            continue
-        clue_only = not any(r["kind"] != "clue" for r in _rows(db, other["id"]))
-        if clue_only and has_record:
-            continue  # a clue does not cast doubt on a record
-        found.append(f"Other evidence names different parents: {named(other)}.")
-    return found
+    return found + [f"Other evidence names different parents: {named(x)}." for x in _rivals(db, p, rows)]
 
 
 def refresh(db: Database, c: Change, proposal_id: int) -> None:
@@ -179,16 +165,77 @@ def refresh(db: Database, c: Change, proposal_id: int) -> None:
         return
     conflicts = _conflicts(db, p, rows)
     strengths = by_role(rows, conflicts)
+    ruling = standing_ruling(db, p, rows) if p["status"] == "pending" else None  # your approval outranks the judge
+    if ruling:
+        strengths = {role: court.capped(x, ruling["verdict"]) for role, x in strengths.items()}
     strength = _weakest(strengths)
     c.update("proposal", proposal_id, strength=strength, conflicts=json.dumps(conflicts),
              argument=_argument(db, p, rows, strength))
-    if p["status"] == "approved" or p["placed"]:
+    if p["placed"] and ruling and ruling["verdict"] == "not justified":
+        _remove_from_tree(db, c, proposal_id)
+        c.update("proposal", proposal_id, placed=0)
+    elif p["status"] == "approved" or p["placed"]:
         if p["status"] == "pending":
             _place(db, c, proposal_id)  # new evidence may name the other parent
         _set_strength(db, c, proposal_id, strengths)
-    elif strength != "possible" and not p["note"]:
+    elif ruling and strength != "possible" and not p["note"]:
         _place(db, c, proposal_id)
         _set_strength(db, c, proposal_id, strengths)
+
+
+# Rulings ---------------------------------------------------------------------------------
+
+
+def _docket(db: Database, p: Any, rows: list[Any]) -> str:
+    return court.docket(p, rows, [r["id"] for r in _rivals(db, p, rows)])
+
+
+def standing_ruling(db: Database, p: Any, rows: list[Any] | None = None) -> Any:
+    """The latest ruling, unless the testimony has changed since."""
+    rows = _rows(db, p["id"]) if rows is None else rows
+    ruling = db.one("SELECT * FROM ruling WHERE proposal_id = ? ORDER BY id DESC LIMIT 1", p["id"])
+    return ruling if ruling and ruling["docket"] == _docket(db, p, rows) else None
+
+
+def awaiting_judge(db: Database, child_id: int) -> list[Any]:
+    return [p for p in db.all("SELECT * FROM proposal WHERE child_id = ? AND status = 'pending' ORDER BY id", child_id)
+            if standing_ruling(db, p) is None]
+
+
+def hearing(db: Database, p: Any) -> dict[str, Any]:
+    """Everything put before the judge."""
+    rows = _rows(db, p["id"])
+    child = db.one("SELECT given, surname FROM person WHERE id = ?", p["child_id"])
+    who, conflicts = full(child["given"], child["surname"]), _conflicts(db, p, rows)
+    rivals = [named(x) for x in _rivals(db, p, rows)]
+    heard = []
+    for r in rows:
+        said = [db.value("SELECT quote FROM record_person WHERE id = ?", r["child_rp"])]
+        said += [db.value("SELECT quote FROM record_relation WHERE a_id = ? AND b_id = ?", r[f"{x}_rp"], r["child_rp"])
+                 for x in ROLES if r[f"{x}_rp"]]
+        heard.append({**dict(r), "quotes": list(dict.fromkeys(said))})
+    return {"docket": _docket(db, p, rows), "rows": heard, "child": who, "claim": named(p), "rivals": rivals,
+            "strength": _weakest(by_role(rows, conflicts)), "steps": court.reasoning(rows, conflicts, named(p), who),
+            # What the model may see: parents already in the tree are left out, so it cannot simply agree with them.
+            "open_steps": court.reasoning(rows, [f"Another claim names {x}." for x in rivals], named(p), who)}
+
+
+def rule(db: Database, proposal_id: int, heard: dict[str, Any], ruling: dict[str, Any], judge: str) -> bool:
+    """Enter a ruling and act on it. False if the testimony changed while the judge was thinking."""
+    with db.tx():
+        p = db.one("SELECT * FROM proposal WHERE id = ? AND status = 'pending'", proposal_id)
+        if p is None or _docket(db, p, _rows(db, proposal_id)) != heard["docket"]:
+            return False
+        with db.change("agent", "ruling", f"Ruled “{ruling['verdict']}” on {heard['claim']} as the parents of "
+                                          f"{heard['child']}", person_id=p["child_id"], proposal_id=proposal_id) as c:
+            c.insert("ruling", proposal_id=proposal_id, docket=heard["docket"], verdict=ruling["verdict"],
+                     justification=ruling["justification"], deductive=json.dumps(ruling["deductive"]),
+                     inductive=json.dumps(ruling["inductive"]), missing=ruling["missing"], judge=judge,
+                     created_at=now())
+            for claim in db.all("SELECT id FROM proposal WHERE child_id = ? AND status = 'pending' "
+                                "ORDER BY id != ?, id", p["child_id"], proposal_id):
+                refresh(db, c, claim["id"])
+    return True
 
 
 def _argument(db: Database, p: Any, rows: list[Any], strength: str) -> str:
@@ -196,7 +243,7 @@ def _argument(db: Database, p: Any, rows: list[Any], strength: str) -> str:
     records = [r for r in rows if r["kind"] != "clue"]
     lines = [f"The parents of {full(child['given'], child['surname'])} appear to be {named(p)}."]
     if not records:
-        lines.append("So far this rests only on clues from family trees or books, which are not proof.")
+        lines.append("So far this rests only on hearsay from family trees or books, which is a lead and not proof.")
     elif len(records) == 1:
         lines.append(f"This rests on one record, {records[0]['title']}.")
     else:
@@ -204,7 +251,7 @@ def _argument(db: Database, p: Any, rows: list[Any], strength: str) -> str:
     if any(not r["stated"] for r in records):
         lines.append("At least one relationship is inferred from the household, not stated.")
     if records and strength == "probable":
-        lines.append("A second independent record, or one made to state the parents, would settle it.")
+        lines.append("A second independent record, or one made to state the parents, would justify it.")
     return " ".join(lines)
 
 
@@ -227,6 +274,14 @@ def _place(db: Database, c: Change, proposal_id: int) -> None:
             placed[role] = links[role]["parent_id"]
             if links[role]["proposal_id"] is None and ours[role][0]:
                 c.update("parent_link", links[role]["id"], proposal_id=proposal_id)
+    if not placed:
+        # The same couple may already be here from another tree. Joining them brings their own ancestors along.
+        couple = find_couple(db, known(db, p["child_id"]), ours["father"], ours["mother"])
+        if couple and not any(is_ancestor(db, p["child_id"], x) for x in couple):
+            for role, pid in zip(ROLES, couple, strict=True):
+                link_parent(db, c, p["child_id"], pid, role, status="provisional", strength=p["strength"],
+                            proposal_id=proposal_id)
+                placed[role] = pid
     for role in ROLES:
         if role in placed or not ours[role][0]:
             continue
@@ -319,7 +374,9 @@ def approve(db: Database, proposal_id: int, corrections: dict[str, str] | None =
             current = db.one("SELECT * FROM person WHERE id = ?", link["parent_id"])
             theirs = (current["given"], current["surname"])
             if link["proposal_id"] == proposal_id:
-                if link["status"] == "provisional" and theirs != ours[role]:
+                # Someone other lines rely on keeps their name unless you typed a new one.
+                renamed = current["status"] == "provisional" or any(k.startswith(role) for k in changed)
+                if link["status"] == "provisional" and theirs != ours[role] and renamed:
                     c.update("person", current["id"], given=ours[role][0], surname=ours[role][1])
                 continue
             father = ours["father"][1]
@@ -367,7 +424,7 @@ def deny(db: Database, proposal_id: int, reason: str = "") -> None:
 def _pending(db: Database, proposal_id: int) -> Any:
     p = db.one("SELECT * FROM proposal WHERE id = ?", proposal_id)
     if p is None:
-        raise DecisionError("This proposal no longer exists.")
+        raise DecisionError("This claim no longer exists.")
     if p["status"] != "pending":
         raise DecisionError(f"This was already {p['status']}.")
     return p
@@ -381,10 +438,10 @@ def withdraw_reading(db: Database, c: Change, reading_id: int) -> None:
 
 
 def details(db: Database, proposal_id: int) -> dict[str, Any]:
-    """Everything the Review screen shows for one proposal."""
+    """Everything the Cases screen shows for one claim."""
     p = db.one("SELECT * FROM proposal WHERE id = ?", proposal_id)
     if p is None:
-        raise DecisionError("This proposal no longer exists.")
+        raise DecisionError("This claim no longer exists.")
     child = db.one("SELECT * FROM person WHERE id = ?", p["child_id"])
     items = []
     for r in _rows(db, proposal_id):
@@ -395,16 +452,29 @@ def details(db: Database, proposal_id: int) -> dict[str, Any]:
             relation = db.one("SELECT quote, stated FROM record_relation WHERE a_id = ? AND b_id = ?", rp_id, child_rp)
             return {**rp, "flags": json.loads(rp["flags"]), "relation": relation["quote"] if relation else ""}
         reading = db.one("SELECT * FROM reading WHERE id = ?", r["reading_id"])
-        doc = db.one("SELECT * FROM document WHERE id = ?", r["doc_id"])
+        doc = db.one("SELECT * FROM artifact WHERE id = ?", r["doc_id"])
         items.append({"id": r["id"], "stated": bool(r["stated"]), "supports": json.loads(r["supports"]),
                       "against": json.loads(r["against"]), "verdict": r["verdict"], "opinion": r["opinion"],
-                      "reading": dict(reading), "document": dict(doc), "child": quote(r["child_rp"]),
+                      "interrogation": json.loads(r["interrogation"]),
+                      "reading": dict(reading), "artifact": dict(doc), "child": quote(r["child_rp"]),
                       "father": quote(r["father_rp"]), "mother": quote(r["mother_rp"])})
     rivals = [o["detail"] for o in db.all(
         "SELECT c.detail FROM comparison c WHERE c.person_id = ? AND c.outcome = 'different' AND c.detail != '' "
         "LIMIT 10", p["child_id"])]
     replaces = [x for x in json.loads(p["conflicts"]) if x.startswith("The tree already has")]
+    rows = _rows(db, proposal_id)
+    standing = standing_ruling(db, p, rows)
+    rulings = [{**dict(x), "deductive": json.loads(x["deductive"]), "inductive": json.loads(x["inductive"]),
+                "standing": bool(standing and standing["id"] == x["id"])}
+               for x in db.all("SELECT * FROM ruling WHERE proposal_id = ? ORDER BY id DESC", proposal_id)]
+    shared = [full(x["given"], x["surname"]) for x in db.all(
+        "SELECT DISTINCT q.given, q.surname FROM parent_link l JOIN parent_link o ON o.parent_id = l.parent_id "
+        "AND o.child_id != l.child_id JOIN person q ON q.id = o.child_id WHERE l.proposal_id = ? AND l.child_id = ?",
+        proposal_id, p["child_id"])]
     return {**dict(p), "conflicts": json.loads(p["conflicts"]), "child": dict(child), "evidence": items,
+            "rulings": rulings, "names": named(p), "shared": shared,
+            "reasoning": court.reasoning(rows, json.loads(p["conflicts"]), named(p),
+                                         full(child["given"], child["surname"])),
             "ruled_out": rivals, "replaces": bool(replaces)}
 
 

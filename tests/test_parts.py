@@ -12,6 +12,7 @@ from PIL import Image
 
 from genealogy_agent import gedcom
 from genealogy_agent.app import HERE
+from genealogy_agent.artifacts import ArtifactError, passages
 from genealogy_agent.connectors.base import Lead, SourceError
 from genealogy_agent.connectors.census import Census1950, household_score, page_1940
 from genealogy_agent.connectors.open_sources import (
@@ -24,12 +25,11 @@ from genealogy_agent.connectors.open_sources import (
 )
 from genealogy_agent.dates import DateParseError, parse_date, years
 from genealogy_agent.db import Database
-from genealogy_agent.documents import DocumentError, passages
 from genealogy_agent.llm import ModelClient, NotAvailable, parse_json
 from genealogy_agent.names import same_given, same_name, search_forms, split_full
 from genealogy_agent.reading import Reading, ReadPerson, flags
 from genealogy_agent.settings import Endpoint, Settings, looks_local
-from genealogy_agent.tree import Known, known, maybe_living, replace_tree
+from genealogy_agent.tree import Known, known, maybe_living
 
 
 @pytest.mark.parametrize(("raw", "norm", "span"), [
@@ -89,8 +89,8 @@ def test_the_family_file_round_trip(world: World) -> None:
         assert gedcom.import_file(world.db, c, data)["people"] == 3
     first = gedcom.export(world.db)
     with world.db.change("you", "tree", "Again") as c:
-        replace_tree(world.db, c)
-        gedcom.import_file(world.db, c, first.encode())
+        again = gedcom.import_file(world.db, c, first.encode())
+    assert again["reused"] == 3 and world.db.value("SELECT count(*) FROM person") == 3  # nobody is added twice
     assert gedcom.export(world.db).count("1 CHIL") == 1
     joseph = world.db.value("SELECT id FROM person WHERE given = 'Joseph Patrick'")
     info = known(world.db, joseph)
@@ -120,13 +120,13 @@ def test_living_people_are_hidden_from_exports(world: World) -> None:
 def test_files(world: World) -> None:
     out = io.BytesIO()
     Image.new("RGBA", (3000, 100), (0, 0, 0, 0)).save(out, "PNG")
-    with world.db.change("you", "document", "x") as c:
+    with world.db.change("you", "artifact", "x") as c:
         doc, fresh = world.library.add(c, out.getvalue(), "Scan")
         assert fresh and not world.library.add(c, out.getvalue(), "Same scan")[1]
         for bad in (b"\0\1\2", b"%PDF-1.7 broken", b"\xff\xd8\xff broken", b"   "):
-            with pytest.raises(DocumentError):
+            with pytest.raises(ArtifactError):
                 world.library.add(c, bad, "Bad")
-    page = Image.open(io.BytesIO(world.library.page_image(world.db.one("SELECT * FROM document"), 1)))
+    page = Image.open(io.BytesIO(world.library.page_image(world.db.one("SELECT * FROM artifact"), 1)))
     assert page.size[0] == 2400 and page.format == "JPEG"
 
 

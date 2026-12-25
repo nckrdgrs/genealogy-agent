@@ -9,8 +9,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from .artifacts import Library
 from .db import insert, now
-from .documents import Library
 from .llm import Model, ModelError
 from .names import fold, split_full, words
 
@@ -146,13 +146,13 @@ def flags(person: ReadPerson, transcription: str) -> list[str]:
     return result
 
 
-def save(conn: sqlite3.Connection, document_id: int, reading: Reading, reader: str, *, pages: tuple[int, int] = (1, 1),
+def save(conn: sqlite3.Connection, artifact_id: int, reading: Reading, reader: str, *, pages: tuple[int, int] = (1, 1),
          checked: bool = False, reading_id: int | None = None) -> int:
     """Store a reading, or replace the contents of one that a person has corrected."""
     head = {"transcription": reading.transcription, "record_type": reading.record_type,
             "record_date": reading.record_date, "record_place": reading.record_place, "checked": int(checked)}
     if reading_id is None:
-        reading_id = insert(conn, "reading", document_id=document_id, page_from=pages[0], page_to=pages[1],
+        reading_id = insert(conn, "reading", artifact_id=artifact_id, page_from=pages[0], page_to=pages[1],
                             reader=reader, created_at=now(), **head)
     else:
         sets = ", ".join(f"{k} = ?" for k in head)

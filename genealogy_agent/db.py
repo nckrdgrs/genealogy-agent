@@ -10,12 +10,13 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
-SCHEMA_VERSION = 1
+from .migrations import MIGRATIONS
 
-# Later versions append (version, sql) here. A backup is made before any runs.
-MIGRATIONS: list[tuple[int, str]] = []
+SCHEMA_VERSION = MIGRATIONS[-1][0]
 
+# Format 1, kept as it was. New databases start here too and run every step in migrations.py, so there is one path.
 # AUTOINCREMENT matters: undo relies on a deleted row's id never being used again.
 SCHEMA = """
 CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -146,7 +147,8 @@ CREATE INDEX idx_change_event ON change(event_id);
 CREATE INDEX idx_proposal_child ON proposal(child_id);
 """
 
-TRACKED = {"person", "person_name", "fact", "parent_link", "couple", "proposal", "evidence"}
+TRACKED = {"person", "person_name", "fact", "parent_link", "couple", "proposal", "evidence", "ruling"}
+PUBLIC_ID = {"person": "uid", "artifact": "asset_id"}  # ids that outlive any one database
 
 UNDOABLE = {"approve", "deny", "edit"}
 
@@ -216,15 +218,18 @@ class Change:
                             f"SELECT id FROM {t} WHERE proposal_id = ?", (row["id"],)
                         ).fetchall():
                             self.update(t, ref["id"], proposal_id=None)
-                    for ev in self.conn.execute(
-                        "SELECT id FROM evidence WHERE proposal_id = ?", (row["id"],)
-                    ).fetchall():
-                        self.delete("evidence", ev["id"])
+                    for t in ("ruling", "evidence"):
+                        for part in self.conn.execute(
+                            f"SELECT id FROM {t} WHERE proposal_id = ?", (row["id"],)
+                        ).fetchall():
+                            self.delete(t, part["id"])
                 self.delete(table, row["id"])
         self.delete("person", person_id)
 
 
 def insert(conn: sqlite3.Connection, table: str, **values: Any) -> int:
+    if table in PUBLIC_ID:
+        values.setdefault(PUBLIC_ID[table], str(uuid4()))
     cols = ", ".join(values)
     marks = ", ".join("?" for _ in values)
     cur = conn.execute(f"INSERT INTO {table} ({cols}) VALUES ({marks})", tuple(values.values()))
@@ -261,12 +266,14 @@ class Database:
                 "Update the app instead of opening it with this one."
             )
         if version == 0:
-            self.conn.executescript(f"BEGIN; {SCHEMA} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;")
+            self.conn.executescript(f"BEGIN; {SCHEMA} PRAGMA user_version = 1; COMMIT;")
         elif version < SCHEMA_VERSION:
             self.backup(f"before-format-{SCHEMA_VERSION}")
-            for number, sql in MIGRATIONS:
-                if number > version:
-                    self.conn.executescript(f"BEGIN; {sql} PRAGMA user_version = {number}; COMMIT;")
+        for number, upgrade in MIGRATIONS:
+            if number > version:
+                with self.tx() as conn:
+                    upgrade(conn)
+                    conn.execute(f"PRAGMA user_version = {number}")
 
     def all(self, sql: str, *args: Any) -> list[sqlite3.Row]:
         return self.conn.execute(sql, args).fetchall()
