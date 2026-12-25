@@ -18,12 +18,12 @@ docker compose up -d --build
 Open <http://localhost:8080>, choose a password, then:
 
 1. **Choose who to start with.** Type in one person, import a GEDCOM file, or load the sample: John F. Kennedy and his parents.
-2. **Add a model** in Settings. It must accept images.
+2. **Add an endpoint** in Settings and choose a model from its list. It must accept images.
 3. **Press "Test reading".** It shows the model two made-up records and scores 12 details. Look for 10 or more.
 4. **Press "Test judging"** on the model that will judge. It rules on ten made-up cases, some of them strangers with the right name. Do not let a model judge if it justifies one of those.
 5. **Add records** you already have. Certificates, family Bible pages and obituaries are the best start.
 
-The agent then works by itself. The live action log shows every step and request as it happens, marked running, success or failed.
+The agent then works by itself. The action log has its own page. It shows every step and request as it happens, marked running, success or failed, and you can filter it by step, person or words.
 
 A model that already knows the Kennedys can give right answers without reading anything. Use the sample to learn the app, and the two tests or your own records to judge a model.
 
@@ -63,11 +63,13 @@ When a person's own records do not name the parents, the agent also looks for th
 
 For Ollama outside Docker, set `OLLAMA_CONTEXT_LENGTH=16384`. The usual default is too short for a page of records.
 
-One model can take depositions, another can interrogate, and a third can judge. A judge that differs from the interrogator gives a more independent ruling. Run "Test judging" again after you change the judge. Hosted models have a monthly spending limit, which you set in Settings along with each model's prices.
+**Choose models** beside an endpoint lists what that endpoint offers. Tick a model to enable it, and it can then be given a job: taking depositions, interrogating or judging. If an endpoint does not list its models, type the name instead. Prices and the longest answer are set for each model.
+
+One model can take depositions, another can interrogate, and a third can judge. A judge that differs from the interrogator gives a more independent ruling. Run "Test judging" again after you change the judge. Hosted models have a monthly spending limit, which you set in Settings along with each model's prices. OpenRouter's prices are filled in when you enable a model.
 
 ## Sources
 
-Turn each one on or off under Sources.
+Turn each one on or off under Sources. Select a source's name for its key, usage rules and details.
 
 | Source | How it works |
 |---|---|
@@ -170,6 +172,8 @@ The backups sit on the same disk as the app, so **copy `data/backups` and `secre
 **Update:** run `docker compose down`, copy the `data` folder, then `git pull` and `docker compose up -d --build`.
 
 **From version 2 to 3:** your tree, records and decisions carry over at the first start, and your tree becomes the active one. Uploaded files move into `data/library`, so version 2 can only be used again with the copy of `data` you made first.
+
+**From version 3.1 to 3.2:** your endpoints, keys, models and their jobs carry over at the first start. Version 3.1 cannot read the settings file once 3.2 has saved it, so going back needs your copy of `data`.
 
 ## Settings in a .env file
 

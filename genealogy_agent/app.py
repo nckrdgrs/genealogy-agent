@@ -8,6 +8,7 @@ import hmac
 import json
 import os
 import secrets as tokens
+import threading
 import time
 from collections import deque
 from collections.abc import AsyncIterator
@@ -36,10 +37,10 @@ from .connectors.census import page_1940
 from .dates import DateParseError, parse_date, years
 from .db import Database, UndoError, now
 from .judgetest import JudgeTest
-from .llm import ModelClient, ModelError
+from .llm import ModelClient, ModelError, list_models
 from .names import full, same_name
 from .reading import Reading, save
-from .settings import Secrets, SettingsFile, looks_local
+from .settings import JOBS, Secrets, SettingsFile, looks_local
 
 HERE = Path(str(files("genealogy_agent")))
 SESSION_DAYS = 30
@@ -209,6 +210,16 @@ class SettingsIn(BaseModel):
     keys: dict[str, str] = {}
 
 
+class ModelIn(BaseModel):
+    """Enables a model on an endpoint, changes how it is used, or turns it off."""
+
+    name: str = Field(min_length=1, max_length=200)
+    enabled: bool = True
+    price_in: float | None = None
+    price_out: float | None = None
+    max_tokens: int | None = None
+
+
 def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Path | None = None, *,
                run_agent: bool = True, hosts: list[str] | None = None) -> FastAPI:
     data = data or Path(os.environ.get("GENEALOGY_DATA", "/data"))
@@ -362,7 +373,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         if problem := db.get("backup_problem", ""):
             warnings.append(problem)
         if not config.reading_endpoint:
-            warnings.append("No model is set, so artifacts cannot be deposed or judged. Add one in Settings.")
+            warnings.append("No model takes depositions, so artifacts cannot be deposed. Choose one in Settings.")
         return {
             "tree": dict(current) if (current := tree.active(db)) else None,
             "activity": {**s.agent.activity, "person": person_name(s.agent.activity["person_id"])},
@@ -399,8 +410,16 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return {"paused": body.paused}
 
     @app.get("/api/actions", dependencies=private)
-    def actions(limit: int = Query(80, ge=1, le=300)) -> list[dict[str, Any]]:
-        return s.actions.recent(limit)
+    def actions(status: Literal["", "running", "failed", "success"] = "", phase: str = "", person_id: int = 0,
+                q: str = Query("", max_length=200), before: int = 0,
+                limit: int = Query(60, ge=1, le=200)) -> dict[str, Any]:
+        page = s.actions.page(status=status, phase=phase, person_id=person_id, text=q, before=before, limit=limit)
+        return {**page, "activity": s.agent.activity["text"], "paused": db.get("paused", False),
+                "blockers": list(s.agent.blockers.values())}
+
+    @app.get("/api/actions/choices", dependencies=private)
+    def action_choices() -> dict[str, Any]:
+        return s.actions.choices()
 
     # Trees ------------------------------------------------------------------------------
 
@@ -994,25 +1013,42 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     # Leads ------------------------------------------------------------------------------
 
     @app.get("/api/leads", dependencies=private)
-    def leads(trees: Literal["active", "all"] = "active") -> dict[str, Any]:
+    def leads(trees: Literal["active", "all"] = "active") -> list[dict[str, Any]]:
+        """Everyone with leads, and how many of each kind. Those with something for the user to do come first."""
         here = tree_people(trees)
+        result: dict[int, dict[str, Any]] = {}
 
-        def mine(found: list[Any]) -> list[Any]:
-            return [x for x in found if here is None or x["person_id"] in here]
+        def add(rows: list[Any], kinds: dict[str, str]) -> None:
+            for r in rows:
+                if here is None or r["person_id"] in here:
+                    counts = result.setdefault(r["person_id"], {"prepared": 0, "finished": 0, "open": 0, "waiting": 0,
+                                                                "followed": 0, "failed": 0, "dismissed": 0})
+                    counts[kinds[r["status"]]] += r["n"]
 
-        def source_name(source: str) -> str:
-            return s.registry.connectors[source].name if source in s.registry.connectors else source
+        add(db.all("SELECT person_id, status, count(*) AS n FROM request GROUP BY person_id, status"),
+            {"open": "prepared", "done": "finished", "nothing": "finished"})
+        add(db.all("SELECT person_id, status, count(*) AS n FROM lead GROUP BY person_id, status"),
+            {"new": "waiting", "fetched": "followed", "open": "open", "dismissed": "dismissed", "failed": "failed"})
+        people = [{"person_id": i, "name": person_name(i), "life": life(i), **n} for i, n in result.items()]
+        return sorted(people, key=lambda x: (not x["prepared"], not x["open"], not x["waiting"], x["name"]))
 
-        rows = []
-        for r in mine(db.all("SELECT * FROM request ORDER BY status != 'open', id DESC LIMIT 500")):
+    @app.get("/api/leads/{pid}", dependencies=private)
+    def person_leads(pid: int) -> dict[str, Any]:
+        """Every lead and prepared search for one person."""
+        p = row("SELECT * FROM person WHERE id = ?", pid)
+        requests = []
+        for r in db.all("SELECT * FROM request WHERE person_id = ? ORDER BY id DESC", pid):
             c = s.registry.connectors.get(r["source"])
-            rows.append({**dict(r), "person": person_name(r["person_id"]), "source_name": c.name if c else r["source"],
-                         "limits": c.limits if c else "", "ai_allowed": s.registry.ai_allowed(c) if c else True})
-        found = [{**dict(x), "person": person_name(x["person_id"]), "source_name": source_name(x["source"])}
-                 for x in mine(db.all("SELECT id, person_id, source, title, url, detail, status, artifact_id FROM lead "
-                                      "ORDER BY id DESC LIMIT 1000"))]
-        return {"requests": rows, "leads": [x for x in found if x["status"] == "open"],
-                "followed": [x for x in found if x["status"] != "open"][:200]}
+            requests.append({**dict(r), "source_name": c.name if c else r["source"], "limits": c.limits if c else "",
+                             "ai_allowed": s.registry.ai_allowed(c) if c else True})
+        found = []
+        for x in db.all("SELECT l.id, l.source, l.title, l.url, l.detail, l.status, l.artifact_id, "
+                        "q.description AS search FROM lead l LEFT JOIN search q ON q.id = l.search_id "
+                        "WHERE l.person_id = ? ORDER BY l.id DESC", pid):
+            c = s.registry.connectors.get(x["source"])
+            found.append({**dict(x), "source_name": c.name if c else x["source"]})
+        return {"person_id": pid, "name": full(p["given"], p["surname"]), "life": life(pid),
+                "requests": requests, "leads": found}
 
     @app.post("/api/request/{rid}", dependencies=private)
     def close_request(rid: int, body: Closed) -> dict[str, bool]:
@@ -1108,7 +1144,8 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         month = datetime.now(UTC).strftime("%Y-%m")
         return {"settings": config.model_dump(exclude={"sources"}), "fixed": s.settings.env.fixed,
                 "keys": {e.id: s.secrets.has(f"endpoint:{e.id}") for e in config.endpoints},
-                "judging": {e.id: s.judge_test.status(e) for e in config.endpoints},
+                "judging": {c.id: s.judge_test.status(c) for e in config.endpoints
+                            for c in map(e.choose, e.models)},
                 "web": {"enabled": s.registry.enabled(s.registry.connectors["web-search"]),
                         "fixed": s.settings.env.fixed.get("source:web-search", ""),
                         "key": s.secrets.has("source:web-search:brave_key"),
@@ -1121,15 +1158,20 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                             for p in sorted(db.backup_dir.glob("*.sqlite3"), reverse=True)[:20]],
                 "records": s.backups.status()}
 
-    @app.put("/api/settings", dependencies=private)
-    def put_settings(body: SettingsIn) -> dict[str, bool]:
-        changes = {k: v for k, v in body.settings.items() if k != "sources"}
+    choosing = threading.Lock()  # two quick clicks must not undo each other
+
+    def apply_settings(changes: dict[str, Any]) -> Any:
         try:
-            config = s.settings.update(changes)
+            return s.settings.update(changes)
         except ValidationError as exc:
             problem = exc.errors()[0]
             where = str(problem["loc"][-1]).replace("_", " ") + ": " if problem["loc"] else ""
             raise HTTPException(422, where + problem["msg"].removeprefix("Value error, ")) from exc
+
+    @app.put("/api/settings", dependencies=private)
+    def put_settings(body: SettingsIn) -> dict[str, bool]:
+        with choosing:
+            config = apply_settings({k: v for k, v in body.settings.items() if k != "sources"})
         ids = {e.id for e in config.endpoints}
         for eid, key in body.keys.items():
             if eid in ids:
@@ -1145,24 +1187,64 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     def address_kind(url: str) -> dict[str, bool]:
         return {"local": looks_local(url)}
 
-    @app.post("/api/endpoint/{eid}/test", dependencies=private)
-    def test_endpoint(eid: str) -> dict[str, Any]:
-        return modeltest.run(s.model, eid)
-
-    def endpoint(eid: str) -> Any:
+    @app.get("/api/endpoint/{eid}/models", dependencies=private)
+    def offered_models(eid: str) -> list[dict[str, Any]]:
+        """What the endpoint itself says it offers, asked for afresh each time."""
         found = s.settings.get().endpoint(eid)
         if found is None:
             raise HTTPException(404, "There is no such endpoint.")
+        return list_models(found, s.secrets.get(f"endpoint:{eid}"))
+
+    @app.put("/api/endpoint/{eid}/model", dependencies=private)
+    def set_model(eid: str, body: ModelIn) -> dict[str, bool]:
+        if eid == "env":
+            raise HTTPException(422, "MODEL_NAME in .env decides this. Change it there and restart the app.")
+        with choosing:
+            config = s.settings.saved()
+            found = config.endpoint(eid)
+            if found is None:
+                raise HTTPException(404, "There is no such endpoint.")
+            name = body.name.strip()
+            ref = f"{eid}/{name}"
+            models = {m.name: m.model_dump() for m in found.models}
+            changes: dict[str, Any] = {}
+            if body.enabled:
+                done = "Changed" if name in models else "Enabled"
+                models[name] = models.get(name, {"name": name}) | body.model_dump(
+                    include={"price_in", "price_out", "max_tokens"}, exclude_none=True)
+                if done == "Enabled" and not any(getattr(config, job) for job in JOBS):
+                    # The first model does every job until the user says otherwise.
+                    changes = {"reading_endpoint": ref, "reasoning_endpoint": ref}
+            elif ref in [getattr(config, job) for job in JOBS]:
+                raise HTTPException(422, f"{name} has a job. Give that job to another model first.")
+            else:
+                models.pop(name, None)
+                done = "Turned off"
+            changes["endpoints"] = [{**e.model_dump(), "models": list(models.values())} if e.id == eid
+                                    else e.model_dump() for e in config.endpoints]
+            apply_settings(changes)
+        s.agent.retry_model()
+        db.log("you", "settings", f"{done} the model {name} on {found.name}")
+        return {"ok": True}
+
+    def endpoint(eid: str, model: str) -> Any:
+        found = s.settings.get().chosen(f"{eid}/{model}")
+        if found is None:
+            raise HTTPException(404, "There is no such model.")
         return found
 
+    @app.post("/api/endpoint/{eid}/test", dependencies=private)
+    def test_endpoint(eid: str, model: str = "") -> dict[str, Any]:
+        return modeltest.run(s.model, endpoint(eid, model).id)
+
     @app.post("/api/endpoint/{eid}/judge-test", dependencies=private)
-    def start_judge_test(eid: str) -> dict[str, Any]:
-        s.judge_test.start(endpoint(eid))
-        return s.judge_test.status(endpoint(eid))
+    def start_judge_test(eid: str, model: str = "") -> dict[str, Any]:
+        s.judge_test.start(endpoint(eid, model))
+        return s.judge_test.status(endpoint(eid, model))
 
     @app.get("/api/endpoint/{eid}/judge-test", dependencies=private)
-    def judge_test(eid: str) -> dict[str, Any]:
-        return s.judge_test.status(endpoint(eid))
+    def judge_test(eid: str, model: str = "") -> dict[str, Any]:
+        return s.judge_test.status(endpoint(eid, model))
 
     @app.post("/api/password", dependencies=private)
     def change_password(body: Password, request: Request, response: Response) -> dict[str, bool]:

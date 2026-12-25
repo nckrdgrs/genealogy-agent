@@ -63,13 +63,13 @@ export async function oneCase(id) {
         x.artifact_id ? h("a", { href: `#/artifacts/item/${x.artifact_id}` }, x.title) : outside(x.url, x.title) || h("span", {}, x.title), h("span", { class: "tag" }, LEAD[x.status]))))) : null,
       c.searches.length ? h("details", {}, h("summary", {}, plural(c.searches.length, "search", "searches")), h("ul", { class: "list" }, c.searches.map((s) =>
         h("li", {}, `${s.description}: ${plural(s.results, "lead")}`, h("div", { class: "soft small" }, `${s.source}, ${when(s.searched_at)}`))))) : null,
-      c.requests.length ? h("p", { class: "gap" }, h("a", { href: "#/leads" }, plural(c.requests.length, "prepared search", "prepared searches"))) : null),
+      c.requests.length ? h("p", { class: "gap" }, h("a", { href: `#/leads/person/${id}` }, plural(c.requests.length, "prepared search", "prepared searches"))) : null),
     c.examined.length ? h("section", { class: "card" }, h("h2", {}, "Artifacts examined"), h("ul", { class: "list" }, c.examined.map((x) =>
       h("li", {}, h("div", { class: "row between" }, h("a", { href: `#/artifacts/item/${x.id}` }, x.title), h("span", { class: "tag" }, { match: "Testified", different: "Ruled out", weak: "Too vague", unnamed: "Names no parent" }[x.outcome] || x.outcome)),
         x.detail && h("div", { class: "soft small" }, x.detail))))) : null];
 }
 
-export const LEAD = { new: "To investigate", fetched: "Followed", open: "For you to open", dismissed: "Dismissed", failed: "Dead end" };
+const LEAD = { new: "To investigate", fetched: "Followed", open: "For you to open", dismissed: "Dismissed", failed: "Dead end" };
 
 const argument = (a) => h("li", {}, a.premises.length ? h("ul", { class: "premises" }, a.premises.map((p) => h("li", {}, p))) : null, h("p", { class: a.holds === false ? "warn-text" : "" }, "Therefore: " + a.conclusion));
 

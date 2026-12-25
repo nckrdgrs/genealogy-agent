@@ -4,13 +4,17 @@ import shutil
 from collections.abc import Iterator
 from pathlib import Path
 
+import httpx
 import pytest
+import yaml
 from conftest import certificate
 from fastapi.testclient import TestClient
 
 from genealogy_agent.app import create_app, download
 from genealogy_agent.artifacts import ArtifactError
+from genealogy_agent.llm import list_models
 from genealogy_agent.reading import Reading, save
+from genealogy_agent.settings import Endpoint
 
 HEAD = {"x-genealogy": "1"}
 
@@ -219,3 +223,141 @@ def test_appeals_are_filed_and_withdrawn_from_the_cases_screen(inside: TestClien
     assert shown["appeal"]["grounds"] == "The dates agree."
     assert inside.delete(url).status_code == 200 and inside.get("/api/appeals").json()["waiting"] == 0
     assert inside.delete("/api/proposal/999/appeal").status_code == 404
+
+
+OLD_CONFIG = {
+    "endpoints": [
+        {"id": "ollama", "name": "Ollama", "provider": "openai", "base_url": "http://ollama:11434/v1",
+         "model": "library/qwen3:8b", "hosted": False, "price_in": 0, "price_out": 0, "max_tokens": 9000,
+         "timeout": 900},
+        {"id": "openai", "name": "OpenAI", "provider": "openai", "base_url": "https://api.openai.com/v1",
+         "model": "big", "hosted": True, "price_in": 2, "price_out": 8, "max_tokens": 16000, "timeout": 600}],
+    "reading_endpoint": "ollama", "reasoning_endpoint": "ollama", "judge_endpoint": "openai", "monthly_limit": 7}
+
+
+def test_settings_from_before_an_endpoint_had_several_models_carry_over(tmp_path: Path) -> None:
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "config.yaml").write_text(yaml.safe_dump(OLD_CONFIG))
+    app = create_app(tmp_path / "data", tmp_path / "inbox", tmp_path / "secrets" / "key", run_agent=False,
+                     hosts=["testserver"])
+    with TestClient(app, headers=HEAD) as c:
+        c.post("/api/setup", json={"password": "correct horse"})
+        app.state.services.secrets.set("endpoint:openai", "sk-old")
+        shown = c.get("/api/settings").json()
+        s = shown["settings"]
+        assert (s["reading_endpoint"], s["judge_endpoint"]) == ("ollama/library/qwen3:8b", "openai/big")
+        assert s["endpoints"][0]["models"] == [
+            {"name": "library/qwen3:8b", "price_in": 0, "price_out": 0, "max_tokens": 9000}]
+        assert s["endpoints"][0]["timeout"] == 900 and s["monthly_limit"] == 7
+        judge = app.state.services.model.check("judge")
+        assert (judge.model, judge.price_out, judge.endpoint_id) == ("big", 8, "openai")
+        assert c.put("/api/endpoint/ollama/model", json={"name": "gemma"}).status_code == 200
+        after = c.get("/api/settings").json()
+        assert [m["name"] for m in after["settings"]["endpoints"][0]["models"]] == ["library/qwen3:8b", "gemma"]
+        assert after["settings"]["reading_endpoint"] == "ollama/library/qwen3:8b" and after["keys"]["openai"]
+        assert "model" not in yaml.safe_load((tmp_path / "data" / "config.yaml").read_text())["endpoints"][0]
+
+
+def test_models_are_enabled_priced_given_jobs_and_turned_off(inside: TestClient) -> None:
+    host = {"id": "home", "name": "Home", "base_url": "http://ollama:11434/v1", "hosted": False}
+    url = "/api/endpoint/home/model"
+    assert inside.put(url, json={"name": "a"}).status_code == 404
+    inside.put("/api/settings", json={"settings": {"endpoints": [host]}})
+    assert not inside.get("/api/state").json()["has_model"]
+    assert inside.put(url, json={"name": "a"}).status_code == 200
+    assert inside.put(url, json={"name": "b", "price_in": 1.5}).status_code == 200
+    s = inside.get("/api/settings").json()["settings"]
+    assert (s["reading_endpoint"], s["reasoning_endpoint"], s["judge_endpoint"]) == ("home/a", "home/a", "")
+    assert s["endpoints"][0]["models"][1]["price_in"] == 1.5
+    assert inside.put(url, json={"name": "b", "price_in": -1}).status_code == 422
+    assert inside.put(url, json={"name": "a", "enabled": False}).status_code == 422  # it has jobs
+    jobs = {"reading_endpoint": "home/b", "reasoning_endpoint": "home/b"}
+    assert inside.put("/api/settings", json={"settings": jobs}).status_code == 200
+    assert inside.put(url, json={"name": "a", "enabled": False}).status_code == 200
+    s = inside.get("/api/settings").json()["settings"]
+    assert [m["name"] for m in s["endpoints"][0]["models"]] == ["b"]
+    assert inside.put("/api/settings", json={"settings": {"judge_endpoint": "home/a"}}).status_code == 422
+    assert inside.get("/api/endpoint/nowhere/models").status_code == 404
+
+
+def test_endpoints_are_asked_which_models_they_offer(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[tuple[str, dict]] = []
+    reply = httpx.Response(200)
+
+    def get(url: str, headers: dict, timeout: float) -> httpx.Response:
+        sent.append((url, headers))
+        return reply
+
+    monkeypatch.setattr("genealogy_agent.llm.httpx.get", get)
+    home = Endpoint(id="h", name="Home", base_url="http://ollama:11434/v1")
+    claude = Endpoint(id="c", name="Anthropic", provider="anthropic")
+    reply = httpx.Response(200, json={"data": [
+        {"id": "b", "pricing": {"prompt": "0.0000025", "completion": "-1"}}, {"id": "a"}, {"other": 1}]})
+    assert list_models(home, "") == [{"name": "a", "price_in": 0, "price_out": 0},
+                                     {"name": "b", "price_in": 2.5, "price_out": 0}]
+    assert [m["name"] for m in list_models(claude, "k")] == ["a", "b"]
+    assert sent[0] == ("http://ollama:11434/v1/models", {})
+    assert sent[1][0] == "https://api.anthropic.com/v1/models?limit=1000" and sent[1][1]["x-api-key"] == "k"
+    with pytest.raises(Exception, match="API key"):
+        list_models(claude, "")
+    reply = httpx.Response(200, json={"data": None})  # Ollama with nothing pulled yet
+    assert list_models(home, "") == []
+    for reply, why in ((httpx.Response(404), "does not list"), (httpx.Response(401), "refused the key"),  # noqa: B007
+                       (httpx.Response(200, text="hello"), "expected format")):
+        with pytest.raises(Exception, match=why):
+            list_models(home, "")
+
+
+def test_leads_are_grouped_by_person(inside: TestClient) -> None:
+    start(inside)
+    other = inside.post("/api/trees", json={"person": {"given": "Ada", "surname": "Moss"}, "activate": False}).json()
+    db = inside.app.state.services.db  # type: ignore[attr-defined]
+    thomas = db.value("SELECT id FROM person WHERE given = 'Thomas'")
+    with db.tx() as conn:
+        for n in range(1200):  # nobody's leads may be crowded out by someone else's
+            conn.execute("INSERT INTO lead (person_id, source, external_id, title, status) VALUES (?, 'wikitree', ?, "
+                         "'Page', ?)", (thomas, str(n), "open" if n < 2 else "fetched"))
+        conn.execute("INSERT INTO lead (person_id, source, external_id, title) VALUES (?, 'gone', 'x', 'Old page')",
+                     (other["person_id"],))
+        conn.execute("INSERT INTO request (person_id, source, title, why, created_at) VALUES (?, 'familysearch', "
+                     "'Parents', 'Why', '')", (thomas,))
+    [only] = inside.get("/api/leads").json()
+    assert (only["person_id"], only["prepared"], only["open"], only["followed"]) == (thomas, 1, 2, 1198)
+    assert [p["name"] for p in inside.get("/api/leads?trees=all").json()] == ["Thomas Hawthorne", "Ada Moss"]
+    page = inside.get(f"/api/leads/{thomas}").json()
+    assert len(page["leads"]) == 1200 and page["requests"][0]["source_name"] == "FamilySearch"
+    assert inside.get(f"/api/leads/{other['person_id']}").json()["leads"][0]["source_name"] == "gone"
+    assert inside.get("/api/leads/999").status_code == 404
+
+
+def test_the_action_log_can_be_filtered_and_paged(inside: TestClient) -> None:
+    start(inside)
+    s = inside.app.state.services  # type: ignore[attr-defined]
+    for n in range(5):
+        with s.actions.run("Discovery", f"Search {n}", 1):
+            with s.actions.run("Request", f"GET https://example.org/100%_{n}") as request:
+                if n == 1:
+                    request.fail("down")
+    with s.actions.run("Ruling", "The parents") as action:
+        action.detail = "Justified"
+
+    def ask(query: str) -> dict:
+        return inside.get("/api/actions?" + query).json()
+
+    first = ask("limit=2")
+    assert [x["label"] for x in first["steps"]] == ["The parents", "Search 4"] and first["more"]
+    assert first["counts"] == {"running": 0, "failed": 1, "success": 6, "all": 6}
+    rest = ask(f"before={first['steps'][-1]['id']}")
+    assert [x["label"] for x in rest["steps"]] == ["Search 3", "Search 2", "Search 1", "Search 0"] and not rest["more"]
+    [failed] = ask("status=failed")["steps"]
+    assert failed["label"] == "Search 1" and failed["requests"][0]["detail"] == "down"
+    assert failed["person"] == "Thomas Hawthorne"
+    assert [x["label"] for x in ask("q=100%25_3")["steps"]] == ["Search 3"]
+    with pytest.raises(OSError), s.actions.run("Discovery", "Search 5"), s.actions.run("Request", "GET x"):
+        raise OSError("down")
+    assert ask("")["counts"]["success"] == 6  # a step that failed is never listed as a success
+    assert ask("q=100x")["steps"] == [] and len(ask("person_id=1")["steps"]) == 5
+    assert [x["label"] for x in ask("phase=Ruling&q=justif")["steps"]] == ["The parents"]
+    choices = inside.get("/api/actions/choices").json()
+    assert choices["phases"] == ["Discovery", "Request", "Ruling"]
+    assert choices["people"][0]["name"] == "Thomas Hawthorne"

@@ -266,7 +266,7 @@ class Agent:
             raise
         self._model_failures = 0
         self.blockers.pop("model", None)
-        endpoint = self.settings.get().endpoint(self.settings.get().reading_endpoint)
+        endpoint = self.settings.get().chosen(self.settings.get().reading_endpoint)
         with self.db.change("agent", "reading", f"Deposed {doc['title']}{pages}: it names "
                             f"{len(reading.people)} people",
                             artifact_id=doc["id"], source=doc["source"]) as c:

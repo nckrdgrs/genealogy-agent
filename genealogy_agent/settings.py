@@ -10,6 +10,7 @@ import ipaddress
 import os
 import threading
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
@@ -32,17 +33,56 @@ def looks_local(url: str) -> bool:
         return False
 
 
+class EnabledModel(BaseModel):
+    """A model the user has enabled on an endpoint, so that it can be given a job."""
+
+    name: str = Field(min_length=1, max_length=200)
+    price_in: float = Field(0, ge=0, description="US dollars per million input tokens")
+    price_out: float = Field(0, ge=0, description="US dollars per million output tokens")
+    max_tokens: int = Field(16000, ge=256, le=128000)
+
+
+@dataclass(frozen=True)
+class Chosen:
+    """One enabled model with everything needed to call it. ``id`` is what a job is set to: "endpoint/model"."""
+
+    id: str
+    endpoint_id: str
+    name: str
+    provider: str
+    base_url: str
+    model: str
+    hosted: bool
+    price_in: float
+    price_out: float
+    max_tokens: int
+    timeout: int
+
+
 class Endpoint(BaseModel):
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,39}$")
     name: str = Field(min_length=1, max_length=80)
     provider: Literal["openai", "anthropic"] = "openai"
     base_url: str = ""
-    model: str = Field(min_length=1)
     hosted: bool = True
-    price_in: float = Field(0, ge=0, description="US dollars per million input tokens")
-    price_out: float = Field(0, ge=0, description="US dollars per million output tokens")
-    max_tokens: int = Field(16000, ge=256, le=128000)
     timeout: int = Field(600, ge=10, le=3600)
+    models: list[EnabledModel] = []
+
+    @model_validator(mode="before")
+    @classmethod
+    def _one_model(cls, data: Any) -> Any:
+        """Before version 3.2 an endpoint had one model, described by the endpoint itself."""
+        if not isinstance(data, dict) or "model" not in data:
+            return data
+        data = dict(data)
+        only = {"name": data.pop("model")}
+        only |= {k: data.pop(k) for k in ("price_in", "price_out", "max_tokens") if k in data}
+        return data if data.get("models") else data | {"models": [only]}
+
+    @field_validator("models")
+    @classmethod
+    def _once(cls, value: list[EnabledModel]) -> list[EnabledModel]:
+        return list({m.name: m for m in value}.values())
 
     @field_validator("base_url")
     @classmethod
@@ -58,6 +98,14 @@ class Endpoint(BaseModel):
             raise ValueError("Enter the endpoint's address, for example http://host.docker.internal:11434/v1")
         return self
 
+    def choose(self, model: EnabledModel) -> Chosen:
+        return Chosen(id=f"{self.id}/{model.name}", endpoint_id=self.id, model=model.name, timeout=self.timeout,
+                      **self.model_dump(include={"name", "provider", "base_url", "hosted"}),
+                      **model.model_dump(include={"price_in", "price_out", "max_tokens"}))
+
+
+JOBS = ("reading_endpoint", "reasoning_endpoint", "judge_endpoint")
+
 
 class SourceConfig(BaseModel):
     enabled: bool | None = None  # empty means the source's own default
@@ -66,6 +114,7 @@ class SourceConfig(BaseModel):
 
 class Settings(BaseModel):
     endpoints: list[Endpoint] = []
+    # Each job is set to "endpoint/model".
     reading_endpoint: str = ""
     reasoning_endpoint: str = ""
     judge_endpoint: str = ""  # empty means the reasoning one
@@ -105,13 +154,23 @@ class Settings(BaseModel):
         ids = [e.id for e in self.endpoints]
         if len(ids) != len(set(ids)):
             raise ValueError("Two endpoints have the same id")
-        for chosen in (self.reading_endpoint, self.reasoning_endpoint, self.judge_endpoint):
-            if chosen and chosen not in ids:
-                raise ValueError(f"No endpoint is called {chosen!r}")
+        for job in JOBS:
+            if chosen := getattr(self, job):
+                found = self.chosen(chosen)
+                if found is None:
+                    raise ValueError(f"No enabled model is called {chosen!r}")
+                setattr(self, job, found.id)
         return self
 
     def endpoint(self, endpoint_id: str) -> Endpoint | None:
         return next((e for e in self.endpoints if e.id == endpoint_id), None)
+
+    def chosen(self, ref: str) -> Chosen | None:
+        """The enabled model called "endpoint/model". An endpoint's id alone means its first model."""
+        endpoint_id, _, name = ref.partition("/")
+        endpoint = self.endpoint(endpoint_id)
+        model = next((m for m in endpoint.models if name in ("", m.name)), None) if endpoint else None
+        return endpoint.choose(model) if endpoint and model else None
 
 
 ENV_SETTINGS = {"MONTHLY_LIMIT": "monthly_limit", "WITHHOLD_LIVING": "withhold_living", "TZ": "timezone",
@@ -124,7 +183,6 @@ ENV_SECRETS = {"endpoint:env": "MODEL_API_KEY", "source:nara-catalog:api_key": "
 ENV_ENDPOINT = {"MODEL_PROVIDER": "provider", "MODEL_URL": "base_url", "MODEL_NAME": "model",
                 "MODEL_HOSTED": "hosted", "MODEL_PRICE_IN": "price_in", "MODEL_PRICE_OUT": "price_out",
                 "MODEL_MAX_TOKENS": "max_tokens", "MODEL_TIMEOUT": "timeout"}
-JOBS = ("reading_endpoint", "reasoning_endpoint", "judge_endpoint")
 
 
 class Overrides:
@@ -167,8 +225,8 @@ class Overrides:
                               or not looks_local(chosen.get("base_url", "")))
             try:
                 self.endpoint = Endpoint.model_validate(
-                    {"id": "env", "name": f"{given['MODEL_NAME']} (.env)", **chosen})
-                self.values |= dict.fromkeys(JOBS, "env")
+                    {"id": "env", "name": "Model from .env", **chosen})
+                self.values |= dict.fromkeys(JOBS, self.endpoint.choose(self.endpoint.models[0]).id)
                 self.fixed |= dict.fromkeys(JOBS, "MODEL_NAME")
             except ValidationError as exc:
                 self._bad("MODEL_NAME", exc)

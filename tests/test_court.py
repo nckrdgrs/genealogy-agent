@@ -231,7 +231,7 @@ def test_the_environment_wins_over_saved_settings_and_defaults(tmp_path: Path) -
     file = SettingsFile(path, env=env)
     s = file.get()
     assert (s.recheck_days, s.generations, s.work_to, s.withhold_living) == (45, 3, 24, False)
-    assert s.reading_endpoint == s.judge_endpoint == "env" and not s.endpoint("env").hosted
+    assert s.reading_endpoint == s.judge_endpoint == "env/llama" and not s.endpoint("env").hosted
     assert not s.sources["wikitree"].enabled and file.env.fixed["recheck_days"] == "RECHECK_DAYS"
     file.update({"recheck_days": 99, "generations": 2, "endpoints": [e.model_dump() for e in s.endpoints]})
     assert (file.get().recheck_days, file.get().generations) == (45, 2)

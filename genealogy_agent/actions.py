@@ -10,7 +10,7 @@ from typing import Any
 
 from .db import Database, insert, now
 
-KEEP = 3000
+KEEP = 10000
 
 
 class Action:
@@ -58,6 +58,59 @@ class ActionLog:
                              ("failed" if action.failed else "success", action.detail[:600], now(), row))
         except sqlite3.Error:  # the log must never break the work it describes
             pass
+
+    def page(self, *, status: str = "", phase: str = "", person_id: int = 0, text: str = "", before: int = 0,
+             limit: int = 60) -> dict[str, Any]:
+        """Steps, newest first, each with the requests it sent.
+
+        A step matches some words if one of its requests does, and counts as failed or running if one of them is.
+        ``counts`` covers every kept step that matches the rest of what was asked.
+        """
+        # A request sent outside any step, such as a connection test, is a step of its own.
+        own = "(a.parent_id IS NULL OR a.parent_id NOT IN (SELECT id FROM action))"
+        where, args = [own], []
+        if phase:
+            where.append("a.phase = ?")
+            args.append(phase)
+        if person_id:
+            where.append("a.person_id = ?")
+            args.append(person_id)
+        if words := text.strip():
+            like = "%" + words.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_") + "%"
+            match = r"(label LIKE ? ESCAPE '\' OR detail LIKE ? ESCAPE '\')"
+            where.append(f"a.id IN (SELECT id FROM action WHERE {match} UNION "
+                         f"SELECT parent_id FROM action WHERE parent_id NOT NULL AND {match})")
+            args += [like] * 4
+        having = {"success": "a.status = 'success'"} | {
+            x: f"a.id IN (SELECT coalesce(parent_id, id) FROM action WHERE status = '{x}' UNION "
+               f"SELECT id FROM action WHERE status = '{x}')" for x in ("running", "failed")}
+        base = " AND ".join(where)
+        counts = {s: self.db.value(f"SELECT count(*) FROM action a WHERE {base} AND {test}", *args)
+                  for s, test in having.items()}
+        counts["all"] = self.db.value(f"SELECT count(*) FROM action a WHERE {base}", *args)
+        if status:
+            where.append(having[status])
+        if before:
+            where.append("a.id < ?")
+            args.append(before)
+        rows = [dict(r) for r in self.db.all(
+            "SELECT a.*, trim(p.given || ' ' || p.surname) AS person FROM action a "
+            f"LEFT JOIN person p ON p.id = a.person_id WHERE {' AND '.join(where)} ORDER BY a.id DESC LIMIT ?",
+            *args, limit + 1)]
+        steps = rows[:limit]
+        beneath: dict[int, list[dict[str, Any]]] = {x["id"]: [] for x in steps}
+        marks = ",".join("?" for _ in beneath)
+        for r in self.db.all(f"SELECT * FROM action WHERE parent_id IN ({marks}) ORDER BY id", *beneath):
+            beneath[r["parent_id"]].append(dict(r))
+        return {"steps": [{**x, "requests": beneath[x["id"]]} for x in steps], "more": len(rows) > limit,
+                "counts": counts}
+
+    def choices(self) -> dict[str, Any]:
+        """The kinds of step and the people the kept log mentions."""
+        return {"phases": [r["phase"] for r in self.db.all("SELECT DISTINCT phase FROM action ORDER BY phase")],
+                "people": [{"id": r["id"], "name": r["name"]} for r in self.db.all(
+                    "SELECT p.id, trim(p.given || ' ' || p.surname) AS name FROM person p WHERE p.id IN "
+                    "(SELECT person_id FROM action) ORDER BY p.surname, p.given")]}
 
     def recent(self, limit: int = 80) -> list[dict[str, Any]]:
         return [dict(r) for r in self.db.all(

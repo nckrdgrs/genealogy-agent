@@ -13,10 +13,14 @@ from genealogy_agent import court
 from genealogy_agent.app import create_app
 from genealogy_agent.judgetest import CASES, FALSE, THIN, TRUE, JudgeTest, score
 from genealogy_agent.llm import ModelError
-from genealogy_agent.settings import Endpoint
+from genealogy_agent.settings import Chosen, Endpoint
 
 HOME = {"id": "home", "name": "Home", "base_url": "http://ollama:11434/v1", "model": "m", "hosted": False}
 RIGHT = {TRUE: "justified", FALSE: "not justified", THIN: "insufficient"}
+
+
+def chosen(model: str = "m") -> Chosen:
+    return next(e.choose(e.models[0]) for e in [Endpoint.model_validate({**HOME, "model": model})])
 
 
 def test_only_a_judge_that_tells_them_apart_passes() -> None:
@@ -33,12 +37,16 @@ def test_the_rules_alone_would_let_the_strangers_through() -> None:
 
 def test_a_result_is_kept_until_the_model_changes(world: World) -> None:
     test = JudgeTest(world.db, world.model, world.agent.actions)
-    end = Endpoint.model_validate(HOME)
+    end = chosen()
     test.start(end).join()
     found = test.status(end)
     assert not found["running"] and found["result"]["fooled"] == 6 and not found["result"]["stale"]
     assert len(world.model.prompts) == 10 and not any(private for *_, private in world.model.prompts)
-    assert test.status(end.model_copy(update={"model": "other"}))["result"]["stale"]
+    assert test.status(chosen("other"))["result"] is None
+    # A result saved before an endpoint could have several models still counts for the model it was about.
+    with world.db.tx() as conn:
+        conn.execute("UPDATE kv SET key = 'judgetest:home' WHERE key = 'judgetest:home/m'")
+    assert test.status(end)["result"]["fooled"] == 6 and test.status(chosen("other"))["result"] is None
     world.model.error = ModelError("not reachable")
     test.start(end).join()
     assert test.status(end)["error"] == "not reachable" and test.status(end)["result"]
@@ -46,7 +54,7 @@ def test_a_result_is_kept_until_the_model_changes(world: World) -> None:
 
 def test_an_answer_that_cannot_be_used_counts_as_a_wrong_ruling(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     test = JudgeTest(world.db, world.model, world.agent.actions)
-    end, answers = Endpoint.model_validate(HOME), iter(CASES)
+    end, answers = chosen(), iter(CASES)
 
     def ask(*_: object, **__: object) -> dict:
         case = next(answers)
@@ -67,10 +75,10 @@ def test_the_judge_test_in_the_app(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         c.post("/api/setup", json={"password": "correct horse"})
         assert c.post("/api/endpoint/home/judge-test").status_code == 404
         assert c.put("/api/settings", json={"settings": {"endpoints": [HOME]}}).status_code == 200
-        assert c.get("/api/settings").json()["judging"]["home"]["result"] is None
+        assert c.get("/api/settings").json()["judging"]["home/m"]["result"] is None
         s = app.state.services
         monkeypatch.setattr(s.model, "ask", lambda *a, **k: {"ruling": "insufficient"})
-        assert c.post("/api/endpoint/home/judge-test").json()["total"] == 10
+        assert c.post("/api/endpoint/home/judge-test?model=m").json()["total"] == 10
         for _ in range(200):
             found = c.get("/api/endpoint/home/judge-test").json()
             if not found["running"]:
