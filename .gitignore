@@ -1,28 +1,17 @@
-# Secrets and local config
+# Your family data, settings and keys never belong in this repository.
+/data/
+/inbox/
+/secrets/
 .env
-
-# Runtime data (tree, evidence, logs) — local only, never committed
-data/
-logs/
-*.db
-*.sqlite
 *.sqlite3
+*.sqlite3-*
+/config.yaml
 
-# Python
 __pycache__/
 *.py[cod]
 .venv/
-.venv*/
 *.egg-info/
 build/
 dist/
 .pytest_cache/
-.mypy_cache/
 .ruff_cache/
-
-# Local config (config.example.yaml is the tracked template), milestone
-# zips, validator run artifacts, Kanban board state (GEN-159)
-config.yaml
-*.zip
-.validator-work/
-.kanbn/

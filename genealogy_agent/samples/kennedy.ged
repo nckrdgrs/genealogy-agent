@@ -1,0 +1,44 @@
+0 HEAD
+1 SOUR genealogy-agent sample
+1 GEDC
+2 VERS 5.5.1
+2 FORM LINEAGE-LINKED
+1 CHAR UTF-8
+0 @I1@ INDI
+1 NAME John Fitzgerald /Kennedy/
+1 SEX M
+1 BIRT
+2 DATE 29 MAY 1917
+2 PLAC Brookline, Norfolk County, Massachusetts
+1 DEAT
+2 DATE 22 NOV 1963
+2 PLAC Dallas, Dallas County, Texas
+1 FAMC @F1@
+0 @I2@ INDI
+1 NAME Joseph Patrick /Kennedy/
+1 SEX M
+1 BIRT
+2 DATE 6 SEP 1888
+2 PLAC East Boston, Suffolk County, Massachusetts
+1 DEAT
+2 DATE 18 NOV 1969
+2 PLAC Hyannis Port, Barnstable County, Massachusetts
+1 FAMS @F1@
+0 @I3@ INDI
+1 NAME Rose Elizabeth /Fitzgerald/
+1 SEX F
+1 BIRT
+2 DATE 22 JUL 1890
+2 PLAC Boston, Suffolk County, Massachusetts
+1 DEAT
+2 DATE 22 JAN 1995
+2 PLAC Hyannis Port, Barnstable County, Massachusetts
+1 FAMS @F1@
+0 @F1@ FAM
+1 HUSB @I2@
+1 WIFE @I3@
+1 CHIL @I1@
+1 MARR
+2 DATE 7 OCT 1914
+2 PLAC Boston, Suffolk County, Massachusetts
+0 TRLR

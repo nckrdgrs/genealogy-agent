@@ -1,0 +1,5 @@
+*
+!genealogy_agent
+!requirements.txt
+!docker-entrypoint.sh
+**/__pycache__
