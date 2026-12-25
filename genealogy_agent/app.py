@@ -465,6 +465,15 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     def action_choices() -> dict[str, Any]:
         return s.actions.choices()
 
+    @app.get("/api/queue", dependencies=private)
+    def queue(person_id: int = 0, q: str = Query("", max_length=200),
+              limit: int = Query(5, ge=1, le=1000)) -> dict[str, Any]:
+        """The searches and leads the agent has yet to run, soonest first."""
+        words = q.strip().casefold()
+        jobs = [x for x in s.agent.queue() if (not person_id or x["person_id"] == person_id)
+                and words in x["label"].casefold()]
+        return {"jobs": jobs[:limit], "total": len(jobs)}
+
     # Trees ------------------------------------------------------------------------------
 
     def add_person(c: Any, body: PersonIn, source: str = "Entered by you", record_person: int | None = None) -> int:
