@@ -39,6 +39,9 @@ from .db import Database, UndoError, now
 from .judgetest import JudgeTest
 from .llm import ModelClient, ModelError, list_models
 from .names import full, same_name
+from .ocr import OcrError, SecondReader
+from .ocr import notes as ocr_notes
+from .ocrmodels import MODELS as OCR_MODELS
 from .reading import RELATIONS, Reading, save
 from .settings import JOBS, Secrets, SettingsFile, looks_local
 
@@ -52,7 +55,7 @@ RECORD_HOSTS = ("archives.gov", "loc.gov", "archive.org", "jfklibrary.org", "wik
 
 
 class Services:
-    def __init__(self, data: Path, inbox: Path | None, key_file: Path) -> None:
+    def __init__(self, data: Path, inbox: Path | None, key_file: Path, models: Path) -> None:
         data.mkdir(parents=True, exist_ok=True)
         self._lock = open(data / ".lock", "w")  # noqa: SIM115 - held for the life of the process
         try:
@@ -72,8 +75,11 @@ class Services:
         self.judge_test = JudgeTest(self.db, self.model, self.actions)
         self.agent = Agent(self.db, self.settings, self.library, self.registry, self.model, inbox,
                            self.actions, self.backups)
+        self.ocr = SecondReader(self.db, self.settings, self.library, self.model, self.actions, models,
+                                self.agent.resting)
 
     def close(self) -> None:
+        self.ocr.stop()
         self.agent.stop()
         self._lock.close()
 
@@ -247,18 +253,25 @@ class ModelIn(BaseModel):
     max_tokens: int | None = None
 
 
+class OcrIn(BaseModel):
+    on: bool | None = None
+    model: str | None = Field(None, max_length=300)
+    accept: bool = False
+
+
 def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Path | None = None, *,
                run_agent: bool = True, hosts: list[str] | None = None) -> FastAPI:
     data = data or Path(os.environ.get("GENEALOGY_DATA", "/data"))
     inbox = inbox or Path(os.environ.get("GENEALOGY_INBOX", "/inbox"))
     key_file = key_file or Path(os.environ.get("GENEALOGY_KEY_FILE", "/secrets/key"))
-    s = Services(data, inbox, key_file)
+    s = Services(data, inbox, key_file, Path(os.environ.get("GENEALOGY_MODELS") or data / "models"))
     db = s.db
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         if run_agent:
             s.agent.start()
+            s.ocr.start()
         yield
         s.close()
 
@@ -286,7 +299,8 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             response.headers["Cache-Control"] = "no-cache"
         return response
 
-    for kind in (ArtifactError, proposals.DecisionError, UndoError, gedcom.GedcomError, ModelError, SourceError):
+    for kind in (ArtifactError, proposals.DecisionError, UndoError, gedcom.GedcomError, ModelError, SourceError,
+                 OcrError):
         @app.exception_handler(kind)
         async def explain(_: Request, exc: Exception) -> JSONResponse:
             return JSONResponse({"detail": str(exc)}, 422)
@@ -982,9 +996,9 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         d = row("SELECT * FROM artifact WHERE id = ?", did)
         readings = []
         for r in db.all("SELECT * FROM reading WHERE artifact_id = ? ORDER BY page_from", did):
-            readings.append({**dict(r), "people": [
+            readings.append({**dict(r), "people": ocr_notes(r, [
                 {**dict(p), "flags": json.loads(p["flags"])}
-                for p in db.all("SELECT * FROM record_person WHERE reading_id = ? ORDER BY id", r["id"])],
+                for p in db.all("SELECT * FROM record_person WHERE reading_id = ? ORDER BY id", r["id"])]),
                 "relations": [dict(x) for x in db.all("SELECT * FROM record_relation WHERE reading_id = ?", r["id"])],
                 "compared": [{"name": person_name(x["person_id"]), "outcome": x["outcome"], "detail": x["detail"]}
                              for x in db.all("SELECT * FROM comparison WHERE reading_id = ? AND outcome != 'silent'",
@@ -1091,6 +1105,14 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             c.conn.execute("UPDATE artifact SET status = 'new', pages_read = 0, attempts = 0, error = '' WHERE id = ?",
                            (did,))
         s.agent.wake()
+        return {"ok": True}
+
+    @app.post("/api/artifact/{did}/ocr", dependencies=private)
+    def ocr_again(did: int) -> dict[str, bool]:
+        row("SELECT 1 FROM artifact WHERE id = ?", did)
+        with db.tx() as conn:
+            conn.execute("UPDATE reading SET ocr_text = '', ocr_by = '', ocr_error = '' WHERE artifact_id = ?", (did,))
+        s.ocr.changed()
         return {"ok": True}
 
     @app.delete("/api/artifact/{did}", dependencies=private)
@@ -1324,6 +1346,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             if r["key"].split(":", 1)[1] not in ids:
                 s.secrets.set(r["key"], "")
         s.agent.retry_model()
+        s.ocr.changed()
         db.log("you", "settings", "Changed the settings")
         return {"ok": True}
 
@@ -1359,7 +1382,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                 if done == "Enabled" and not any(getattr(config, job) for job in JOBS):
                     # The first model does every job until the user says otherwise.
                     changes = {"reading_endpoint": ref, "reasoning_endpoint": ref}
-            elif ref in [getattr(config, job) for job in JOBS]:
+            elif ref in [config.ocr_model, *(getattr(config, job) for job in JOBS)]:
                 raise HTTPException(422, f"{name} has a job. Give that job to another model first.")
             else:
                 models.pop(name, None)
@@ -1389,6 +1412,29 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     @app.get("/api/endpoint/{eid}/judge-test", dependencies=private)
     def judge_test(eid: str, model: str = "") -> dict[str, Any]:
         return s.judge_test.status(endpoint(eid, model))
+
+    @app.get("/api/ocr", dependencies=private)
+    def ocr_status() -> dict[str, Any]:
+        return s.ocr.status()
+
+    @app.post("/api/ocr", dependencies=private)
+    def set_ocr(body: OcrIn) -> dict[str, Any]:
+        """Turn OCR on or off, or choose its model. The download starts once it is on and has a model."""
+        wanted = OCR_MODELS.get(body.model or "")
+        if wanted and wanted.terms and not body.accept:
+            raise HTTPException(422, f"Accept the license of {wanted.name} first.")
+        with choosing:
+            apply_settings({k: v for k, v in (("ocr", body.on), ("ocr_model", body.model)) if v is not None})
+        s.ocr.changed()
+        db.log("you", "settings", "Changed the OCR settings")
+        return s.ocr.status()
+
+    @app.delete("/api/ocr/{mid}", dependencies=private)
+    def delete_ocr_model(mid: str) -> dict[str, Any]:
+        if mid not in OCR_MODELS:
+            raise HTTPException(404, "There is no such model.")
+        s.ocr.delete(OCR_MODELS[mid])
+        return s.ocr.status()
 
     @app.post("/api/password", dependencies=private)
     def change_password(body: Password, request: Request, response: Response) -> dict[str, bool]:

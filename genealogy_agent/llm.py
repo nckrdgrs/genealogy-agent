@@ -47,17 +47,22 @@ def _explain(status: int, body: str, endpoint: Chosen) -> ModelError:
                       temporary=status in (408, 409, 429) or status >= 500)
 
 
-def _openai(endpoint: Chosen, key: str, system: str, prompt: str, images: list[bytes]) -> Reply:
+def _openai(endpoint: Chosen, key: str, system: str, prompt: str, images: list[bytes], *,
+            as_json: bool = True) -> Reply:
     content: list[dict[str, Any]] = [
         {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(i).decode()}}
         for i in images]
-    content.append({"type": "text", "text": prompt})
+    if prompt:
+        content.append({"type": "text", "text": prompt})
     # OpenAI's own service renamed this field; most compatible servers kept the first name.
     limit = "max_completion_tokens" if "api.openai.com" in endpoint.base_url else "max_tokens"
     body: dict[str, Any] = {
-        "model": endpoint.model, limit: endpoint.max_tokens, "response_format": {"type": "json_object"},
-        "messages": [{"role": "system", "content": system},
-                     {"role": "user", "content": content if images else prompt}]}
+        "model": endpoint.model, limit: endpoint.max_tokens,
+        "messages": [{"role": "user", "content": content if images else prompt}]}
+    if system:
+        body["messages"].insert(0, {"role": "system", "content": system})
+    if as_json:
+        body["response_format"] = {"type": "json_object"}
     headers = {"Authorization": f"Bearer {key}"} if key else {}
     try:
         with httpx.Client(timeout=httpx.Timeout(endpoint.timeout, connect=15)) as client:
@@ -82,7 +87,8 @@ def _openai(endpoint: Chosen, key: str, system: str, prompt: str, images: list[b
                  choice.get("finish_reason") == "length")
 
 
-def _anthropic(endpoint: Chosen, key: str, system: str, prompt: str, images: list[bytes]) -> Reply:
+def _anthropic(endpoint: Chosen, key: str, system: str, prompt: str, images: list[bytes], *,
+               as_json: bool = True) -> Reply:
     if not key:
         raise NotAvailable(f"{endpoint.name} needs an API key. Add it in Settings.")
     content: list[Any] = [
@@ -93,7 +99,8 @@ def _anthropic(endpoint: Chosen, key: str, system: str, prompt: str, images: lis
                                  timeout=float(endpoint.timeout), max_retries=1)
     try:
         # Streaming keeps long answers from hitting a connection timeout.
-        with client.messages.stream(model=endpoint.model, max_tokens=endpoint.max_tokens, system=system,
+        with client.messages.stream(model=endpoint.model, max_tokens=endpoint.max_tokens,
+                                    system=system or anthropic.omit,
                                     messages=[{"role": "user", "content": content}]) as stream:
             message = stream.get_final_message()
     except anthropic.APIStatusError as exc:
@@ -217,21 +224,32 @@ class ModelClient:
         """The model that does a job, for signing its work."""
         return self.check(purpose).model
 
+    def _send(self, endpoint: Chosen, purpose: str, system: str, prompt: str, images: list[bytes], *,
+              as_json: bool = True) -> Reply:
+        """One request, logged and counted towards the spending limit."""
+        key = self.secrets.get(f"endpoint:{endpoint.endpoint_id}")
+        call = _anthropic if endpoint.provider == "anthropic" else _openai
+        address = endpoint.base_url or "https://api.anthropic.com"
+        with self.actions.run("Request", f"POST {address} · {endpoint.model}") as action:
+            reply = call(endpoint, key, system, prompt, images, as_json=as_json)
+            action.detail = f"{reply.tokens_in:,} tokens in, {reply.tokens_out:,} out"
+        cost = (reply.tokens_in * endpoint.price_in + reply.tokens_out * endpoint.price_out) / 1e6
+        with self.db.tx() as conn:
+            conn.execute("INSERT INTO usage (at, endpoint, model, purpose, tokens_in, tokens_out, cost) "
+                         "VALUES (?,?,?,?,?,?,?)", (now(), endpoint.endpoint_id, endpoint.model, purpose,
+                                                   reply.tokens_in, reply.tokens_out, cost))
+        return reply
+
+    def transcribe(self, prompt: str, image: bytes, *, private: bool = False, endpoint_id: str = "") -> str:
+        """The text a model reads in an image. An answer cut short is kept, because it is one piece of a page."""
+        endpoint = self.check("ocr", private=private, endpoint_id=endpoint_id)
+        return self._send(endpoint, "ocr", "", prompt, [image], as_json=False).text
+
     def ask(self, purpose: str, system: str, prompt: str, images: list[bytes] | None = None,
             *, private: bool = False, endpoint_id: str = "") -> dict[str, Any]:
         endpoint = self.check(purpose, private=private, endpoint_id=endpoint_id)
-        key = self.secrets.get(f"endpoint:{endpoint.endpoint_id}")
-        call = _anthropic if endpoint.provider == "anthropic" else _openai
         for attempt in range(2):
-            address = endpoint.base_url or "https://api.anthropic.com"
-            with self.actions.run("Request", f"POST {address} · {endpoint.model}") as action:
-                reply = call(endpoint, key, system, prompt, images or [])
-                action.detail = f"{reply.tokens_in:,} tokens in, {reply.tokens_out:,} out"
-            cost = (reply.tokens_in * endpoint.price_in + reply.tokens_out * endpoint.price_out) / 1e6
-            with self.db.tx() as conn:
-                conn.execute("INSERT INTO usage (at, endpoint, model, purpose, tokens_in, tokens_out, cost) "
-                             "VALUES (?,?,?,?,?,?,?)", (now(), endpoint.endpoint_id, endpoint.model, purpose,
-                                                       reply.tokens_in, reply.tokens_out, cost))
+            reply = self._send(endpoint, purpose, system, prompt, images or [])
             if reply.truncated:
                 raise ModelError(f"{endpoint.name} ran out of room before finishing. "
                                  "Raise its longest-answer setting.")

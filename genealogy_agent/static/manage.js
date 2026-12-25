@@ -1,5 +1,6 @@
 import { act, api, check, field, form, h, outside, plural, toast, values, when } from "./core.js";
 import { endpointScreen, modelSection } from "./models.js";
+import { ocrSection } from "./ocr.js";
 
 const redraw = () => window.dispatchEvent(new Event("redraw"));
 
@@ -162,7 +163,7 @@ export async function sources() {
 // Settings ------------------------------------------------------------------------------------
 
 export async function settings(editing) {
-  const data = await api("settings");
+  const [data, ocr] = await Promise.all([api("settings"), editing ? null : api("ocr")]);
   const { settings: s, fixed, keys, web, usage, spent, backups, records } = data;
   const save = async (changes, newKeys = {}) => {
     await api("settings", { method: "PUT", json: { settings: changes, keys: newKeys } });
@@ -173,6 +174,7 @@ export async function settings(editing) {
   const setting = (label, name, attrs) => field(label, name, { ...attrs, disabled: Boolean(fixed[name]), hint: fixed[name] ? `Set by ${fixed[name]} in .env.` : attrs.hint });
   return [h("h1", {}, "Settings"), h("div", { class: "steps" },
     modelSection(data, setting, save),
+    ocrSection(s, ocr),
     h("section", { class: "card" }, h("h2", {}, "Privacy and spending"),
       h("p", {}, "Hosted models receive the records and family details they are asked about. Local models keep everything on your own network."),
       form({ class: "stack" }, async (el) => {

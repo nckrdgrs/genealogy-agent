@@ -28,6 +28,8 @@ export function readingForm(reading, { submit, label, transcription = true, extr
     const input = (name, text, attrs = {}) => field(text, name, { value: p[name] || "", oninput: sync, ...attrs });
     const box = h("div", { class: "person-box" },
       (p.flags || []).map((flag) => h("p", { class: "note small" }, flag)),
+      (p.ocr?.notes || []).map((text) => h("p", { class: "note small" }, text)),
+      p.ocr?.agrees && h("p", { class: "soft small" }, "OCR read the same."),
       h("div", { class: "fields" }, input("given", "First and middle names"), input("surname", "Surname"),
         input("sex", "Sex", { options: [["", "Not given"], ["M", "Male"], ["F", "Female"]], value: p.sex || "" }),
         input("age", "Age"), input("birth_date", "Born"), input("birth_place", "Born at")),

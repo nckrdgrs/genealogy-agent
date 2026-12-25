@@ -11,6 +11,7 @@ services:
       - ./data:/data          # your tree, records, settings and backups. Keep it on a local disk.
       - ./secrets:/secrets    # the key that encrypts your saved logins. Back it up apart from ./data.
       - ./inbox:/inbox:ro     # drop scans here and the agent picks them up
+      - models:/models        # OCR models, downloaded only if you turn OCR on
     environment:
       # Defaults live in the program. Anything set in .env arrives here and wins over both the default and whatever was
       # saved in the browser. Left empty, it changes nothing. See .env.example.
@@ -27,6 +28,8 @@ services:
       MODEL_PRICE_OUT: ${MODEL_PRICE_OUT:-}
       MODEL_MAX_TOKENS: ${MODEL_MAX_TOKENS:-}
       MODEL_TIMEOUT: ${MODEL_TIMEOUT:-}
+      OCR: ${OCR:-}
+      OCR_MODEL: ${OCR_MODEL:-}
       MONTHLY_LIMIT: ${MONTHLY_LIMIT:-}
       WITHHOLD_LIVING: ${WITHHOLD_LIVING:-}
       WORK_FROM: ${WORK_FROM:-}
@@ -67,4 +70,5 @@ services:
       - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
 
 volumes:
+  models:
   ollama:

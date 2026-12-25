@@ -241,5 +241,12 @@ def _kin(conn: sqlite3.Connection) -> None:
         conn.execute(sql)
 
 
+def _ocr(conn: sqlite3.Connection) -> None:
+    """What an OCR model read on the same pages, kept beside the deposition."""
+    for column in ("ocr_text", "ocr_by", "ocr_error"):
+        conn.execute(f"ALTER TABLE reading ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+
+
 MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
-    (2, _court), (3, _follow), (4, _siblings), (5, _appeals), (6, _living), (7, _kin)]
+    (2, _court), (3, _follow), (4, _siblings), (5, _appeals), (6, _living), (7, _kin),
+    (8, _ocr)]

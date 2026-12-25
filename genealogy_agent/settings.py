@@ -20,6 +20,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from .db import Database
+from .ocrmodels import MODELS
 
 
 def looks_local(url: str) -> bool:
@@ -118,6 +119,8 @@ class Settings(BaseModel):
     reading_endpoint: str = ""
     reasoning_endpoint: str = ""
     judge_endpoint: str = ""  # empty means the reasoning one
+    ocr: bool = False
+    ocr_model: str = ""  # one the app downloads, or "endpoint/model"
     monthly_limit: float = Field(10.0, ge=0, description="US dollars; 0 means no limit")
     withhold_living: bool = True
     timezone: str = "UTC"
@@ -136,6 +139,13 @@ class Settings(BaseModel):
         value = value.strip().rstrip("/").removesuffix("/search")
         if value and (urlsplit(value).scheme not in ("http", "https") or not urlsplit(value).hostname):
             raise ValueError("The address must start with http:// or https://")
+        return value
+
+    @field_validator("ocr_model")
+    @classmethod
+    def _ocr(cls, value: str) -> str:
+        if value and "/" not in value and value not in MODELS:
+            raise ValueError(f"The OCR model must be one of {', '.join(MODELS)}")
         return value
 
     @field_validator("timezone")
@@ -160,6 +170,8 @@ class Settings(BaseModel):
                 if found is None:
                     raise ValueError(f"No enabled model is called {chosen!r}")
                 setattr(self, job, found.id)
+        if "/" in self.ocr_model and self.chosen(self.ocr_model) is None:
+            raise ValueError(f"No enabled model is called {self.ocr_model!r}")
         return self
 
     def endpoint(self, endpoint_id: str) -> Endpoint | None:
@@ -176,6 +188,7 @@ class Settings(BaseModel):
 ENV_SETTINGS = {"MONTHLY_LIMIT": "monthly_limit", "WITHHOLD_LIVING": "withhold_living", "TZ": "timezone",
                 "WORK_FROM": "work_from", "WORK_TO": "work_to", "GENERATIONS": "generations",
                 "RECHECK_DAYS": "recheck_days", "OPEN_REQUESTS": "open_requests",
+                "OCR": "ocr", "OCR_MODEL": "ocr_model",
                 "WEB_SEARCH_PROVIDER": "web_provider", "SEARXNG_URL": "web_address"}
 ENV_SECRETS = {"endpoint:env": "MODEL_API_KEY", "source:nara-catalog:api_key": "NARA_API_KEY",
                "source:web-search:brave_key": "BRAVE_API_KEY", "source:trove:api_key": "TROVE_API_KEY",
