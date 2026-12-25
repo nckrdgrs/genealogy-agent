@@ -631,7 +631,7 @@ The judge names the records that would settle a case, and the agent looks for th
   - Details: `follow` is tried in every automatic source before `plan` is tried in any. Leads already found are still opened first. `_next_request` now returns an `Ask` or `None`; its only two callers are `_research` and `_ask_for_records`. A claimed parent is looked for only if the person was born at least 95 years ago (`LIVING_SPAN - 15`). A person may have 2 open requests, or 3 if the third is one the judge asked for. The `open_requests` limit for everyone together stays as it is.
   - Depends on: 2.3, 2.4
   - Verify: `pytest -q` -> all pass, including `test_a_parents_obituary_is_found_and_kept_even_if_it_names_the_child_by_first_name_only`, which fails if either the `follow` search or the extra name is missing
-- [ ] **2.6** Show the records under the ruling in `genealogy_agent/static/cases.js`, `claim()` and new `wanted()`
+- [x] **2.6** Show the records under the ruling in `genealogy_agent/static/cases.js`, `claim()` and new `wanted()`
   - Details: a list headed "Records to look for next", for example "Obituary record of the father, 1875–1880, Ohio. It would list his children."
   - Depends on: 2.3
   - Verify: `cp genealogy_agent/static/cases.js /tmp/cases.mjs && node --check /tmp/cases.mjs` -> no output. Then open a case that has a ruling in the running app -> the page loads (the list itself needs a ruling from a real model: needs manual check)
