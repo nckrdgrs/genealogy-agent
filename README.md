@@ -202,7 +202,7 @@ The backups sit on the same disk as the app, so **copy `data/backups` and `secre
 
 **From version 3.2 to 3.3:** the database changes format at the first start, after a backup. Version 3.2 cannot open it afterwards, so going back needs your copy of `data`.
 
-**From version 3.4 to 3.5:** the database changes format at the first start, after a backup. Version 3.4 cannot open it afterwards, so going back needs your copy of `data`.
+**From version 3.5 to 3.6:** the database changes format at the first start, after a backup. Version 3.5 cannot open it afterwards, so going back needs your copy of `data`.
 
 ## Settings in a .env file
 

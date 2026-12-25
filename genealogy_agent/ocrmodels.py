@@ -62,7 +62,7 @@ MODELS = {m.id: m for m in (
         prompt="Text Recognition:"),
     OcrModel(
         "chandra-ocr-2", "Chandra OCR 2",
-        "Good at both names and how people are related, and quick for its size. Needs the most memory.",
+        "Good at both names and how people are related. Needs the most memory.",
         "Modified OpenRAIL-M", "https://huggingface.co/datalab-to/chandra-ocr-2/blob/main/LICENSE", "6 GB",
         (_hf("mradermacher/chandra-ocr-2-GGUF", "382db3c7fbd8790fbf41a4ec079675b3cf5c1d77",
              "chandra-ocr-2.Q4_K_M.gguf", 3066385440,
