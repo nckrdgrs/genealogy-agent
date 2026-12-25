@@ -2636,3 +2636,4 @@ There was no second review, because the approach did not change.
 
 - 2026-12-25: Plan created
 - 2026-12-25: Revised after an independent review
+- 2026-12-25: Phase 1 built as planned, with no departures. All 111 tests and `ruff` pass, including the tests that could not run while planning. The button, progress, result and error were checked in a browser with a scripted model. Waiting on the user: the phase check with a real model.
