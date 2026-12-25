@@ -53,6 +53,9 @@ class OcrError(Exception):
 class _Stopped(Exception):
     """OCR was turned off, or the app is closing."""
 
+    def __str__(self) -> str:  # shown in the action log
+        return "Stopped, because OCR was turned off, its model was changed or the app closed."
+
 
 # Preparing pages and text --------------------------------------------------------
 
