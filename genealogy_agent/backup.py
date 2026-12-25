@@ -1,0 +1,136 @@
+"""Backups of the database and of every original record.
+
+The database is copied whole each time. Originals never change once stored, so each is copied once and then left alone:
+
+    backups/genealogy-<time>-daily.sqlite3
+    backups/originals/ab/cd/<assetId>.jpg
+
+A copy stays for as long as the library or any kept database backup mentions it, so every backup listed can be restored
+in full. Previews are left out because the app makes them again.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import os
+import shutil
+import sqlite3
+import threading
+from contextlib import closing
+from pathlib import Path
+from typing import Any
+
+from .artifacts import Library
+from .db import Database
+
+log = logging.getLogger(__name__)
+SPARE = 1024**3  # copying stops before the disk has less than this left, because a full disk would stop the app
+
+
+class Backups:
+    def __init__(self, db: Database, library: Library) -> None:
+        self.db, self.library = db, library
+        self.folder = db.backup_dir
+        self._busy = threading.Lock()  # the daily backup and "Back up now" may meet
+
+    def run(self, label: str) -> Path:
+        """Back up everything. A problem with the records is noted, never allowed to cost the database backup."""
+        with self._busy:
+            target = self.db.backup(label)
+            try:
+                problem = self._save_originals()
+                self._prune()
+            except (OSError, sqlite3.Error) as exc:
+                log.exception("Could not back up the records")
+                problem = f"Some records could not be backed up ({getattr(exc, 'strerror', None) or exc})."
+            self._note(problem)
+            return target
+
+    def status(self) -> dict[str, Any]:
+        """How many originals have a copy, and what went wrong last time."""
+        files = [a["file"] for a in self.db.all("SELECT file FROM artifact")]
+        return {"saved": sum((self.folder / f).is_file() for f in files), "total": len(files),
+                "problem": self.db.get("backup_problem", "")}
+
+    def restore_missing(self) -> int:
+        """Put back any original the library has lost, such as after a database backup was restored."""
+        restored = 0
+        for a in self.db.all("SELECT file, sha256 FROM artifact"):
+            original, copy = self.library.folder / a["file"], self.folder / a["file"]
+            if original.exists() or not copy.is_file():
+                continue
+            try:
+                if _copy(copy, original, a["sha256"]):
+                    restored += 1
+                else:
+                    log.error("The backup of %s is damaged, so it was not restored", a["file"])
+            except OSError:
+                log.exception("Could not restore %s", a["file"])
+        if restored:
+            self.db.log("app", "backup", f"Restored {restored} original record{'s' * (restored != 1)} from the backups")
+        return restored
+
+    def _save_originals(self) -> str:
+        """Copy the originals that have no copy yet. Returns what went wrong, or nothing."""
+        lost: list[str] = []
+        for a in self.db.all("SELECT id, title, file, sha256 FROM artifact ORDER BY id"):
+            original, copy = self.library.folder / a["file"], self.folder / a["file"]
+            if copy.is_file():
+                continue
+            try:
+                copy.parent.mkdir(parents=True, exist_ok=True)
+                if shutil.disk_usage(copy.parent).free - original.stat().st_size < SPARE:
+                    return "The disk is almost full, so some records are not backed up. Free some space."
+                good = _copy(original, copy, a["sha256"])
+            except FileNotFoundError:
+                good = False
+            # It may have been deleted on purpose while this was running.
+            if not good and self.db.value("SELECT 1 FROM artifact WHERE id = ?", a["id"]):
+                lost.append(a["title"])
+        if not lost:
+            return ""
+        more = f" and {len(lost) - 3} more" if len(lost) > 3 else ""
+        return f"These records are missing or damaged, so they could not be backed up: {', '.join(lost[:3])}{more}."
+
+    def _prune(self) -> None:
+        """Drop copies of deleted records once no kept database backup mentions them."""
+        wanted = {a["file"] for a in self.db.all("SELECT file FROM artifact")}
+        extra = [p for p in (self.folder / "originals").rglob("*")
+                 if p.is_file() and p.relative_to(self.folder).as_posix() not in wanted]
+        if not extra:
+            return
+        for path in self.folder.glob("*.sqlite3"):
+            # A backup never changes, and "immutable" keeps SQLite from leaving helper files beside it.
+            with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro&immutable=1", uri=True)) as old:
+                # Backups from version 2 have no artifact table. Their files were never copied here.
+                if old.execute("SELECT 1 FROM sqlite_master WHERE name = 'artifact'").fetchone():
+                    wanted |= {r[0] for r in old.execute("SELECT file FROM artifact")}
+        for path in extra:
+            if path.relative_to(self.folder).as_posix() not in wanted:
+                path.unlink(missing_ok=True)
+
+    def _note(self, problem: str) -> None:
+        if problem and problem != self.db.get("backup_problem", ""):
+            self.db.log("app", "error", problem)
+        self.db.set("backup_problem", problem)
+
+
+def _copy(source: Path, target: Path, sha256: str) -> bool:
+    """Copy a file into place only if its content is what the database expects."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    partial = target.with_name(target.name + ".partial")
+    digest = hashlib.sha256()
+    try:
+        with source.open("rb") as src, partial.open("wb") as dst:
+            while chunk := src.read(1024 * 1024):
+                digest.update(chunk)
+                dst.write(chunk)
+            dst.flush()
+            os.fsync(dst.fileno())
+        if digest.hexdigest() != sha256:
+            return False
+        partial.replace(target)
+        return True
+    finally:
+        partial.unlink(missing_ok=True)

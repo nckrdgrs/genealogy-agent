@@ -90,7 +90,7 @@ To add a source, see [docs/CONNECTORS.md](docs/CONNECTORS.md).
 
 | Folder | Holds |
 |---|---|
-| `data` | Trees, people, artifacts, settings and daily backups. Keep it on a local disk, not a network share. |
+| `data` | Trees, people, artifacts, settings and [daily backups](#backups). Keep it on a local disk, not a network share. |
 | `secrets` | The key that unlocks your saved API keys. Back it up apart from `data`. |
 | `inbox` | Drop scans here and the agent picks them up. It never changes them. |
 
@@ -101,9 +101,24 @@ data/library/originals/ab/cd/<assetId>.jpg
 data/library/thumbs/ab/cd/<assetId>_thumbnail.jpg
 ```
 
-Daily backups cover the trees and research, not the uploaded files, so copy the whole `data` folder now and then.
+### Backups
 
-**Restore a backup:** run `docker compose down`, delete `data/genealogy.sqlite3-wal` and `data/genealogy.sqlite3-shm` if they exist, replace `data/genealogy.sqlite3` with a file from `data/backups`, and start again.
+Once a day the app backs up to `data/backups`:
+
+- **Trees and research:** a full copy each day. The last 14 daily copies are kept.
+- **Original records:** one copy of each, made once and checked against the original, so the records take up twice their size on disk. Previews are left out because the app makes them again.
+
+A record you delete stays in the backups until every kept backup that mentions it is gone. Backups you make with **Back up now** are kept until you delete them from the folder.
+
+The backups sit on the same disk as the app, so **copy `data/backups` and `secrets` to another drive** now and then, and store the two apart. `data/config.yaml` holds your settings and `data/connectors` any sources you added. Neither is in the backups, so copy them too if you want to keep them.
+
+**Restore a backup:**
+
+1. Run `docker compose down`.
+2. On a new computer, first put your copies of `backups` and `secrets` in place, as `data/backups` and `secrets`.
+3. Delete `data/genealogy.sqlite3-wal` and `data/genealogy.sqlite3-shm` if they exist.
+4. Copy the file you want from `data/backups` to `data/genealogy.sqlite3`.
+5. Run `docker compose up -d`. The app puts back any original record that is missing.
 
 **Update:** run `docker compose down`, copy the `data` folder, then `git pull` and `docker compose up -d --build`.
 

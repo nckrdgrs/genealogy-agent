@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shutil
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -168,3 +169,24 @@ def test_home_reports_a_misspelled_source(tmp_path: Path, monkeypatch: pytest.Mo
         c.post("/api/setup", json={"password": "correct horse"})
         assert [w for w in c.get("/api/home").json()["warnings"] if "SOURCES_OFF" in w] == [
             "SOURCES_OFF in .env names a source that does not exist: wikitee."]
+
+
+def test_a_restored_backup_gets_its_records_back_at_the_next_start(tmp_path: Path) -> None:
+    def open_app() -> TestClient:
+        return TestClient(create_app(tmp_path / "data", tmp_path / "inbox", tmp_path / "secrets" / "key",
+                                     run_agent=False, hosts=["testserver"]), headers=HEAD)
+
+    with open_app() as c:
+        assert c.post("/api/setup", json={"password": "correct horse"}).status_code == 200
+        assert c.post("/api/artifacts", files={"files": ("bible.txt", b"Thomas, born 1842")}).status_code == 200
+        made = c.post("/api/backup").json()
+        assert made["problem"] == ""
+        assert c.get("/api/settings").json()["records"] == {"saved": 1, "total": 1, "problem": ""}
+    data = tmp_path / "data"
+    shutil.rmtree(data / "library")
+    for old in data.glob("genealogy.sqlite3*"):
+        old.unlink()
+    shutil.copy(data / "backups" / made["name"], data / "genealogy.sqlite3")
+    with open_app() as c:
+        assert c.post("/api/login", json={"password": "correct horse"}).status_code == 200
+        assert c.get("/api/artifact/1/file").content == b"Thomas, born 1842"

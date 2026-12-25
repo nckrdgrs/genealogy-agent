@@ -29,6 +29,7 @@ from . import __version__, gedcom, modeltest, proposals, tree
 from .actions import ActionLog
 from .agent import Agent
 from .artifacts import MAX_BYTES, ArtifactError, Library
+from .backup import Backups
 from .connectors import Registry
 from .connectors.base import USER_AGENT, SourceError
 from .connectors.census import page_1940
@@ -61,11 +62,13 @@ class Services:
         self.settings = SettingsFile(data / "config.yaml")
         self.secrets = Secrets(self.db, key_file)
         self.library = Library(self.db, data / "library", old=data / "documents")
+        self.backups = Backups(self.db, self.library)
+        self.backups.restore_missing()
         self.actions = ActionLog(self.db)
         self.registry = Registry(self.settings, self.secrets, data / "connectors")
         self.model = ModelClient(self.db, self.settings, self.secrets, self.actions)
         self.agent = Agent(self.db, self.settings, self.library, self.registry, self.model, inbox,
-                           self.actions)
+                           self.actions, self.backups)
 
     def close(self) -> None:
         self.agent.stop()
@@ -343,6 +346,8 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         if network_share(s.data):
             warnings.append("Your data folder is on a network share. The database is unreliable there, so move it "
                             "to a local disk.")
+        if problem := db.get("backup_problem", ""):
+            warnings.append(problem)
         if not config.reading_endpoint:
             warnings.append("No model is set, so artifacts cannot be deposed or judged. Add one in Settings.")
         return {
@@ -1040,7 +1045,8 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                     "SELECT endpoint, model, count(*) AS calls, sum(tokens_in) AS tokens_in, sum(tokens_out) AS "
                     "tokens_out, sum(cost) AS cost FROM usage WHERE at LIKE ? GROUP BY endpoint, model", month + "%")],
                 "backups": [{"name": p.name, "size": p.stat().st_size}
-                            for p in sorted(db.backup_dir.glob("*.sqlite3"), reverse=True)[:20]]}
+                            for p in sorted(db.backup_dir.glob("*.sqlite3"), reverse=True)[:20]],
+                "records": s.backups.status()}
 
     @app.put("/api/settings", dependencies=private)
     def put_settings(body: SettingsIn) -> dict[str, bool]:
@@ -1087,7 +1093,8 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
 
     @app.post("/api/backup", dependencies=private)
     def backup() -> dict[str, str]:
-        return {"name": db.backup("manual").name}
+        name = s.backups.run("manual").name
+        return {"name": name, "problem": db.get("backup_problem", "")}
 
     @app.get("/api/backup/{name}", dependencies=private)
     def get_backup(name: str) -> FileResponse:

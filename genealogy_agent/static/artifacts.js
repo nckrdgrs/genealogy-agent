@@ -39,7 +39,7 @@ async function artifact(id) {
       await api(`artifact/${id}/read`, { method: "POST" });
       after("The agent will depose it shortly.");
     }) : null, act("Delete", async () => {
-      if (!confirm("Delete this artifact? Anything it alone supports is removed from the tree unless you approved it. This cannot be undone.")) return;
+      if (!confirm("Delete this artifact? Anything it alone supports is removed from the tree unless you approved it. This cannot be undone. Backups made before now still hold a copy.")) return;
       await api("artifact/" + id, { method: "DELETE" });
       location.hash = "#/artifacts";
     }, { class: "danger" })),
