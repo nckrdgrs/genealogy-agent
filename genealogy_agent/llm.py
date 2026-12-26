@@ -246,9 +246,10 @@ class ModelClient:
             action.detail = f"{reply.tokens_in:,} tokens in, {reply.tokens_out:,} out"
         cost = (reply.tokens_in * endpoint.price_in + reply.tokens_out * endpoint.price_out) / 1e6
         with self.db.tx() as conn:
-            conn.execute("INSERT INTO usage (at, endpoint, model, purpose, tokens_in, tokens_out, cost) "
-                         "VALUES (?,?,?,?,?,?,?)", (now(), endpoint.endpoint_id, endpoint.model, purpose,
-                                                   reply.tokens_in, reply.tokens_out, cost))
+            conn.execute("INSERT INTO usage (at, endpoint, model, purpose, tokens_in, tokens_out, cost, person_id, "
+                         "artifact_id) VALUES (?,?,?,?,?,?,?,?,?)", (
+                             now(), endpoint.endpoint_id, endpoint.model, purpose, reply.tokens_in, reply.tokens_out,
+                             cost, *self.actions.about()))
         return reply
 
     def transcribe(self, prompt: str, image: bytes, *, private: bool = False, endpoint_id: str = "") -> str:

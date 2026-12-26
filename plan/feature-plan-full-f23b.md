@@ -73,7 +73,7 @@ None that stop the work. The user is needed to run the benchmark with a real mod
 - [x] **1.3 (item 3)** Learn from your decisions: `track.py` (new)
   - From proposals the user decided and the ruling that stood then: agreed or overruled, by judge and record type. `shaky(db, judge, record_type)` is true from 3 wrongly justified out of the last 10. Shown on Results. Step 5.6 uses `shaky`.
   - Verify: approve and deny in a test, counts match.
-- [ ] **1.4 (item 4)** Cost per proven link: `costs.py` (new), migration 13
+- [x] **1.4 (item 4)** Cost per proven link: `costs.py` (new), migration 13
   - `usage` gains `person_id` and `artifact_id`; new table `visit` (at, source, person_id) for requests to sources. `ActionLog.about()` tells who the current work is for. `summary(db)` gives requests and dollars per proven link, source and person.
   - Verify: a scripted run gives the expected totals; old usage rows count under "before this was tracked".
 

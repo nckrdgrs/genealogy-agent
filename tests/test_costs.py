@@ -1,0 +1,51 @@
+"""What a proven link costs, and who and what it was spent on."""
+
+from __future__ import annotations
+
+import json
+
+from conftest import World, certificate
+from test_agent import thomas
+
+from genealogy_agent import costs, llm
+from genealogy_agent.benchmark import PAPERS, SavedRecords
+from genealogy_agent.llm import ModelClient, Reply
+
+
+def priced(world: World) -> None:
+    """A real client whose requests are answered by the test, at a cent each."""
+    world.settings.update({"endpoints": [{"id": "x", "name": "X", "base_url": "http://x/v1", "models": [
+        {"name": "m", "price_in": 10, "price_out": 0}]}], "reading_endpoint": "x/m", "reasoning_endpoint": "x/m",
+        "withhold_living": False})
+    world.agent.model = ModelClient(world.db, world.settings, world.secrets, world.agent.actions)
+
+
+def test_costs_are_told_by_person_source_and_link(world: World, monkeypatch) -> None:
+    fake = world.model
+    monkeypatch.setattr(llm, "_openai", lambda e, k, system, prompt, images, **_: Reply(json.dumps(
+        fake.ask("read" if "Read this record" in prompt else "judge" if "You are the judge" in system else "check",
+                 system, prompt)), 1000, 0))
+    priced(world)
+    tid = thomas(world)
+    with world.db.tx() as conn:
+        conn.execute("INSERT INTO usage (at, endpoint, model, purpose, tokens_in, tokens_out, cost) "
+                     "VALUES ('2025-01-01', 'x', 'm', 'read', 1, 1, 0.5)")
+    world.record(*certificate())
+    world.run()
+    found = costs.summary(world.db, {})
+    assert found["proven"] == 2 and found["requests"] == 4
+    assert found["people"][0]["person_id"] == tid
+    assert (found["people"][0]["requests"], found["people"][0]["dollars"]) == (3, 0.03)
+    assert found["before"] == {"requests": 1, "dollars": 0.5}
+    assert found["per_link"] == {"requests": 2.0, "searches": 0.0, "dollars": 0.265}
+    [source] = found["sources"]
+    assert (source["name"], source["artifacts"], source["links"], source["dollars"]) == ("Added by you", 1, 1, 0.01)
+
+
+def test_requests_to_sources_are_counted(world: World) -> None:
+    thomas(world)
+    world.registry.connectors = {"saved-records": SavedRecords(PAPERS)}
+    world.run()
+    found = costs.summary(world.db, {"saved-records": "Saved records"})
+    assert found["searches"] == found["sources"][0]["searches"] > 0 and found["sources"][0]["name"] == "Saved records"
+    assert found["per_link"] is None

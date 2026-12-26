@@ -22,7 +22,8 @@ export async function results() {
   show(data.benchmark);
   return [heading("Results", { about: h("p", {}, "How often the agent is right, how your decisions compare with the judge’s, and what each proven link costs.") }),
     h("section", { class: "block" }, h("h2", {}, "Benchmark"), h("p", {}, "Hides parents that are already known and lets a separate agent look for them, from the first search to the last ruling. Run it again after changing a model to see whether the change helped."), benchmark),
-    h("section", { class: "block" }, h("h2", {}, "Your decisions and the judge’s"), judged(data.track))];
+    h("section", { class: "block" }, h("h2", {}, "Your decisions and the judge’s"), judged(data.track)),
+    h("section", { class: "block" }, h("h2", {}, "Cost of a proven link"), spent(data.costs))];
 }
 
 function oneBenchmark(family, b, status, show) {
@@ -46,6 +47,19 @@ function judged({ judges, records }) {
   const rows = (list) => list.map((x) => [x.shaky ? [x.name, " ", h("span", { class: "tag bad" }, "Often overruled")] : x.name, x.decided, x.agreed, x.too_easy, x.too_strict, x.open]);
   const heads = ["Decided", "Agreed", "You denied what it justified", "You approved what it rejected", "It took no side"];
   return [table(["Judge", ...heads], rows(judges)), records.length ? h("div", { class: "gap" }, table(["Kind of record", ...heads], rows(records))) : null];
+}
+
+const money = (n) => `$${n.toFixed(n && n < 0.1 ? 4 : 2)}`;
+
+function spent(c) {
+  const aside = [c.before.requests && `${plural(c.before.requests, "request")} (${money(c.before.dollars)}) came before the app noted what each was for.`,
+    c.other.requests && `${plural(c.other.requests, "request")} (${money(c.other.dollars)}) went to tests and to records that fit nobody.`].filter(Boolean);
+  return [h("p", {}, c.per_link ? [h("strong", {}, `${money(c.per_link.dollars)} for each of ${plural(c.proven, "proven link")}`), `, with ${c.per_link.requests} model requests and ${c.per_link.searches} requests to sources.`]
+    : `No link is proven yet. So far: ${plural(c.requests, "model request")}, ${plural(c.searches, "request")} to sources, ${money(c.dollars)}.`),
+    c.people.length ? h("details", {}, h("summary", {}, "By person"), table(["Person", "Proven links", "Model requests", "Requests to sources", "Cost"], c.people.map((p) => [h("a", { href: `#/case/${p.person_id}` }, p.name), p.proven, p.requests, p.searches, money(p.dollars)])),
+      c.more ? h("p", { class: "soft small" }, `And ${plural(c.more, "other")}.`) : null) : null,
+    c.sources.length ? h("details", {}, h("summary", {}, "By source"), table(["Source", "Links it helped prove", "Artifacts", "Requests", "Cost of deposing"], c.sources.map((s) => [s.name, s.links, s.artifacts, s.searches, money(s.dollars)]))) : null,
+    aside.length ? h("p", { class: "soft small" }, aside.join(" ")) : null];
 }
 
 // Records of other people of the same names, planted beside the real ones.

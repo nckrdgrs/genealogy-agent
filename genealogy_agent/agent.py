@@ -312,7 +312,7 @@ class Agent:
         attempts = doc["attempts"] + 1
         self._set_doc(doc["id"], attempts=attempts)
         try:
-            with self.actions.run("Deposition", f"{doc['title']}{pages}") as action:
+            with self.actions.run("Deposition", f"{doc['title']}{pages}", artifact_id=doc["id"]) as action:
                 reading = self._consult("read", item, lambda: read(self.model, self.library, doc, first, last,
                                                                    problem=doc["error"]))
                 action.detail = f"{len(reading.people)} people named"
@@ -1072,6 +1072,8 @@ class Agent:
             with self.db.tx() as conn:
                 conn.execute("INSERT OR REPLACE INTO source_state VALUES (?,?,?,?,?,?)",
                              (connector.id, next_at, failures, error, month, calls))
+                conn.execute("INSERT INTO visit (at, source, person_id) VALUES (?,?,?)",
+                             (self.clock().isoformat(timespec="seconds"), connector.id, self.actions.about()[0]))
 
     def _source_failed(self, connector: Connector, item: Hashable, exc: SourceError) -> bool:
         """Whether to give up on one search or lead: it is gone, or it fails while the source answers others."""

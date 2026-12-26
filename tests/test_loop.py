@@ -375,7 +375,7 @@ def test_records_blamed_for_a_refused_key_are_read_again_after_the_upgrade(tmp_p
     path = tmp_path / "genealogy.sqlite3"
     old = sqlite3.connect(path, isolation_level=None)
     old.executescript(SCHEMA)
-    for number, upgrade in MIGRATIONS[:-1]:
+    for number, upgrade in MIGRATIONS[:10]:
         old.execute("BEGIN")
         upgrade(old)
         old.execute(f"PRAGMA user_version = {number}")
