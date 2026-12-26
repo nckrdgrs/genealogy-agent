@@ -1,5 +1,5 @@
 // Cases: one for each person whose parents are in question. Discovery, depositions, testimony, the ruling, your decision.
-import { act, api, check, field, form, h, highlighted, outside, plural, scan, strength, toast, values, when } from "./core.js";
+import { act, api, check, field, form, h, heading, highlighted, line, meta, outside, plural, scan, strength, tabs, toast, values, when } from "./core.js";
 import { namedPeople } from "./relatives.js";
 
 const redraw = () => window.dispatchEvent(new Event("redraw"));
@@ -15,20 +15,18 @@ export async function cases(which = "active") {
   const trees = "?trees=" + (which === "all" ? "all" : "active");
   const [list, appeals] = await Promise.all([api("cases" + trees), api("appeals" + trees)]);
   const groups = [["Waiting for your decision", list.filter((c) => c.pending)], ["Open", list.filter((c) => !c.pending && !c.decided)], ["Decided", list.filter((c) => !c.pending && c.decided)]];
-  return [h("h1", {}, "Cases"),
-    h("p", {}, "Each case asks one question: who were this person’s parents? The agent gathers evidence, interrogates it, and a judge rules. The last word is yours."),
-    h("div", { class: "tabs" }, [["active", "Active tree"], ["all", "Every tree"]].map(([id, name]) => h("a", { href: "#/cases/" + id, "aria-current": (which === "all") === (id === "all") ? "page" : null }, name))),
+  return [heading("Cases", { about: h("p", {}, "Each case asks who one person’s parents were. The agent gathers evidence, a judge rules, and the last word is yours.") }),
+    tabs("Trees", [["#/cases/active", "Active tree", which !== "all"], ["#/cases/all", "Every tree", which === "all"]]),
     rehear(appeals, trees),
-    list.length ? groups.filter(([, g]) => g.length).map(([title, g]) => h("section", { class: "card" }, h("h2", {}, title), h("ul", { class: "list" }, g.map((c) =>
-      h("li", {}, h("div", { class: "row between" }, h("div", {}, h("a", { class: "name", href: `#/case/${c.person_id}` }, `Parents of ${c.name}`), " ", h("span", { class: "soft" }, c.life)),
-        h("span", { class: "row" }, c.on_appeal && h("span", { class: "tag" }, "On appeal"), c.ruling && tag(VERDICTS[c.ruling]), c.pending ? null : c.decided ? h("span", { class: "tag good" }, "Approved") : tag(STATES[c.state]))),
-      h("div", { class: "soft small" }, c.claim ? `${c.decided ? "Decided" : "Claim"}: ${c.claim}` : c.reason || "Waiting its turn.")))))) : h("p", { class: "soft" }, "No cases yet. They open once the active tree has a starting person.")];
+    list.length ? groups.filter(([, g]) => g.length).map(([title, g]) => h("section", { class: "block" }, h("h2", {}, title), h("ul", { class: "list" }, g.map((c) =>
+      line(`#/case/${c.person_id}`, c.name, [c.claim && h("div", { class: "claimed" }, c.claim), meta([c.life, !c.claim && (c.reason || (c.state !== "settled" && "Waiting its turn."))])],
+        c.on_appeal && h("span", { class: "tag" }, "On appeal"), c.ruling && tag(VERDICTS[c.ruling]), c.pending ? null : c.decided ? h("span", { class: "tag good" }, "Approved") : tag(STATES[c.state])))))) : h("p", { class: "soft" }, "No cases yet. They open once the active tree has a starting person.")];
 }
 
 // Rulings made before the judge's instructions last changed, which can be appealed together.
 function rehear({ older, waiting }, trees) {
   if (!older && !waiting) return null;
-  return h("section", { class: "card" }, h("h2", {}, "Appeals"),
+  return h("section", { class: "sheet" }, h("h2", {}, "Appeals"),
     older ? [h("p", {}, `${plural(older, "open case was", "open cases were")} ruled on before the judge could name the records to look for next. On appeal, the judge hears the same testimony again and writes a new ruling. Claims already justified are left alone.`),
       act(older === 1 ? "Appeal the older ruling" : `Appeal all ${older} older rulings`, async () => {
         const { filed } = await api("appeals" + trees, { method: "POST" });
@@ -52,22 +50,21 @@ export async function oneCase(id) {
     ["Deposed", plural(c.examined.length, "artifact"), c.examined.length], ["Testimony", plural(testimony, "artifact"), testimony],
     ["Ruling", decided && !decided.rulings.length ? "Yours" : ruled ? VERDICTS[ruled.rulings[0]?.verdict]?.[0] || "Yours" : "None yet", ruled],
     ["Your decision", decided ? "Approved" : open.length ? "Needed" : "None yet", decided]];
-  return [h("p", {}, h("a", { href: "#/cases" }, "Back to cases")),
-    h("h1", {}, `Who were the parents of ${c.name}?`),
-    h("p", { class: "soft" }, [c.life, c.off_limits ? "May be living, so not searched for online" : c.maybe_living && "May be living. You allowed research"].filter(Boolean).join(" · "), " ", h("a", { href: `#/person/${c.personId}` }, "Open the person")),
+  return [heading(`Who were the parents of ${c.name}?`, { back: ["#/cases", "Cases"], actions: h("a", { class: "button", href: `#/person/${c.personId}` }, "Open the person"),
+    about: meta([c.life, c.off_limits ? "May be living, so not searched for online" : c.maybe_living && "May be living. You allowed research"], { class: "soft" }) }),
     h("ol", { class: "stages" }, stages.map(([name, text, done]) => h("li", { class: done ? "done" : "" }, h("strong", {}, name), h("span", { class: "soft small" }, text)))),
     c.research?.reason && h("p", { class: "note" }, c.research.reason),
     c.claims.length ? c.claims.map(claim) : h("p", { class: "soft" }, "No one has testified yet."),
-    h("section", { class: "card" }, h("h2", {}, "Discovery"),
+    h("div", { class: "columns" }, h("section", {}, h("h2", {}, "Discovery"),
       !(c.searches.length || c.leads.length || c.requests.length) && h("p", { class: "soft" }, "Nothing has been searched yet."),
       c.leads.length ? h("details", {}, h("summary", {}, plural(c.leads.length, "lead")), h("ul", { class: "list" }, c.leads.map((x) => h("li", { class: "row between" },
         x.artifact_id ? h("a", { href: `#/artifacts/item/${x.artifact_id}` }, x.title) : outside(x.url, x.title) || h("span", {}, x.title), h("span", { class: "tag" }, LEAD[x.status]))))) : null,
       c.searches.length ? h("details", {}, h("summary", {}, plural(c.searches.length, "search", "searches")), h("ul", { class: "list" }, c.searches.map((s) =>
         h("li", {}, `${s.description}: ${plural(s.results, "lead")}`, h("div", { class: "soft small" }, `${s.source}, ${when(s.searched_at)}`))))) : null,
       c.requests.length ? h("p", { class: "gap" }, h("a", { href: `#/leads/person/${id}` }, plural(c.requests.length, "prepared search", "prepared searches"))) : null),
-    c.examined.length ? h("section", { class: "card" }, h("h2", {}, "Artifacts examined"), h("ul", { class: "list" }, c.examined.map((x) =>
+    c.examined.length ? h("section", {}, h("h2", {}, "Artifacts examined"), h("ul", { class: "list" }, c.examined.map((x) =>
       h("li", {}, h("div", { class: "row between" }, h("a", { href: `#/artifacts/item/${x.id}` }, x.title), h("span", { class: "tag" }, { match: "Testified", different: "Ruled out", weak: "Too vague", unnamed: "Names no parent" }[x.outcome] || x.outcome)),
-        x.detail && h("div", { class: "soft small" }, x.detail))))) : null];
+        x.detail && h("div", { class: "soft small" }, x.detail))))) : null)];
 }
 
 const LEAD = { new: "To investigate", fetched: "Followed", open: "For you to open", dismissed: "Dismissed", failed: "Dead end" };
@@ -91,22 +88,25 @@ function claim(p) {
   const [ruling, ...earlier] = p.rulings;
   const current = ruling && (ruling.standing || p.status !== "pending");
   const hearsay = p.evidence.every((e) => e.artifact.kind === "clue");
+  const pending = p.status === "pending";
   return h("article", { class: `claim-card ${p.status}` },
-    h("div", { class: "row between" }, h("h2", {}, p.names), h("span", { class: "row" }, strength(p.strength), p.status !== "pending" && h("span", { class: "tag" }, `${cap(p.status)} by you`), p.status === "pending" && h("span", { class: "tag" }, p.placed ? "In the tree as claimed" : "Not in the tree"))),
+    h("div", { class: "row between" }, h("h2", { class: "question" }, p.names), h("span", { class: "row" }, !(current && ruling.verdict === "justified") && strength(p.strength), pending ? h("span", { class: "tag" }, p.placed ? "In the tree as claimed" : "Not in the tree") : h("span", { class: "tag" }, `${cap(p.status)} by you`))),
     p.note && h("p", { class: "note" }, p.note), p.conflicts.map((c) => h("p", { class: "note" }, c)),
     p.shared.length ? h("p", { class: "note" }, `This couple is already known as the parents of ${p.shared.join(", ")}, so they were linked rather than added again.`) : null,
-    h("section", { class: "ruling" }, h("div", { class: "row between" }, h("h3", {}, "The ruling"), current && tag(VERDICTS[ruling.verdict])),
-      current ? [h("p", { class: "justification" }, ruling.justification), ruling.missing && h("p", {}, h("strong", {}, "What would settle it: "), ruling.missing),
-        ruling.leads.length ? h("div", {}, h("strong", {}, "Records to look for next"), h("ul", {}, ruling.leads.map((x) => h("li", {}, wanted(x, p))))) : null,
-        h("p", { class: "soft small" }, signed(ruling)),
-        h("details", {}, h("summary", {}, "Reasoning"), reasons(ruling.deductive, ruling.inductive))]
-        : [h("p", {}, p.argument), p.status === "pending" && h("p", { class: "soft" }, ruling ? "The testimony has changed, so the judge will rule again." : "The judge has not ruled yet."),
-          h("details", {}, h("summary", {}, "Reasoning"), reasons(p.reasoning.filter((s) => s.kind === "deductive"), p.reasoning.filter((s) => s.kind === "inductive")))],
-      earlier.length ? h("details", {}, h("summary", {}, plural(earlier.length, "earlier ruling")), h("ul", { class: "list" }, earlier.map((r) => h("li", {}, tag(VERDICTS[r.verdict]), h("p", {}, r.justification), h("div", { class: "soft small" }, signed(r)))))) : null,
-      appeal(p)),
-    h("h3", {}, "Testimony"), p.evidence.map(testify),
-    p.ruled_out.length ? h("details", { class: "gap" }, h("summary", {}, `${plural(p.ruled_out.length, "other artifact")} ruled out`), h("ul", { class: "gap" }, p.ruled_out.map((x) => h("li", {}, x)))) : null,
-    p.status === "pending" ? decide(p, hearsay) : p.decided_at && h("p", { class: "soft gap" }, `Decided ${when(p.decided_at)}. You can undo this in the research trail.`));
+    h("div", { class: pending ? "claim-body" : "claim-body whole" },
+      h("section", { class: "ruling" }, h("div", { class: "row between" }, h("h3", {}, "The ruling"), current && tag(VERDICTS[ruling.verdict])),
+        current ? [h("p", { class: "justification" }, ruling.justification), ruling.missing && h("p", {}, h("strong", {}, "What would settle it: "), ruling.missing),
+          ruling.leads.length ? h("div", {}, h("strong", {}, "Records to look for next"), h("ul", {}, ruling.leads.map((x) => h("li", {}, wanted(x, p))))) : null,
+          h("p", { class: "soft small" }, signed(ruling)),
+          h("details", {}, h("summary", {}, "Reasoning"), reasons(ruling.deductive, ruling.inductive))]
+          : [h("p", { class: "justification" }, p.argument), pending && h("p", { class: "soft" }, ruling ? "The testimony has changed, so the judge will rule again." : "The judge has not ruled yet."),
+            h("details", {}, h("summary", {}, "Reasoning"), reasons(p.reasoning.filter((s) => s.kind === "deductive"), p.reasoning.filter((s) => s.kind === "inductive")))],
+        earlier.length ? h("details", {}, h("summary", {}, plural(earlier.length, "earlier ruling")), h("ul", { class: "list" }, earlier.map((r) => h("li", {}, tag(VERDICTS[r.verdict]), h("p", {}, r.justification), h("div", { class: "soft small" }, signed(r)))))) : null,
+        appeal(p)),
+      pending && decide(p, hearsay),
+      h("section", { class: "testimonies" }, h("h3", {}, "Testimony"), p.evidence.map(testify),
+        p.ruled_out.length ? h("details", { class: "gap" }, h("summary", {}, `${plural(p.ruled_out.length, "other artifact")} ruled out`), h("ul", { class: "gap" }, p.ruled_out.map((x) => h("li", {}, x)))) : null,
+        !pending && p.decided_at && h("p", { class: "soft gap" }, `Decided ${when(p.decided_at)}. You can undo this in the `, h("a", { href: "#/trail" }, "research trail"), "."))));
 }
 
 const signed = (r) => `${r.judge}${r.on_appeal ? ", on appeal" : ""}, ${when(r.created_at)}${r.grounds ? `. Grounds: ${r.grounds}` : ""}`;
@@ -141,7 +141,7 @@ function testify(e, index) {
   return h("details", { class: "testimony", open: index === 0 },
     h("summary", {}, h("span", { class: "testimony-title" }, d.title), h("span", { class: "soft small" }, ` names ${said}`),
       h("span", { class: "row" }, e.sibling && h("span", { class: "tag" }, `About a sibling, ${e.sibling}`), d.kind === "clue" ? h("span", { class: "tag warn" }, "Hearsay") : tag(HELD[e.verdict]), h("span", { class: "tag" }, e.reading.checked ? "Deposition checked" : "Deposition not checked"))),
-    h("p", { class: "soft small" }, [d.source, e.reading.record_type, e.reading.record_date, e.reading.record_place].filter(Boolean).join(" · "), " ", h("a", { href: `#/artifacts/item/${d.id}` }, "Open the artifact"), " ", outside(d.url, "Open the source")),
+    h("p", { class: "soft small" }, meta([d.source, e.reading.record_type && cap(e.reading.record_type), e.reading.record_date, e.reading.record_place, h("a", { href: `#/artifacts/item/${d.id}` }, "Open the artifact"), outside(d.url, "Open the source")])),
     h("div", { class: image ? "compare" : "" }, image, words),
     namedPeople(d.id),
     h("div", { class: "columns gap" },
@@ -155,9 +155,9 @@ function testify(e, index) {
 }
 
 function decide(p, hearsay) {
-  const reason = field("Reason, if you want to keep one", "reason");
+  const reason = field("Reason, kept if you deny", "reason");
   const verdict = p.rulings[0]?.standing && p.rulings[0].verdict;
-  return form({ class: "decide stack" }, async (el) => {
+  return form({ class: "decide sheet stack" }, async (el) => {
     const { replace = false, reason: _, ...corrections } = values(el);
     await api(`proposal/${p.id}/approve`, { method: "POST", json: { corrections, replace } });
     toast("Approved. Undo is in the research trail.");
@@ -165,14 +165,14 @@ function decide(p, hearsay) {
   }, h("h3", {}, "Your decision"),
   h("p", { class: "soft" }, hearsay ? "This rests only on hearsay. If you approve it, the parents join the tree but stay marked as not yet justified, and the agent keeps looking."
     : verdict === "justified" ? "Approve to uphold the ruling, or deny to overrule it." : verdict ? "Deny, or approve to overrule the ruling." : "You can decide without waiting for the judge."),
-  h("div", { class: "fields" }, [["father_given", "Father’s first names"], ["father_surname", "Father’s surname"], ["mother_given", "Mother’s first names"], ["mother_surname", "Mother’s maiden name"]]
-    .map(([name, label]) => field(label, name, { value: p[name] }))),
   p.replaces && check("Replace the parent already in the tree", "replace", false),
-  reason,
   h("div", { class: "row" }, h("button", { type: "submit", class: "main" }, "Approve"),
     act("Deny", async () => {
       await api(`proposal/${p.id}/deny`, { method: "POST", json: { reason: reason.querySelector("input").value } });
       toast("Denied and remembered. Undo is in the research trail.");
       redraw();
-    }, { class: "danger" })));
+    }, { class: "danger" })),
+  h("details", {}, h("summary", {}, "Correct the names first"), h("div", { class: "fields gap" }, [["father_given", "Father’s first names"], ["father_surname", "Father’s surname"], ["mother_given", "Mother’s first names"], ["mother_surname", "Mother’s maiden name"]]
+    .map(([name, label]) => field(label, name, { value: p[name] })))),
+  h("details", {}, h("summary", {}, "Give a reason"), reason));
 }

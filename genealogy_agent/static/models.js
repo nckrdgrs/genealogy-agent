@@ -1,5 +1,6 @@
 // Model endpoints, the models enabled on each, and which model does which job.
-import { act, api, check, field, form, h, toast, values } from "./core.js";
+import { act, api, check, field, form, h, heading, toast, values } from "./core.js";
+import { icon } from "./icons.js";
 
 const PRESETS = {
   ollama: { name: "Ollama", provider: "openai", base_url: "http://host.docker.internal:11434/v1", hosted: false },
@@ -35,7 +36,7 @@ export function modelSection(data, setting, save) {
     }
     if (t.error) result.replaceChildren(h("p", { class: "error" }, t.error));
     else if (r) {
-      result.replaceChildren(h("div", { class: "card" }, h("h3", {}, `${m.name}: ${r.passed} of ${r.total} rulings were right`), h("p", { class: r.good ? "" : "note" }, r.summary),
+      result.replaceChildren(h("div", { class: "sheet" }, h("h3", {}, `${m.name}: ${r.passed} of ${r.total} rulings were right`), h("p", { class: r.good ? "" : "note" }, r.summary),
         h("ul", {}, r.checks.map((c) => h("li", {}, `${c.ok ? "Right" : "Wrong"}: ${c.label}. Ruled “${c.ruled}”${c.ok ? "" : `, should be “${c.expected}”`}.`)))));
     }
     await refresh();
@@ -44,7 +45,7 @@ export function modelSection(data, setting, save) {
     result.replaceChildren(h("p", { class: "soft" }, "Reading two made-up records. A local model can take several minutes."));
     try {
       const r = await api(at(e, m, "test"), { method: "POST" });
-      result.replaceChildren(h("div", { class: "card" }, h("h3", {}, `${m.name}: ${r.passed} of ${r.total} checks passed`), h("p", {}, r.summary),
+      result.replaceChildren(h("div", { class: "sheet" }, h("h3", {}, `${m.name}: ${r.passed} of ${r.total} checks passed`), h("p", {}, r.summary),
         h("ul", {}, r.checks.map((c) => h("li", {}, `${c.ok ? "Passed" : "Failed"}: ${c.label}`)))));
     } catch (error) { result.replaceChildren(h("p", { class: "error" }, error.message)); }
   };
@@ -77,7 +78,7 @@ export function modelSection(data, setting, save) {
     const find = h("input", { type: "search", "aria-label": `Find a model on ${e.name}`, placeholder: "Find a model, or type its name", autocomplete: "off" });
     const options = h("div", { class: "options" });
     const panel = h("div", { class: "dropdown-panel hide" }, find, options);
-    const button = h("button", { type: "button", "aria-expanded": "false", onclick: () => toggle(panel.classList.contains("hide")) }, "Choose models", h("span", { "aria-hidden": "true" }, "▾"));
+    const button = h("button", { type: "button", "aria-expanded": "false", onclick: () => toggle(panel.classList.contains("hide")) }, "Choose models", icon("down"));
     const box = h("div", { class: "dropdown", onkeydown: (event) => { if (event.key === "Escape") { toggle(false); button.focus(); } } }, button, panel);
     const outside = (event) => { if (!box.contains(event.target)) toggle(false); };
     let offered = null, problem = "";
@@ -135,15 +136,15 @@ export function modelSection(data, setting, save) {
 
   const endpoints = s.endpoints.map((e) => h("div", { class: "endpoint" }, h("div", { class: "row between" },
     h("div", {}, h("h3", {}, e.name, " ", h("span", { class: "tag" }, e.hosted ? "Hosted" : "Local")), h("div", { class: "soft small" }, e.base_url || "api.anthropic.com")),
-    e.id === "env" ? h("span", { class: "tag" }, "From .env") : h("span", { class: "row" }, picker(e), h("a", { class: "button", href: "#/settings/" + e.id }, "Edit"))),
+    e.id === "env" ? h("span", { class: "tag" }, "From .env") : h("span", { class: "row" }, picker(e), h("a", { class: "button", href: "#/settings/endpoint/" + e.id }, "Edit"))),
   enabled[e.id] = h("div", {}, models(e))));
   jobs.append(...chooseJobs());
-  return h("section", { class: "card" }, h("h2", {}, "Models"),
+  return h("section", {}, h("h2", {}, "Models"),
     h("p", { class: "soft" }, "Add an endpoint, enable the models you want from its list, then give each job a model. Depositions need one that accepts images. A judge that is a different model from the interrogator gives a more independent ruling."),
     endpoints.length ? endpoints : h("p", { class: "note" }, "No endpoint yet. Artifacts cannot be deposed until you add one and enable a model."),
     result, jobs,
     h("div", { class: "row gap" }, "Add an endpoint: ", Object.entries({ ollama: "Ollama", openai: "OpenAI", anthropic: "Anthropic", other: "Another endpoint" }).map(([id, name]) =>
-      h("a", { href: "#/settings/new-" + id, class: "button" }, name))));
+      h("a", { href: "#/settings/endpoint/new-" + id, class: "button" }, name))));
 }
 
 export function endpointScreen(editing, s, keys, save) {
@@ -156,8 +157,8 @@ export function endpointScreen(editing, s, keys, save) {
     while (s.endpoints.some((x) => x.id === name)) name = `${base}-${++n}`;
     return name;
   };
-  return [h("p", {}, h("a", { href: "#/settings" }, "Back to settings")), h("h1", {}, preset ? `Add ${e.name}` : e.name),
-    form({ class: "card stack steps" }, async (el) => {
+  return [heading(preset ? `Add ${e.name}` : e.name, { back: ["#/settings", "Settings"] }),
+    form({ class: "stack steps" }, async (el) => {
       const { key, ...v } = values(el);
       const made = { ...(preset ? { id: id(), models: [] } : e), ...v, provider: e.provider, timeout: Number(v.timeout) };
       await save({ endpoints: preset ? [...s.endpoints, made] : s.endpoints.map((x) => (x.id === made.id ? made : x)) }, key ? { [made.id]: key } : {});

@@ -48,10 +48,40 @@ export async function api(path, { method = "GET", json, form } = {}) {
 let timer;
 export function toast(message) {
   const box = document.getElementById("toast");
-  box.textContent = message;
+  box.replaceChildren(...linked(message));
   box.classList.add("show");
   clearTimeout(timer);
-  timer = setTimeout(() => box.classList.remove("show"), 5000);
+  timer = setTimeout(() => box.classList.remove("show"), 6000);
+}
+
+// Turns the name of a screen in a message into a link to it, so "Undo is in the research trail" leads there.
+const PLACES = { "research trail": "#/trail", "Settings": "#/settings", "Artifacts page": "#/artifacts", "Conflicts": "#/conflicts" };
+export const linked = (message) => message.split(new RegExp(`\\b(${Object.keys(PLACES).join("|")})\\b`))
+  .map((part) => (PLACES[part] ? h("a", { href: PLACES[part] }, part) : part));
+
+// Short details side by side, such as a source, a date and a place.
+export const meta = (parts, attrs = {}) => h("span", { ...attrs, class: `meta ${attrs.class || ""}`.trim() }, parts.filter(Boolean).map((x) => h("span", {}, x)));
+
+// The top of a screen: the way back, the title, what it is about, and what can be done here.
+export function heading(title, { back, about, actions } = {}) {
+  return h("header", { class: "top" }, back && h("a", { class: "back", href: back[0] }, back[1]),
+    h("div", { class: "top-row" }, h("h1", {}, title), actions && h("div", { class: "row" }, actions)), about && h("div", { class: "about" }, about));
+}
+
+export const tabs = (label, items) => h("nav", { class: "tabs", "aria-label": label }, items.map(([href, name, here]) => h("a", { href, "aria-current": here ? "page" : null }, name)));
+
+// One line of a list. The whole line opens it.
+export const line = (href, title, about, ...side) => h("li", { class: "line" }, h("div", { class: "line-main" }, h("a", { class: "line-title", href }, title), about && h("div", { class: "soft small" }, about)),
+  h("div", { class: "line-side" }, side));
+
+// A button that opens a short list of less common actions.
+export function menu(label, ...items) {
+  const box = h("details", { class: "menu" }, h("summary", { class: "button" }, label), h("div", { class: "menu-list" }, items));
+  box.addEventListener("focusout", (e) => { if (e.relatedTarget && !box.contains(e.relatedTarget)) box.open = false; });
+  box.addEventListener("keydown", (e) => { if (e.key === "Escape") { box.open = false; box.firstChild.focus(); } });
+  const away = (e) => { if (!box.contains(e.target)) box.open = false; };
+  box.addEventListener("toggle", () => { if (box.open) document.addEventListener("pointerdown", away); else document.removeEventListener("pointerdown", away); });
+  return box;
 }
 
 // Runs an action from a button: disables it meanwhile and shows any problem.

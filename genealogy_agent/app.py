@@ -445,6 +445,13 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
 
     # Home -------------------------------------------------------------------------------
 
+    def pedigree(generations: int) -> list[dict[str, Any]]:
+        """Every place in the starting person's ancestry, for the chart on the home page."""
+        known = {p["id"]: p for p in db.all("SELECT id, uid, given, surname FROM person")}
+        return [{"number": x.number, "state": x.state, "claimed": x.person_id is not None and x.unconfirmed > 0,
+                 "name": full(p["given"], p["surname"]) if (p := known.get(x.person_id)) else "",
+                 "personId": p["uid"] if p else "", "child_id": x.child_id} for x in tree.slots(db, generations)]
+
     @app.get("/api/home", dependencies=private)
     def home() -> dict[str, Any]:
         config = s.settings.get()
@@ -478,7 +485,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             "activity": {**s.agent.activity, "person": person_name(s.agent.activity["person_id"])},
             "paused": db.get("paused", False), "blockers": list(s.agent.blockers.values()), "warnings": warnings,
             "slots": {k: sum(x.state == k for x in found) for k in ("proven", "unproven", "missing")},
-            "total": len(found),
+            "total": len(found), "chart": pedigree(config.generations),
             "waiting": {
                 "claims": sum(r["child_id"] in here for r in db.all(
                     "SELECT child_id FROM proposal WHERE status = 'pending'")),

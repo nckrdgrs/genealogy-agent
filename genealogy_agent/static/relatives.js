@@ -21,7 +21,7 @@ export function namedPeople(id, open = false) {
     loaded = true;
     load().catch((error) => { loaded = false; body.replaceChildren(h("p", { class: "error" }, error.message)); });
   };
-  const box = h("details", { class: open ? "card" : "gap", open, ontoggle: first }, h("summary", {}, "People this names"), body);
+  const box = h("details", { class: open ? "block big" : "gap", open, ontoggle: first }, h("summary", {}, "People this names"), body);
   first();
   return box;
 }

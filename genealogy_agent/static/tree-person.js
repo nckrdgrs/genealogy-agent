@@ -1,6 +1,6 @@
 // The panel beside the tree: who is selected, and adding or changing people without leaving it.
 import { maiden, shown } from "./tree-graph.js";
-import { act, api, chooser, field, form, h, KIN, personFields, plural, RELATIONS, strength, toast, values } from "./core.js";
+import { act, api, chooser, field, form, h, KIN, meta, personFields, plural, RELATIONS, strength, toast, values } from "./core.js";
 
 const cap = (s) => s && s[0].toUpperCase() + s.slice(1);
 const head = (title, close) => h("div", { class: "row between nowrap" }, h("h2", {}, title), h("button", { type: "button", class: "link", onclick: close }, "Close"));
@@ -13,7 +13,7 @@ export async function profile(ctx) {
   const claim = [...g.data.links].find((l) => l.a === p.id && l.status === "provisional");
   const family = [...p.parents.map((k) => [cap(k.role), k.parent_id, k.name]), ...p.spouses.map((s) => ["Partner", s.id, s.name]),
     ...p.children.map((c) => ["Child", c.id, c.name]), ...p.relatives.map((r) => [KIN[r.type], r.person_id, r.name])];
-  return [head(shown(person), ctx.close), h("p", { class: "soft" }, [maiden(person), p.life || "Dates unknown", ctx.about].filter(Boolean).join(" · ")),
+  return [head(shown(person), ctx.close), h("p", { class: "soft" }, meta([maiden(person), p.life || "Dates unknown", ctx.about])),
     link && h("p", {}, link.status === "provisional" ? h("span", { class: "tag warn" }, "Claimed, waiting for you") : strength(link.strength) || h("span", { class: "tag" }, "Not yet justified")),
     h("div", { class: "stack-row" }, h("a", { class: "button main", href: `#/person/${p.personId}` }, "Profile"),
       h("button", { type: "button", onclick: () => ctx.to("add") }, "Add relative"), h("button", { type: "button", onclick: () => ctx.to("edit", p) }, "Edit"),
@@ -93,7 +93,7 @@ export function finding(ctx) {
   const show = (q) => {
     const want = q.toLowerCase().split(/\s+/).filter(Boolean);
     const found = [...ctx.g.people.values()].filter((p) => want.every((w) => `${p.name} ${p.married}`.toLowerCase().includes(w)));
-    list.replaceChildren(...found.slice(0, 50).map((p) => h("li", {}, h("button", { type: "button", class: "pick", onclick: () => ctx.show(p.id) }, h("span", { class: "name" }, shown(p)), " ", h("span", { class: "soft" }, [maiden(p), p.life].filter(Boolean).join(" · "))))));
+    list.replaceChildren(...found.slice(0, 50).map((p) => h("li", {}, h("button", { type: "button", class: "pick", onclick: () => ctx.show(p.id) }, h("span", { class: "name" }, shown(p)), " ", h("span", { class: "soft" }, meta([maiden(p), p.life]))))));
     if (!found.length) list.replaceChildren(h("li", { class: "soft" }, "No one by that name in this tree."));
     else if (found.length > 50) list.append(h("li", { class: "soft" }, `${plural(found.length - 50, "more person", "more people")}. Type more of the name.`));
   };
