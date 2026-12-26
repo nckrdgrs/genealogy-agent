@@ -282,7 +282,8 @@ class Agent:
 
     def _evidence_stages(self) -> list[Callable[[], bool]]:
         # What has been read is used before more is read, so that every deposition counts at once.
-        stages = [self._compare_one, self._interrogate_one, self._rule_one, self._advise_one, self._answer_one]
+        stages = [self._compare_one, self._interrogate_one, self._rule_one, self._advise_one, self._answer_one,
+                  self._screen_leads]
         # A large pile of records must not hold up everything else.
         stages.insert(1 if self._reads < READS_IN_A_ROW else len(stages), self._read_one)
         return stages
@@ -431,6 +432,18 @@ class Agent:
         except (ModelError, NotAvailable, Later) as exc:
             log.info("The small model gave no answer: %s", exc)
             return {}
+
+    def _screen_leads(self) -> bool:
+        """Have the small model look through a pile of leads. Those it calls unlikely are opened last, never dropped."""
+        if not self.settings.get().small_endpoint or not (found := leads.unscreened(self.db)):
+            return False
+        person, rows = known(self.db, found[0]), found[1]
+        private = maybe_living(self.db, person.id)
+        with self.actions.run("Discovery", f"Look through {len(rows)} leads for {person.name}", person.id) as action:
+            answer = self._quick_answer("plan", leads.SYSTEM, leads.question(self._facts(person), rows), private)
+            count = leads.screened(self.db, rows, answer)
+            action.detail = f"{count} look like someone else" if answer else "The small model gave no answer"
+        return True
 
     # Reading ------------------------------------------------------------------------
 

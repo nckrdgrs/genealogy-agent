@@ -628,3 +628,21 @@ def test_the_next_page_follows_a_full_one_after_everything_else(world: World) ->
     world.run()
     assert shelf.searched == ["Thomas Hawthorne 0", "Thomas Hawthorne 1", "Thomas Hawthorne 0|page 2",
                               "Thomas Hawthorne 0|page 3"]
+
+
+def test_leads_the_small_model_calls_unlikely_are_opened_last(world: World) -> None:
+    child = thomas(world)
+    found = [Lead(str(n), f"Thomas Hawthorne {n}", f"https://shelf/{n}") for n in range(4)]
+    shelf = Shelf({"Thomas Hawthorne 0": found})
+    world.registry.add(shelf)
+    world.settings.save(world.settings.get().model_copy(update={
+        "endpoints": [Endpoint(id="m", name="M", base_url="http://m", models=[{"name": "small"}])],
+        "small_endpoint": "m/small"}))
+    world.model.screen = {"unlikely": [1, 9, "x"]}
+    world.agent.step()  # the search
+    world.agent.step()  # the look through its leads
+    promising, doubtful = agent.leads.ranked(world.db, known(world.db, child))
+    assert [r["external_id"] for r in promising] == ["1", "2", "3"] and [r["external_id"] for r in doubtful] == ["0"]
+    world.time += timedelta(minutes=1)
+    world.run()
+    assert world.db.value("SELECT count(*) FROM lead WHERE status = 'new'") == 0
