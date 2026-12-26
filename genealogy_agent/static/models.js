@@ -58,6 +58,8 @@ export function modelSection(data, setting, save) {
   const models = (e) => e.models.length ? [h("ul", { class: "list" }, e.models.map((m) => {
     const ref = `${e.id}/${m.name}`, test = judging[ref];
     const does = JOBS.filter(([job]) => (s[job] || (job === "judge_endpoint" ? s.reasoning_endpoint : "")) === ref).map((j) => j[2]);
+    if (BACKUPS.some(([job]) => s[job] === ref)) does.push("steps in for another");
+    if (s.small_endpoint === ref) does.push("does the easy work");
     const unpriced = e.hosted && s.monthly_limit && !m.price_in && !m.price_out;
     return h("li", {}, h("div", { class: "row between" }, h("div", {}, h("span", { class: "name" }, m.name), " ", judged(test), unpriced && h("span", { class: "tag warn" }, "Needs prices"),
       h("div", { class: "soft small" }, does.length ? does.join(", ").replace(/^./, (c) => c.toUpperCase()) : "No job yet")),
@@ -136,8 +138,8 @@ export function modelSection(data, setting, save) {
     const choices = s.endpoints.flatMap((e) => e.models.map((m) => [`${e.id}/${m.name}`, `${m.name} (${e.name})`]));
     if (!choices.length) return [];
     return [h("h3", { class: "gap" }, "Which model does what"), choose(JOBS, choices),
-      choices.length > 1 && [h("h3", { class: "gap" }, "When that model is not available"), h("p", { class: "soft" }, "A model that steps in when the first one is down, has spent its share, or may not be shown a private record. A local one keeps the work going once a hosted one has reached its limit."), choose(BACKUPS, choices),
-        h("h3", { class: "gap" }, "A small model for the easy work"), h("p", { class: "soft" }, "It interrogates evidence that already fits well. Anything it has the least doubt about is asked again of the model above, so a small, quick or cheap one will do."), choose(SMALL, choices)]];
+      ...choices.length > 1 ? [h("h3", { class: "gap" }, "When that model is not available"), h("p", { class: "soft" }, "A model that steps in when the first one is down, has spent its share, or may not be shown a private record. A local one keeps the work going once a hosted one has reached its limit."), choose(BACKUPS, choices),
+        h("h3", { class: "gap" }, "A small model for the easy work"), h("p", { class: "soft" }, "It interrogates evidence that already fits well. Anything it has the least doubt about is asked again of the model above, so a small, quick or cheap one will do."), choose(SMALL, choices)] : []];
   };
 
   const endpoints = s.endpoints.map((e) => h("div", { class: "endpoint" }, h("div", { class: "row between" },

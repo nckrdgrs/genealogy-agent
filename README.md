@@ -72,9 +72,22 @@ When a person's own records do not name the parents, the agent also looks for th
 
 **When a case runs dry,** the interrogation model reads what is known and every search already made, and suggests up to six more, such as another spelling of the surname or a kind of record nobody looked for. A suggestion must fit the name already known and only aims searches. It is never evidence. The case shows what the last review said. This takes one request per case, and another only when something new is known about the person.
 
-**What the agent does first.** It opens the leads that look most like the person before the rest, and leaves the other results of a search once three in a row were about strangers, until its fresh searches are done. A large pile of records waiting to be deposed does not hold up the searches.
+**What the agent does first.** It opens the leads that look most like the person before the rest, and leaves the other results of a search once three in a row were about strangers, until its fresh searches are done. Searches and model work go on side by side, so neither a slow model nor a large pile of records holds up the searches.
+
+**A question for you.** When an answer from the family would help more than another search, such as whether someone has died, when they were born or a maiden name, the home page asks for the one that would help most. "I don't know" is an answer too, and it is not asked again.
 
 **Women are searched for under their married name first,** then under their maiden name. The married name comes from the husband in the tree, the latest one if there were several. Censuses of children at home and Dutch, Belgian and Italian registers list women by their maiden name, so only that is used there. For a search you run yourself, the maiden name is prepared once you report that the married name found nothing.
+
+## Results
+
+The Results page tells how well the agent does its work:
+
+- **Benchmark.** Parents that are already known are hidden, and a separate agent has to find them, from the first search to the last ruling. It runs on a made-up family with look-alikes planted beside it, or on a copy of your own tree with the depositions already taken. Your tree is not touched. Run it before and after changing a model. It uses your models, so a hosted one costs what it usually does.
+- **Your decisions and the judge's.** How often you agreed with each judge model, by kind of record. A judge you often overrule is marked.
+- **Cost of a proven link,** in model requests, requests to sources and dollars, by person and by source.
+- **Week by week.** Each Monday the agent sums up the last week: what was justified, what is stuck, what it cost and what waits for you.
+
+The home page raises an alarm when something has been stuck for long, such as a source that has not answered for days. Work that keeps failing is left alone for longer each time, also after a restart, until you ask for it to be tried again.
 
 ## Trees, people and artifacts
 
