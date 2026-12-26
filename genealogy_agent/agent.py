@@ -7,7 +7,8 @@ import json
 import logging
 import sqlite3
 import threading
-from collections import Counter
+import time
+from collections import Counter, defaultdict
 from collections.abc import Callable, Hashable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -123,6 +124,14 @@ Say "no" if a date, age, place or relative contradicts the person above. Say "un
 name agrees. Leave "against" empty if nothing in the record counts against the claim."""
 
 
+class _Here(threading.local):
+    """What the worker in this thread is on."""
+
+    name = ""
+    item: Hashable = None  # the work under way, to set aside if it fails
+    fell_back = False  # whether the model asked was down and another can take over
+
+
 class Agent:
     def __init__(self, db: Database, settings: SettingsFile, library: Library, registry: Registry, model: Model,
                  actions: ActionLog | None = None, backups: Backups | None = None,
@@ -131,7 +140,7 @@ class Agent:
         self.registry, self.model, self.clock = registry, model, clock
         self.actions = actions or ActionLog(db)
         self.backups = backups or Backups(db, library)
-        self.activity: dict[str, Any] = {"text": "Starting", "person_id": None, "since": now()}
+        self._activities: dict[str, dict[str, Any]] = {}  # what each worker is doing
         self.blockers: dict[str, str] = {}
         self.review = Review(db)
         self.unadvised: dict[str, str] = {}  # conflicts no judge may weigh now, and why
@@ -139,31 +148,37 @@ class Agent:
         self._errand_first = True  # conflicts and other questions take turns with parents
         self._heard: list[str] = []  # the conflicts that were open at the last look
         self._stop = threading.Event()
-        self._wake = threading.Event()
-        self._thread: threading.Thread | None = None
+        self._threads: dict[str, threading.Thread] = {}
+        self._wakes: dict[str, threading.Event] = {}
         self.health = Health(clock, db)
-        self._item: Hashable = None  # the work under way, to set aside if it fails
-        self._fell_back = False  # whether the model asked was down and another can take over
+        self._here = _Here()
+        self._turns: defaultdict[str, threading.RLock] = defaultdict(threading.RLock)  # one request at a time per model
         self._reads = 0  # depositions since other work had a turn
         self._page_by_page: set[int] = set()  # artifacts whose answers did not fit, so they are read page by page
         self._working: tuple[int, tuple[str, str, str]] | None = None  # the person and job under way
-        self._step_began: datetime | None = None  # empty between steps
+        self._began: dict[str, datetime] = {}  # when each worker began the step it is on
 
     # Running --------------------------------------------------------------------
 
     def start(self) -> None:
-        self._thread = threading.Thread(target=self._run, name="research", daemon=True)
-        self._thread.start()
+        """Weigh evidence and search for it at the same time, so that a slow model never holds up a search."""
+        for name, stages in (("evidence", self._evidence_stages), ("searches", lambda: [self._research_one])):
+            self._wakes[name] = threading.Event()
+            self._threads[name] = threading.Thread(target=self._run, args=(name, stages), name=name, daemon=True)
+        for thread in self._threads.values():
+            thread.start()
 
     def stop(self, timeout: float = 8) -> None:
         self._stop.set()
-        self._wake.set()
-        if self._thread:
-            self._thread.join(timeout)
+        self.wake()
+        until = time.monotonic() + timeout
+        for thread in self._threads.values():
+            thread.join(max(0, until - time.monotonic()))
 
     def wake(self) -> None:
         """Look for work now instead of waiting out the pause between checks."""
-        self._wake.set()
+        for event in self._wakes.values():
+            event.set()
 
     def retry_model(self) -> None:
         """Forget earlier model failures, because the settings have changed."""
@@ -171,20 +186,26 @@ class Agent:
         self.blockers.clear()
         self.wake()
 
-    def _run(self) -> None:
+    def _run(self, name: str, stages: Callable[[], list[Callable[[], bool]]]) -> None:
+        self._here.name = name
         failures = 0
         while not self._stop.is_set():
             pause = 0.2
             try:
-                self._daily_backup()
+                if name == "evidence":
+                    self._daily_backup()
                 if self.db.get("paused", False):
-                    self._doing("Paused")
+                    self._doing("Paused", idle=True)
                     pause = 30
                 elif not self._working_hours():
                     s = self.settings.get()
-                    self._doing(f"Resting until {s.work_from:02d}:00")
+                    self._doing(f"Resting until {s.work_from:02d}:00", idle=True)
                     pause = 60
-                elif not self.step():
+                elif self.step(stages()):
+                    for other, event in self._wakes.items():
+                        if other != name:
+                            event.set()  # what one finds is work for the other
+                else:
                     pause = 20
                 failures = 0
             except Exception as exc:  # the service must outlive any single failure
@@ -198,8 +219,8 @@ class Agent:
                                                     "the container log.")
                     except Exception:
                         log.exception("Could not record the failure")
-            self._wake.wait(pause)
-            self._wake.clear()
+            self._wakes[name].wait(pause)
+            self._wakes[name].clear()
 
     def _working_hours(self) -> bool:
         s = self.settings.get()
@@ -219,36 +240,54 @@ class Agent:
         self.backups.run("daily")
         self.db.set("last_backup", self.clock().isoformat())
 
-    def _doing(self, text: str, person_id: int | None = None) -> None:
-        if self.activity["text"] != text:
-            self.activity = {"text": text, "person_id": person_id, "since": now()}
+    def _doing(self, text: str, person_id: int | None = None, *, idle: bool = False) -> None:
+        name = self._here.name
+        if self._activities.get(name, {}).get("text") != text:
+            self._activities[name] = {"text": text, "person_id": person_id, "since": now(), "idle": idle}
+
+    @property
+    def activity(self) -> dict[str, Any]:
+        """What the agent is doing, which may be two things at once."""
+        found = [self._activities[x] for x in sorted(self._activities)]
+        busy = [x for x in found if not x["idle"]] or found[:1]
+        if not busy:
+            return {"text": "Starting", "person_id": None, "since": now()}
+        text = " Meanwhile: ".join(x["text"] if x is busy[-1] else x["text"].rstrip(".") + "." for x in busy)
+        return {**busy[0], "text": text, "person_id": next((x["person_id"] for x in busy if x["person_id"]), None)}
 
     # One step -------------------------------------------------------------------
 
-    def step(self) -> bool:
-        """Do one small piece of work. False means there is nothing to do right now."""
-        self._step_began = self.clock()
+    def step(self, stages: list[Callable[[], bool]] | None = None) -> bool:
+        """Do one small piece of work, of any kind or of those given. False means there is nothing to do right now."""
+        name = self._here.name
+        self._began[name] = self.clock()
         try:
-            return self._step()
+            if stages is None:
+                stages = self._evidence_stages()
+                stages.insert(-1 if stages[-1] == self._read_one else len(stages), self._research_one)
+            return self._step(stages)
         finally:
-            self._step_began = None
-            self._note_trouble()
+            self._began.pop(name, None)
+            if name != "searches":  # one worker keeps the record of what is held up
+                self._note_trouble()
 
-    def _step(self) -> bool:
+    def _evidence_stages(self) -> list[Callable[[], bool]]:
         # What has been read is used before more is read, so that every deposition counts at once.
-        stages = [self._compare_one, self._interrogate_one, self._rule_one, self._advise_one, self._answer_one,
-                  self._research_one]
+        stages = [self._compare_one, self._interrogate_one, self._rule_one, self._advise_one, self._answer_one]
         # A large pile of records must not hold up everything else.
         stages.insert(1 if self._reads < READS_IN_A_ROW else len(stages), self._read_one)
+        return stages
+
+    def _step(self, stages: list[Callable[[], bool]]) -> bool:
         for stage in stages:
             if self._attempt(stage):
                 if stage != self._compare_one:
                     self._reads = self._reads + 1 if stage == self._read_one else 0
                 return True
         if not slots(self.db, 1):
-            self._doing("Waiting for an active tree with a starting person")
+            self._doing("Waiting for an active tree with a starting person", idle=True)
         else:
-            self._doing("Watching for new evidence. Every lead available now has been followed.")
+            self._doing("Watching for new evidence. Every lead available now has been followed.", idle=True)
         return False
 
     def _attempt(self, stage: Callable[[], bool]) -> bool:
@@ -256,15 +295,15 @@ class Agent:
         name = stage.__name__
         if self.health.resting(name):
             return False
-        self._item, self._fell_back = None, False
+        self._here.item, self._here.fell_back = None, False
         try:
             # When a model turns out to be down and another can take over, there is work to do at once.
-            return stage() or self._fell_back
+            return stage() or self._here.fell_back
         except Exception as exc:
             if _whole_app(exc):
                 raise
-            log.exception("Research step %s failed on %s", name, self._item)
-            self.health.set_aside(self._item or name)
+            log.exception("Research step %s failed on %s", name, self._here.item)
+            self.health.set_aside(self._here.item or name)
             self.db.log("app", "error", f"“{self.activity['text']}” failed ({type(exc).__name__}). It is set aside for "
                                         "a while and the other work goes on. Details are in the container log.")
             return True
@@ -274,7 +313,7 @@ class Agent:
     def _note_trouble(self) -> None:
         """Keep the time since when each thing has been held up. A restart does not hide how long it has been."""
         held = self.db.get("held_up", {})
-        found = {*self.blockers, *(f"source {r['source']}" for r in self.db.all(
+        found = {*list(self.blockers), *(f"source {r['source']}" for r in self.db.all(
             "SELECT source FROM source_state WHERE failures > 0"))}
         if found != set(held):
             self.db.set("held_up", {k: held.get(k, self.clock().isoformat()) for k in sorted(found)})
@@ -284,13 +323,15 @@ class Agent:
         if self.db.get("paused", False):
             return []
         found, s = [], self.settings.get()
-        began, longest = self._step_began, max((e.timeout for e in s.endpoints), default=0)
-        # One step may ask a model twice, and a source may take minutes.
-        if began and self.clock() - began > timedelta(hours=1, seconds=2 * longest):
+        longest = max((e.timeout for e in s.endpoints), default=0)
+        # One step may ask a model twice, each time after the other worker's request, and a source may take minutes.
+        for name, began in list(self._began.items()):
+            if self.clock() - began <= timedelta(hours=1, seconds=4 * longest):
+                continue
             hours = int((self.clock() - began).total_seconds() // 3600)
             found.append(f"The agent has been on one step for {hours} {'hour' if hours == 1 else 'hours'}: "
-                         f"{self.activity['text']}. Restart the app if this goes on.")
-        if self._thread and not self._thread.is_alive() and not self._stop.is_set():
+                         f"{self._activities.get(name, self.activity)['text']}. Restart the app if this goes on.")
+        if not self._stop.is_set() and any(not x.is_alive() for x in self._threads.values()):
             found.append("The research has stopped by itself. Restart the app to go on.")
         for key, since in self.db.get("held_up", {}).items():
             days = (waited := self.clock() - datetime.fromisoformat(since)).days
@@ -301,8 +342,8 @@ class Agent:
                     error = self.db.value("SELECT error FROM source_state WHERE source = ?", source.id)
                     found.append(f"{source.name} has not answered for {length}. {error} Turn it off in Sources if it "
                                  "no longer works.")
-            elif waited > HELD_UP and key in self.blockers and key != "budget":
-                found.append(f"Work has been held up for {length}. {self.blockers[key]}")
+            elif waited > HELD_UP and key != "budget" and (why := self.blockers.get(key)):
+                found.append(f"Work has been held up for {length}. {why}")
         if (count := self.health.stubborn()) >= MANY:
             found.append(f"{count} pieces of work keep failing and are left alone for now. The Action log shows why.")
         return found
@@ -354,12 +395,13 @@ class Agent:
     def _consult[T](self, endpoint: str, item: Hashable, work: Callable[[], T]) -> T:
         """Have a model do some work. Raises Later when its endpoint is the trouble, which then rests."""
         try:
-            result = work()
+            with self._turns[endpoint]:
+                result = work()
         except ModelError as exc:
             if not exc.temporary:
                 raise
-            self._fell_back = any(x != endpoint and self.health.ready(x) for x in self._spares())
-            if self.health.failed(endpoint, item, spare=self._fell_back):
+            self._here.fell_back = any(x != endpoint and self.health.ready(x) for x in self._spares())
+            if self.health.failed(endpoint, item, spare=self._here.fell_back):
                 tries = self.health.tries(item)
                 raise ModelError(f"It failed {tries} times while other work succeeded. {exc}") from exc
             self.blockers[f"model {endpoint}"] = str(exc)
@@ -406,7 +448,7 @@ class Agent:
     def _read(self, doc: Any) -> bool:
         first = doc["pages_read"] + 1
         last = min(first + PAGES_PER_READ - 1, doc["pages"]) if doc["id"] not in self._page_by_page else first
-        item = self._item = "read", doc["id"]
+        item = self._here.item = "read", doc["id"]
         pages = "" if doc["pages"] == 1 else f", pages {first}–{last} of {doc['pages']}"
         self._doing(f"Deposing {doc['title']}{pages}")
         attempts = doc["attempts"] + 1
@@ -488,7 +530,7 @@ class Agent:
 
     def _compare(self, person: Known, reading: Any) -> bool:
         """Compare one reading with one person. True if anything worth a step happened."""
-        item = self._item = "compare", person.id, reading["id"]
+        item = self._here.item = "compare", person.id, reading["id"]
         done = proposals.evidence_for(self.db, person.id, reading["id"])
         outcome, sibling = compare(self.db, reading, person), None
         if not done and outcome.kind in ("silent", "unnamed"):
@@ -549,7 +591,7 @@ class Agent:
                 item = "interrogate", e["id"]
                 if self.health.resting(item):
                     continue
-                self._item = item
+                self._here.item = item
                 person = known(self.db, slot.person_id)  # type: ignore[arg-type]
                 sibling = next((x for x in siblings.find(self.db, person) if x.known.name == e["sibling"]), None)
                 if e["sibling"] and sibling is None:
@@ -676,9 +718,9 @@ class Agent:
         """
         appeal = proposals.open_appeal(self.db, claim["id"])
         due = claim["status"] == "pending" and proposals.standing_ruling(self.db, claim) is None
-        self._item = "rule", claim["id"]
+        self._here.item = "rule", claim["id"]
         heard = proposals.hearing(self.db, claim)
-        item = self._item = "rule", claim["id"], heard["docket"]
+        item = self._here.item = "rule", claim["id"], heard["docket"]
         if self.health.resting(item) and not appeal:
             return False
         child = known(self.db, claim["child_id"])
@@ -784,7 +826,7 @@ class Agent:
             item = "advise", x.key
             if self.health.resting(item):
                 continue
-            self._item = item
+            self._here.item = item
             self._doing(f"Weighing a conflict: {x.title}", x.people[0])
             try:
                 by = self._endpoint("judge", case.private)
@@ -834,7 +876,7 @@ class Agent:
                 item = "answer", person_id, q.kind
                 if self.health.resting(item):
                     continue
-                self._item = item
+                self._here.item = item
                 self._doing(f"Weighing the answers: {q.title}", person_id)
                 try:
                     by = self._endpoint("judge", private)
@@ -887,7 +929,7 @@ class Agent:
         def turn(work: Callable[[int, Any], bool], people: list[int]) -> bool:
             for x in people:
                 if not self.health.resting(("research", x)):
-                    self._item = "research", x
+                    self._here.item = "research", x
                     if work(x, s):
                         return True
             return False
@@ -994,7 +1036,7 @@ class Agent:
             self._check("plan", private)
         except NotAvailable:
             return False
-        self._item = item
+        self._here.item = item
         self._doing(f"Reviewing the case of {person.name}", person.id)
         heard = strategy.basis(self.db, person)
         try:
@@ -1014,7 +1056,7 @@ class Agent:
 
     def _work(self, person: Known, job: Job) -> None:
         self._working = person.id, job.key
-        self._item = "job", person.id, job.key
+        self._here.item = "job", person.id, job.key
         try:
             if job.query:
                 self._search(job.connector, job.query, person, job.sibling)

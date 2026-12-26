@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from typing import Any
 
@@ -14,15 +15,17 @@ class Review:
 
     def __init__(self, db: Database) -> None:
         self.db = db
+        self._lock = threading.RLock()
         self._answers: dict[str, tuple[Any, Any]] = {}  # each answer, and the state of the tree it was made from
 
     def _get(self, question: str, work: Callable[[], Any], *more: Any) -> Any:
         # The state is read first, so a change made meanwhile is noticed the next time.
         state = self.db.value("SELECT max(id) FROM change"), tree.root_id(self.db), *more
-        held = self._answers.get(question)
-        if held is None or held[0] != state:
-            held = self._answers[question] = (state, work())
-        return held[1]
+        with self._lock:
+            held = self._answers.get(question)
+            if held is None or held[0] != state:
+                held = self._answers[question] = (state, work())
+            return held[1]
 
     def everyone(self) -> set[int]:
         """The people of the active tree."""

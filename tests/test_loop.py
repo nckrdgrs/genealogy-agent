@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
+import time
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -439,11 +441,11 @@ def test_a_model_that_stays_away_raises_the_alarm_after_a_day(world: World) -> N
 
 
 def test_a_step_that_never_ends_and_a_dead_source_raise_the_alarm(world: World) -> None:
-    world.agent._step_began = world.time
+    world.agent._began["searches"] = world.time
     assert not world.agent.alarms()
     world.time += timedelta(hours=2)
     assert "on one step for 2 hours" in world.agent.alarms()[0]
-    world.agent._step_began = None
+    world.agent._began.clear()
     world.registry.connectors["wikitree"].enabled_by_default = True
     with world.db.tx() as conn:
         conn.execute("INSERT INTO source_state (source, failures, error) VALUES ('wikitree', 9, 'Error 500.')")
@@ -558,3 +560,39 @@ def test_easy_interrogations_go_to_the_small_model_and_its_doubts_to_the_main_on
     world.run()
     assert seen == asked
     assert world.proposals()[0]["strength"] == "proven"
+
+
+# Two things at once -----------------------------------------------------------------------
+
+
+def test_a_slow_model_does_not_hold_up_a_search(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    thomas(world)
+    searched, answered = threading.Event(), threading.Event()
+    busy: list[str] = []
+
+    class Quick(Shelf):
+        def search(self, query: Query) -> list[Lead]:
+            searched.set()
+            return []
+
+    ask = world.model.ask
+
+    def slow(*args: Any, **kept: Any) -> dict[str, Any]:
+        searched.wait(10)
+        busy.append(world.agent.activity["text"])
+        answered.set()
+        return ask(*args, **kept)
+
+    monkeypatch.setattr(world.model, "ask", slow)
+    world.record(*certificate())
+    world.registry.connectors["shelf"] = Quick()
+    world.agent.start()
+    try:
+        assert answered.wait(10) and searched.is_set()
+        until = time.monotonic() + 10
+        while not world.proposals() and time.monotonic() < until:
+            time.sleep(0.02)
+    finally:
+        world.agent.stop()
+    assert "Deposing A record" in busy[0]
+    assert world.proposals() and not any(x.is_alive() for x in world.agent._threads.values())
