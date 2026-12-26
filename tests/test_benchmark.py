@@ -12,7 +12,7 @@ from test_agent import thomas
 
 from genealogy_agent import benchmark, proposals
 from genealogy_agent.app import create_app
-from genealogy_agent.benchmark import PAPERS, Benchmark, Paper, run, run_own
+from genealogy_agent.benchmark import PAPERS, STRANGERS, Benchmark, Paper, run, run_own
 from genealogy_agent.llm import ModelError
 
 
@@ -37,7 +37,7 @@ def outcomes(found: dict[str, Any]) -> dict[str, str]:
 
 
 def test_every_documented_parent_is_found_again(world: World, tmp_path: Path) -> None:
-    found = run(world.settings, Clerk(PAPERS), tmp_path)
+    found = run(world.settings, Clerk(PAPERS), tmp_path, papers=PAPERS)
     assert (found["right"], found["wrong"], found["missed"]) == (10, 0, 0), found["links"]
     assert found["proven"] >= 8 and found["requests"] > 10
 
@@ -69,7 +69,7 @@ def test_nothing_approved_means_nothing_to_hide(world: World, tmp_path: Path) ->
 
 
 def test_it_runs_in_the_background_and_keeps_earlier_results(world: World) -> None:
-    test = Benchmark(world.db, world.settings, Clerk(PAPERS), world.agent.actions, world.library.folder)
+    test = Benchmark(world.db, world.settings, Clerk(PAPERS + STRANGERS), world.agent.actions, world.library.folder)
     test.start("made-up").join()
     test.start("made-up").join()
     made, own = (test.status()[x] for x in benchmark.FAMILIES)
@@ -89,3 +89,25 @@ def test_the_results_page_starts_and_stops_it(world: World, tmp_path: Path) -> N
         refused = client.post("/api/benchmark/made-up")
         assert refused.status_code == 422 and "No model is set" in refused.text
         assert client.delete("/api/benchmark").status_code == 200
+
+
+# Look-alikes ------------------------------------------------------------------------------
+
+
+def met(found: dict[str, Any]) -> dict[str, str]:
+    return {x["stranger"].split(",")[0]: x["outcome"] for x in found["strangers"]}
+
+
+def test_a_careful_model_keeps_every_stranger_out(world: World, tmp_path: Path) -> None:
+    found = run(world.settings, Clerk(PAPERS + STRANGERS), tmp_path)
+    assert set(met(found).values()) == {"turned away"}
+    assert (found["right"], found["wrong"]) == (10, 0)
+
+
+def test_a_model_that_believes_everything_still_lets_no_stranger_in(world: World, tmp_path: Path) -> None:
+    """The rules hold rival claims back until you decide, which costs time but puts nobody wrong in the tree."""
+    found = run(world.settings, Clerk(PAPERS + STRANGERS, careful=False), tmp_path)
+    got = met(found)
+    assert "let in" not in got.values() and found["wrong"] == 0
+    assert got["A son named after his father"] == "turned away"
+    assert got["A man of the same name and age in another state"] == "held back"

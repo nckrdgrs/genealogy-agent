@@ -3,6 +3,7 @@ import { act, api, h, heading, plural, toast, when } from "./core.js";
 
 const redraw = () => window.dispatchEvent(new Event("redraw"));
 const OUTCOME = { right: ["Right", "good"], wrong: ["Wrong", "bad"], missed: ["Missed", "warn"] };
+const STRANGER = { "turned away": ["Turned away", "good"], "held back": ["Held back", "warn"], "let in": ["Let in", "bad"], "not met": ["Not met", ""] };
 const FAMILY = { "made-up": ["A made-up family", "Ten hidden parents in three generations, with the records that name them. It needs a model for every job, and hosted models charge for it as usual."],
   own: ["Your own family", "The parents you approved are hidden in a copy of your tree, and sought again in the depositions already taken. Your tree is not touched."] };
 
@@ -29,10 +30,19 @@ function oneBenchmark(family, b, status, show) {
     b.error && h("p", { class: "error" }, b.error),
     b.running ? h("p", {}, `Running: ${plural(b.steps, "step")} so far. You can leave this page.`) : null,
     last && [h("p", {}, h("strong", {}, `${last.right} of ${last.total} parents found`), `, ${last.proven} of them justified. ${last.wrong} wrong, ${last.missed} missed. ${plural(last.requests, "model request")}.`),
+      strangers(last.strangers),
       h("p", { class: "soft small" }, `Version ${last.version}, ${when(last.at)}. Read by ${last.models.read}, interrogated by ${last.models.check}, judged by ${last.models.judge}.`),
       h("details", {}, h("summary", {}, "Each parent"), table(["Child", "Parent sought", "Found", "Outcome"], last.links.map((x) => [x.child, `${x.wanted}, ${x.role}`, x.found || "No one",
         h("span", { class: `tag ${OUTCOME[x.outcome][1]}` }, OUTCOME[x.outcome][0])])))],
     earlier.length ? h("details", {}, h("summary", {}, plural(earlier.length, "earlier run")), table(["When", "Version", "Judge", "Right", "Wrong", "Missed"], earlier.map((x) => [when(x.at), x.version, x.models.judge, x.right, x.wrong, x.missed]))) : null,
     h("div", { class: "row gap" }, b.running ? act("Stop", async () => { show(await api("benchmark", { method: "DELETE" })); redraw(); })
       : act("Run it", async () => show(await api("benchmark/" + family, { method: "POST" })), { disabled: busy, busy: "Starting…" })));
+}
+
+// Records of other people of the same names, planted beside the real ones.
+function strangers(list) {
+  if (!list?.length) return null;
+  const fooled = list.filter((x) => x.outcome === "let in").length;
+  return [h("p", { class: fooled ? "note" : "" }, `Look-alikes: ${fooled ? `${fooled} of ${list.length} strangers got into the tree` : `none of ${list.length} strangers got into the tree`}.`),
+    h("details", {}, h("summary", {}, "Each stranger"), h("ul", { class: "list" }, list.map((x) => h("li", {}, h("div", { class: "row between" }, h("span", {}, `${x.stranger}: ${x.title}`), h("span", { class: `tag ${STRANGER[x.outcome][1]}` }, STRANGER[x.outcome][0])), h("div", { class: "soft small" }, x.why)))))];
 }

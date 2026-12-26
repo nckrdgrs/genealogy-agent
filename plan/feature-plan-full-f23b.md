@@ -67,7 +67,7 @@ None that stop the work. The user is needed to run the benchmark with a real mod
 - [x] **1.1 (item 1)** Whole-loop benchmark: `benchmark.py` (new), `app.py`, `static/results.js` (new)
   - A made-up family of three generations with documented parents, saved records as text, and a `SavedRecords` connector that finds them by name. `run(settings, model, folder)` starts a separate `Agent` in a temporary folder with the parents hidden, steps it to the end, and scores each hidden parent: right, wrong or missed. `run_own` does the same with a copy of the user's database, hiding links the user approved and using readings already made. Model use is recorded and limited by the real database. `Benchmark` runs it in the background like `JudgeTest`. `GET/POST /api/benchmark`. A new screen "Results" under Agent.
   - Verify: `tests/test_benchmark.py`: a scripted clerk that reads the records exactly gets every parent right; with no records every parent is missed.
-- [ ] **1.2 (item 2)** Look-alike tests: the same module
+- [x] **1.2 (item 2)** Look-alike tests: the same module
   - Strangers planted beside the real records: another state, another birth year, a cousin in the same county, and a son named after his father. The score lists who got through and what stopped the others.
   - Verify: a credulous interrogator still lets no stranger into the tree by the rules alone, or the test names the ones it does.
 - [ ] **1.3 (item 3)** Learn from your decisions: `track.py` (new)

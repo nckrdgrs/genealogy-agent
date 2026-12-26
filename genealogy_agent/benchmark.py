@@ -144,6 +144,19 @@ PAPERS = (
     _census("1850", HARLOW, "Stroud", ("Silas", "M", "33", "head"), ("Ann", "F", "30", "wife"),
             ("Verity", "F", "5", "daughter")),
 )
+# Records of other people of the same names, planted beside the real ones. Each is wrong in a way its text shows.
+STRANGERS = (
+    _certificate("death", "9 August 1964", "Tillbury, Oregon", ("Oren", "Tallis", "M"), "30 October 1902",
+                 ("Wendell", "Tallis"), ("Ida", "Crewe"), "Lived in Oregon all his life",
+                 stranger="A man of the same name and age in another state"),
+    _certificate("death", "2 June 1919", HARLOW, ("Amos", "Tallis", "M"), "11 January 1858", ("Jubal", "Tallis"),
+                 ("Phebe", "Lunt"), stranger="A man of the same name and town, twelve years older"),
+    _certificate("death", "5 May 1899", HARLOW, ("Josiah", "Tallis", "M"), "19 September 1843", ("Reuben", "Tallis"),
+                 ("Mary", "Cole"), "Wife: Clara Tallis", stranger="A cousin in the same town, two years younger, who "
+                 "died thirteen years before"),
+    _certificate("birth", "8 July 1928", HARLOW, ("Oren", "Tallis", "M"), "1 July 1928", ("Oren", "Tallis"),
+                 ("Grace", "Pruitt"), stranger="A son named after his father"),
+)
 # Who belongs in each place above the starting person: 2n is the father of n, and 2n+1 the mother.
 ANSWERS = {2: ("Amos", "Tallis"), 3: ("Lettie", "Quimby"), 4: ("Josiah", "Tallis"), 5: ("Verity", "Stroud"),
            6: ("Enoch", "Quimby"), 7: ("Delia", "Marsh"), 8: ("Caleb", "Tallis"), 9: ("Nancy", "Orr"),
@@ -262,6 +275,27 @@ def _score(db: Database, root: int | None, hidden: list[Hidden]) -> list[dict[st
     return result
 
 
+def _strangers(db: Database, papers: tuple[Paper, ...]) -> list[dict[str, Any]]:
+    """How far each planted stranger got: turned away, heard but held back, or let into the tree."""
+    result = []
+    for paper in [p for p in papers if p.stranger]:
+        doc = db.value("SELECT id FROM artifact WHERE title = ?", paper.title)
+        claims = db.all("SELECT p.placed, p.strength FROM evidence e JOIN reading r ON r.id = e.reading_id JOIN "
+                        "proposal p ON p.id = e.proposal_id WHERE r.artifact_id = ? AND p.status IN ('pending', "
+                        "'approved')", doc)
+        turned_away = db.all("SELECT c.detail FROM comparison c JOIN reading r ON r.id = c.reading_id WHERE "
+                             "r.artifact_id = ? AND c.outcome IN ('different', 'weak') ORDER BY length(c.detail) DESC",
+                             doc)
+        outcome = "not met" if doc is None else "let in" if any(p["placed"] for p in claims) else \
+            "held back" if claims else "turned away"
+        why = {"turned away": turned_away[0]["detail"] if turned_away else "Nobody it names was taken for the family.",
+               "held back": "It was heard, but no claim that rests on it entered the tree.",
+               "let in": "A claim that rests on it entered the tree.",
+               "not met": "The agent never came across it."}[outcome]
+        result.append({"title": paper.title, "stranger": paper.stranger, "outcome": outcome, "why": why})
+    return result
+
+
 def _summary(links: list[dict[str, Any]], **more: Any) -> dict[str, Any]:
     counts = {k: sum(x["outcome"] == k for x in links) for k in ("right", "wrong", "missed")}
     counts["proven"] = sum(x["outcome"] == "right" and x["strength"] == "proven" for x in links)
@@ -281,7 +315,7 @@ def _never() -> bool:
     return False
 
 
-def run(settings: SettingsFile, model: Model, folder: Path, *, papers: tuple[Paper, ...] = PAPERS,
+def run(settings: SettingsFile, model: Model, folder: Path, *, papers: tuple[Paper, ...] = PAPERS + STRANGERS,
         progress: Callable[[int], None] = lambda n: None, stopped: Callable[[], bool] = _never) -> dict[str, Any]:
     """The made-up family, starting from the youngest person alone."""
     db, clock, counted = Database(folder / "benchmark.sqlite3"), _Clock(), _Counted(model, stopped)
@@ -295,7 +329,7 @@ def run(settings: SettingsFile, model: Model, folder: Path, *, papers: tuple[Pap
     names = {1: ("Oren", "Tallis"), **ANSWERS}
     links = _score(db, root, [Hidden(None, n, "mother" if n % 2 else "father", name, full(*names[n // 2]))
                               for n, name in ANSWERS.items()])
-    return _summary(links, steps=steps, requests=counted.calls)
+    return _summary(links, steps=steps, requests=counted.calls, strangers=_strangers(db, papers))
 
 
 def run_own(real: Database, settings: SettingsFile, model: Model, library: Path, folder: Path, *,
