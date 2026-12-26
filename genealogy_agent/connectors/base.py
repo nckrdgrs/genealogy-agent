@@ -150,6 +150,8 @@ class Connector:
     # woman is searched for under her married name first.
     birth_name: bool = False
     records: tuple[str, ...] = ()  # kinds of record it is known to hold, from court.RECORDS
+    # Set where finding nothing means something, because the source should list everyone: how far that can be trusted.
+    complete: str = ""
     ai_allowed: bool = True  # False keeps this source's records away from every model
     cost: Literal["open", "free", "paid"] = "open"  # free needs an account or key. Paid sources always come last
     sites: tuple[str, ...] = ()  # names of its web sites, such as "ancestry", which web search leaves alone

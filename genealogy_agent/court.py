@@ -78,7 +78,7 @@ What was known about {child} before this testimony:
 The testimony:
 {testimony}
 
-{rivals}{appeal}The reasoning so far:
+{rivals}{absent}{appeal}The reasoning so far:
 {reasoning}
 
 Rule on the matter. Reason in both ways:
@@ -207,7 +207,7 @@ def docket(p: Any, rows: list[Any], rivals: list[int]) -> str:
 
 
 def prompt(child: str, claim: str, facts: list[str], rows: list[dict[str, Any]], rivals: list[str],
-           steps: list[dict[str, Any]], grounds: str = "") -> str:
+           steps: list[dict[str, Any]], grounds: str = "", absent: str = "") -> str:
     testimony = []
     for n, r in enumerate(rows, 1):
         where = ", ".join(x for x in (r["record_type"], r["record_date"], r["record_place"]) if x)
@@ -230,7 +230,7 @@ def prompt(child: str, claim: str, facts: list[str], rows: list[dict[str, Any]],
               "This is argument, not testimony. It proves nothing by itself, so check it against the testimony.\n\n")
     shown = [f"- {s['kind'].capitalize()}: {' '.join(s['premises'])} Therefore: {s['conclusion']}" for s in steps]
     return JUDGE_PROMPT.format(child=child, claim=claim, facts="\n".join(facts), testimony="\n\n".join(testimony),
-                               rivals=against if rivals else "", appeal=appeal if grounds else "",
+                               rivals=against if rivals else "", absent=absent, appeal=appeal if grounds else "",
                                reasoning="\n".join(shown))
 
 

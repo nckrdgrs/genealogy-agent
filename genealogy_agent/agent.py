@@ -18,6 +18,7 @@ from urllib.parse import quote, quote_plus
 from zoneinfo import ZoneInfo
 
 from . import (
+    absence,
     advice,
     corrections,
     court,
@@ -836,7 +837,8 @@ class Agent:
                     "AND status != 'provisional' LIMIT 12",
                     child.id)]
             asked = court.prompt(heard["child"], heard["claim"], facts, rows, heard["rivals"], heard["open_steps"],
-                                 appeal["grounds"] if appeal else "")
+                                 appeal["grounds"] if appeal else "",
+                                 absence.told(absence.lines(self.db, child, self.registry.connectors)))
             if again and self._no_judge(private):
                 return False
             if appeal and (barred := self._no_judge(private)):
