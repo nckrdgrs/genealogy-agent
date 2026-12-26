@@ -10,28 +10,9 @@ from urllib.parse import quote, urlsplit
 from ..artifacts import passages
 from ..court import Wanted
 from ..names import fold, full, search_forms
+from ..places import states
 from ..tree import Known
 from .base import Connector, Credential, Found, Lead, Query, SourceError
-
-STATES = """alabama alaska arizona arkansas california colorado connecticut delaware florida georgia hawaii idaho
-illinois indiana iowa kansas kentucky louisiana maine maryland massachusetts michigan minnesota mississippi missouri
-montana nebraska nevada new_hampshire new_jersey new_mexico new_york north_carolina north_dakota ohio oklahoma oregon
-pennsylvania rhode_island south_carolina south_dakota tennessee texas utah vermont virginia washington west_virginia
-wisconsin wyoming""".replace("_", " ")
-_STATE_NAMES = sorted((m.group() for m in re.finditer(
-    r"(?:new|north|south|west|rhode) \w+|\w+", " ".join(STATES.split()))), key=len, reverse=True)
-
-
-def states(places: list[str]) -> list[str]:
-    """US states named in some places, in order. Never guessed from a town alone."""
-    found: list[str] = []
-    for place in places:
-        for state in _STATE_NAMES:
-            if re.search(rf"\b{state}\b", fold(place)):
-                if state not in found:
-                    found.append(state)
-                break
-    return found
 
 
 def _first(value: Any) -> str:

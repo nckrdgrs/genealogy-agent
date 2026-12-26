@@ -19,6 +19,7 @@ from .deductions import Family, decisions, enter, link_side
 from .deductions import key as relationship
 from .matching import place_words
 from .names import fold, same_surname
+from .places import explain
 from .proposals import DecisionError, named, remove_link
 
 ONCE = ("birth", "baptism", "death", "burial")  # these happen once, so two different ones cannot both be right
@@ -85,8 +86,13 @@ def _place(text: str) -> tuple[str, str]:
     return "", state
 
 
-def places_differ(a: str, b: str) -> bool:
-    """Only a clear disagreement. A county or a state says nothing against a town within it."""
+def places_differ(a: str, b: str, year: int | None = None) -> bool:
+    """Only a clear disagreement. A county or a state says nothing against a town within it.
+
+    Nor does what the place was called at the time. ``year`` is when it was said, if known.
+    """
+    if explain([a], b, year):
+        return False
     (town_a, state_a), (town_b, state_b) = _place(a), _place(b)
     if state_a and state_b and state_a != state_b:
         return True
@@ -98,7 +104,8 @@ def places_differ(a: str, b: str) -> bool:
 
 
 def facts_differ(a: Any, b: Any) -> bool:
-    return dates_differ(a["date"], b["date"]) or places_differ(a["place"], b["place"])
+    return dates_differ(a["date"], b["date"]) or places_differ(
+        a["place"], b["place"], min((y for f in (a, b) if (y := years(f["date"])[0])), default=None))
 
 
 # Finding them ---------------------------------------------------------------------------

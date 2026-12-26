@@ -22,7 +22,7 @@ def fit(person: Known, title: str, detail: str) -> int:
     score = 2 * any(same_surname(w, part) for _, s in person.names for part in fold(s).split() for w in found
                     if len(part) > 2)
     score += 2 * any(len(w) > 1 and same_given(w, g.split()[0]) for g, _ in person.names if g.split() for w in found)
-    score += bool(set().union(*(place_words(p) for p in person.places)) & set(found)) if person.places else 0
+    score += bool(set().union(*(place_words(p) for p in person.places)) & place_words(text)) if person.places else 0
     years = {int(y) for y in re.findall(r"\b1[5-9]\d\d\b|\b20\d\d\b", text)}
     score += bool(years & {person.birth_year, person.death_year})
     return score + bool(_TELLING.search(text))

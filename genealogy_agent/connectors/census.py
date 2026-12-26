@@ -9,10 +9,10 @@ from urllib.parse import urlencode
 import httpx
 
 from ..names import fold, same_given, same_surname, words
+from ..places import states
 from ..tree import Known
 from .assisted import Assisted
 from .base import USER_AGENT, Connector, Found, Lead, Query, SourceError
-from .open_sources import states
 
 ABBREVIATIONS = {
     "alabama": "AL", "alaska": "AK", "arizona": "AZ", "arkansas": "AR", "california": "CA", "colorado": "CO",

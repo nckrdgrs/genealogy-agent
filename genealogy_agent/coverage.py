@@ -10,9 +10,9 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import replace
 
-from .connectors.open_sources import states
 from .court import Wanted, same_record
 from .names import fold
+from .places import states
 
 # State: the first births and the first deaths kept anywhere in it, then when the whole state kept both.
 _STATES = {name: tuple(map(int, years.split())) for name, years in (x.split(":") for x in """

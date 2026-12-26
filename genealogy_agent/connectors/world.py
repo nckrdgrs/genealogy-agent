@@ -9,9 +9,9 @@ from typing import Any
 from ..artifacts import passages
 from ..court import Wanted
 from ..names import fold, full, same_name, search_forms, split_full
+from ..places import states
 from ..tree import Known
 from .base import Connector, Credential, Found, Lead, Query, SourceError
-from .open_sources import states
 
 _COUNTRIES = {
     "netherlands": ("netherlands", "the netherlands", "holland", "nederland"),
