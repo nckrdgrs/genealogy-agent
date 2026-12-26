@@ -19,10 +19,12 @@ DATED = {"baptism", "marriage", "census"}
 
 def same(a: Any, b: Any) -> bool:
     """Whether two records come from one act of writing down, by their text or by what they record."""
+    kind, other = a["record_type"], b["record_type"]
+    if kind != other and {kind, other} <= ONCE | DATED:
+        return False  # two events, however alike the forms are
     if not independent(a["transcription"], b["transcription"]):
         return True
-    kind = a["record_type"]
-    if kind != b["record_type"] or kind not in ONCE | DATED:
+    if kind != other or kind not in ONCE | DATED:
         return False
     here, there = place_words(a["record_place"]), place_words(b["record_place"])
     if here and there and not here & there:

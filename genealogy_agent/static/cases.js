@@ -127,7 +127,7 @@ function claim(p) {
       h("section", { class: "ruling" }, h("div", { class: "row between" }, h("h3", {}, "The ruling"), current && tag(VERDICTS[ruling.verdict])),
         current ? [h("p", { class: "justification" }, ruling.justification), ruling.missing && h("p", {}, h("strong", {}, "What would settle it: "), ruling.missing),
           ruling.leads.length ? h("div", {}, h("strong", {}, "Records to look for next"), h("ul", {}, ruling.leads.map((x) => h("li", {}, wanted(x, p))))) : null,
-          h("p", { class: "soft small" }, signed(ruling)),
+          h("p", { class: "soft small" }, signed(ruling)), secondOpinion(ruling.second),
           h("details", {}, h("summary", {}, "Reasoning"), reasons(ruling.deductive, ruling.inductive))]
           : [h("p", { class: "justification" }, p.argument), pending && h("p", { class: "soft" }, ruling ? "The testimony has changed, so the judge will rule again." : "The judge has not ruled yet."),
             h("details", {}, h("summary", {}, "Reasoning"), reasons(p.reasoning.filter((s) => s.kind === "deductive"), p.reasoning.filter((s) => s.kind === "inductive")))],
@@ -137,6 +137,12 @@ function claim(p) {
       h("section", { class: "testimonies" }, h("h3", {}, "Testimony"), p.evidence.map(testify),
         p.ruled_out.length ? h("details", { class: "gap" }, h("summary", {}, `${plural(p.ruled_out.length, "other artifact")} ruled out`), h("ul", { class: "gap" }, p.ruled_out.map((x) => h("li", {}, x)))) : null,
         !pending && p.decided_at && h("p", { class: "soft gap" }, `Decided ${when(p.decided_at)}. You can undo this in the `, h("a", { href: "#/trail" }, "research trail"), "."))));
+}
+
+function secondOpinion(x) {
+  if (!x) return null;
+  return h("details", { open: x.verdict !== x.first }, h("summary", {}, x.verdict === x.first ? "A second judge agreed" : "A second judge disagreed, so the lower verdict stands"),
+    h("p", {}, x.verdict !== x.first && `The first judge ruled “${x.first}” and the second “${x.verdict}”: `, x.justification), h("p", { class: "soft small" }, x.judge));
 }
 
 const signed = (r) => `${r.judge}${r.on_appeal ? ", on appeal" : ""}, ${when(r.created_at)}${r.grounds ? `. Grounds: ${r.grounds}` : ""}`;

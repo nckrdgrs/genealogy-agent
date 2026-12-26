@@ -33,6 +33,7 @@ from . import (
     skim,
     spellings,
     strategy,
+    track,
 )
 from .actions import ActionLog
 from .artifacts import PAGES_PER_READ, ArtifactError, Library
@@ -440,15 +441,20 @@ class Agent:
     def _quick_answer(self, purpose: str, system: str, asked: str, private: bool,
                       images: list[bytes] | None = None) -> dict[str, Any]:
         """What the small model says, or nothing when there is none, it may not, or it fails. No work waits for it."""
-        small = self.settings.get().small_endpoint
-        if (not small or self._barred(purpose, small, private) or not self.health.ready(small)
-                or self.model.share_spent(small)):
+        return self._aside(self.settings.get().small_endpoint, ("quick", purpose), purpose, system, asked, private,
+                           images)
+
+    def _aside(self, endpoint: str, item: Hashable, purpose: str, system: str, asked: str, private: bool,
+               images: list[bytes] | None = None) -> dict[str, Any]:
+        """Ask a model the work can do without. Its trouble is noted, and the answer is then empty."""
+        if (not endpoint or self._barred(purpose, endpoint, private) or not self.health.ready(endpoint)
+                or self.model.share_spent(endpoint)):
             return {}
         try:
-            return self._consult(small, ("quick", purpose), lambda: self.model.ask(
-                purpose, system, asked, images, private=private, endpoint_id=small))
+            return self._consult(endpoint, item, lambda: self.model.ask(
+                purpose, system, asked, images, private=private, endpoint_id=endpoint))
         except (ModelError, NotAvailable, Later) as exc:
-            log.info("The small model gave no answer: %s", exc)
+            log.info("%s gave no answer: %s", endpoint, exc)
             return {}
 
     def _screen_leads(self) -> bool:
@@ -858,6 +864,7 @@ class Agent:
                         "judge", court.JUDGE_SYSTEM, asked, private=private, endpoint_id=by)), len(rows))
                     action.detail = ruling["verdict"].capitalize()
                 judge = name
+                ruling = self._second_opinion(claim, child, heard, ruling, judge, asked, private, by)
             except Later:
                 return False
             except NotAvailable as exc:
@@ -879,6 +886,25 @@ class Agent:
         if appeal and not waits:
             proposals.dismiss(self.db, claim, appeal, problem)
         return True
+
+    def _second_opinion(self, claim: Any, child: Known, heard: dict[str, Any], ruling: dict[str, Any], judge: str,
+                        asked: str, private: bool, first: str) -> dict[str, Any]:
+        """Have another judge hear a claim that was justified on little. Only its doubts count."""
+        second, rows = self.settings.get().second_judge_endpoint, heard["rows"]
+        if not second or second == first or ruling["verdict"] != "justified":
+            return ruling
+        if not court.close_call(rows, heard["rivals"]) and not track.shaky(
+                self.db, judge, {r["record_type"] for r in court.records(rows)}):
+            return ruling
+        with self.actions.run("Ruling", f"A second opinion on {heard['claim']} as the parents of {child.name}",
+                              child.id) as action:
+            answer = self._aside(second, ("second", claim["id"]), "judge", court.JUDGE_SYSTEM, asked, private)
+            if not answer:
+                action.detail = "The second judge gave no answer, so the first ruling stands"
+                return ruling
+            said = court.parse(answer, len(rows))
+            action.detail = said["verdict"].capitalize()
+        return court.together(ruling, said, self.model.name("judge", second))
 
     def _private_claim(self, child: Known, rows: list[Any]) -> bool:
         """Whether the testimony touches someone who may be living."""

@@ -24,7 +24,8 @@ def page(kind: str, date: str, place: str = "Millbrook, Ohio", text: str = "", d
     (page("birth", "1842", text="a child named"), page("baptism", "1842"), False),
     (page("obituary", "1910", text="Died, at home"), page("obituary", "1910"), False),
     (page("obituary", "1910", text="Died at home, Thomas"), page("newspaper", "1911", text="Died at home, Thomas"),
-     True)])
+     True),
+    (page("birth", "1842", text="Name: Thomas"), page("marriage", "1865", text="Name: Thomas"), False)])
 def test_what_counts_as_one_record(a: dict[str, object], b: dict[str, object], one: bool) -> None:
     assert same(a, b) is one and same(b, a) is one
 

@@ -309,6 +309,23 @@ def parse(answer: dict[str, Any], heard: int) -> dict[str, Any]:
             "leads": read_leads(answer.get("leads"))}
 
 
+def close_call(rows: list[Any], rivals: list[str]) -> bool:
+    """Whether a justified claim hangs by a thread, so that a second judge should hear it."""
+    if rivals or any(json.loads(r["against"]) or r["verdict"] == "unsure" for r in rows):
+        return True
+    return not _corroborated(rows)
+
+
+def together(first: dict[str, Any], second: dict[str, Any], judge: str) -> dict[str, Any]:
+    """Two rulings on the same testimony as one. The lower verdict stands, so a second opinion never lifts a claim."""
+    asked = {"judge": judge, "verdict": second["verdict"], "justification": second["justification"],
+             "first": first["verdict"]}
+    if ORDER[CAP[second["verdict"]]] >= ORDER[CAP[first["verdict"]]]:
+        return {**first, "second": asked}
+    return {**first, "verdict": second["verdict"], "missing": first["missing"] or second["missing"],
+            "leads": first["leads"] or second["leads"], "second": asked}
+
+
 def by_rules(rows: list[Any], strength: str, steps: list[dict[str, Any]], why: str) -> dict[str, Any]:
     """A ruling from the rules alone, for when no model may or can hear the testimony."""
     verdict = {"proven": "justified", "probable": "insufficient"}.get(strength, "insufficient")

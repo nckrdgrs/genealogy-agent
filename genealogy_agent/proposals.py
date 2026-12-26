@@ -317,7 +317,8 @@ def rule(db: Database, proposal_id: int, heard: dict[str, Any], ruling: dict[str
                 "ruling", proposal_id=proposal_id, docket=heard["docket"], verdict=ruling["verdict"],
                 justification=ruling["justification"], deductive=json.dumps(ruling["deductive"]),
                 inductive=json.dumps(ruling["inductive"]), missing=ruling["missing"],
-                leads=json.dumps(ruling["leads"]), judge=judge, edition=court.EDITION, created_at=now())
+                leads=json.dumps(ruling["leads"]), judge=judge, edition=court.EDITION, created_at=now(),
+                second=json.dumps(ruling["second"]) if ruling.get("second") else "")
             if appeal:
                 c.update("appeal", appeal["id"], status="heard", ruling_id=made, closed_at=now())
             for claim in db.all("SELECT id FROM proposal WHERE child_id = ? AND status = 'pending' "
@@ -715,7 +716,8 @@ def details(db: Database, proposal_id: int) -> dict[str, Any]:
     heard = {a["ruling_id"]: a["grounds"] for a in appeals if a["status"] == "heard"}
     rulings = [{**dict(x), "on_appeal": x["id"] in heard, "grounds": heard.get(x["id"], ""),
                 "deductive": json.loads(x["deductive"]), "inductive": json.loads(x["inductive"]),
-                "leads": json.loads(x["leads"]), "standing": bool(standing and standing["id"] == x["id"])}
+                "leads": json.loads(x["leads"]), "second": json.loads(x["second"] or "null"),
+                "standing": bool(standing and standing["id"] == x["id"])}
                for x in db.all("SELECT * FROM ruling WHERE proposal_id = ? ORDER BY id DESC", proposal_id)]
     shared = [full(x["given"], x["surname"]) for x in db.all(
         "SELECT DISTINCT q.given, q.surname FROM parent_link l JOIN parent_link o ON o.parent_id = l.parent_id "

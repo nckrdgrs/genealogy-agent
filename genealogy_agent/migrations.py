@@ -310,6 +310,11 @@ ALTER TABLE reading ADD COLUMN informant TEXT NOT NULL DEFAULT '';
 ALTER TABLE record_person ADD COLUMN role TEXT NOT NULL DEFAULT '';
 """
 
+_SECOND = """
+-- What a second judge said to the same testimony, as JSON. Empty when none was asked.
+ALTER TABLE ruling ADD COLUMN second TEXT NOT NULL DEFAULT '';
+"""
+
 
 def _statements(script: str) -> list[str]:
     """Split a script, because executescript would commit the transaction half way."""
@@ -361,6 +366,12 @@ def _follow(conn: sqlite3.Connection) -> None:
     for sql in _statements(_LEADS):
         conn.execute(sql)
     _remember(conn, "ruling", {"leads": "[]"})
+
+
+def _second(conn: sqlite3.Connection) -> None:
+    for sql in _statements(_SECOND):
+        conn.execute(sql)
+    _remember(conn, "ruling", {"second": ""})
 
 
 def _siblings(conn: sqlite3.Connection) -> None:
@@ -427,4 +438,5 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (12, _case_reviews),
     (13, _runs(_COSTS)), (14, _runs(_SETBACKS)), (15, _runs(_DIGESTS)),
     (16, _runs(_PAGES)), (17, _runs(_SCREEN)), (18, _runs(_ORDER)), (19, _runs(_LOOKS)),
-    (20, _runs(_CORRECTIONS)), (21, _runs(_THEORIES)), (22, _runs(_INFORMANTS))]
+    (20, _runs(_CORRECTIONS)), (21, _runs(_THEORIES)), (22, _runs(_INFORMANTS)),
+    (23, _second)]
