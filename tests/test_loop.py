@@ -596,3 +596,53 @@ def test_a_slow_model_does_not_hold_up_a_search(world: World, monkeypatch: pytes
         world.agent.stop()
     assert "Deposing A record" in busy[0]
     assert world.proposals() and not any(x.is_alive() for x in world.agent._threads.values())
+
+
+def test_a_line_close_to_an_answer_gets_every_other_turn(world: World) -> None:
+    child = thomas(world)
+    father = world.person("Nathaniel", "Hawthorne", "M", birth="1812", place="Ohio", death="1880")
+    world.parent(child, father, "father")
+    others = [world.person(f"Child {x}", "Reed", "M", birth="1840", place="Ohio", death="1900") for x in "AB"]
+    with world.db.tx() as conn:
+        conn.execute("INSERT INTO proposal (child_id, father_given, strength, created_at) VALUES (?, 'Silas', "
+                     "'probable', '')", (father,))
+    assert world.agent._close([child, father, *others]) == {father}
+    turns = []
+    world.agent._research = lambda person_id, s: turns.append(person_id) or True  # type: ignore[assignment]
+    world.agent._lines = lambda: ([child, father], {})  # type: ignore[method-assign]
+    for _ in range(8):
+        world.agent._research_one()
+    assert turns.count(father) == turns.count(child) == 4
+
+
+def test_the_next_page_follows_a_full_one_after_everything_else(world: World) -> None:
+    thomas(world)
+
+    class Deep(Shelf):
+        def search(self, query: Query) -> list[Lead]:
+            query.more = query.key.startswith("Thomas Hawthorne 0")
+            return super().search(query)
+
+    shelf = Deep()
+    world.registry.add(shelf)
+    world.run()
+    assert shelf.searched == ["Thomas Hawthorne 0", "Thomas Hawthorne 1", "Thomas Hawthorne 0|page 2",
+                              "Thomas Hawthorne 0|page 3"]
+
+
+def test_leads_the_small_model_calls_unlikely_are_opened_last(world: World) -> None:
+    child = thomas(world)
+    found = [Lead(str(n), f"Thomas Hawthorne {n}", f"https://shelf/{n}") for n in range(4)]
+    shelf = Shelf({"Thomas Hawthorne 0": found})
+    world.registry.add(shelf)
+    world.settings.save(world.settings.get().model_copy(update={
+        "endpoints": [Endpoint(id="m", name="M", base_url="http://m", models=[{"name": "small"}])],
+        "small_endpoint": "m/small"}))
+    world.model.screen = {"unlikely": [1, 9, "x"]}
+    world.agent.step()  # the search
+    world.agent.step()  # the look through its leads
+    promising, doubtful = agent.leads.ranked(world.db, known(world.db, child))
+    assert [r["external_id"] for r in promising] == ["1", "2", "3"] and [r["external_id"] for r in doubtful] == ["0"]
+    world.time += timedelta(minutes=1)
+    world.run()
+    assert world.db.value("SELECT count(*) FROM lead WHERE status = 'new'") == 0

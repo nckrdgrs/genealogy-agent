@@ -16,7 +16,7 @@ from typing import Any
 from urllib.parse import quote, quote_plus
 from zoneinfo import ZoneInfo
 
-from . import advice, court, digest, leads, proposals, questions, siblings, strategy
+from . import advice, court, coverage, digest, leads, proposals, questions, siblings, spellings, strategy
 from .actions import ActionLog
 from .artifacts import PAGES_PER_READ, ArtifactError, Library
 from .backup import Backups
@@ -29,6 +29,7 @@ from .health import MAX_ATTEMPTS, Health
 from .llm import Model, ModelError, NotAvailable
 from .matching import Match, Outcome, compare
 from .names import fold, full
+from .payoff import Payoff
 from .reading import Reading, in_text, read, save
 from .review import Review
 from .settings import SecretError, SettingsFile
@@ -41,7 +42,8 @@ READS_IN_A_ROW = 5  # depositions before other work gets a turn
 LONGEST_RECHECK = 365  # days
 MOST_SIBLINGS = 6  # searched for, for any one person
 SIBLING_SEARCHES = 2  # in each source, for each surname of each sibling
-SPELLING_SEARCHES = 2  # in each source, for each spelling a case review suggested
+MOST_PAGES = 3  # of the results of one search
+SPELLING_SEARCHES = 2  # in each source, for each other spelling
 HELD_UP = timedelta(days=1)  # a model or an appeal that cannot go on for this long calls for the user
 SOURCE_DOWN = timedelta(days=3)
 MANY = 5  # pieces of work that keep failing before the user hears of it
@@ -143,9 +145,11 @@ class Agent:
         self._activities: dict[str, dict[str, Any]] = {}  # what each worker is doing
         self.blockers: dict[str, str] = {}
         self.review = Review(db)
+        self.payoff = Payoff(db, clock)
         self.unadvised: dict[str, str] = {}  # conflicts no judge may weigh now, and why
         self.unheard: dict[tuple[int, str], str] = {}  # questions no judge may rule on now, and why
         self._errand_first = True  # conflicts and other questions take turns with parents
+        self._turn = 0  # how often the searches had a turn
         self._heard: list[str] = []  # the conflicts that were open at the last look
         self._stop = threading.Event()
         self._threads: dict[str, threading.Thread] = {}
@@ -278,7 +282,8 @@ class Agent:
 
     def _evidence_stages(self) -> list[Callable[[], bool]]:
         # What has been read is used before more is read, so that every deposition counts at once.
-        stages = [self._compare_one, self._interrogate_one, self._rule_one, self._advise_one, self._answer_one]
+        stages = [self._compare_one, self._interrogate_one, self._rule_one, self._advise_one, self._answer_one,
+                  self._screen_leads]
         # A large pile of records must not hold up everything else.
         stages.insert(1 if self._reads < READS_IN_A_ROW else len(stages), self._read_one)
         return stages
@@ -427,6 +432,18 @@ class Agent:
         except (ModelError, NotAvailable, Later) as exc:
             log.info("The small model gave no answer: %s", exc)
             return {}
+
+    def _screen_leads(self) -> bool:
+        """Have the small model look through a pile of leads. Those it calls unlikely are opened last, never dropped."""
+        if not self.settings.get().small_endpoint or not (found := leads.unscreened(self.db)):
+            return False
+        person, rows = known(self.db, found[0]), found[1]
+        private = maybe_living(self.db, person.id)
+        with self.actions.run("Discovery", f"Look through {len(rows)} leads for {person.name}", person.id) as action:
+            answer = self._quick_answer("plan", leads.SYSTEM, leads.question(self._facts(person), rows), private)
+            count = leads.screened(self.db, rows, answer)
+            action.detail = f"{count} look like someone else" if answer else "The small model gave no answer"
+        return True
 
     # Reading ------------------------------------------------------------------------
 
@@ -945,6 +962,10 @@ class Agent:
         def lines() -> bool:
             return turn(self._research, waiting)
 
+        self._turn += 1
+        if self._turn % 4 > 1:  # every other round of errands and lines, those close to an answer go first
+            close = self._close(waiting)
+            waiting.sort(key=lambda x: x not in close)
         self._errand_first = not self._errand_first
         first, second = (errands, lines) if self._errand_first else (lines, errands)
         return first() or second()
@@ -965,6 +986,12 @@ class Agent:
             waiting.append((worked.get(person_id, ""), len(links) == 2, slot.generation, person_id))
         # Least recently worked first, so one stubborn line never starves the others.
         return [w[3] for w in sorted(waiting, key=lambda w: w[:3])], justified
+
+    def _close(self, people: list[int]) -> set[int]:
+        """Those with a probable claim, whom one more good record may settle."""
+        return {r["child_id"] for r in self.db.all(
+            "SELECT child_id FROM proposal WHERE strength = 'probable' AND status IN ('pending', 'approved')")
+                } & set(people)
 
     def _state(self, person_id: int | None, state: str, reason: str) -> None:
         row = self.db.one("SELECT * FROM research WHERE person_id = ?", person_id)
@@ -1088,7 +1115,7 @@ class Agent:
                 if not self.health.resting(("job", person.id, job.key)))
 
     def _all_jobs(self, person: Known, s: Any, errand: bool) -> Iterator[Job]:
-        sources = self.registry.ready("automatic")
+        sources = self.payoff.order(self.registry.ready("automatic"), person)
         by_id = {c.id: c for c in sources}
 
         def tries(source: str, *key: str) -> int:
@@ -1102,9 +1129,15 @@ class Agent:
         promising, doubtful = leads.ranked(self.db, person)
         yield from follow(promising)
         # A search that keeps finding nothing new is repeated less and less often.
-        done = {(r["source"], r["key"]) for r in self.db.all("SELECT * FROM search WHERE person_id = ?", person.id)
+        before = self.db.all("SELECT * FROM search WHERE person_id = ?", person.id)
+        done = {(r["source"], r["key"]) for r in before
                 if datetime.fromisoformat(r["searched_at"]) > self.clock() - timedelta(
                     days=max(s.recheck_days, min(s.recheck_days * 2 ** min(r["barren"], 9), LONGEST_RECHECK)))}
+
+        # Where a search had more to give, its next page comes after everything else, unless it only found strangers.
+        strangers = leads.spent(self.db, person.id)
+        more = {(r["source"], r["key"]) for r in before if r["more"] and r["id"] not in strangers}
+        deeper: list[tuple[Connector, Query, Sibling | None]] = []
 
         def fresh(connector: Connector, queries: list[Query], sibling: Sibling | None = None) -> Iterator[Job]:
             # One search the source keeps choking on must not hold up the others.
@@ -1112,6 +1145,14 @@ class Agent:
                 if (connector.id, q.key) not in done:
                     done.add((connector.id, q.key))
                     yield Job(connector, q, sibling)
+                if (connector.id, q.key) in more and q.page < MOST_PAGES:
+                    more.discard((connector.id, q.key))
+                    deeper.append((connector, q.next_page(), sibling))
+
+        def pages() -> Iterator[Job]:
+            while deeper:
+                c, q, sibling = deeper.pop(0)
+                yield from fresh(c, [q], sibling)
 
         # What the judge asked for comes before the usual searches, whichever source holds it.
         wanted = self._wanted(person)
@@ -1127,12 +1168,17 @@ class Agent:
 
         if errand:
             yield from answers()
+            yield from pages()
             yield from follow(doubtful)
             return
         # Every source under a woman's married name, then every source under her maiden name.
         for n in range(len(person.by_surname())):
             for c in sources:
                 yield from fresh(c, [q for p in _named(c, person)[n:n + 1] for q in c.plan(p)])
+        for other in spellings.learned(self.db, person):
+            for c in sources:
+                yield from fresh(c, [replace(q, description=f"{q.description}, as a record of the family spells it")
+                                     for q in c.plan(other)[:SPELLING_SEARCHES]])
         for sibling in siblings.find(self.db, person)[:MOST_SIBLINGS]:
             for c in [] if sibling.off_limits else sources:
                 yield from fresh(c, self._sibling_queries(c, person, sibling), sibling)
@@ -1145,6 +1191,7 @@ class Agent:
                 yield from fresh(c, [replace(q, description=f"{q.description}, a spelling the case review suggested")
                                      for q in c.plan(other)[:SPELLING_SEARCHES]])
         yield from answers()
+        yield from pages()
         yield from follow(doubtful)
 
     def queue(self) -> list[dict[str, Any]]:
@@ -1257,11 +1304,12 @@ class Agent:
         with self.db.change("agent", "search", f"Searched {connector.name} for {query.description}: {note}",
                             person_id=person.id, source=connector.name) as c:
             c.conn.execute(
-                "INSERT INTO search (person_id, source, key, description, results, searched_at) VALUES (?,?,?,?,?,?) "
-                "ON CONFLICT (person_id, source, key) DO UPDATE SET results = excluded.results, "
+                "INSERT INTO search (person_id, source, key, description, results, searched_at, more) "
+                "VALUES (?,?,?,?,?,?,?) "
+                "ON CONFLICT (person_id, source, key) DO UPDATE SET results = excluded.results, more = excluded.more, "
                 "searched_at = excluded.searched_at, barren = search.barren + 1",
                 (person.id, connector.id, query.key, query.description, len(leads),
-                 self.clock().isoformat(timespec="seconds")))
+                 self.clock().isoformat(timespec="seconds"), query.more))
             search_id = self.db.value("SELECT id FROM search WHERE person_id = ? AND source = ? AND key = ?",
                                       person.id, connector.id, query.key)
             # A source that offers no way to read its items leaves them for the user to open.
@@ -1348,12 +1396,13 @@ class Agent:
         return self._cleared(person, strategy.suggested(self.db, person))
 
     def _cleared(self, person: Known, wanted: list[Wanted]) -> list[Wanted]:
-        """Leave out parents who may be living, unless the user cleared them."""
+        """Leave out parents who may be living, unless the user cleared them, and records that never existed."""
         born = person.birth_year or person.birth_guess
         old = born is not None and born <= self.clock().year - LIVING_SPAN + 15  # a parent is 15 years older or more
         links = parents(self.db, person.id)
-        return [w for w in wanted if w.who == "person" or old
-                or (w.who in links and not off_limits(self.db, links[w.who]["parent_id"]))]
+        cleared = [w for w in wanted if w.who == "person" or old
+                   or (w.who in links and not off_limits(self.db, links[w.who]["parent_id"]))]
+        return coverage.possible(cleared, person.places)
 
     def _ask_for(self, person: Known, wanted: list[Wanted], asked: dict[tuple[str, str], str], why: str,
                  for_judge: bool) -> Ask | None:
@@ -1362,7 +1411,7 @@ class Agent:
             tried = {source: status for (source, key), status in asked.items() if key and same_record(key, w.key)}
             if any(status != "nothing" for status in tried.values()):
                 continue  # already found, or still being looked for in one source
-            connector = next((c for c in self.registry.ready("assisted")
+            connector = next((c for c in self.payoff.order(self.registry.ready("assisted"), person, w.record)
                               if w.record in c.records and c.id not in tried and c.covers(_subject(person, w))), None)
             if connector:
                 span = "" if not w.low else str(w.low) if w.low == w.high else f"{w.low}–{w.high}"
@@ -1377,8 +1426,9 @@ class Agent:
             return found
         if errand:
             return self._ask_about(person, asked)
-        choices = [(connector, names[n]) for n in range(len(person.by_surname()))
-                   for connector in self.registry.ready("assisted") if n < len(names := _named(connector, person))]
+        assisted = self.payoff.order(self.registry.ready("assisted"), person)
+        choices = [(connector, names[n]) for n in range(len(person.by_surname())) for connector in assisted
+                   if n < len(names := _named(connector, person))]
         for connector, subject in choices:
             if living and connector.id != "own-papers":
                 continue

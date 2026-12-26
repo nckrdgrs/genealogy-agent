@@ -10,6 +10,7 @@ from typing import Any
 from .dates import years
 from .db import Database
 from .names import fold, full, same_given, same_name, same_surname
+from .places import explain, joined
 from .tree import Known
 
 # Record types made close to the event by someone who should have known the parents.
@@ -54,7 +55,7 @@ def birth_years(rp: Any, record_date: str) -> tuple[int | None, int | None, bool
 
 
 def place_words(place: str) -> set[str]:
-    return {w for w in fold(place).split() if w not in _PLACE_NOISE and len(w) > 1}
+    return {w for w in joined(fold(place)).split() if w not in _PLACE_NOISE and len(w) > 1}
 
 
 def compare(db: Database, reading: Any, person: Known) -> Outcome:
@@ -109,9 +110,14 @@ def _judge(reading: Any, person: Known, rp: Any, people: dict[int, Any], relatio
 
     ours_places = set().union(*(place_words(p) for p in person.places)) if person.places else set()
     theirs = place_words(" ".join((reading["record_place"], rp["birth_place"], rp["death_place"], rp["residence"])))
+    when = [y for y in (made, years(rp["birth_date"])[1]) if y]
+    renamed = explain(person.places, ", ".join((reading["record_place"], rp["birth_place"], rp["death_place"],
+                                                rp["residence"])), min(when, default=None))
     shared = ours_places & theirs
     if shared:
-        m.supports.append(f"The place fits: {', '.join(sorted(w.title() for w in shared))}.")
+        m.supports.append(f"The place fits: {', '.join(sorted(w.replace("_", " ").title() for w in shared))}.")
+    elif renamed:
+        m.supports.append(f"The place fits: {renamed}.")
     elif ours_places and theirs:
         m.against.append(f"No place in common: the record has {reading['record_place'] or rp['birth_place']}, "
                          f"the tree has {person.places[0]}.")

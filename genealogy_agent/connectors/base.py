@@ -39,13 +39,21 @@ class Credential:
     help_url: str = ""
 
 
-@dataclass(frozen=True)
+@dataclass
 class Query:
     """One search. ``key`` identifies it for good, so the agent never repeats a dead end by accident."""
 
     key: str
     description: str
     params: dict[str, Any]
+    page: int = 1
+    more: bool = False  # set by the search when the source has more results than it gave
+
+    def next_page(self) -> Query:
+        """The same search, one page on."""
+        first = self.key if self.page == 1 else self.key.rpartition("|page ")[0]
+        said = self.description if self.page == 1 else self.description.rpartition(", page ")[0]
+        return Query(f"{first}|page {self.page + 1}", f"{said}, page {self.page + 1}", self.params, self.page + 1)
 
 
 @dataclass

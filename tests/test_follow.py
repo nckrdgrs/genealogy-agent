@@ -7,11 +7,13 @@ import sqlite3
 from pathlib import Path
 
 import httpx
+import pytest
 from conftest import World, certificate
 
 from genealogy_agent import court, proposals
 from genealogy_agent.connectors.base import Connector, Query
-from genealogy_agent.connectors.open_sources import Newspapers
+from genealogy_agent.connectors.open_sources import InternetArchive, NationalArchives, Newspapers
+from genealogy_agent.connectors.world import OpenArchives, PublicLibrary, UkArchives
 from genealogy_agent.court import Wanted, same_record
 from genealogy_agent.db import SCHEMA, Database, now
 from genealogy_agent.migrations import MIGRATIONS
@@ -182,3 +184,22 @@ def test_an_older_ruling_can_still_be_undone_after_the_upgrade(tmp_path: Path) -
     db = Database(path)
     db.undo(1)
     assert db.one("SELECT * FROM ruling")["leads"] == "[]"
+
+
+@pytest.mark.parametrize(("source", "record", "place", "asked"), [
+    (OpenArchives, "marriage", "Delft, Netherlands", "Jan Visser 1840-1850"),
+    (OpenArchives, "marriage", "Millbrook, Ohio", ""),
+    (NationalArchives, "military", "Millbrook, Ohio", '"Jan Visser" AND (pension OR military OR draft)'),
+    (NationalArchives, "baptism", "Millbrook, Ohio", ""),
+    (UkArchives, "probate", "Leeds, England", '"Jan Visser" AND (will OR probate OR administration)'),
+    (PublicLibrary, "bible", "Millbrook, Ohio", '"Jan Visser" AND bible'),
+    (PublicLibrary, "bible", "Leeds, England", ""),
+    (InternetArchive, "birth", "Salem, Massachusetts",
+     'title:("vital records") AND title:("Salem") AND mediatype:(texts)'),
+    (InternetArchive, "birth", "Massachusetts", ""),
+])
+def test_more_sources_look_for_what_the_judge_asks(world: World, source: type[Connector], record: str, place: str,
+                                                   asked: str) -> None:
+    person = known(world.db, world.person("Kees", "Visser", "M", "1850"))
+    found = source().follow(person, Wanted(record, "father", "Jan", "Visser", 1840, 1850, place, ""))
+    assert bool(found) is bool(asked) and all(q.params.get("name", q.params.get("q")) == asked for q in found[:1])

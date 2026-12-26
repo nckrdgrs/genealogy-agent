@@ -88,14 +88,14 @@ None that stop the work. The user is needed to run the benchmark with a real mod
 - [x] **2.8 (item 34)** Ask better questions: `asking.py` (new), `/api/ask`. Scores the missing family facts (whether someone has died, a birth date or place, a maiden name) by how many open cases each holds up, and asks one on Home, with "I don't know". Verify: test on a tree where one answer unlocks a line.
 
 ### Phase 3: search better
-- [ ] **3.1 (item 16)** Know which records exist: `coverage.py` (new): start of official birth and death records by state. Used in `_cleared`, and told to the case review. Verify: no search for an 1842 Ohio birth certificate, but a baptism is still sought.
-- [ ] **3.2 (item 17)** Historical places: `places.py` (new): states made from others, territories, renamed places, countries whose borders moved. Used in `matching` and for the state a source is searched in. Verify: an 1850 record of Virginia fits a tree that says West Virginia.
-- [ ] **3.3 (item 14)** Learn which sources pay off: `payoff.py` (new): by country or state, period and record type. Orders sources in `_all_jobs` and `_next_request`. Verify: a source with 12 fruitless searches goes after one that delivered.
-- [ ] **3.4 (item 15)** Spend effort where it counts: `_lines` favors cases with a probable claim on every other turn. Verify: both kinds get turns.
-- [ ] **3.5 (item 18)** Spellings learned from finds: `spellings.py` (new), used in `_all_jobs`. Verify: "Hawthorn" on a proven record is searched next.
-- [ ] **3.6 (item 19)** `follow()` for Open Archives, National Archives, UK National Archives, Digital Public Library, Internet Archive. Verify: a query for each.
-- [ ] **3.7 (item 20)** Look past the first page: `Connector.page`, `search.more` in migration 16, at most 3 pages. Verify: page 2 follows a full page 1.
-- [ ] **3.8 (item 21)** Screen leads with the small model: `leads.screen`, `lead.screen` in migration 16. Unlikely ones go last. Needs 2.5. Verify: order changes, nothing is dropped.
+- [x] **3.1 (item 16)** Know which records exist: `coverage.py` (new): start of official birth and death records by state. Used in `_cleared`, and told to the case review. Verify: no search for an 1842 Ohio birth certificate, but a baptism is still sought.
+- [x] **3.2 (item 17)** Historical places: `places.py` (new): states made from others, territories, renamed places, countries whose borders moved. Used in `matching` and for the state a source is searched in. Verify: an 1850 record of Virginia fits a tree that says West Virginia.
+- [x] **3.3 (item 14)** Learn which sources pay off: `payoff.py` (new): by country or state, period and record type. Orders sources in `_all_jobs` and `_next_request`. Verify: a source with 12 fruitless searches goes after one that delivered.
+- [x] **3.4 (item 15)** Spend effort where it counts: `_lines` favors cases with a probable claim on every other turn. Verify: both kinds get turns.
+- [x] **3.5 (item 18)** Spellings learned from finds: `spellings.py` (new), used in `_all_jobs`. Verify: "Hawthorn" on a proven record is searched next.
+- [x] **3.6 (item 19)** `follow()` for Open Archives, National Archives, UK National Archives, Digital Public Library, Internet Archive. Verify: a query for each.
+- [x] **3.7 (item 20)** Look past the first page: `Connector.page`, `search.more` in migration 16, at most 3 pages. Verify: page 2 follows a full page 1.
+- [x] **3.8 (item 21)** Screen leads with the small model: `leads.screen`, `lead.screen` in migration 16. Unlikely ones go last. Needs 2.5. Verify: order changes, nothing is dropped.
 
 ### Phase 4: read better
 - [ ] **4.1 (item 24)** Prompts by record type: `reading.RULES` and `guess`. Verify: a census title brings census rules.
