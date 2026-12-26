@@ -138,7 +138,7 @@ class Agent:
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
-        self.health = Health(clock)
+        self.health = Health(clock, db)
         self._item: Hashable = None  # the work under way, to set aside if it fails
         self._reads = 0  # depositions since other work had a turn
         self._page_by_page: set[int] = set()  # artifacts whose answers did not fit, so they are read page by page

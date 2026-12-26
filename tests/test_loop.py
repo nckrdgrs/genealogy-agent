@@ -386,3 +386,33 @@ def test_records_blamed_for_a_refused_key_are_read_again_after_the_upgrade(tmp_p
     old.close()
     db = Database(path)
     assert [r["status"] for r in db.all("SELECT status FROM artifact ORDER BY id")] == ["new", "failed"]
+
+
+# Remembering failures ---------------------------------------------------------------------
+
+
+def test_work_that_kept_failing_is_still_left_alone_after_a_restart(world: World) -> None:
+    item = "job", 3, ("wikitree", "search", "a b|1842")
+    world.agent.health.set_aside(item)
+    world.agent.health.set_aside(item)
+    again = Health(lambda: world.time, world.db)
+    assert again.resting(item) and again.tries(item) == 2 and not again.resting(("job", 4, ("a", "b", "c")))
+    world.time += timedelta(hours=5)
+    assert not again.resting(item)
+    again.worked("source wikitree", item)
+    assert Health(lambda: world.time, world.db).tries(item) == 0
+
+
+def test_a_service_that_was_down_is_tried_again_after_a_restart(world: World) -> None:
+    world.agent.health.failed("a", "x")
+    assert not world.agent.health.ready("a") and Health(lambda: world.time, world.db).ready("a")
+
+
+def test_new_settings_forget_old_failures_for_good(world: World) -> None:
+    world.agent.health.set_aside("x")
+    world.agent.retry_model()
+    assert Health(lambda: world.time, world.db).tries("x") == 0
+    world.agent.health.set_aside("y")
+    world.time += timedelta(days=60)
+    assert Health(lambda: world.time, world.db).tries("y") == 0
+    assert world.db.value("SELECT count(*) FROM setback") == 0
