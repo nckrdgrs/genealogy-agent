@@ -222,11 +222,14 @@ data/library/thumbs/ab/cd/<assetId>_thumbnail.jpg
 
 ### The inbox
 
-A file dropped into `inbox` is copied into `data/library` within about 10 seconds, even while the agent is paused, and then waits to be deposed like any upload. The app never changes, moves or deletes what is in the folder, so you can clear it out once the files are listed as added.
+A file dropped into `inbox` is moved into `data/library` within about 10 seconds, even while the agent is paused, and then waits to be deposed like any upload. It leaves the inbox only after the stored copy has been read back and found identical.
 
-- The Artifacts page shows what became of each file, and why any could not be added.
+- **A file that cannot be added stays in the inbox**, because the app holds no copy of it. The Artifacts page lists each one and why.
+- After that, the app holds the file. Deleting its artifact deletes it, apart from any [backup](#backups) already made.
+- Subfolders are removed about a minute after they are emptied.
+- Files that versions before 3.15 added and left behind are cleared the same way. If you deleted the artifact of one, the file stays, so that it is not lost.
 - It takes JPEG, PNG, TIFF, WebP, GIF, PDF and plain text, up to 60 MB each. Hidden and half-downloaded files are skipped.
-- The same file twice is kept once. A file you change is added again as a new artifact.
+- The same file twice is kept once.
 - A page printed to PDF from FamilySearch is read without a model, because FamilySearch bars AI use of its records. A scan or photo does not say where it came from, so upload those from FamilySearch in the browser and tick **Keep it from every model**.
 - For a record that names someone who may be living, upload it in the browser too, where you can keep it from hosted models.
 

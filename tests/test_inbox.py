@@ -31,11 +31,12 @@ def test_a_dropped_file_is_stored_and_then_deposed(world: World) -> None:
     text, reading = certificate()
     (world.inbox / "papers").mkdir()
     (world.inbox / "papers" / "death.txt").write_text(text)
-    assert bring(world)["papers/death.txt"].state == "added"
+    assert not bring(world)
     doc = artifacts(world)[0]
-    assert (doc["title"], doc["original_name"], doc["source"], doc["status"]) == ("death", "death.txt", "Inbox", "new")
+    assert (doc["title"], doc["original_name"]) == ("death", "papers/death.txt")
+    assert (doc["source"], doc["status"]) == ("Inbox", "new")
     assert doc["file"].startswith("originals/") and (world.library.folder / doc["file"]).read_text() == text
-    assert (world.inbox / "papers" / "death.txt").read_text() == text
+    assert not (world.inbox / "papers" / "death.txt").exists()
     world.model.readings.append({"transcription": text, **reading})
     world.run()
     assert artifacts(world)[0]["status"] == "read"
@@ -51,23 +52,70 @@ def test_it_waits_for_a_file_to_finish_copying(world: World) -> None:
     assert world.intake.look() == 0
 
 
-def test_a_second_copy_is_kept_once_and_a_changed_file_is_new(world: World) -> None:
+def test_a_second_copy_is_kept_once_and_leaves_the_inbox_too(world: World) -> None:
     for name in ("a.txt", "b.txt"):
         (world.inbox / name).write_text("one record")
-    files = bring(world)
-    assert files["a.txt"].artifact_id == files["b.txt"].artifact_id and len(artifacts(world)) == 1
-    (world.inbox / "a.txt").write_text("another record")
-    bring(world)
-    assert len(artifacts(world)) == 2
+    assert not bring(world) and not list(world.inbox.iterdir())
+    assert len(artifacts(world)) == 1
+    (world.inbox / "a.txt").write_text("one record")  # dropped in again later
+    assert not bring(world) and not list(world.inbox.iterdir())
+    assert len(artifacts(world)) == 1
 
 
-def test_a_deleted_artifact_does_not_come_back(world: World) -> None:
+def test_a_file_stays_unless_the_stored_copy_is_the_same(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(inbox_module, "RETRY", 0)
+    real = world.library._write
+    with monkeypatch.context() as m:
+        m.setattr(world.library, "_write", lambda path, data: real(path, data[:-1]))
+        (world.inbox / "a.txt").write_text("one record")
+        file = bring(world)["a.txt"]
+    assert file.state == "stuck" and "damaged" in file.problem
+    assert (world.inbox / "a.txt").read_text() == "one record"
+    world.intake.look()
+    assert world.db.value("SELECT count(*) FROM event WHERE kind = 'error'") == 1
+    real(world.library.folder / artifacts(world)[0]["file"], b"one record")
+    assert not bring(world) and not (world.inbox / "a.txt").exists()
+
+
+def test_a_file_in_a_folder_the_app_may_not_change_is_added_and_explained(world: World,
+                                                                         monkeypatch: pytest.MonkeyPatch) -> None:
     (world.inbox / "a.txt").write_text("one record")
+    monkeypatch.setattr(inbox_module.os, "access", lambda *_: False)
+    file = bring(world)["a.txt"]
+    assert file.state == "stuck" and "compose.yaml" in file.problem and len(artifacts(world)) == 1
+    assert (world.inbox / "a.txt").exists()
+
+
+def test_a_file_changed_while_it_was_added_is_not_lost(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = world.inbox / "a.txt"
+    path.write_text("first version")
+    world.intake.look()
+    store = world.intake._store
+
+    def slow(*args: Any) -> Any:
+        done = store(*args)
+        path.write_text("second, longer version")
+        return done
+
+    with monkeypatch.context() as m:
+        m.setattr(world.intake, "_store", slow)
+        world.intake.look()
+    assert path.exists()
     bring(world)
-    with world.db.tx() as conn:
-        conn.execute("DELETE FROM artifact")
+    assert not path.exists()
+    assert [world.library.text(a) for a in artifacts(world)] == ["first version", "second, longer version"]
+
+
+def test_emptied_subfolders_go_and_others_stay(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    (world.inbox / "box" / "letters").mkdir(parents=True)
+    (world.inbox / "mine").mkdir()
+    (world.inbox / "box" / "letters" / "a.txt").write_text("one record")
+    (world.inbox / "box" / "letters" / ".DS_Store").write_text("x")
     bring(world)
-    assert not artifacts(world)
+    assert (world.inbox / "box" / "letters").exists()  # more may still be on its way
+    monkeypatch.setattr(inbox_module, "SETTLED", -1)
+    bring(world)
+    assert [x.name for x in world.inbox.iterdir()] == ["mine"]
 
 
 def test_a_bad_file_is_explained_once_and_holds_up_nothing(world: World) -> None:
@@ -78,9 +126,9 @@ def test_a_bad_file_is_explained_once_and_holds_up_nothing(world: World) -> None
         (world.inbox / litter).write_text("x")
     bring(world)
     files = bring(world)
-    assert set(files) == {"a.docx", "b.ged", "c.txt"}
+    assert set(files) == {"a.docx", "b.ged"} and len(artifacts(world)) == 1
     assert "not supported" in files["a.docx"].problem and "Trees page" in files["b.ged"].problem
-    assert files["c.txt"].state == "added"
+    assert (world.inbox / "a.docx").exists() and (world.inbox / "b.ged").exists()
     assert world.db.value("SELECT count(*) FROM event WHERE kind = 'error'") == 2
 
 
@@ -99,9 +147,9 @@ def test_a_file_that_cannot_be_opened_is_tried_again(world: World, monkeypatch: 
         m.setattr(Path, "open", refuse)
         bring(world)
         files = bring(world)
-    assert "not allowed" in files["a.txt"].problem and files["b.txt"].state == "added"
+    assert "not allowed" in files["a.txt"].problem and "b.txt" not in files
     assert world.db.value("SELECT count(*) FROM event WHERE kind = 'error'") == 1
-    assert bring(world)["a.txt"].state == "added"
+    assert not bring(world) and len(artifacts(world)) == 2
 
 
 def test_what_earlier_versions_noted_is_understood(world: World) -> None:
@@ -129,18 +177,15 @@ def test_a_printed_or_copied_familysearch_page_never_reaches_a_model(world: Worl
     assert not world.model.prompts
 
 
-def test_the_app_shows_what_became_of_each_file(inside: TestClient) -> None:  # noqa: F811
+def test_the_app_shows_what_is_left_in_the_inbox(inside: TestClient) -> None:  # noqa: F811
     intake = inside.app.state.services.inbox  # type: ignore[attr-defined]
     intake.folder.mkdir()
     (intake.folder / "a.txt").write_text("a record")
     (intake.folder / "b.bin").write_bytes(b"\0")
     intake.look()
     intake.look()
-    a, b = inside.get("/api/inbox").json()
-    assert (a["state"], a["status"], b["state"]) == ("added", "new", "problem")
+    assert [(x["name"], x["state"]) for x in inside.get("/api/inbox").json()] == [("b.bin", "problem")]
     assert any("1 item in the inbox" in w for w in inside.get("/api/home").json()["warnings"])
-    inside.delete(f"/api/artifact/{a['artifact_id']}")
-    assert inside.get("/api/inbox").json()[0]["status"] == "deleted"
 
 
 def test_files_are_added_while_the_agent_is_paused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -156,16 +201,17 @@ def test_files_are_added_while_the_agent_is_paused(tmp_path: Path, monkeypatch: 
         assert app.state.services.db.one("SELECT 1 FROM artifact")
 
 
-def test_files_an_earlier_version_added_are_listed_with_their_artifact(inside: TestClient) -> None:  # noqa: F811
-    s = inside.app.state.services  # type: ignore[attr-defined]
-    s.inbox.folder.mkdir()
-    for name in ("kept.txt", "gone.txt"):
-        path = s.inbox.folder / name
+@pytest.mark.parametrize("version", ["3.12", "3.14"])
+def test_files_an_earlier_version_left_behind_are_cleared(world: World, version: str) -> None:
+    with world.db.change("app", "artifact", "Added kept.txt from the inbox") as c:
+        kept, _ = world.library.add(c, b"kept.txt", "kept", source="Inbox")
+    for name, artifact in (("kept.txt", kept), ("gone.txt", None)):
+        path = world.inbox / name
         path.write_text(name)
-        s.db.set(f"inbox:{name}", [path.stat().st_size, path.stat().st_mtime_ns])
-    with s.db.change("app", "artifact", "Added kept.txt from the inbox") as c:
-        kept, _ = s.library.add(c, b"kept.txt", "kept", source="Inbox")
-    for _ in range(3):
-        assert s.inbox.look() == 0
-    assert [(x["name"], x["state"], x["artifact_id"], x["status"]) for x in inside.get("/api/inbox").json()] == [
-        ("gone.txt", "added", None, "deleted"), ("kept.txt", "added", kept, "new")]
+        stamp = [path.stat().st_size, path.stat().st_mtime_ns]
+        world.db.set(f"inbox:{name}", stamp if version == "3.12" else {
+            "stamp": stamp, "artifact": artifact, "problem": "", "again": False})
+    files = bring(world)
+    assert [x.name for x in world.inbox.iterdir()] == ["gone.txt"]  # the only copy, as its artifact was deleted
+    assert files["gone.txt"].state == "deleted" and len(artifacts(world)) == 1
+    assert world.db.one("SELECT 1 FROM event WHERE message LIKE 'Removed kept.txt%' AND artifact_id = ?", kept)
