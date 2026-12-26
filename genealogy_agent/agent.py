@@ -16,7 +16,7 @@ from typing import Any
 from urllib.parse import quote, quote_plus
 from zoneinfo import ZoneInfo
 
-from . import advice, court, leads, proposals, questions, siblings, strategy
+from . import advice, court, digest, leads, proposals, questions, siblings, strategy
 from .actions import ActionLog
 from .artifacts import PAGES_PER_READ, ArtifactError, Library
 from .backup import Backups
@@ -194,6 +194,7 @@ class Agent:
             try:
                 if name == "evidence":
                     self._daily_backup()
+                    self._weekly_summary()
                 if self.db.get("paused", False):
                     self._doing("Paused", idle=True)
                     pause = 30
@@ -239,6 +240,10 @@ class Agent:
             return
         self.backups.run("daily")
         self.db.set("last_backup", self.clock().isoformat())
+
+    def _weekly_summary(self) -> None:
+        if digest.make(self.db, self.clock(), self.settings.get().timezone):
+            self.db.log("agent", "summary", "Summed up last week. The summary is on the Results page.")
 
     def _doing(self, text: str, person_id: int | None = None, *, idle: bool = False) -> None:
         name = self._here.name

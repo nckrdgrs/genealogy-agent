@@ -264,6 +264,11 @@ _SETBACKS = """
 CREATE TABLE setback (item TEXT PRIMARY KEY, tries INTEGER NOT NULL, until TEXT NOT NULL);
 """
 
+_DIGESTS = """
+-- One summary for each week, by the Monday it began on.
+CREATE TABLE digest (week TEXT PRIMARY KEY, data TEXT NOT NULL, made_at TEXT NOT NULL);
+"""
+
 
 def _statements(script: str) -> list[str]:
     """Split a script, because executescript would commit the transaction half way."""
@@ -379,4 +384,4 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (2, _court), (3, _follow), (4, _siblings), (5, _appeals), (6, _living), (7, _kin),
     (8, _ocr), (9, _review), (10, _advice), (11, _questions),
     (12, _case_reviews),
-    (13, _runs(_COSTS)), (14, _runs(_SETBACKS))]
+    (13, _runs(_COSTS)), (14, _runs(_SETBACKS)), (15, _runs(_DIGESTS))]

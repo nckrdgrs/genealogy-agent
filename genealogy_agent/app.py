@@ -33,6 +33,7 @@ from . import (
     conflicts,
     costs,
     deductions,
+    digest,
     gedcom,
     modeltest,
     proposals,
@@ -522,7 +523,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             "tree": dict(current) if (current := tree.active(db)) else None,
             "activity": {**s.agent.activity, "person": person_name(s.agent.activity["person_id"])},
             "paused": db.get("paused", False), "blockers": list(s.agent.blockers.values()), "warnings": warnings,
-            "alarms": s.agent.alarms(),
+            "alarms": s.agent.alarms(), "digest": next(iter(digest.recent(db, 1)), None),
             "slots": {k: sum(x.state == k for x in found) for k in ("proven", "unproven", "missing")},
             "total": len(found), "chart": pedigree(config.generations),
             "waiting": {
@@ -1928,7 +1929,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     @app.get("/api/results", dependencies=private)
     def results() -> dict[str, Any]:
         """How well the agent does its work."""
-        return {"benchmark": s.benchmark.status(), "track": track.summary(db),
+        return {"digests": digest.recent(db), "benchmark": s.benchmark.status(), "track": track.summary(db),
                 "costs": costs.summary(db, {c.id: c.name for c in s.registry.connectors.values()})}
 
     @app.post("/api/benchmark/{family}", dependencies=private)

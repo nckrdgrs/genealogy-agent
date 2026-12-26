@@ -21,9 +21,22 @@ export async function results() {
   };
   show(data.benchmark);
   return [heading("Results", { about: h("p", {}, "How often the agent is right, how your decisions compare with the judge’s, and what each proven link costs.") }),
+    data.digests.length ? h("section", { class: "block" }, h("h2", {}, "Week by week"), weekly(data.digests[0]),
+      data.digests.length > 1 ? h("details", {}, h("summary", {}, plural(data.digests.length - 1, "earlier week")), data.digests.slice(1).map(weekly)) : null) : null,
     h("section", { class: "block" }, h("h2", {}, "Benchmark"), h("p", {}, "Hides parents that are already known and lets a separate agent look for them, from the first search to the last ruling. Run it again after changing a model to see whether the change helped."), benchmark),
     h("section", { class: "block" }, h("h2", {}, "Your decisions and the judge’s"), judged(data.track)),
     h("section", { class: "block" }, h("h2", {}, "Cost of a proven link"), spent(data.costs))];
+}
+
+// What a week brought, written by the agent on the Monday after it.
+export function weekly(d) {
+  const began = new Date(d.week + "T12:00"), day = (x) => x.toLocaleDateString(undefined, { day: "numeric", month: "long" });
+  const people = (list, count, text) => h("ul", { class: "list" }, list.map((x) => h("li", {}, h("a", { href: `#/case/${x.person_id}` }, x.name), text(x))), count > list.length ? h("li", { class: "soft" }, `And ${count - list.length} more.`) : null);
+  return h("section", { class: "sheet" }, h("h3", {}, `${day(began)} to ${day(new Date(began.getTime() + 6 * 864e5))}`),
+    h("p", {}, `${plural(d.done.searches, "search", "searches")}, ${plural(d.done.records, "artifact")} found, ${plural(d.done.readings, "deposition")}, ${plural(d.done.rulings, "ruling")} and ${plural(d.done.ruled_out, "wrong match", "wrong matches")} ruled out. ${plural(d.requests, "model request")}, $${d.dollars.toFixed(2)}.`),
+    d.proven_count ? [h("p", {}, h("strong", {}, `Parents justified for ${plural(d.proven_count, "person", "people")}`)), people(d.proven, d.proven_count, (x) => `: ${x.parents}`)] : h("p", { class: "soft" }, "No parents were justified."),
+    d.stuck_count ? h("details", {}, h("summary", {}, `${plural(d.stuck_count, "line")} stuck`), people(d.stuck, d.stuck_count, (x) => h("div", { class: "soft small" }, x.why))) : null,
+    d.waiting.claims || d.waiting.searches ? h("p", {}, `Waiting for you when this was written: ${plural(d.waiting.claims, "claim")} and ${plural(d.waiting.searches, "prepared search", "prepared searches")}.`) : null);
 }
 
 function oneBenchmark(family, b, status, show) {

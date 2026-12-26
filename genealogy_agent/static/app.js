@@ -170,6 +170,7 @@ async function home() {
         h("p", { class: "soft small gap" }, `Of ${d.total} places, ${d.slots.proven} justified, ${d.slots.unproven} not yet justified and ${d.slots.missing} unknown.`)) : "",
       h("section", {}, h("h2", {}, "Last 7 days"), h("dl", { class: "tally" }, [["Searches", d.week.searches], ["Artifacts discovered", d.week.records], ["Depositions", d.week.readings], ["Wrong matches ruled out", d.week.ruled_out],
         ["Rulings", d.week.rulings], ["Approved by you", d.week.approved]].map(([name, n]) => h("div", {}, h("dt", {}, name), h("dd", {}, n)))),
+      d.digest ? h("p", { class: "gap" }, d.digest.proven_count ? `Last week the parents of ${plural(d.digest.proven_count, "person", "people")} were justified. ` : "Last week no parents were justified. ", h("a", { href: "#/results" }, "Read the weekly summary")) : null,
       h("p", { class: "soft small gap" }, `Hosted models this month: $${d.spent.toFixed(2)}` + (d.limit ? ` of $${d.limit.toFixed(2)}` : ", no limit set"))));
     latest.replaceChildren(h("div", { class: "row between" }, h("h2", {}, "Latest"), h("a", { class: "small", href: "#/trail" }, "Open the research trail")),
       d.recent.length ? h("ul", { class: "list" }, d.recent.slice(0, 5).map((e) => h("li", { class: "row between nowrap" }, h("span", {}, e.message), h("span", { class: "soft small keep" }, when(e.at)))))
