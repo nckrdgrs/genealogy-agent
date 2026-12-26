@@ -13,9 +13,9 @@
 Build every item of the improvement list that came with the evaluation of version 3.18.0: measure the loop, keep it running well, and make it search, read and reason better. Steps carry the item's number on that list.
 
 **Done when:**
-- [ ] Each of the 34 items has a commit of its own, with tests
-- [ ] The full test suite and ruff pass, and a database made by 3.18.0 opens and keeps its undo history
-- [ ] The app runs with no model, one model, or a model for every job, and none of the new settings is required
+- [x] Each of the 34 items has a commit of its own, with tests
+- [x] The full test suite and ruff pass, and a database made by 3.18.0 opens and keeps its undo history
+- [x] The app runs with no model, one model, or a model for every job, and none of the new settings is required
 
 **Out of scope:**
 - Running the benchmark with a real model, which needs the user's endpoint
