@@ -39,7 +39,7 @@ function inbox(files) {
     waiting.length ? h("p", { class: "soft" }, `${plural(waiting.length, "file")} arriving.`) : null,
     added.length ? h("details", {}, h("summary", {}, `${plural(added.length, "file")} added`), h("ul", { class: "list" }, added.map((f) => h("li", { class: "row between" },
       f.status === "deleted" ? h("span", {}, f.name) : h("a", { href: `#/artifacts/item/${f.artifact_id}` }, f.name),
-      f.status === "deleted" ? h("span", { class: "tag" }, "Deleted here since") : h("span", { class: `tag ${DOC[f.status][1]}` }, DOC[f.status][0]))))) : null);
+      f.status === "deleted" ? h("span", { class: "tag" }, "No longer in the app") : h("span", { class: `tag ${DOC[f.status][1]}` }, DOC[f.status][0]))))) : null);
 }
 
 async function artifact(id) {

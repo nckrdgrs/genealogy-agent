@@ -1086,7 +1086,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         """What became of each file now in the inbox folder. An artifact deleted since then is marked so."""
         kept = {r["id"]: r["status"] for r in db.all("SELECT id, status FROM artifact")}
         return [{"name": x.name, "state": x.state, "problem": x.problem, "artifact_id": x.artifact_id,
-                 "status": kept.get(x.artifact_id, "deleted") if x.artifact_id else ""} for x in s.inbox.files]
+                 "status": kept.get(x.artifact_id, "deleted") if x.state == "added" else ""} for x in s.inbox.files]
 
     @app.post("/api/artifacts", dependencies=private)
     def upload(files: Annotated[list[UploadFile], File()], source: Annotated[str, Form()] = "Uploaded by you",

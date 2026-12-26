@@ -154,3 +154,18 @@ def test_files_are_added_while_the_agent_is_paused(tmp_path: Path, monkeypatch: 
         while not app.state.services.db.one("SELECT 1 FROM artifact") and time.monotonic() < deadline:
             time.sleep(0.05)
         assert app.state.services.db.one("SELECT 1 FROM artifact")
+
+
+def test_files_an_earlier_version_added_are_listed_with_their_artifact(inside: TestClient) -> None:  # noqa: F811
+    s = inside.app.state.services  # type: ignore[attr-defined]
+    s.inbox.folder.mkdir()
+    for name in ("kept.txt", "gone.txt"):
+        path = s.inbox.folder / name
+        path.write_text(name)
+        s.db.set(f"inbox:{name}", [path.stat().st_size, path.stat().st_mtime_ns])
+    with s.db.change("app", "artifact", "Added kept.txt from the inbox") as c:
+        kept, _ = s.library.add(c, b"kept.txt", "kept", source="Inbox")
+    for _ in range(3):
+        assert s.inbox.look() == 0
+    assert [(x["name"], x["state"], x["artifact_id"], x["status"]) for x in inside.get("/api/inbox").json()] == [
+        ("gone.txt", "added", None, "deleted"), ("kept.txt", "added", kept, "new")]
