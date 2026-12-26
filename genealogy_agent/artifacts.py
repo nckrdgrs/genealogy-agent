@@ -28,6 +28,7 @@ MAX_PAGES = 200
 MAX_TEXT = 60_000
 PAGES_PER_READ = 3
 SKIM_SIDE = 1100
+BAND_SIDE = 4000
 THUMB_SIDE = 360
 MODEL_SIDE = 2400  # long side sent to a model; enough for census handwriting
 Image.MAX_IMAGE_PIXELS = 250_000_000
@@ -178,6 +179,15 @@ class Library:
     def small_image(self, doc: Any, page: int) -> bytes:
         """A page just large enough to make out the names on it."""
         return self._render(doc, page, SKIM_SIDE)
+
+    def band(self, doc: Any, page: int, centre: float) -> bytes:
+        """An enlarged strip across a page, a quarter of it tall, around a place given from 0 at the top to 1."""
+        with Image.open(io.BytesIO(self._render(doc, page, BAND_SIDE))) as image:
+            half = image.height // 8
+            middle = min(max(int(centre * image.height), half), image.height - half)
+            out = io.BytesIO()
+            image.crop((0, middle - half, image.width, middle + half)).save(out, "JPEG", quality=92)
+        return out.getvalue()
 
     def page_texts(self, doc: Any) -> list[str]:
         """The text inside a PDF, page by page. Empty for scans and for anything else."""

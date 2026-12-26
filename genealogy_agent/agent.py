@@ -12,11 +12,12 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Hashable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any
 from urllib.parse import quote, quote_plus
 from zoneinfo import ZoneInfo
 
-from . import advice, court, coverage, digest, leads, proposals, questions, siblings, skim, spellings, strategy
+from . import advice, court, coverage, digest, leads, look, proposals, questions, siblings, skim, spellings, strategy
 from .actions import ActionLog
 from .artifacts import PAGES_PER_READ, ArtifactError, Library
 from .backup import Backups
@@ -282,16 +283,16 @@ class Agent:
 
     def _evidence_stages(self) -> list[Callable[[], bool]]:
         # What has been read is used before more is read, so that every deposition counts at once.
-        stages = [self._compare_one, self._interrogate_one, self._rule_one, self._advise_one, self._answer_one,
-                  self._screen_leads]
+        stages = [self._look_one, self._compare_one, self._interrogate_one, self._rule_one, self._advise_one,
+                  self._answer_one, self._screen_leads]
         # A large pile of records must not hold up everything else.
-        stages.insert(1 if self._reads < READS_IN_A_ROW else len(stages), self._read_one)
+        stages.insert(2 if self._reads < READS_IN_A_ROW else len(stages), self._read_one)
         return stages
 
     def _step(self, stages: list[Callable[[], bool]]) -> bool:
         for stage in stages:
             if self._attempt(stage):
-                if stage != self._compare_one:
+                if stage not in (self._compare_one, self._look_one):
                     self._reads = self._reads + 1 if stage == self._read_one else 0
                 return True
         if not slots(self.db, 1):
@@ -542,6 +543,37 @@ class Agent:
         with self.db.tx() as conn:
             conn.execute(f"UPDATE artifact SET {', '.join(f'{k} = ?' for k in values)} WHERE id = ?",
                          (*values.values(), doc_id))
+
+    def _look_one(self) -> bool:
+        """Look again at what a reader was unsure of. It comes first, so that a name is right when compared."""
+        for r in look.waiting(self.db):
+            item = "look", r["id"]
+            doc = self.db.one("SELECT * FROM artifact WHERE id = ?", r["artifact_id"])
+            private = bool(doc["mentions_living"])
+            if self.health.resting(item) or not self._model_ready("read", private):
+                continue
+            self._here.item = item
+
+            def ask(asked: str, images: list[bytes], doc: Any = doc, item: Any = item,
+                    private: bool = private) -> dict[str, Any]:
+                self._doing(f"Looking again at {doc['title']}")
+                self._check("read", private)
+                by = self._endpoint("read", private)
+                with self.actions.run("Deposition", f"Look again at {doc['title']}", artifact_id=doc["id"]):
+                    return self._consult(by, item, lambda: self.model.ask(
+                        "read", look.SYSTEM, asked, images, private=private, endpoint_id=by))
+
+            try:
+                if look.run(self.db, r, doc["title"], partial(self.library.band, doc), ask):
+                    return True
+            except (Later, NotAvailable):
+                continue
+            except ModelError:
+                self.health.set_aside(item)
+                if self.health.tries(item) >= MAX_ATTEMPTS:
+                    with self.db.tx() as conn:
+                        conn.execute("UPDATE reading SET looks = 'failed' WHERE id = ?", (r["id"],))
+        return False
 
     # Comparing ----------------------------------------------------------------------
 

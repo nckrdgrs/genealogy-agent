@@ -284,6 +284,13 @@ _ORDER = """
 ALTER TABLE artifact ADD COLUMN page_order TEXT NOT NULL DEFAULT '';
 """
 
+_LOOKS = """
+-- Where on the page the reader found each person, and what came of a second look. Empty means nobody looked again.
+ALTER TABLE record_person ADD COLUMN at TEXT NOT NULL DEFAULT '';
+ALTER TABLE reading ADD COLUMN looks TEXT NOT NULL DEFAULT '';
+UPDATE reading SET looks = 'read before the app could look again';
+"""
+
 
 def _statements(script: str) -> list[str]:
     """Split a script, because executescript would commit the transaction half way."""
@@ -400,4 +407,4 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (8, _ocr), (9, _review), (10, _advice), (11, _questions),
     (12, _case_reviews),
     (13, _runs(_COSTS)), (14, _runs(_SETBACKS)), (15, _runs(_DIGESTS)),
-    (16, _runs(_PAGES)), (17, _runs(_SCREEN)), (18, _runs(_ORDER))]
+    (16, _runs(_PAGES)), (17, _runs(_SCREEN)), (18, _runs(_ORDER)), (19, _runs(_LOOKS))]

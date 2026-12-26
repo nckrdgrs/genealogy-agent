@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from .artifacts import Library
 from .db import insert, now
 from .llm import Model, ModelError
+from .look import UNSURE
 from .names import fold, same_name, split_full, words
 
 RECORD_TYPES = ("birth", "baptism", "marriage", "death", "burial", "obituary", "census", "probate", "military",
@@ -40,7 +41,8 @@ PROMPT = (
   "people": [
     {"id": "p1", "given": "", "surname": "", "sex": "M, F or empty", "age": "as written",
      "birth_date": "", "birth_place": "", "death_date": "", "death_place": "", "residence": "",
-     "occupation": "", "quote": "the exact words from your transcription that name this person"}
+     "occupation": "", "quote": "the exact words from your transcription that name this person",
+     "at": "for an image: its number, a colon and how far down the page in percent, such as 1:40"}
   ],
   "relations": [
     {"a": "p2", "type": "parent_of", "b": "p1", "stated": true,
@@ -168,6 +170,7 @@ class ReadPerson(_Loose):
     residence: str = ""
     occupation: str = ""
     quote: str = ""
+    at: str = ""  # where on the page, such as 1:40 for 40 percent down the first image
     was: str = ""  # when correcting a reading, the stored person this one was
 
     @field_validator("sex")
@@ -240,7 +243,7 @@ def flags(person: ReadPerson, transcription: str) -> list[str]:
         if numbers and not all(re.search(rf"(?<!\d){n}(?!\d)", transcription) for n in numbers):
             result.append(f"The {label} is not in the transcription.")
     if any("[?]" in v for v in (person.given, person.surname, person.birth_date, person.age)):
-        result.append("The reader was unsure of part of this.")
+        result.append(UNSURE)
     return result
 
 
