@@ -11,6 +11,7 @@ import json
 from dataclasses import replace
 from typing import Any
 
+from . import coverage
 from .court import RECORDS, Wanted, read_leads
 from .db import Database, now
 from .names import fold, full, same_name
@@ -34,6 +35,9 @@ Parents claimed so far, not yet proven:
 
 Searches already made:
 {searches}
+
+Which records exist where they lived:
+{exist}
 
 Records that turned out to be about someone else:
 {ruled_out}
@@ -91,6 +95,7 @@ def prompt(db: Database, person: Known, facts: list[str]) -> tuple[str, bool]:
     private |= any(r["mentions_living"] for r in ruled_out)
     return PROMPT.format(
         name=person.name, facts="\n".join(f"- {x}" for x in facts), claims="\n".join(claims) or "- none",
+        exist="\n".join(f"- {x}" for x in coverage.told(person.places)) or "- not known",
         searches="\n".join(searches) or "- none by the agent itself",
         ruled_out="\n".join(f"- {r['title']}: {r['detail'][:200]}" for r in ruled_out) or "- none"), private
 

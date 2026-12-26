@@ -16,7 +16,7 @@ from typing import Any
 from urllib.parse import quote, quote_plus
 from zoneinfo import ZoneInfo
 
-from . import advice, court, digest, leads, proposals, questions, siblings, strategy
+from . import advice, court, coverage, digest, leads, proposals, questions, siblings, strategy
 from .actions import ActionLog
 from .artifacts import PAGES_PER_READ, ArtifactError, Library
 from .backup import Backups
@@ -1348,12 +1348,13 @@ class Agent:
         return self._cleared(person, strategy.suggested(self.db, person))
 
     def _cleared(self, person: Known, wanted: list[Wanted]) -> list[Wanted]:
-        """Leave out parents who may be living, unless the user cleared them."""
+        """Leave out parents who may be living, unless the user cleared them, and records that never existed."""
         born = person.birth_year or person.birth_guess
         old = born is not None and born <= self.clock().year - LIVING_SPAN + 15  # a parent is 15 years older or more
         links = parents(self.db, person.id)
-        return [w for w in wanted if w.who == "person" or old
-                or (w.who in links and not off_limits(self.db, links[w.who]["parent_id"]))]
+        cleared = [w for w in wanted if w.who == "person" or old
+                   or (w.who in links and not off_limits(self.db, links[w.who]["parent_id"]))]
+        return coverage.possible(cleared, person.places)
 
     def _ask_for(self, person: Known, wanted: list[Wanted], asked: dict[tuple[str, str], str], why: str,
                  for_judge: bool) -> Ask | None:
