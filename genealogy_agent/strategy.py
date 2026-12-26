@@ -16,10 +16,13 @@ from .court import RECORDS, Wanted, read_leads
 from .db import Database, now
 from .names import fold, full, same_name
 from .proposals import filed_under, named, names
+from .reading import details_of, told
 from .tree import Known
 
 MOST = 6  # searches taken from one review
 MOST_THEORIES = 3
+MOST_DETAILS = 40  # put before the reviewer
+DETAILS_EACH = 12  # from one record
 MOST_SPELLINGS = 2  # other names of the person to run the usual searches under
 
 SYSTEM = """You plan the research in a genealogy case that has run dry. You are given what is known and what was \
@@ -43,6 +46,9 @@ Which records exist where they lived:
 Records that turned out to be about someone else:
 {ruled_out}
 
+What else the family's records say:
+{details}
+
 People who keep turning up in the family's records without being named as family, who may be kin or friends:
 {circle}
 
@@ -50,8 +56,9 @@ The theories you worked with so far:
 {theories}
 
 Keep up to three theories about who the parents were or where the proof may be. Test the earlier ones against what \
-has been found since: keep, change or drop them. Then think about why these searches may \
-have missed the right record: a spelling a clerk or a scanning program would \
+has been found since: keep, change or drop them. Look also for what the other details give away: a church, an \
+employer, a lodge, a regiment, a ship or a land deed each left records of its own. Then think about why these \
+searches may have missed the right record: a spelling a clerk or a scanning program would \
 have used, a short form of the first name, the years or the state searched, or a kind of record nobody has looked for. \
 Then suggest up to six searches that were not made yet, most promising first.
 
@@ -73,6 +80,22 @@ state, all worked out from the above. Leave them out if the above does not say. 
 sensible is left to try.""".replace("RECORD_KINDS", ", ".join(RECORDS))
 
 
+def _details(db: Database, person_id: int) -> tuple[list[str], bool]:
+    """What else the family's records say, for the reviewer, and whether any of it may be about someone living."""
+    lines, private = [], False
+    for reading_id in circle.family_records(db, person_id):
+        a = db.one("SELECT a.title, a.ai_allowed, a.mentions_living FROM reading r JOIN artifact a ON "
+                   "a.id = r.artifact_id WHERE r.id = ?", reading_id)
+        found = [d for d in details_of(db.conn, reading_id) if d["quote_ok"] and d["type"] != "reference"]
+        if not a["ai_allowed"] or not found:
+            continue
+        people = {r["id"]: full(r["given"], r["surname"]) for r in db.all(
+            "SELECT id, given, surname FROM record_person WHERE reading_id = ?", reading_id)}
+        lines += [f"{x[:240]} [{a['title'][:80]}]" for x in told(found[:DETAILS_EACH], people)]
+        private |= bool(a["mentions_living"])
+    return lines[:MOST_DETAILS], private
+
+
 def _claims(db: Database, person_id: int) -> list[Any]:
     return db.all("SELECT * FROM proposal WHERE child_id = ? AND status IN ('pending', 'approved') ORDER BY id",
                   person_id)
@@ -80,10 +103,11 @@ def _claims(db: Database, person_id: int) -> list[Any]:
 
 def basis(db: Database, person: Known) -> str:
     """A fingerprint of what is known. A case is reviewed again only once this changes."""
-    told = [person.names, person.birth, person.death, person.places, person.spouses, person.children]
+    known = [person.names, person.birth, person.death, person.places, person.spouses, person.children]
     evidence = [r[0] for r in db.all("SELECT e.id FROM evidence e JOIN proposal p ON p.id = e.proposal_id WHERE "
                                      "p.child_id = ? AND p.status != 'withdrawn' ORDER BY e.id", person.id)]
-    return hashlib.sha256(json.dumps([told, evidence]).encode()).hexdigest()
+    more = _details(db, person.id)[0]  # left out when there are none, as in cases reviewed before there were details
+    return hashlib.sha256(json.dumps([known, evidence, *([more] if more else [])]).encode()).hexdigest()
 
 
 def outdated(db: Database, person: Known) -> bool:
@@ -118,8 +142,10 @@ def prompt(db: Database, person: Known, facts: list[str]) -> tuple[str, bool]:
                 f"{x['against'] or 'nothing'}. To be tested by: {x['next'] or 'nothing named'}"
                 for x in (earlier["theories"] if earlier else [])]
     around, theirs = circle.told(db, person)
-    private |= theirs
+    more, about_living = _details(db, person.id)
+    private |= theirs or about_living
     return PROMPT.format(
+        details="\n".join(f"- {x}" for x in more) or "- nothing else",
         circle="\n".join(f"- {x}" for x in around) or "- none",
         theories="\n".join(theories) or "- none yet",
         name=person.name, facts="\n".join(f"- {x}" for x in facts), claims="\n".join(claims) or "- none",

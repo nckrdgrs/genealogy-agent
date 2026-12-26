@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import Any
 from urllib.parse import urldefrag, urlsplit
 
-from ..artifacts import passages
+from ..artifacts import WHOLE_PAGE, passages
 from ..court import Wanted
 from ..names import fold, full, search_forms
 from ..tree import Known
@@ -144,7 +144,7 @@ class WebSearch(Connector):
         if self.barred(page.url):
             return None
         names = person.names + [(g, s) for g, s in lead.data.get("names", [])]
-        near = passages(page.text, names)
+        near = passages(page.text, names, whole=WHOLE_PAGE)
         if not near:
             raise SourceError("The person is not named on this page.", permanent=True)
         return Found(lead.title, page.url, text=f"{lead.title}\n{page.url}\n\n{near}")

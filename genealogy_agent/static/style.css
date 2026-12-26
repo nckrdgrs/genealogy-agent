@@ -398,6 +398,9 @@ mark { background: var(--mark); color: inherit; border-radius: 2px; }
 .relation select { width: auto; }
 /* A long form keeps its button in sight. */
 .compare .form-end { position: sticky; bottom: 0; background: var(--bg); border-top: 1px solid var(--line); padding: .8rem 0; }
+.detail { border-top: 1px solid var(--line); padding: .45rem 0; }
+.detail > summary { cursor: pointer; overflow-wrap: anywhere; }
+.detail[open] > summary { margin-bottom: .6rem; }
 .person-box { border-top: 1px solid var(--line); padding: .9rem 0; }
 table { border-collapse: collapse; width: 100%; }
 .scroll { overflow-x: auto; }

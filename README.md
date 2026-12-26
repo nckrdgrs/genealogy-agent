@@ -86,6 +86,12 @@ When a person's own records do not name the parents, the agent also looks for th
 
 **Where it looks.** Sources that delivered for people of about the same place and time come first, and those that keep finding nothing come last. The agent knows roughly when each US state began recording births and deaths, so for earlier years it looks for a baptism or a burial instead. It knows that West Virginia was Virginia until 1863, that Danzig is now Gdańsk, and other such changes. A spelling of the surname that a good record used is searched for as well, and a search that gives a full page of results is followed to the next page, up to three. Lines with a probable claim get every other turn, because one more record may settle them.
 
+**Everything in a document is taken down,** not only what concerns the family. Names, dates and relationships have fields of their own. All else becomes a detail: burials, causes of death, churches, employers, regiments, land, ships, certificate numbers, and what a page says of places and events. A detail may be about someone the record names or about nobody. Each page is asked about by itself, and long text in parts. The app then looks for lines nothing was taken from and asks the model about those once more, so a document takes one or two requests a page. In a PDF, the text and ruled tables stored in the file are used beside the picture of the page. On a full newspaper page, items that name nobody, such as advertisements, give only their headline.
+
+Details are used in the research. Those that are facts, such as a burial or a residence, come with a claim or can be added to a person's page from the artifact. The review of a case that has run dry sees the rest, because a lodge or a regiment left records too.
+
+Records read before version 3.23 were not read this way. The Artifacts page says how many there are and what reading them again would cost, and waits for you. It only adds: corrections, claims and rulings stay.
+
 **How it reads.** The reader is told what to mind in each kind of record, such as the ditto marks of a census. A file of seven pages or more is leafed through first, in its own text or with the small model, so that the pages naming the family are read before the rest. All pages are read in the end. Words the reader was unsure of are read again from an enlarged part of the page, and so are the names and dates that OCR read differently, if you use it. The first reading is kept in a note beside the new one. When you correct a deposition, the app remembers which letters were confused and tells the reader next time. It keeps no names, and nothing from records about living people.
 
 **Women are searched for under their married name first,** then under their maiden name. The married name comes from the husband in the tree, the latest one if there were several. Censuses of children at home and Dutch, Belgian and Italian registers list women by their maiden name, so only that is used there. For a search you run yourself, the maiden name is prepared once you report that the married name found nothing.
@@ -318,6 +324,8 @@ The backups sit on the same disk as the app, so **copy `data/backups` and `secre
 **From version 3.2 to 3.3:** the database changes format at the first start, after a backup. Version 3.2 cannot open it afterwards, so going back needs your copy of `data`.
 
 **From version 3.5 to 3.6:** the database changes format at the first start, after a backup. Version 3.5 cannot open it afterwards, so going back needs your copy of `data`.
+
+**To version 3.23:** the database changes format at the first start, after a backup. Earlier versions cannot open it afterwards, so going back needs your copy of `data`.
 
 **To version 3.8 or 3.9:** the database changes format at the first start, after a backup. Earlier versions cannot open it afterwards, so going back needs your copy of `data`.
 

@@ -12,21 +12,28 @@ from __future__ import annotations
 
 import hashlib
 import io
+import logging
 import os
 import re
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import pdfplumber
 import pypdfium2 as pdfium
 from PIL import Image, ImageOps
 
 from .db import Change, Database, now
 
+log = logging.getLogger(__name__)
+logging.getLogger("pdfminer").setLevel(logging.ERROR)  # it warns about every odd font
+
 MAX_BYTES = 60 * 1024 * 1024
 MAX_PAGES = 200
 MAX_TEXT = 60_000
-PAGES_PER_READ = 3
+WHOLE_PAGE = 12_000  # bytes of a web page the agent found that are kept complete
+CHOSEN_PAGE = 50_000  # and of one the user chose
+PAGES_PER_READ = 3  # kept together as one reading, though each page is asked about by itself
 SKIM_SIDE = 1100
 BAND_SIDE = 4000
 THUMB_SIDE = 360
@@ -189,12 +196,39 @@ class Library:
             image.crop((0, middle - half, image.width, middle + half)).save(out, "JPEG", quality=92)
         return out.getvalue()
 
+    def strip(self, doc: Any, page: int, top: float, bottom: float) -> bytes:
+        """The part of a page between two heights, from 0 at the top to 1, larger than on the image of the page."""
+        with Image.open(io.BytesIO(self._render(doc, page, BAND_SIDE))) as image:
+            part = image.crop((0, int(top * image.height), image.width, max(int(bottom * image.height), 1)))
+            part.thumbnail((MODEL_SIDE, MODEL_SIDE))
+            out = io.BytesIO()
+            part.save(out, "JPEG", quality=90)
+        return out.getvalue()
+
     def page_texts(self, doc: Any) -> list[str]:
         """The text inside a PDF, page by page. Empty for scans and for anything else."""
         if doc["mime"] != "application/pdf":
             return []
         with pdfium.PdfDocument(self.folder / doc["file"]) as pdf:
             return [pdf[n].get_textpage().get_text_bounded() for n in range(len(pdf))]
+
+    def page_text(self, doc: Any, page: int) -> tuple[str, str, bool]:
+        """The text stored in a PDF for one page, its ruled tables, and whether that text is the page itself.
+
+        It is not when the page is a scan, where the text is only what some program made of the picture.
+        """
+        if doc["mime"] != "application/pdf":
+            return "", "", False
+        path = self.folder / doc["file"]
+        with pdfium.PdfDocument(path) as pdf:
+            p = pdf[page - 1]
+            text = p.get_textpage().get_text_bounded().replace("\r\n", "\n").replace("\r", "\n").strip()
+            if len(text) < 40 or sum(c.isalnum() or c.isspace() for c in text) < 0.6 * len(text) or "\ufffd" in text:
+                return "", "", False
+            width, height = p.get_size()
+            pictures = [o.get_bounds() for o in p.get_objects(filter=[pdfium.raw.FPDF_PAGEOBJ_IMAGE])]
+        drawn = all((r - x) * (t - b) < 0.4 * width * height for x, b, r, t in pictures)
+        return text, _tables(path, page) if drawn else "", drawn
 
     def _render(self, doc: Any, page: int, side: int) -> bytes:
         path, mime = self.folder / doc["file"], doc["mime"]
@@ -219,8 +253,24 @@ class Library:
         return out.getvalue()
 
 
-def passages(text: str, names: list[tuple[str, str]], *, around: int = 1500, limit: int = 9000) -> str:
-    """The parts of a long page or book near a name, so a model is not sent the whole thing."""
+def _tables(path: Path, page: int) -> str:
+    """The ruled tables of a PDF page, one row to a line. Unlike the plain text, they keep the cells left empty."""
+    try:
+        with pdfplumber.open(path, pages=[page]) as pdf:
+            found = pdf.pages[0].extract_tables()
+    except Exception as exc:  # it raises all kinds of errors on odd files, and the text and the image are enough
+        log.info("No tables could be read from page %s of %s: %s", page, path.name, exc)
+        return ""
+    return "\n\n".join("\n".join(" | ".join(" ".join((cell or "").split()) for cell in row) for row in table)
+                       for table in found if len(table) > 1 and len(table[0]) > 1)
+
+
+def passages(text: str, names: list[tuple[str, str]], *, around: int = 1500, limit: int = 9000,
+             whole: int = 0) -> str:
+    """The parts of a long page or book near a name, so a model is not sent the whole thing.
+
+    A page of up to ``whole`` characters that has the name is given complete.
+    """
     patterns = []
     for given, surname in names:
         if given.split() and surname:
@@ -228,6 +278,8 @@ def passages(text: str, names: list[tuple[str, str]], *, around: int = 1500, lim
             patterns.append(rf"\b{first}\b[^;,]{{0,25}}\s+{last}\b|\b{last},?\s+{first}\b")
     if not patterns:
         return ""
+    if len(text.encode()) <= whole:
+        return text if re.search("|".join(patterns), text, re.I) else ""
     spans: list[list[int]] = []
     for m in re.finditer("|".join(patterns), text, re.I):
         start, end = max(0, m.start() - around), min(len(text), m.end() + around)

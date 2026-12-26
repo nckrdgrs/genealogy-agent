@@ -38,6 +38,7 @@ from . import (
     costs,
     deductions,
     digest,
+    extraction,
     gedcom,
     modeltest,
     proposals,
@@ -50,7 +51,7 @@ from . import (
 )
 from .actions import ActionLog
 from .agent import Agent
-from .artifacts import MAX_BYTES, ArtifactError, Library, passages
+from .artifacts import CHOSEN_PAGE, MAX_BYTES, ArtifactError, Library, passages
 from .backup import Backups
 from .benchmark import Benchmark
 from .connectors import Registry, rank
@@ -68,7 +69,7 @@ from .ocr import notes as ocr_notes
 from .ocrmodels import MODELS as OCR_MODELS
 from .pasted import MAX_PASTE, Draft, PasteError, read_page
 from .printed import read_print
-from .reading import RELATIONS, Reading, save
+from .reading import RELATIONS, Reading, details_of, save
 from .settings import JOBS, ROLES, Secrets, SettingsFile, looks_local
 
 HERE = Path(str(files("genealogy_agent")))
@@ -1351,7 +1352,8 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             named = {p.id: full(p.given, p.surname) for p in r.people}
             r.transcription = "\n".join(
                 [f"{r.record_type}, {r.record_date}, {r.record_place}"] + list(named.values())
-                + [f"{named.get(x.a)} {x.type.replace('_', ' ')} {named.get(x.b)}" for x in r.relations])
+                + [f"{named.get(x.a)} {x.type.replace('_', ' ')} {named.get(x.b)}" for x in r.relations]
+                + [": ".join(y for y in (x.label, x.value, x.date, x.place) if y) for x in r.details])
 
     def models_barred(request_id: int | None) -> bool:
         """Whether what was found with a prepared search must stay away from models."""
@@ -1479,7 +1481,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                 except PasteError:
                     pass
                 who = tree.known(db, body.person_id) if body.person_id is not None else None
-                near = passages(page.text, who.names) if who else ""
+                near = passages(page.text, who.names, whole=CHOSEN_PAGE) if who else ""
                 if not near:
                     raise SourceError(f"The app opened the page but could not find {who.name if who else 'a record'} "
                                       "on it.", permanent=True)
@@ -1522,19 +1524,72 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                              "fits": any(same_name(a, b) for a in wanted for b in names)})
         return searches
 
+    def details_for(r: Any, title: str, settled: dict[int, int]) -> list[dict[str, Any]]:
+        """The other details of a deposition, and whom in the tree each could be added to as a fact."""
+        found = []
+        for x in details_of(db.conn, r["id"]):
+            pid, fact = settled.get(x["record_person_id"]), proposals.as_fact(x, r["record_date"])
+            held = pid and fact and db.one("SELECT 1 FROM fact WHERE person_id = ? AND type = ? AND date = ? AND "
+                                           "place = ? AND value = ? AND source = ?", pid, *fact, title)
+            found.append({**x, "about": x["record_person_id"] or "", "held": bool(held),
+                          "for": person_name(pid) if pid and fact else ""})
+        return found
+
+    @app.post("/api/artifact/{did}/detail/{detail}", dependencies=private)
+    def use_detail(did: int, detail: int) -> dict[str, str]:
+        """Add a detail to the page of the person in the tree it is about."""
+        x = row("SELECT d.*, r.record_date, a.title FROM record_detail d JOIN reading r ON r.id = d.reading_id "
+                "JOIN artifact a ON a.id = r.artifact_id WHERE d.id = ? AND a.id = ?", detail, did)
+        pid, fact = relatives.identified(db, did).get(x["record_person_id"]), proposals.as_fact(x, x["record_date"])
+        if not pid or not fact:
+            raise HTTPException(422, "This detail is not a fact about someone in the tree.")
+        kind, date, place, value = fact
+        if db.one("SELECT 1 FROM fact WHERE person_id = ? AND type = ? AND date = ? AND place = ? AND value = ? AND "
+                  "source = ?", pid, *fact, x["title"]):
+            raise HTTPException(409, "This is already on their page.")
+        with db.change("you", "edit", f"Added {kind} of {person_name(pid)} from {x['title']}", person_id=pid,
+                       artifact_id=did) as c:
+            c.insert("fact", person_id=pid, type=kind, date=date, place=place, value=value, source=x["title"],
+                     status="confirmed", record_person_id=x["record_person_id"])
+        recheck(pid)
+        return {"name": person_name(pid)}
+
+    def older_readings(did: int | None = None) -> list[Any]:
+        return extraction.older(db, [c.name for c in s.registry.connectors.values()], did)
+
+    @app.get("/api/artifacts/older", dependencies=private)
+    def older() -> dict[str, Any]:
+        """What reading the older depositions again would take. Its cost is guessed from the ones taken so far."""
+        found = older_readings()
+        count = extraction.requests(db, found)
+        each = db.value("SELECT avg(cost) FROM usage WHERE purpose = 'read' AND cost > 0") or 0
+        return {"count": len(found), "requests": count, "dollars": round(each * count, 2),
+                "waiting": len(extraction.wanted(db))}
+
+    @app.post("/api/artifacts/older", dependencies=private)
+    def read_older(did: int | None = None) -> dict[str, int]:
+        """Have older depositions read again for what was left out. What they hold stays as it is."""
+        found = older_readings(did)
+        with db.tx() as conn:
+            conn.executemany("UPDATE reading SET extent = 'wanted' WHERE id = ?", [(r["id"],) for r in found])
+        s.agent.wake()
+        return {"count": len(found)}
+
     @app.get("/api/artifact/{did}", dependencies=private)
     def artifact(did: int) -> dict[str, Any]:
         d = row("SELECT * FROM artifact WHERE id = ?", did)
         readings = []
+        settled = relatives.identified(db, did)
         for r in db.all("SELECT * FROM reading WHERE artifact_id = ? ORDER BY page_from", did):
             readings.append({**dict(r), "people": ocr_notes(r, [
                 {**dict(p), "flags": json.loads(p["flags"])}
                 for p in db.all("SELECT * FROM record_person WHERE reading_id = ? ORDER BY id", r["id"])]),
                 "relations": [dict(x) for x in db.all("SELECT * FROM record_relation WHERE reading_id = ?", r["id"])],
+                "details": details_for(r, d["title"], settled),
                 "compared": [{"name": person_name(x["person_id"]), "outcome": x["outcome"], "detail": x["detail"]}
                              for x in db.all("SELECT * FROM comparison WHERE reading_id = ? AND outcome != 'silent'",
                                              r["id"])]})
-        return {**dict(d), "assetId": d["asset_id"], "readings": readings,
+        return {**dict(d), "assetId": d["asset_id"], "readings": readings, "older": len(older_readings(did)),
                 "people": [{"id": x["person_id"], "personId": public_id(x["person_id"]),
                             "name": person_name(x["person_id"]), "roles": x["roles"].split(",")}
                            for x in db.all("SELECT person_id, group_concat(role) AS roles FROM artifact_person "
@@ -1566,7 +1621,8 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                     raise HTTPException(409, f"This is already {person_name(settled)} in the tree.")
                 pid = add_person(c, body.person, rp["title"], rid)
                 relatives.keep_name(c, pid, body.person.given.strip(), body.person.surname.strip(), rp)
-                for kind, date, place, value in proposals.record_facts(rp, rp):
+                for kind, date, place, value in (*proposals.record_facts(rp, rp),
+                                                 *proposals.detail_facts(db, rid, rp["record_date"])):
                     if kind not in ("birth", "death"):  # those two were on the form
                         c.insert("fact", person_id=pid, type=kind, date=date, place=place, value=value,
                                  source=rp["title"], status="confirmed", record_person_id=rid)

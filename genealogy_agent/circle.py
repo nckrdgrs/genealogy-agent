@@ -51,7 +51,7 @@ def _around(db: Database, reading_ids: list[int]) -> list[Any]:
         f"AND r.id IN ({','.join('?' * len(reading_ids))}) ORDER BY rp.id", *reading_ids)
 
 
-def _family_records(db: Database, person_id: int) -> list[int]:
+def family_records(db: Database, person_id: int) -> list[int]:
     """Records held to be about this person, their parents, or their brothers and sisters."""
     return [r[0] for r in db.all(
         "WITH near(id) AS (SELECT ?1 UNION SELECT parent_id FROM parent_link WHERE child_id = ?1 "
@@ -74,7 +74,7 @@ def find(db: Database, person: Known, extra: tuple[int, ...] = ()) -> list[Assoc
     """Those who had a part in the family's records, most often seen first. Copies of a record count once."""
     family = [*person.names, *person.spouses, *person.children]
     found: list[Associate] = []
-    for r in _around(db, [*_family_records(db, person.id), *extra]):
+    for r in _around(db, [*family_records(db, person.id), *extra]):
         name = (r["given"], r["surname"])
         if any(same_name(name, n) for n in family if n[0]):
             continue

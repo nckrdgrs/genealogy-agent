@@ -26,6 +26,7 @@ from . import (
     court,
     coverage,
     digest,
+    extraction,
     households,
     leads,
     look,
@@ -46,12 +47,13 @@ from .connectors.base import Connector, Lead, Query, SourceError
 from .court import Wanted, same_record
 from .dates import years
 from .db import Database, insert, now
+from .extraction import read
 from .health import MAX_ATTEMPTS, Health
 from .llm import Model, ModelError, NotAvailable
 from .matching import Match, Outcome, compare
 from .names import fold, full
 from .payoff import Payoff
-from .reading import Reading, guess, in_text, read, save
+from .reading import Reading, guess, in_text, save
 from .review import Review
 from .settings import SecretError, SettingsFile
 from .siblings import Sibling
@@ -180,7 +182,7 @@ class Agent:
         self._turns: defaultdict[str, threading.RLock] = defaultdict(threading.RLock)  # one request at a time per model
         self._doubted: int | None = None  # the last change looked at for doubts about what the user approved
         self._reads = 0  # depositions since other work had a turn
-        self._page_by_page: set[int] = set()  # artifacts whose answers did not fit, so they are read page by page
+        self._begun: dict[tuple[str, int, int], extraction.Work] = {}  # readings that a model left half done
         self._working: tuple[int, tuple[str, str, str]] | None = None  # the person and job under way
         self._began: dict[str, datetime] = {}  # when each worker began the step it is on
 
@@ -305,7 +307,7 @@ class Agent:
     def _evidence_stages(self) -> list[Callable[[], bool]]:
         # What has been read is used before more is read, so that every deposition counts at once.
         stages = [self._look_one, self._compare_one, self._interrogate_one, self._rule_one, self._doubt_one,
-                  self._advise_one, self._answer_one, self._screen_leads]
+                  self._advise_one, self._answer_one, self._screen_leads, self._extend_one]
         # A large pile of records must not hold up everything else.
         stages.insert(2 if self._reads < READS_IN_A_ROW else len(stages), self._read_one)
         return stages
@@ -518,7 +520,7 @@ class Agent:
         self._set_doc(doc["id"], page_order=json.dumps(skim.order(doc["pages"], first or [])))
 
     def _read(self, doc: Any) -> bool:
-        first, last = skim.batch(doc, 1 if doc["id"] in self._page_by_page else PAGES_PER_READ)
+        first, last = skim.batch(doc, PAGES_PER_READ)
         item = self._here.item = "read", doc["id"]
         pages = "" if doc["pages"] == 1 else f", pages {first}–{last} of {doc['pages']}"
         self._doing(f"Deposing {doc['title']}{pages}")
@@ -528,9 +530,13 @@ class Agent:
         lessons = corrections.lessons(self.db, guess(doc["title"]))
         try:
             with self.actions.run("Deposition", f"{doc['title']}{pages}", artifact_id=doc["id"]) as action:
-                reading = self._consult(by, item, lambda: read(self.model, self.library, doc, first, last,
-                                                               problem=doc["error"], endpoint_id=by, lessons=lessons))
-                action.detail = f"{len(reading.people)} people named"
+                key = "read", doc["id"], first
+                work = self._begun.setdefault(key, extraction.begin(self.library, doc, first, last))
+                reading = self._consult(by, item, lambda: read(
+                    self.model, self.library, doc, first, last, problem=doc["error"], endpoint_id=by, lessons=lessons,
+                    work=work))
+                del self._begun[key]
+                action.detail = f"{len(reading.people)} people named, {len(reading.details)} other details"
         except (Later, NotAvailable) as exc:
             self._set_doc(doc["id"], attempts=doc["attempts"])
             if isinstance(exc, NotAvailable):
@@ -538,13 +544,10 @@ class Agent:
                 self.blockers["reading"] = f"{doc['title']} is waiting to be deposed. {exc}"
             return False
         except ModelError as exc:
-            if exc.too_long and last > first:
-                self._page_by_page.add(doc["id"])  # fewer pages at a time may fit
-                self._set_doc(doc["id"], attempts=doc["attempts"])
-                return True
             # An answer that did not fit twice will not fit the next time either.
             if attempts >= (2 if exc.too_long else MAX_ATTEMPTS) or self.health.tries(item) >= MAX_ATTEMPTS:
                 self._set_doc(doc["id"], status="failed", error=str(exc))
+                self._begun.pop(("read", doc["id"], first), None)
                 self.db.log("agent", "error", f"Could not depose {doc['title']}: {exc}", artifact_id=doc["id"])
             else:
                 self._set_doc(doc["id"], error=str(exc))
@@ -555,7 +558,7 @@ class Agent:
             raise
         endpoint = self.settings.get().chosen(by)
         with self.db.change("agent", "reading", f"Deposed {doc['title']}{pages}: it names "
-                            f"{len(reading.people)} people",
+                            f"{len(reading.people)} people and gives {len(reading.details)} other details",
                             artifact_id=doc["id"], source=doc["source"]) as c:
             # The record may have been deleted or typed in by hand while the model was reading it.
             if not self.db.one("SELECT 1 FROM artifact WHERE id = ? AND status = 'new'", doc["id"]):
@@ -565,6 +568,52 @@ class Agent:
                            (done := doc["pages_read"] + last - first + 1,
                             "read" if done >= doc["pages"] else "new", doc["id"]))
         return True
+
+    def _extend_one(self) -> bool:
+        """Go back to a record that was read before everything was asked for, and add what was left out."""
+        for r in extraction.wanted(self.db):
+            item = "extend", r["id"]
+            doc = self.db.one("SELECT * FROM artifact WHERE id = ?", r["artifact_id"])
+            private = bool(doc["mentions_living"])
+            try:
+                self._check("read", private)
+            except NotAvailable:
+                continue
+            if self.health.resting(item) or not self._model_ready("read", private):
+                continue
+            self._here.item = item
+            self._doing(f"Reading {doc['title']} again for what was left out")
+            before, rows = extraction.stored(self.db, r)
+            by, first, last = self._endpoint("read", private), r["page_from"], r["page_to"]
+            key = "extend", r["id"], r["version"]
+            try:
+                with self.actions.run("Deposition", f"Read {doc['title']} again", artifact_id=doc["id"]) as action:
+                    work = self._begun.setdefault(key, extraction.begin(
+                        self.library, doc, first, last, before.model_copy(deep=True)))
+                    found = self._consult(by, item, lambda doc=doc, by=by, first=first, last=last, work=work: read(
+                        self.model, self.library, doc, first, last, endpoint_id=by, work=work))
+                    del self._begun[key]
+                    with self.db.change("agent", "reading", "", artifact_id=doc["id"], source=doc["source"]) as c:
+                        now_ = self.db.one("SELECT * FROM reading WHERE id = ?", r["id"])
+                        if now_ is None or now_["version"] != r["version"]:
+                            c.conn.execute("DELETE FROM event WHERE id = ?", (c.event_id,))
+                            return True  # corrected or removed meanwhile, so it is looked at afresh
+                        count = extraction.extend(c.conn, now_, before, found, rows)
+                        said = f"{count} more details" if count else "nothing was left out"
+                        c.conn.execute("UPDATE event SET message = ? WHERE id = ?",
+                                       (f"Read {doc['title']} again: {said}", c.event_id))
+                    action.detail = said
+            except (Later, NotAvailable):
+                continue
+            except ModelError as exc:
+                self.health.set_aside(item)
+                if self.health.tries(item) >= MAX_ATTEMPTS:
+                    self._begun.pop(key, None)
+                    with self.db.tx() as conn:
+                        conn.execute("UPDATE reading SET extent = '' WHERE id = ?", (r["id"],))
+                    self.db.log("agent", "error", f"Could not read {doc['title']} again: {exc}", artifact_id=doc["id"])
+            return True
+        return False
 
     def _set_doc(self, doc_id: int, **values: Any) -> None:
         with self.db.tx() as conn:

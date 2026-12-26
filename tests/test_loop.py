@@ -136,29 +136,6 @@ def test_one_endpoint_that_is_down_leaves_the_others_working(world: World) -> No
     assert proposals.standing_ruling(world.db, world.db.one("SELECT * FROM proposal WHERE id = ?", claim["id"]))
 
 
-def test_an_answer_that_does_not_fit_is_asked_for_one_page_at_a_time(world: World) -> None:
-    thomas(world)
-    doc = world.record("A long file", {})
-    world.model.readings.clear()
-    with world.db.tx() as conn:
-        conn.execute("UPDATE artifact SET pages = 3 WHERE id = ?", (doc,))
-    seen = []
-
-    def read(model, library, d, first, last, *, endpoint_id="", problem="", lessons=""):
-        seen.append((first, last))
-        if last > first:
-            raise ModelError("ran out of room", too_long=True)
-        return agent.Reading(transcription=f"Page {first}")
-
-    world_read, agent.read = agent.read, read
-    try:
-        world.run()
-    finally:
-        agent.read = world_read
-    assert seen == [(1, 3), (1, 1), (2, 2), (3, 3)]
-    assert world.db.value("SELECT status FROM artifact") == "read"
-
-
 def test_a_failed_deposition_is_told_what_was_wrong(world: World) -> None:
     thomas(world)
     text, reading = certificate()

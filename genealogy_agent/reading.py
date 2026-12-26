@@ -7,16 +7,19 @@ import re
 import sqlite3
 from typing import Any, Literal, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from .artifacts import Library
 from .db import insert, now
-from .llm import Model, ModelError
 from .look import UNSURE
 from .names import fold, same_name, split_full, words
 
+MOST_PEOPLE, MOST_RELATIONS, MOST_DETAILS = 2000, 5000, 5000
 RECORD_TYPES = ("birth", "baptism", "marriage", "death", "burial", "obituary", "census", "probate", "military",
                 "immigration", "bible", "letter", "newspaper", "family tree", "other")
+# What else a record may say. The first line are kinds of fact that can be added to someone's page.
+FACTS = ("baptism", "burial", "residence", "occupation", "immigration", "naturalization", "military", "probate")
+DETAILS = (*FACTS, "marriage", "religion", "education", "health", "appearance", "property", "membership", "event",
+           "reference", "other")
 ROLES = ("informant", "witness", "sponsor", "bondsman", "executor", "neighbor", "official")
 
 # How two people in a record can be related: "a <type> b". The database keeps one direction of each.
@@ -35,7 +38,7 @@ PROMPT = (
     """Read this record and reply with one JSON object:
 
 {
-  "transcription": "the text that matters for identifying people and families, copied exactly, line by line",
+  "transcription": "every word on the page, copied exactly, line by line",
   "record_type": "one of: RECORD_TYPES",
   "record_date": "date the record was made or the event happened, as written, or empty",
   "record_place": "town, county and state of the record, as written, or empty",
@@ -50,10 +53,23 @@ PROMPT = (
   "relations": [
     {"a": "p2", "type": "parent_of", "b": "p1", "stated": true,
      "quote": "the exact words from your transcription that show it"}
+  ],
+  "details": [
+    {"about": "p1, or empty if it is about nobody in the list", "type": "one of: DETAILS",
+     "label": "what it is, in a few words, such as Cause of death", "value": "as written",
+     "date": "", "place": "", "quote": "the exact words from your transcription that say it"}
   ]
 }
 
 Rules:
+- Take in the whole page. Copy all of its text, with headings, column names, numbers, stamps, signatures and notes in \
+the margin, not only the parts about a family.
+- Everything the page says must end up in your answer. What has no field under "people" and is no relationship is a \
+detail, one for each thing. Such details are marriages, burials, causes of death, moves, schools, churches, employers, \
+service in a war, land, money, lodges, illnesses, how someone looked, and events told in the text.
+- A detail need not be about a person. Include what the page says about places, ships, churches, companies and events, \
+and its volume, page, certificate and file numbers, with "about" left empty.
+- Do not repeat as a detail what a field or a relationship already says.
 - Leave a field empty when the page does not give it. Never work out or guess a value.
 - Write [?] after any word you cannot read with confidence.
 - Copy each quote exactly from your transcription.
@@ -69,7 +85,8 @@ so include it with "stated": false.
 - Include every parent and child relation the record shows. For a woman, use the surname written on the page. \
 If she appears only as "Mrs. John Smith", leave her given name empty.
 - For a large census page, include every household you can read."""
-).replace("RECORD_TYPES", ", ".join(RECORD_TYPES)).replace("ROLES", ", ".join(ROLES))
+).replace("RECORD_TYPES", ", ".join(RECORD_TYPES)).replace("ROLES", ", ".join(ROLES)).replace(
+    "DETAILS", ", ".join(DETAILS))
 
 
 # What to mind in each kind of record, on top of the rules above.
@@ -95,13 +112,16 @@ the person.
 - If the page has no column for the relationship to the head, as in the United States before 1880, no relationship is \
 stated: give the likely parents with "stated": false.
 - In a census that has the column, "son" and "daughter" are children of the head only.
-- Copy each person's age and birthplace. The birthplaces of father and mother are places, not names.""",
+- Copy each person's age and birthplace. The birthplaces of father and mother are places, not names.
+- Give the other columns of a person, such as marital status, years married, parents' birthplaces, year of \
+immigration, schooling and whether the home is owned, as one detail with the label "Other columns" and a value such as \
+"Marital status: widowed; Can read: yes". Leave out columns that are blank.""",
     "obituary": """- Give the person who died their age and dates as printed. "Mrs. John Smith" among the survivors \
 is a daughter or \
 sister under her husband's name: leave her given name empty.
 - "Survived by" and "preceded in death by" lists give relationships to the person who died, not to each other.""",
-    "newspaper": """- A page holds many unrelated notices. Copy those about families: births, weddings, deaths and \
-probate.
+    "newspaper": """- A page may hold many unrelated notices. Copy in full every notice and article that names a \
+person. For the rest, such as advertisements, weather and prices, copy only the headline.
 - Never link people from different notices.""",
     "probate": """- The person whose estate it is, is the subject. Heirs described as sons or daughters are their \
 children.
@@ -157,7 +177,7 @@ class _Loose(BaseModel):
     @classmethod
     def _none(cls, value: Any, info: Any) -> Any:
         if value is None:
-            return [] if info.field_name in ("people", "relations") else ""
+            return [] if info.field_name in ("people", "relations", "details") else ""
         return value
 
 
@@ -210,14 +230,57 @@ class ReadRelation(_Loose):
         return self
 
 
+class ReadDetail(_Loose):
+    """Anything else the record says, about someone it names or about nobody."""
+
+    about: str = ""
+    type: str = "other"
+    label: str = Field(default="", max_length=300)
+    value: str = ""
+    date: str = ""
+    place: str = ""
+    quote: str = ""
+
+    @field_validator("type")
+    @classmethod
+    def _type(cls, value: str) -> str:
+        value = value.strip().lower()
+        return value if value in DETAILS else "other"
+
+    @property
+    def text(self) -> str:
+        return " ".join((self.label, self.value, self.date, self.place))
+
+
+def _one_each(item: Any) -> list[Any]:
+    """A model may answer with bare words, or with one detail about several people."""
+    if isinstance(item, str):
+        return [{"value": item}]
+    if isinstance(item, ReadDetail):
+        return [item]
+    if not isinstance(item, dict):
+        return []
+    item = {k: ", ".join(map(str, v)) if isinstance(v, list) and k != "about" else v for k, v in item.items()}
+    item["label"] = str(item.get("label") or "")[:300]
+    about = item.get("about")
+    return [item | {"about": x} for x in about] if isinstance(about, list) and about else [
+        item | {"about": "" if isinstance(about, (list, dict)) else about}]
+
+
 class Reading(_Loose):
     transcription: str = ""
     record_type: str = "other"
     record_date: str = ""
     record_place: str = ""
     informant: str = Field(default="", max_length=300)
-    people: list[ReadPerson] = Field(default=[], max_length=400)
-    relations: list[ReadRelation] = Field(default=[], max_length=1000)
+    people: list[ReadPerson] = Field(default=[], max_length=MOST_PEOPLE)
+    relations: list[ReadRelation] = Field(default=[], max_length=MOST_RELATIONS)
+    details: list[ReadDetail] = Field(default=[], max_length=MOST_DETAILS)
+
+    @field_validator("details", mode="before")
+    @classmethod
+    def _any_details(cls, value: Any) -> Any:
+        return [x for item in value for x in _one_each(item)] if isinstance(value, list) else []
 
     @field_validator("record_type")
     @classmethod
@@ -259,6 +322,23 @@ def flags(person: ReadPerson, transcription: str) -> list[str]:
     return result
 
 
+def _row(p: ReadPerson, transcription: str, checked: bool) -> dict[str, Any] | None:
+    """How someone is stored, or nothing for an entry without a name."""
+    given, surname = p.given.replace("[?]", "").strip(), p.surname.replace("[?]", "").strip()
+    if not surname and len(given.split()) > 1 and "," in given:
+        given, surname = split_full(given)
+    if not given and not surname:
+        return None
+    return p.model_dump(exclude={"id", "given", "surname", "was"}) | {
+        "given": given, "surname": surname, "flags": json.dumps([] if checked else flags(p, transcription))}
+
+
+def add_people(conn: sqlite3.Connection, reading_id: int, reading: Reading) -> dict[str, int]:
+    """Store more people of a reading. Returns the row each id stands for."""
+    return {p.id: insert(conn, "record_person", reading_id=reading_id, **values)
+            for p in reading.people if (values := _row(p, reading.transcription, False))}
+
+
 def save(conn: sqlite3.Connection, artifact_id: int, reading: Reading, reader: str, *, pages: tuple[int, int] = (1, 1),
          checked: bool = False, reading_id: int | None = None) -> int:
     """Store a reading, or replace the contents of one that a person has corrected."""
@@ -268,24 +348,21 @@ def save(conn: sqlite3.Connection, artifact_id: int, reading: Reading, reader: s
     before: dict[str, Any] = {}
     if reading_id is None:
         reading_id = insert(conn, "reading", artifact_id=artifact_id, page_from=pages[0], page_to=pages[1],
-                            reader=reader, created_at=now(), **head)
+                            reader=reader, created_at=now(), extent="full", **head)
     else:
         sets = ", ".join(f"{k} = ?" for k in head)
         conn.execute(f"UPDATE reading SET {sets}, version = version + 1 WHERE id = ?", (*head.values(), reading_id))
         conn.execute("DELETE FROM record_relation WHERE reading_id = ?", (reading_id,))
+        conn.execute("DELETE FROM record_detail WHERE reading_id = ?", (reading_id,))
         before = {str(r["id"]): r for r in conn.execute("SELECT * FROM record_person WHERE reading_id = ?",
                                                         (reading_id,)).fetchall()}
         conn.execute("DELETE FROM comparison WHERE reading_id = ?", (reading_id,))
     ids: dict[str, int] = {}
     for p in reading.people:
-        given, surname = p.given.replace("[?]", "").strip(), p.surname.replace("[?]", "").strip()
-        if not surname and len(given.split()) > 1 and "," in given:
-            given, surname = split_full(given)
-        if not given and not surname or p.id in ids:
+        values = _row(p, reading.transcription, checked)
+        if values is None or p.id in ids:
             continue
-        values = p.model_dump(exclude={"id", "given", "surname", "was"}) | {
-            "given": given, "surname": surname,
-            "flags": json.dumps([] if checked else flags(p, reading.transcription))}
+        given, surname = values["given"], values["surname"]
         old = before.get(p.was)
         if old and same_name((old["given"], old["surname"]), (given, surname)):
             # Still the same name on the page, so what was built on it stays: a person added from it, or their facts.
@@ -297,40 +374,35 @@ def save(conn: sqlite3.Connection, artifact_id: int, reading: Reading, reader: s
             ids[p.id] = insert(conn, "record_person", reading_id=reading_id, **values)
     for old in before.values():
         conn.execute("DELETE FROM record_person WHERE id = ?", (old["id"],))
+    add_parts(conn, reading_id, reading, ids, checked)
+    return reading_id
+
+
+def add_parts(conn: sqlite3.Connection, reading_id: int, reading: Reading, ids: dict[str, int], checked: bool) -> None:
+    """Store the relationships and details of a reading, given which stored person each id stands for."""
     for r in reading.relations:
         if r.a in ids and r.b in ids and r.a != r.b:
             insert(conn, "record_relation", reading_id=reading_id, a_id=ids[r.a], type=r.type, b_id=ids[r.b],
                    stated=int(r.stated), quote=r.quote,
                    quote_ok=int(checked or in_text(r.quote, reading.transcription)))
-    return reading_id
+    for d in reading.details:
+        if d.value.strip() or d.label.strip() or d.date.strip() or d.place.strip():
+            insert(conn, "record_detail", reading_id=reading_id, record_person_id=ids.get(d.about),
+                   **d.model_dump(exclude={"about"}), quote_ok=int(checked or in_text(d.quote, reading.transcription)))
 
 
-def read(model: Model, library: Library, doc: Any, first: int, last: int, *, endpoint_id: str = "",
-         problem: str = "", lessons: str = "") -> Reading:
-    """Ask the model to read some pages. Tree facts are never included, so it cannot echo them.
+def details_of(conn: sqlite3.Connection, reading_id: int) -> list[dict[str, Any]]:
+    """The stored details, those about the record itself last."""
+    return [dict(r) for r in conn.execute("SELECT * FROM record_detail WHERE reading_id = ? "
+                                          "ORDER BY record_person_id IS NULL, record_person_id, id", (reading_id,))]
 
-    ``problem`` says what was wrong with its last try, so that it does not make the same mistake again. ``lessons``
-    are the slips its earlier work was corrected for.
-    """
-    private = bool(doc["mentions_living"])
-    if doc["mime"] == "text/plain":
-        text = library.text(doc)
-        prompt = instructions(guess(doc["title"], text))
-        prompt += f"\n\n<record title={json.dumps(doc['title'])}>\n{text}\n</record>"
-        images: list[bytes] = []
-    else:
-        prompt = instructions(guess(doc["title"]) or ("newspaper" if doc["kind"] == "newspaper" else ""))
-        images = [library.page_image(doc, n) for n in range(first, last + 1)]
-        prompt += lessons  # they are about reading letters, so a typed text needs none
-    if problem:
-        prompt += f"\n\nAn earlier try at this record could not be used: {problem} Avoid that this time."
-    data = model.ask("read", SYSTEM, prompt, images, private=private, endpoint_id=endpoint_id)
-    try:
-        reading = Reading.model_validate(data)
-    except ValidationError as exc:
-        where = ".".join(str(x) for x in exc.errors()[0]["loc"])
-        raise ModelError(f"The model's reading was not in the expected form (at {where}).") from exc
-    if doc["mime"] == "text/plain":
-        # The page is already text, so quotes are checked against it, not against the model's copy.
-        reading.transcription = library.text(doc)
-    return reading
+
+def told(details: list[Any], names: dict[int, str] | None = None) -> list[str]:
+    """Details as lines of text, such as "Cause of death: typhoid (3 May 1880)"."""
+    lines = []
+    for d in details:
+        about = (names or {}).get(d["record_person_id"], "")
+        said = ": ".join(x for x in (d["label"], d["value"]) if x)
+        when = ", ".join(x for x in (d["date"], d["place"]) if x)
+        lines.append(f"{about + ', ' if about else ''}{said}{f' ({when})' if when and said else when}")
+    return lines
