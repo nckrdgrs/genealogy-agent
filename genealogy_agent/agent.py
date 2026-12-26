@@ -572,7 +572,7 @@ class Agent:
                 self.health.set_aside(item)
                 if self.health.tries(item) >= MAX_ATTEMPTS:
                     with self.db.tx() as conn:
-                        conn.execute("UPDATE reading SET looks = 'failed' WHERE id = ?", (r["id"],))
+                        conn.execute("UPDATE reading SET looks = 'failed, with OCR' WHERE id = ?", (r["id"],))
         return False
 
     # Comparing ----------------------------------------------------------------------

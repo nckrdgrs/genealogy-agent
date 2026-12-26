@@ -81,3 +81,22 @@ def test_the_enlarged_part_is_a_strip_of_the_page(world: World) -> None:
     row = world.db.one("SELECT * FROM artifact WHERE id = ?", doc)
     with Image.open(io.BytesIO(world.library.band(row, 1, 0.0))) as image:
         assert image.size == (300, 100)
+
+
+def test_only_what_two_readers_read_differently_is_looked_at_again(world: World,
+                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    thomas(world)
+    text, reading = certificate(surname="Hawthorns")
+    scan(world, reading, text)
+    asked = answers(world, monkeypatch, {"given": "Thomas", "surname": "Hawthorne"})
+    monkeypatch.setattr(look, "MOST", 6)
+    for _ in range(2):
+        world.agent.step()
+    assert not asked
+    with world.db.tx() as conn:
+        conn.execute("UPDATE reading SET ocr_by = 'ocr', ocr_text = ?", (text.replace("Hawthorns", "Hawthorne"),))
+        conn.execute("DELETE FROM evidence")
+    world.run()
+    [(prompt, images)] = asked
+    assert images == 1 and "OCR read “Hawthorne” where this says “Hawthorns”" in prompt and "Hannah" not in prompt
+    assert world.db.value("SELECT surname FROM record_person ORDER BY id LIMIT 1") == "Hawthorne"

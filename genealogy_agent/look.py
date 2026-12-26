@@ -10,6 +10,7 @@ from typing import Any
 
 from .db import Change, Database
 from .names import fold, full
+from .ocrtext import compare
 
 MOST = 6  # people looked at again in one reading
 UNSURE = "The reader was unsure of part of this."
@@ -31,14 +32,23 @@ than one way. Leave a field empty if the entry does not give it."""
 
 
 def waiting(db: Database) -> list[Any]:
-    """Depositions of images made by a model that nobody has looked at again."""
+    """Depositions of images to look at again: once after they are taken, and once when OCR has read them too."""
     return db.all("SELECT r.* FROM reading r JOIN artifact a ON a.id = r.artifact_id WHERE r.checked = 0 "
-                  "AND r.looks = '' AND a.ai_allowed = 1 AND a.mime != 'text/plain' AND a.kind != 'clue' ORDER BY r.id")
+                  "AND (r.looks = '' OR (r.ocr_by != '' AND r.looks NOT LIKE '%OCR%' AND r.looks NOT LIKE 'read %')) "
+                  "AND a.ai_allowed = 1 AND a.mime != 'text/plain' AND a.kind != 'clue' ORDER BY r.id")
 
 
-def doubtful(people: list[Any]) -> list[tuple[Any, str]]:
-    """Whom to look at again, and what to tell the model about each beyond what was read."""
-    return [(p, "") for p in people if UNSURE in json.loads(p["flags"])][:MOST]
+def doubtful(reading: Any, people: list[Any]) -> list[tuple[Any, str]]:
+    """Whom to look at again, and what to tell the model about each beyond what was read.
+
+    Where the two readers agree there is nothing to do, so only the differences are looked at.
+    """
+    found = []
+    for p in people:
+        differs = compare(p, reading["ocr_text"])["notes"] if reading["ocr_by"] else []
+        if differs or UNSURE in json.loads(p["flags"]):
+            found.append((p, f" A second reader, OCR, differs: {' '.join(differs)}" if differs else ""))
+    return found[:MOST]
 
 
 def place(reading: Any, person: Any) -> tuple[int, float]:
@@ -86,6 +96,8 @@ def settle(db: Database, c: Change, reading: Any, found: list[tuple[Any, str]], 
         for k, v in new.items():
             notes.append(f"A second look read the {FIELDS[k]} as “{v}”, where the first reader had "
                          f"“{p[k] or 'nothing'}”.")
+        if not new:
+            notes.append("A second look at the page confirmed this.")
         if used:  # testimony was built on it, so it is left to you
             new = {}
         c.conn.execute(f"UPDATE record_person SET {''.join(f'{k} = ?, ' for k in new)}flags = ? WHERE id = ?",
@@ -100,14 +112,15 @@ def settle(db: Database, c: Change, reading: Any, found: list[tuple[Any, str]], 
 def run(db: Database, reading: Any, title: str, crop: Callable[[int, float], bytes],
         ask: Callable[[str, list[bytes]], dict[str, Any]]) -> bool:
     """Look at one reading again. False when it held nothing doubtful, so no model was asked."""
-    found = doubtful(db.all("SELECT * FROM record_person WHERE reading_id = ? ORDER BY id", reading["id"]))
+    ocr = ", with OCR" if reading["ocr_by"] else ""
+    found = doubtful(reading, db.all("SELECT * FROM record_person WHERE reading_id = ? ORDER BY id", reading["id"]))
     if not found:
         with db.tx() as conn:
-            conn.execute("UPDATE reading SET looks = 'nothing doubtful' WHERE id = ?", (reading["id"],))
+            conn.execute("UPDATE reading SET looks = ? WHERE id = ?", (f"nothing doubtful{ocr}", reading["id"]))
         return False
     answer = ask(question(found), [crop(*place(reading, p)) for p, _ in found])
     names = ", ".join(full(p["given"], p["surname"]) for p, _ in found)
     with db.change("agent", "look", f"Looked again at {title}, for {names}", artifact_id=reading["artifact_id"]) as c:
         changed = settle(db, c, reading, found, answer)
-        c.conn.execute("UPDATE reading SET looks = ? WHERE id = ?", (f"{changed} changed", reading["id"]))
+        c.conn.execute("UPDATE reading SET looks = ? WHERE id = ?", (f"{changed} changed{ocr}", reading["id"]))
     return True
