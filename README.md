@@ -1,6 +1,6 @@
 # Genealogy agent
 
-A research agent that works on your family tree around the clock, on your own computer, with the AI model you choose. It treats each question of who someone's parents were as a court case: it follows leads, takes testimony from the records it finds, and an AI judge rules on the match with a written justification. You can overrule the judge.
+A research agent that works on your family tree around the clock, on your own computer, with the AI model you choose. It treats each open question about your family as a court case, such as who someone's parents were or where they were born: it follows leads, takes testimony from the records it finds, and an AI judge rules on the match with a written justification. You can overrule the judge.
 
 You use it in your browser. Everything it learns stays in one folder on your computer.
 
@@ -29,7 +29,29 @@ The agent then works by itself. The action log has its own page. It shows every 
 
 A model that already knows the Kennedys can give right answers without reading anything. Use the sample to learn the app, and the two tests or your own records to judge a model.
 
-## How a case works
+## What the cases ask
+
+Cases open by themselves for the starting person and every direct ancestor you have confirmed, as far back as the generations set in Settings:
+
+| Case | Answered when the tree has |
+|---|---|
+| Who were their parents? | Both parents, justified and approved |
+| When and where were they born? | A birth with an exact year and a place |
+| When and where did they die? | The same for the death. Not asked about anyone who may be living |
+| Where did they live? | At least one residence |
+| Did they have brothers or sisters? | At least one |
+| Who did they marry? | At least one husband, wife or partner |
+
+- **For anyone else in the active tree,** such as an aunt, choose **Open cases for them** on their page. The agent then looks for their parents too.
+- **How answers are found.** The agent reads every deposition for what it says about the person, and searches for the kinds of record that would answer the question. Those searches come after the ones for the parents.
+- **The judge rules on each answer** and may name the records to look for next. This takes one request per case, and another when a new record speaks to it. Hearsay alone is never put to the judge.
+- **You accept or reject.** Only accepted answers enter the tree. A rejected one does not come back from the same deposition. Both can be undone from the research trail.
+- **An answered case stops searching,** but a new home, brother, sister or marriage found in a later record is still put to you.
+- **Close a case** when there is nothing to find, such as an only child. You can reopen it.
+
+The question of the parents is held to a stricter test, described next.
+
+## How the parents case works
 
 | Stage | What happens |
 |---|---|

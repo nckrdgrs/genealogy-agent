@@ -201,6 +201,37 @@ CREATE TABLE witness (
 """
 
 
+_QUESTIONS = """
+-- Your word on the questions about a person. ``kind`` is a question you closed, or 'all' for someone beyond the direct
+-- ancestors whose cases you opened.
+CREATE TABLE question (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, person_id INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, UNIQUE (person_id, kind));
+
+-- Answers you turned down, by the name in the record that gave them.
+CREATE TABLE refusal (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, person_id INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL, record_person_id INTEGER NOT NULL REFERENCES record_person(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL, UNIQUE (person_id, kind, record_person_id));
+
+-- Which readings were compared with a person, and which name in each is theirs, if any. ``outline`` fingerprints what
+-- was known of the person, so they are compared again when that changes.
+CREATE TABLE sighting (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, person_id INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+  reading_id INTEGER NOT NULL REFERENCES reading(id) ON DELETE CASCADE, version INTEGER NOT NULL,
+  outline TEXT NOT NULL, record_person_id INTEGER REFERENCES record_person(id) ON DELETE CASCADE,
+  supports TEXT NOT NULL DEFAULT '[]', against TEXT NOT NULL DEFAULT '[]', UNIQUE (person_id, reading_id));
+CREATE INDEX idx_sighting_name ON sighting(record_person_id);
+
+-- The judge's latest ruling on the answers to one question. ``heard`` lists the names and versions it was given, and
+-- ``verdicts`` its verdict on each.
+CREATE TABLE answer_ruling (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, person_id INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL, heard TEXT NOT NULL, verdicts TEXT NOT NULL, justification TEXT NOT NULL,
+  leads TEXT NOT NULL DEFAULT '[]', judge TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE (person_id, kind));
+"""
+
+
 def _statements(script: str) -> list[str]:
     """Split a script, because executescript would commit the transaction half way."""
     result, current = [], ""
@@ -293,6 +324,11 @@ def _advice(conn: sqlite3.Connection) -> None:
         conn.execute(sql)
 
 
+def _questions(conn: sqlite3.Connection) -> None:
+    for sql in _statements(_QUESTIONS):
+        conn.execute(sql)
+
+
 MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (2, _court), (3, _follow), (4, _siblings), (5, _appeals), (6, _living), (7, _kin),
-    (8, _ocr), (9, _review), (10, _advice)]
+    (8, _ocr), (9, _review), (10, _advice), (11, _questions)]

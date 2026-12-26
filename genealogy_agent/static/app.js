@@ -5,6 +5,7 @@ import { act, api, check, chooser, field, form, h, heading, KIN, line, linked, m
 import { icon } from "./icons.js";
 import { agentStatus, log } from "./log.js";
 import { leads, settings, sources, trail } from "./manage.js";
+import { gist, questionsOf, waitingFor } from "./questions.js";
 import { conflicts, deductions, estimate } from "./review.js";
 import { drawTree } from "./tree.js";
 import { thumb } from "./tree-person.js";
@@ -82,7 +83,7 @@ async function badges(data) {
   let info = data;
   try { info ||= await api("home"); } catch { return; }
   if (!links) return;
-  for (const [id, n] of [["cases", info.waiting.claims], ["conflicts", info.waiting.conflicts], ["deductions", info.waiting.deductions], ["artifacts", info.waiting.readings + info.waiting.failed],
+  for (const [id, n] of [["cases", info.waiting.claims + info.waiting.answers], ["conflicts", info.waiting.conflicts], ["deductions", info.waiting.deductions], ["artifacts", info.waiting.readings + info.waiting.failed],
     ["leads", info.waiting.requests]]) {
     links[id].querySelector(".count")?.remove();
     if (n) links[id].append(h("span", { class: "count", "aria-label": `${n} waiting` }, String(n)));
@@ -133,7 +134,7 @@ const SHOWN = 3; // of each kind on the home page; the rest are one step away
 
 // What needs a decision, as the questions themselves rather than as counts.
 async function docket(w) {
-  const [claims, disputes, conclusions] = await Promise.all([w.claims ? api("cases?trees=active") : [], w.conflicts ? api("conflicts?trees=active") : { conflicts: [] },
+  const [claims, answers, disputes, conclusions] = await Promise.all([w.claims ? api("cases?trees=active") : [], w.answers ? api("questions?trees=active") : [], w.conflicts ? api("conflicts?trees=active") : { conflicts: [] },
     w.deductions ? api(`deductions?about=start&limit=${SHOWN}`) : { waiting: [] }]);
   const item = (href, question, about, verb) => h("li", { class: "line docket-item" }, h("div", { class: "line-main" }, h("a", { class: "line-title question", href }, question), about && h("div", { class: "soft small" }, about)),
     h("span", { class: "button", "aria-hidden": "true" }, verb));
@@ -148,6 +149,7 @@ async function docket(w) {
   return [
     group("Cases", "#/cases", w.claims, claims.filter((c) => c.pending).slice(0, SHOWN).map((c) => item(`#/case/${c.person_id}`, c.claim.includes(" and ") ? `Were ${c.claim} the parents of ${c.name}?` : `Was ${c.claim} a parent of ${c.name}?`,
       c.ruling ? `The judge’s ruling: ${VERDICTS[c.ruling][0].toLowerCase()}` : "The judge has not ruled yet", "Decide"))),
+    group("Answers found", "#/cases", w.answers, waitingFor(answers).slice(0, SHOWN).map((q) => item(`#/case/${q.person_id}/${q.kind}`, q.title, gist(q), "Decide"))),
     group("Conflicts", "#/conflicts", w.conflicts, disputes.conflicts.slice(0, SHOWN).map((c) => item("#/conflicts", c.title, c.detail, "Settle"))),
     group("Deductions", "#/deductions", w.deductions, conclusions.waiting.slice(0, SHOWN).map((x) => item("#/deductions", `${x.text}.`, "Follows from the tree. Accept or reject it.", "Confirm"))),
     group("Records and searches", "", 0, tasks.map((t) => item(...t))),
@@ -305,7 +307,7 @@ const FACTS = ["birth", "baptism", "death", "burial", "residence", "occupation",
 
 async function person(key) {
   const p = await api("person/" + encodeURIComponent(key));
-  const id = p.id;
+  const id = p.id, asked = await questionsOf(id);
   // A link from before personIds were used in addresses still opens, and the address is put right.
   if (key !== p.personId && location.hash === "#/person/" + key) history.replaceState(null, "", "#/person/" + p.personId);
   const cap = (s) => s[0].toUpperCase() + s.slice(1);
@@ -374,6 +376,7 @@ async function person(key) {
         draw();
       }, h("div", { class: "fields" }, field("Fact", "type", { options: FACTS.map((t) => [t, cap(t)]) }), field("Date", "date"), field("Place", "place"),
         field("Detail", "value"), field("Source", "source", { wide: true })), h("button", { type: "submit" }, "Add fact")))),
+    asked,
     p.estimates.length ? h("section", {}, h("h2", {}, "Estimated dates"), h("p", { class: "soft" }, "Worked out from their family. An estimate is not a fact and is never used as evidence."), p.estimates.map(estimate)) : null,
     h("section", {}, h("h2", {}, "Artifacts"), p.artifacts.length ? h("div", { class: "thumbs" }, p.artifacts.map(thumb)) : h("p", { class: "soft" }, "None linked yet. Open an artifact to link it to this person.")),
     h("section", {}, h("h2", {}, "Details"), p.names.length ? h("p", {}, "Also: " + p.names.map((n) => `${n.given} ${n.surname} (${n.kind})`).join("; ")) : null, p.notes && h("p", { class: "words-plain" }, p.notes), details,

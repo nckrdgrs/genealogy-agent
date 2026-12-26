@@ -1,5 +1,6 @@
-// Cases: one for each person whose parents are in question. Discovery, depositions, testimony, the ruling, your decision.
+// Cases: every open question about the family, then one page for who someone's parents were. Discovery, depositions, testimony, the ruling, your decision.
 import { act, api, check, field, form, h, heading, highlighted, line, meta, outside, plural, scan, strength, tabs, toast, values, when } from "./core.js";
+import { caseLine, caseTabs, question, questionLine, waitingFor } from "./questions.js";
 import { namedPeople } from "./relatives.js";
 
 const redraw = () => window.dispatchEvent(new Event("redraw"));
@@ -13,14 +14,27 @@ const tag = (pair) => pair && h("span", { class: `tag ${pair[1]}` }, pair[0]);
 
 export async function cases(which = "active") {
   const trees = "?trees=" + (which === "all" ? "all" : "active");
-  const [list, appeals] = await Promise.all([api("cases" + trees), api("appeals" + trees)]);
-  const groups = [["Waiting for your decision", list.filter((c) => c.pending)], ["Open", list.filter((c) => !c.pending && !c.decided)], ["Decided", list.filter((c) => !c.pending && c.decided)]];
-  return [heading("Cases", { about: h("p", {}, "Each case asks who one person’s parents were. The agent gathers evidence, a judge rules, and the last word is yours.") }),
+  const [list, asked, appeals] = await Promise.all([api("cases" + trees), api("questions" + trees), api("appeals" + trees)]);
+  const parents = (c) => caseLine(`#/case/${c.person_id}`, `Who were the parents of ${c.name}?`, [c.claim && h("div", { class: "claimed" }, c.claim), meta([c.life, !c.claim && (c.reason || (c.state !== "settled" && "Waiting its turn."))])],
+    c.on_appeal && h("span", { class: "tag" }, "On appeal"), c.ruling && tag(VERDICTS[c.ruling]), c.pending ? null : c.decided ? h("span", { class: "tag good" }, "Approved") : tag(STATES[c.state]));
+  const settled = (c) => !c.pending && (c.decided || c.state === "settled");
+  // One entry for each person: the parents first, then the other questions.
+  const people = new Map(asked.map((p) => [p.person_id, { ...p, parents: null }]));
+  for (const c of list) people.set(c.person_id, { person_id: c.person_id, name: c.name, life: c.life, questions: [], ...people.get(c.person_id), parents: c });
+  const all = [...people.values()];
+  const waiting = [...list.filter((c) => c.pending).map(parents), ...waitingFor(asked).map((q) => questionLine(q.person_id, q))];
+  const lines = (p, keepParents, keep) => [p.parents && keepParents(p.parents) && parents(p.parents), ...p.questions.filter(keep).map((q) => questionLine(p.person_id, q))].filter(Boolean);
+  const group = (keepParents, keep, one, many) => all.map((p) => [p, lines(p, keepParents, keep)]).filter(([, found]) => found.length).map(([p, found], n) =>
+    h("details", { class: "case-group", open: n < 3 && one === "open case" }, h("summary", {}, h("span", { class: "name" }, p.name), " ", h("span", { class: "soft small" }, meta([p.life, plural(found.length, one, many)]))), h("ul", { class: "list" }, found)));
+  const open = group((c) => !c.pending && !settled(c), (q) => q.status === "open", "open case");
+  const done = group(settled, (q) => q.status === "answered" || q.status === "closed", "answered case");
+  return [heading("Cases", { about: h("p", {}, "Each case asks one question about one person: who their parents were, when and where they were born and died, where they lived, who they married, and whether they had brothers or sisters. The agent gathers evidence, a judge rules, and the last word is yours.") }),
     tabs("Trees", [["#/cases/active", "Active tree", which !== "all"], ["#/cases/all", "Every tree", which === "all"]]),
     rehear(appeals, trees),
-    list.length ? groups.filter(([, g]) => g.length).map(([title, g]) => h("section", { class: "block" }, h("h2", {}, title), h("ul", { class: "list" }, g.map((c) =>
-      line(`#/case/${c.person_id}`, c.name, [c.claim && h("div", { class: "claimed" }, c.claim), meta([c.life, !c.claim && (c.reason || (c.state !== "settled" && "Waiting its turn."))])],
-        c.on_appeal && h("span", { class: "tag" }, "On appeal"), c.ruling && tag(VERDICTS[c.ruling]), c.pending ? null : c.decided ? h("span", { class: "tag good" }, "Approved") : tag(STATES[c.state])))))) : h("p", { class: "soft" }, "No cases yet. They open once the active tree has a starting person.")];
+    waiting.length ? h("section", { class: "block" }, h("h2", {}, "Waiting for your decision"), h("ul", { class: "list" }, waiting)) : null,
+    open.length ? h("section", { class: "block" }, h("h2", {}, "Open"), open) : null,
+    done.length ? h("section", { class: "block" }, h("h2", {}, "Answered"), done) : null,
+    all.length ? null : h("p", { class: "soft" }, "No cases yet. They open once the active tree has a starting person.")];
 }
 
 // Rulings made before the judge's instructions last changed, which can be appealed together.
@@ -40,8 +54,9 @@ function rehear({ older, waiting }, trees) {
     })) : null);
 }
 
-export async function oneCase(id) {
-  const c = await api("case/" + id);
+export async function oneCase(id, kind = "") {
+  if (kind) return question(id, kind);
+  const [c, asked] = await Promise.all([api("case/" + id), api("questions/" + id)]);
   const open = c.claims.filter((x) => x.status === "pending");
   const testimony = c.claims.reduce((n, x) => n + x.evidence.length, 0);
   const ruled = c.claims.find((x) => x.rulings.some((r) => r.standing) || x.status === "approved");
@@ -52,6 +67,7 @@ export async function oneCase(id) {
     ["Your decision", decided ? "Approved" : open.length ? "Needed" : "None yet", decided]];
   return [heading(`Who were the parents of ${c.name}?`, { back: ["#/cases", "Cases"], actions: h("a", { class: "button", href: `#/person/${c.personId}` }, "Open the person"),
     about: meta([c.life, c.off_limits ? "May be living, so not searched for online" : c.maybe_living && "May be living. You allowed research"], { class: "soft" }) }),
+    caseTabs(id, "parents", asked.questions),
     h("ol", { class: "stages" }, stages.map(([name, text, done]) => h("li", { class: done ? "done" : "" }, h("strong", {}, name), h("span", { class: "soft small" }, text)))),
     c.research?.reason && h("p", { class: "note" }, c.research.reason),
     c.claims.length ? c.claims.map(claim) : h("p", { class: "soft" }, "No one has testified yet."),

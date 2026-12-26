@@ -35,6 +35,7 @@ class Outcome:
     detail: str = ""
     match: Match | None = None
     person: Any = None  # who on the page was taken for this person
+    weighed: Match | None = None  # what speaks for and against that, whether or not a parent is named
 
 
 def birth_years(rp: Any, record_date: str) -> tuple[int | None, int | None, bool]:
@@ -146,7 +147,8 @@ def _judge(reading: Any, person: Known, rp: Any, people: dict[int, Any], relatio
     if m.father and m.mother and fold(m.father["given"]) == fold(m.mother["given"]):
         m.mother = None  # "Mrs. John Smith" is not a mother's name
     if not (m.father or m.mother):
-        return Outcome("unnamed", f"{who} appears here, but no parent is named.") if m.supports else Outcome("silent")
+        return Outcome("unnamed", f"{who} appears here, but no parent is named.", weighed=m) if m.supports \
+            else Outcome("silent")
     m.stated = all(stated)
 
     child_born = person.birth_year or (high if low else None)
@@ -160,7 +162,7 @@ def _judge(reading: Any, person: Known, rp: Any, people: dict[int, Any], relatio
     if not m.supports:
         kind = "different" if m.against else "weak"
         return Outcome(kind, " ".join(m.against) or f"Only the name {who} matches. A date or place is needed.")
-    return Outcome("match", match=m)
+    return Outcome("match", match=m, weighed=m)
 
 
 def parent_name(father_surname: str, given: str, surname: str) -> tuple[str, str]:
