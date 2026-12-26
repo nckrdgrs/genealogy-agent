@@ -17,6 +17,7 @@ from .names import fold, same_name, split_full, words
 
 RECORD_TYPES = ("birth", "baptism", "marriage", "death", "burial", "obituary", "census", "probate", "military",
                 "immigration", "bible", "letter", "newspaper", "family tree", "other")
+ROLES = ("informant", "witness", "sponsor", "bondsman", "executor", "neighbor", "official")
 
 # How two people in a record can be related: "a <type> b". The database keeps one direction of each.
 SYMMETRIC = {"spouse_of", "sibling_of", "half_sibling_of", "cousin_of", "in_law_of", "relative_of"}
@@ -38,11 +39,13 @@ PROMPT = (
   "record_type": "one of: RECORD_TYPES",
   "record_date": "date the record was made or the event happened, as written, or empty",
   "record_place": "town, county and state of the record, as written, or empty",
+  "informant": "who gave the information, as written, and how they are related or what they are, or empty",
   "people": [
     {"id": "p1", "given": "", "surname": "", "sex": "M, F or empty", "age": "as written",
      "birth_date": "", "birth_place": "", "death_date": "", "death_place": "", "residence": "",
      "occupation": "", "quote": "the exact words from your transcription that name this person",
-     "at": "for an image: its number, a colon and how far down the page in percent, such as 1:40"}
+     "at": "for an image: its number, a colon and how far down the page in percent, such as 1:40",
+     "role": "for someone who is there for another reason than as family: one of ROLES; otherwise empty"}
   ],
   "relations": [
     {"a": "p2", "type": "parent_of", "b": "p1", "stated": true,
@@ -62,10 +65,11 @@ their relationship to the person who died.
 - In a census, a child of the head of household is the head's child: \
 include that relation with "stated": true. Whether the head's wife is also the child's mother is not stated, \
 so include it with "stated": false.
+- Include witnesses, sponsors, bondsmen, informants and executors among the people, each with their role.
 - Include every parent and child relation the record shows. For a woman, use the surname written on the page. \
 If she appears only as "Mrs. John Smith", leave her given name empty.
 - For a large census page, include every household you can read."""
-).replace("RECORD_TYPES", ", ".join(RECORD_TYPES))
+).replace("RECORD_TYPES", ", ".join(RECORD_TYPES)).replace("ROLES", ", ".join(ROLES))
 
 
 # What to mind in each kind of record, on top of the rules above.
@@ -171,7 +175,14 @@ class ReadPerson(_Loose):
     occupation: str = ""
     quote: str = ""
     at: str = ""  # where on the page, such as 1:40 for 40 percent down the first image
+    role: str = ""  # why they are named, if not as family: one of ROLES
     was: str = ""  # when correcting a reading, the stored person this one was
+
+    @field_validator("role")
+    @classmethod
+    def _role(cls, value: str) -> str:
+        value = value.strip().lower()
+        return value if value in ROLES else ""
 
     @field_validator("sex")
     @classmethod
@@ -204,6 +215,7 @@ class Reading(_Loose):
     record_type: str = "other"
     record_date: str = ""
     record_place: str = ""
+    informant: str = Field(default="", max_length=300)
     people: list[ReadPerson] = Field(default=[], max_length=400)
     relations: list[ReadRelation] = Field(default=[], max_length=1000)
 
@@ -251,7 +263,8 @@ def save(conn: sqlite3.Connection, artifact_id: int, reading: Reading, reader: s
          checked: bool = False, reading_id: int | None = None) -> int:
     """Store a reading, or replace the contents of one that a person has corrected."""
     head = {"transcription": reading.transcription, "record_type": reading.record_type,
-            "record_date": reading.record_date, "record_place": reading.record_place, "checked": int(checked)}
+            "record_date": reading.record_date, "record_place": reading.record_place,
+            "informant": reading.informant.strip(), "checked": int(checked)}
     before: dict[str, Any] = {}
     if reading_id is None:
         reading_id = insert(conn, "reading", artifact_id=artifact_id, page_from=pages[0], page_to=pages[1],

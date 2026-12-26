@@ -4,6 +4,7 @@ import { act, check, field, form, h, RELATIONS, values } from "./core.js";
 export const TYPES = ["birth", "baptism", "marriage", "death", "burial", "obituary", "census", "probate", "military",
   "immigration", "bible", "letter", "newspaper", "family tree", "other"];
 const MORE = [["death_date", "Died"], ["death_place", "Died at"], ["residence", "Lived at"], ["occupation", "Occupation"]];
+const PARTS = ["informant", "witness", "sponsor", "bondsman", "executor", "neighbor", "official"];
 
 export function readingForm(reading, { submit, label, transcription = true, extra = [] }) {
   let next = 1;
@@ -33,8 +34,9 @@ export function readingForm(reading, { submit, label, transcription = true, extr
       h("div", { class: "fields" }, input("given", "First and middle names"), input("surname", "Surname"),
         input("sex", "Sex", { options: [["", "Not given"], ["M", "Male"], ["F", "Female"]], value: p.sex || "" }),
         input("age", "Age"), input("birth_date", "Born"), input("birth_place", "Born at")),
-      h("details", { class: "gap", open: MORE.some(([name]) => p[name]) }, h("summary", {}, "More details"),
-        h("div", { class: "fields" }, MORE.map(([name, text]) => input(name, text)))),
+      h("details", { class: "gap", open: p.role || MORE.some(([name]) => p[name]) }, h("summary", {}, "More details"),
+        h("div", { class: "fields" }, MORE.map(([name, text]) => input(name, text)),
+          input("role", "Named as", { options: [["", "Family, or not said"], ...PARTS.map((t) => [t, t[0].toUpperCase() + t.slice(1)])], value: p.role || "" }))),
       h("div", { class: "gap" }, h("button", {
         type: "button", class: "link", onclick: () => {
           box.remove();
@@ -76,7 +78,7 @@ export function readingForm(reading, { submit, label, transcription = true, extr
     const top = values(el);
     return {
       transcription: top.transcription ?? reading.transcription ?? "", record_type: top.record_type,
-      record_date: top.record_date, record_place: top.record_place,
+      record_date: top.record_date, record_place: top.record_place, informant: top.informant,
       people: [...people.children].map((box) => ({ id: box.dataset.key, quote: box.dataset.quote, was: box.dataset.was, ...pick(box) })),
       relations: [...links.children].map((row) => {
         const [a, b] = row.querySelectorAll("select.who");
@@ -90,7 +92,8 @@ export function readingForm(reading, { submit, label, transcription = true, extr
     h("div", { class: "fields" },
       field("Kind of record", "record_type", { value: reading.record_type || "other", options: TYPES.map((t) => [t, t[0].toUpperCase() + t.slice(1)]) }),
       field("Date of the record", "record_date", { value: reading.record_date || "" }),
-      field("Place", "record_place", { value: reading.record_place || "" })),
+      field("Place", "record_place", { value: reading.record_place || "" }),
+      field("Who gave the information", "informant", { value: reading.informant || "" })),
     transcription && field("What the record says", "transcription", { type: "textarea", value: reading.transcription || "" }),
     h("h3", {}, "People named in the record"), people,
     h("button", { type: "button", onclick: () => { addPerson(); sync(); } }, "Add a person"),

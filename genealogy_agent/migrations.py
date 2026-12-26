@@ -304,6 +304,12 @@ ALTER TABLE case_review ADD COLUMN theories TEXT NOT NULL DEFAULT '[]';
 ALTER TABLE case_review ADD COLUMN private INTEGER NOT NULL DEFAULT 0;
 """
 
+_INFORMANTS = """
+-- Who gave the information in a record, and why someone who is not family is named in it.
+ALTER TABLE reading ADD COLUMN informant TEXT NOT NULL DEFAULT '';
+ALTER TABLE record_person ADD COLUMN role TEXT NOT NULL DEFAULT '';
+"""
+
 
 def _statements(script: str) -> list[str]:
     """Split a script, because executescript would commit the transaction half way."""
@@ -421,4 +427,4 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (12, _case_reviews),
     (13, _runs(_COSTS)), (14, _runs(_SETBACKS)), (15, _runs(_DIGESTS)),
     (16, _runs(_PAGES)), (17, _runs(_SCREEN)), (18, _runs(_ORDER)), (19, _runs(_LOOKS)),
-    (20, _runs(_CORRECTIONS)), (21, _runs(_THEORIES))]
+    (20, _runs(_CORRECTIONS)), (21, _runs(_THEORIES)), (22, _runs(_INFORMANTS))]

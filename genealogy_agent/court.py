@@ -13,6 +13,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from .informants import stranger, told
 from .matching import NAMES_PARENTS, independent
 from .names import fold, full
 
@@ -124,9 +125,12 @@ def _clear(rows: list[Any]) -> list[Any]:
 
 
 def _direct(rows: list[Any]) -> list[Any]:
-    """Records made to state the parents, by someone who should have known."""
+    """Records made to state the parents, by someone who should have known.
+
+    On a death record the informant speaks for someone who cannot, so a stranger's word on the parents is hearsay.
+    """
     return [r for r in _clear(rows) if r["stated"] and r["kind"] == "record" and r["record_type"] in NAMES_PARENTS
-            and len(json.loads(r["supports"])) >= 2]
+            and not (r["record_type"] == "death" and stranger(r["informant"])) and len(json.loads(r["supports"])) >= 2]
 
 
 def _corroborated(rows: list[Any]) -> list[Any]:
@@ -179,6 +183,11 @@ def reasoning(rows: list[Any], conflicts: list[str], claim: str, child: str) -> 
     elif stated := [r for r in records(rows) if r["stated"] and not r["sibling"]]:
         step("deductive", [f"{stated[0]['title']} states the relationship.", f"It is about {child}."],
              "What it states about the parents applies here, as far as the record can be trusted.")
+    for r in rows:
+        if r["record_type"] == "death" and stranger(r["informant"]) and not r["sibling"]:
+            step("inductive", [f"What {r['title']} says came from {r['informant']}, who was no relative."],
+                 "The informant could hardly know the parents at first hand, so this record cannot prove them alone.",
+                 False)
     pair = _corroborated(rows)
     if pair:
         step("inductive", [f"{r['title']} names the same parents." for r in pair]
@@ -217,6 +226,8 @@ def prompt(child: str, claim: str, facts: list[str], rows: list[dict[str, Any]],
                          f"{child}'s only if they share both.")
         lines += [f'  It says: "{q}"' for q in r["quotes"] if q]
         lines += ["  The relationship is stated outright." if r["stated"] else "  The relationship is inferred."]
+        if word := told(r["record_type"], r["informant"]):
+            lines.append(f"  {word}")
         lines += [f"  For: {x}" for x in json.loads(r["supports"])]
         lines += [f"  Against: {x}" for x in json.loads(r["against"])]
         if r["opinion"]:

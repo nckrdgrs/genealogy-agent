@@ -125,7 +125,8 @@ def add(db: Database, child: Any, reading: Any, doc: Any, m: Match, verdict: str
 
 def _rows(db: Database, proposal_id: int) -> list[Any]:
     return db.all(
-        "SELECT e.*, r.transcription, r.record_type, r.record_date, r.record_place, r.reader, r.checked, r.version, "
+        "SELECT e.*, r.transcription, r.record_type, r.record_date, r.record_place, "
+        "r.reader, r.checked, r.version, r.informant, "
         "d.kind, d.title, d.id AS doc_id, d.ai_allowed FROM evidence e JOIN reading r ON r.id = e.reading_id "
         "JOIN artifact d ON d.id = r.artifact_id WHERE e.proposal_id = ? ORDER BY e.id", proposal_id)
 
