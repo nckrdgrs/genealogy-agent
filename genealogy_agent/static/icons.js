@@ -6,7 +6,7 @@ const PATHS = {
   person: "M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 21c0-5 4-7 8-7s8 2 8 7", up: "M6 15l6-6 6 6", down: "M6 9l6 6 6-6", left: "M15 6l-6 6 6 6", right: "M9 6l6 6-6 6",
   artifacts: "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6", cases: "M12 4v16M8 20h8M5 7h14M5 7l-3 7h6zM19 7l-3 7h6z", conflicts: "M12 4 2.5 20h19zM12 10v4M12 17v.2",
   deductions: "M12 6v.01M6 17v.01M18 17v.01", log: "M3 12h4l3-8 4 16 3-8h4", trail: "M12 8v4l3 2M4 12a8 8 0 1 0 2.5-5.8L4 8.5M4 4v4.5h4.5",
-  sources: "M4 4h5v16H4zM9 4h5v16H9zM15 5.2l3.6-1 3 14.6-3.6 1z", settings: "M4 7h8M18 7h2M15 4.5v5M4 17h2M12 17h8M9 14.5v5", menu: "M4 7h16M4 12h16M4 17h16",
+  sources: "M4 4h5v16H4zM9 4h5v16H9zM15 5.2l3.6-1 3 14.6-3.6 1z", results: "M4 20V4M4 20h16M8 16v-4M12.5 16V8M17 16v-6", settings: "M4 7h8M18 7h2M15 4.5v5M4 17h2M12 17h8M9 14.5v5", menu: "M4 7h16M4 12h16M4 17h16",
 };
 
 export function icon(name) {

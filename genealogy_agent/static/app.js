@@ -6,6 +6,7 @@ import { icon } from "./icons.js";
 import { agentStatus, log } from "./log.js";
 import { leads, settings, sources, trail } from "./manage.js";
 import { gist, questionsOf, waitingFor } from "./questions.js";
+import { results } from "./results.js";
 import { conflicts, deductions, estimate } from "./review.js";
 import { drawTree } from "./tree.js";
 import { thumb } from "./tree-person.js";
@@ -14,8 +15,8 @@ const app = document.getElementById("app");
 // The menu: the family, what needs a decision, and the agent that does the research.
 const NAV = [["", [["home", "Home"], ["tree", "Tree"], ["people", "People"], ["artifacts", "Artifacts"]]],
   ["Review", [["cases", "Cases"], ["conflicts", "Conflicts"], ["deductions", "Deductions"], ["leads", "Leads"]]],
-  ["Agent", [["log", "Action log"], ["trail", "Research trail"], ["sources", "Sources"], ["settings", "Settings"]]]];
-const SCREENS = { home, tree, trees, case: oneCase, cases, conflicts, deductions, leads, log, artifacts, people, person, trail, sources, settings, start, bring };
+  ["Agent", [["log", "Action log"], ["trail", "Research trail"], ["results", "Results"], ["sources", "Sources"], ["settings", "Settings"]]]];
+const SCREENS = { home, tree, trees, case: oneCase, cases, conflicts, deductions, leads, log, artifacts, people, person, trail, results, sources, settings, start, bring };
 const UNDER = { person: "people", case: "cases", trees: "tree", start: "tree", bring: "artifacts" }; // which menu entry lights up
 let main, links, poll, picker, side, drawing = 0;
 

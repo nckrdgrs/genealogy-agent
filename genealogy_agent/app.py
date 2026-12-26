@@ -44,6 +44,7 @@ from .actions import ActionLog
 from .agent import Agent
 from .artifacts import MAX_BYTES, ArtifactError, Library, passages
 from .backup import Backups
+from .benchmark import Benchmark
 from .connectors import Registry, rank
 from .connectors.base import USER_AGENT, SourceError
 from .connectors.census import page_1940
@@ -90,6 +91,7 @@ class Services:
         self.registry = Registry(self.settings, self.secrets, data / "connectors")
         self.model = ModelClient(self.db, self.settings, self.secrets, self.actions)
         self.judge_test = JudgeTest(self.db, self.model, self.actions)
+        self.benchmark = Benchmark(self.db, self.settings, self.model, self.actions, self.library.folder)
         self.agent = Agent(self.db, self.settings, self.library, self.registry, self.model, self.actions,
                            self.backups)
         self.inbox = Inbox(self.db, self.library, self.registry, self.actions, inbox, self.agent.wake)
@@ -97,6 +99,7 @@ class Services:
                                 self.agent.resting)
 
     def close(self) -> None:
+        self.benchmark.stop()
         self.ocr.stop()
         self.inbox.stop()
         self.agent.stop()
@@ -1909,6 +1912,23 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     @app.get("/api/endpoint/{eid}/judge-test", dependencies=private)
     def judge_test(eid: str, model: str = "") -> dict[str, Any]:
         return s.judge_test.status(endpoint(eid, model))
+
+    # Results ----------------------------------------------------------------------------
+
+    @app.get("/api/results", dependencies=private)
+    def results() -> dict[str, Any]:
+        """How well the agent does its work."""
+        return {"benchmark": s.benchmark.status()}
+
+    @app.post("/api/benchmark/{family}", dependencies=private)
+    def start_benchmark(family: Literal["made-up", "own"]) -> dict[str, Any]:
+        s.benchmark.start(family)
+        return s.benchmark.status()
+
+    @app.delete("/api/benchmark", dependencies=private)
+    def stop_benchmark() -> dict[str, Any]:
+        s.benchmark.stop()
+        return s.benchmark.status()
 
     @app.get("/api/ocr", dependencies=private)
     def ocr_status() -> dict[str, Any]:
