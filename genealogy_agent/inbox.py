@@ -6,6 +6,7 @@ a slow model. The folder itself is only ever read.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import sqlite3
@@ -128,8 +129,8 @@ class Inbox:
         stamp = (stat.st_size, stat.st_mtime_ns)
         seen = self.db.get(f"inbox:{name}")
         if isinstance(seen, list):  # noted by version 3.12 or earlier, which gave up after any failure
-            seen = {"stamp": seen, "artifact": None, "problem": self._failed_before(path.name)}
-            seen["again"] = bool(seen["problem"])
+            seen = self._from_before(path, seen, stamp)
+            self.db.set(f"inbox:{name}", seen)
         if seen and seen["stamp"] == list(stamp):
             if not seen["again"] or time.monotonic() < self._again.get(name, 0):
                 return self._told(name, seen), False
@@ -212,6 +213,18 @@ class Inbox:
         if not any(x.name == name and x.problem == problem for x in self.files):
             self.db.log("app", "error", f"{name} could not be opened in the inbox: {problem}")
         return Dropped(name, "problem", problem)
+
+    def _from_before(self, path: Path, seen: list[int], stamp: tuple[int, int]) -> dict[str, Any]:
+        """The note of an earlier version, filled in with the artifact the file became, if it is still kept."""
+        problem, artifact = self._failed_before(path.name), None
+        if not problem and seen == list(stamp):
+            try:
+                with path.open("rb") as file:
+                    digest = hashlib.file_digest(file, "sha256").hexdigest()
+                artifact = self.db.value("SELECT id FROM artifact WHERE sha256 = ?", digest)
+            except OSError:
+                pass  # it was added once, so all that is missing is the way to its artifact
+        return {"stamp": seen, "artifact": artifact, "problem": problem, "again": bool(problem)}
 
     def _failed_before(self, file_name: str) -> str:
         start = f"{file_name} in the inbox could not be added: "
