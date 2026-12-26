@@ -92,7 +92,7 @@ None that stop the work. The user is needed to run the benchmark with a real mod
 - [x] **3.2 (item 17)** Historical places: `places.py` (new): states made from others, territories, renamed places, countries whose borders moved. Used in `matching` and for the state a source is searched in. Verify: an 1850 record of Virginia fits a tree that says West Virginia.
 - [x] **3.3 (item 14)** Learn which sources pay off: `payoff.py` (new): by country or state, period and record type. Orders sources in `_all_jobs` and `_next_request`. Verify: a source with 12 fruitless searches goes after one that delivered.
 - [x] **3.4 (item 15)** Spend effort where it counts: `_lines` favors cases with a probable claim on every other turn. Verify: both kinds get turns.
-- [ ] **3.5 (item 18)** Spellings learned from finds: `spellings.py` (new), used in `_all_jobs`. Verify: "Hawthorn" on a proven record is searched next.
+- [x] **3.5 (item 18)** Spellings learned from finds: `spellings.py` (new), used in `_all_jobs`. Verify: "Hawthorn" on a proven record is searched next.
 - [ ] **3.6 (item 19)** `follow()` for Open Archives, National Archives, UK National Archives, Digital Public Library, Internet Archive. Verify: a query for each.
 - [ ] **3.7 (item 20)** Look past the first page: `Connector.page`, `search.more` in migration 16, at most 3 pages. Verify: page 2 follows a full page 1.
 - [ ] **3.8 (item 21)** Screen leads with the small model: `leads.screen`, `lead.screen` in migration 16. Unlikely ones go last. Needs 2.5. Verify: order changes, nothing is dropped.

@@ -16,7 +16,7 @@ from typing import Any
 from urllib.parse import quote, quote_plus
 from zoneinfo import ZoneInfo
 
-from . import advice, court, coverage, digest, leads, proposals, questions, siblings, strategy
+from . import advice, court, coverage, digest, leads, proposals, questions, siblings, spellings, strategy
 from .actions import ActionLog
 from .artifacts import PAGES_PER_READ, ArtifactError, Library
 from .backup import Backups
@@ -42,7 +42,7 @@ READS_IN_A_ROW = 5  # depositions before other work gets a turn
 LONGEST_RECHECK = 365  # days
 MOST_SIBLINGS = 6  # searched for, for any one person
 SIBLING_SEARCHES = 2  # in each source, for each surname of each sibling
-SPELLING_SEARCHES = 2  # in each source, for each spelling a case review suggested
+SPELLING_SEARCHES = 2  # in each source, for each other spelling
 HELD_UP = timedelta(days=1)  # a model or an appeal that cannot go on for this long calls for the user
 SOURCE_DOWN = timedelta(days=3)
 MANY = 5  # pieces of work that keep failing before the user hears of it
@@ -1146,6 +1146,10 @@ class Agent:
         for n in range(len(person.by_surname())):
             for c in sources:
                 yield from fresh(c, [q for p in _named(c, person)[n:n + 1] for q in c.plan(p)])
+        for other in spellings.learned(self.db, person):
+            for c in sources:
+                yield from fresh(c, [replace(q, description=f"{q.description}, as a record of the family spells it")
+                                     for q in c.plan(other)[:SPELLING_SEARCHES]])
         for sibling in siblings.find(self.db, person)[:MOST_SIBLINGS]:
             for c in [] if sibling.off_limits else sources:
                 yield from fresh(c, self._sibling_queries(c, person, sibling), sibling)
