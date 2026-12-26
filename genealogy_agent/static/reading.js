@@ -4,12 +4,16 @@ import { act, check, field, form, h, RELATIONS, values } from "./core.js";
 export const TYPES = ["birth", "baptism", "marriage", "death", "burial", "obituary", "census", "probate", "military",
   "immigration", "bible", "letter", "newspaper", "family tree", "other"];
 const MORE = [["death_date", "Died"], ["death_place", "Died at"], ["residence", "Lived at"], ["occupation", "Occupation"]];
+const KINDS = ["baptism", "burial", "residence", "occupation", "immigration", "naturalization", "military", "probate",
+  "marriage", "religion", "education", "health", "appearance", "property", "membership", "event", "reference", "other"];
 const PARTS = ["informant", "witness", "sponsor", "bondsman", "executor", "neighbor", "official"];
 
-export function readingForm(reading, { submit, label, transcription = true, extra = [] }) {
+// "use" adds one stored detail to the page of the person in the tree it is about.
+export function readingForm(reading, { submit, label, transcription = true, extra = [], use }) {
   let next = 1;
   const people = h("div", {});
   const links = h("div", {});
+  const more = h("div", {});
 
   const names = () => [...people.children].map((box) => {
     const v = (name) => box.querySelector(`[name=${name}]`).value.trim();
@@ -22,7 +26,14 @@ export function readingForm(reading, { submit, label, transcription = true, extr
       const value = select.value;
       select.replaceChildren(...options.map(([key, name]) => h("option", { value: key, selected: key === value }, name)));
     }
+    for (const select of more.querySelectorAll("select[name=about]")) {
+      const value = select.value;
+      select.replaceChildren(...about(value));
+    }
+    for (const box of more.children) box.sum();
   };
+
+  const about = (value) => [["", "Nobody in particular"], ...names()].map(([key, name]) => h("option", { value: key, selected: key === value }, name));
 
   function addPerson(p = {}) {
     const key = `p${next++}`;
@@ -43,6 +54,7 @@ export function readingForm(reading, { submit, label, transcription = true, extr
           for (const row of [...links.children]) {
             if ([...row.querySelectorAll("select.who")].some((s) => s.value === key)) row.remove();
           }
+          for (const select of more.querySelectorAll("select[name=about]")) if (select.value === key) select.value = "";
           sync();
         },
       }, "Remove this person")));
@@ -68,9 +80,34 @@ export function readingForm(reading, { submit, label, transcription = true, extr
     links.append(row);
   }
 
+  // One other thing the record says. It reads as a line and opens to be corrected.
+  function addDetail(d = {}, who = "", open = false) {
+    const text = h("span", {});
+    const input = (name, words, attrs = {}) => field(words, name, { value: d[name] || "", oninput: () => row.sum(), ...attrs });
+    const row = h("details", { class: "detail", open }, h("summary", {}, text),
+      d.id && !d.quote_ok ? h("p", { class: "note small" }, "The words quoted for this are not in the transcription.") : null,
+      d.quote && h("p", { class: "soft small" }, `“${d.quote}”`),
+      h("div", { class: "fields" }, input("label", "What it is"), input("value", "What it says", { wide: true }), input("date", "Date"), input("place", "Place"),
+        h("label", {}, "About", h("div", {}, h("select", { name: "about", onchange: () => row.sum() }, about(who)))),
+        input("type", "Kind", { value: d.type || "other", options: KINDS.map((t) => [t, t[0].toUpperCase() + t.slice(1)]) })),
+      h("div", { class: "row gap" }, use && d.for && !d.held ? act(`Add to ${d.for}’s page`, () => use(d)) : d.held ? h("span", { class: "tag good" }, `On ${d.for}’s page`) : null,
+        h("button", { type: "button", class: "link", onclick: () => row.remove() }, "Remove")));
+    row.sum = () => {
+      const v = (name) => row.querySelector(`[name=${name}]`).value.trim();
+      const chosen = row.querySelector("[name=about]");
+      const when = [v("date"), v("place")].filter(Boolean).join(", ");
+      const said = [v("label"), v("value")].filter(Boolean).join(": ");
+      text.replaceChildren(chosen.value ? h("strong", {}, chosen.selectedOptions[0].textContent, " ") : "", said || when || "New detail", said && when ? h("span", { class: "soft" }, ` (${when})`) : "");
+    };
+    row.dataset.quote = d.quote || "";
+    more.append(row);
+    row.sum();
+  }
+
   const keys = new Map((reading.people || []).map((p) => [p.id, addPerson(p)]));
   if (!keys.size) addPerson();
   for (const r of reading.relations || []) addLink(keys.get(r.a_id), r.type, keys.get(r.b_id), Boolean(r.stated), r.quote);
+  for (const d of reading.details || []) addDetail(d, keys.get(d.about) || "");
 
   const collect = (el) => {
     const pick = (box) => Object.fromEntries([...box.querySelectorAll("input, select")].filter((x) => x.name)
@@ -85,6 +122,7 @@ export function readingForm(reading, { submit, label, transcription = true, extr
         return { a: a.value, b: b.value, type: row.querySelector("select.type").value,
           stated: row.querySelector("[name=stated]").checked, quote: row.dataset.quote };
       }),
+      details: [...more.children].map((row) => ({ ...pick(row), quote: row.dataset.quote })),
     };
   };
 
@@ -99,5 +137,7 @@ export function readingForm(reading, { submit, label, transcription = true, extr
     h("button", { type: "button", onclick: () => { addPerson(); sync(); } }, "Add a person"),
     h("h3", {}, "How they are related"), links,
     act("Add a relationship", () => { const n = names(); addLink(n[1]?.[0] || n[0]?.[0], "parent_of", n[0]?.[0]); }),
+    h("h3", {}, "Everything else in the record"), more,
+    h("button", { type: "button", onclick: () => addDetail({}, "", true) }, "Add a detail"),
     h("div", { class: "row form-end" }, h("button", { type: "submit", class: "main" }, label)));
 }

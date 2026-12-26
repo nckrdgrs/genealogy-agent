@@ -11,6 +11,7 @@ from .court import ORDER, Wanted, assess, same_record
 from .db import Change, Database, now
 from .matching import Match, agrees, birth_years, parent_name
 from .names import fold, full, words
+from .reading import FACTS
 from .tree import Known, find_couple, find_partner, is_ancestor, known, link_parent, parents
 
 ROLES = ("father", "mother")
@@ -529,16 +530,42 @@ def record_facts(rp: Any, row: Any) -> list[tuple[str, str, str, str]]:
     return [f for f in facts if any(f[1:])]
 
 
+def detail_facts(db: Database, rp_id: int, record_date: str) -> list[tuple[str, str, str, str]]:
+    """The other details a record gives about someone, where they are a kind of fact. Only what its words bear out."""
+    facts = []
+    for d in db.all("SELECT * FROM record_detail WHERE record_person_id = ? AND quote_ok = 1 ORDER BY id", rp_id):
+        if fact := as_fact(d, record_date):
+            facts.append(fact)
+    return facts
+
+
+def as_fact(d: Any, record_date: str) -> tuple[str, str, str, str] | None:
+    """A detail as kind, date, place and detail of a fact, or None if it is not one."""
+    if d["type"] not in FACTS:
+        return None
+    date, place, value = d["date"], d["place"], d["value"]
+    if d["type"] == "residence" and not place:
+        place, value = value, ""
+    if d["type"] == "occupation":
+        date, value = date or record_date, value or d["label"]
+    elif d["type"] == "residence" and value == place:
+        value = ""
+    elif d["type"] not in ("residence", "occupation") and value in (date, place):
+        value = ""
+    return (d["type"], date, place, value) if date or place or value else None
+
+
 def _add_facts(db: Database, c: Change, person_id: int, row: Any, rp_id: int, proposal_id: int) -> None:
     rp = db.one("SELECT * FROM record_person WHERE id = ?", rp_id)
     have = {(f["type"], fold(f["date"]), fold(f["place"]), fold(f["value"]))
             for f in db.all("SELECT * FROM fact WHERE person_id = ?", person_id)}
     added = False
-    for kind, date, place, value in record_facts(rp, row):
+    for kind, date, place, value in record_facts(rp, row) + detail_facts(db, rp_id, row["record_date"]):
         if (kind, fold(date), fold(place), fold(value)) in have:
             continue
         c.insert("fact", person_id=person_id, type=kind, date=date, place=place, value=value,
                  source=row["title"], status="provisional", record_person_id=rp_id, proposal_id=proposal_id)
+        have.add((kind, fold(date), fold(place), fold(value)))
         added = True
     if added:  # records once too vague to match may match now that more is known
         c.conn.execute("DELETE FROM comparison WHERE person_id = ? AND outcome = 'weak'", (person_id,))

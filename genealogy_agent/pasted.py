@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 from .names import fold, full, split_full
-from .reading import Reading, ReadPerson, ReadRelation
+from .reading import ReadDetail, Reading, ReadPerson, ReadRelation
 
 MAX_PASTE = 200_000
 
@@ -32,11 +32,13 @@ FIELDS = {
     "relation to head of household": "role", "relation to head": "role", "relation to head of house": "role",
     "collection": "collection", "record collection": "collection", "collection name": "collection",
 }
-# Known labels with nothing to keep. They are listed so that they are never taken for a value.
+# Known labels without a field of their own. What they say is kept as other details of the record.
 IGNORED = {"race", "marital status", "event place", "affiliate name", "affiliate publication title", "line number",
            "sheet number", "sheet letter", "page number", "household id", "household identifier", "family number",
            "digital folder number", "image number", "film number", "gs film number", "microfilm number",
            "reference id", "indexing batch", "certificate number", "registration district", "enumeration district"}
+# Of these, the ones that say something of a person. The rest are about the record.
+PERSONAL = {"race": "Race", "marital status": "Marital status"}
 OWNERS = "father|mother|spouse|husband|wife|bride|groom|child"
 OWNED = re.compile(rf"({OWNERS})s? (.+)")
 COLUMNS = {"household": "name", "name": "name", "full name": "name", "role": "role", "relationship": "role",
@@ -44,7 +46,7 @@ COLUMNS = {"household": "name", "name": "name", "full name": "name", "role": "ro
            "relationship to primary": "role",
            "sex": "sex", "gender": "sex", "age": "age", "birthplace": "birth_place", "birth place": "birth_place",
            "birth date": "birth_date", "birth year": "birth_year", "birth year estimated": "birth_year",
-           "race": "", "marital status": "", "occupation": "occupation"}
+           "race": "race", "marital status": "marital status", "occupation": "occupation"}
 SECTIONS = {"household", "household members", "parents and siblings", "spouse and children", "spouses and children",
             "family members", "other people on this record", "others on this record", "people on this record"}
 STOP = {"similar records", "similar historical records", "more records like this"}
@@ -93,6 +95,7 @@ class Someone:
     values: dict[str, str] = field(default_factory=dict)
     role: str = ""
     lines: list[str] = field(default_factory=list)
+    more: list[tuple[str, str, str]] = field(default_factory=list)  # label, value and the line it was on
 
     @property
     def name(self) -> str:
@@ -152,6 +155,8 @@ class _Page:
         self.originals: list[tuple[Someone, str, str]] = []
         self.listed: list[Someone] = []
         self.kept: list[str] = []
+        self.extra: list[str] = []  # lines that say something, but by themselves do not make a record
+        self.more: list[tuple[str, str, str]] = []  # what they say of the record itself
         self.section = False
         at = 0
         while at < len(self.rows):
@@ -179,7 +184,8 @@ class _Page:
         role = fold(values.pop("role", ""))
         if values.get("name"):
             line = " | ".join(c for c in cells if c)
-            self.listed.append(Someone(values, role, [line]))
+            more = [(label, values.pop(key), line) for key, label in PERSONAL.items() if key in values]
+            self.listed.append(Someone(values, role, [line], more))
             self.kept.append(line)
 
     def _table(self, at: int) -> int:
@@ -232,9 +238,17 @@ class _Page:
 
     def _keep(self, name: str, value: str) -> None:
         label = _label(name)
-        if not label or not label[1]:
+        if not label:
             return
         owners, key, original = label
+        if not key:
+            line = f"{name.rstrip(':')}: {value}"
+            self.extra.append(line)
+            words = fold(name).removesuffix(" original")
+            what = next((said for word, said in PERSONAL.items() if words.endswith(word)), "")
+            into = self.found.setdefault(owners, Someone()).more if what else self.more
+            into.append((what or name.rstrip(":"), value, line))
+            return
         self.kept.append(f"{name.rstrip(':')}: {value}")
         who = self.found.setdefault(owners, Someone())
         who.lines.append(self.kept[-1])
@@ -325,6 +339,7 @@ def _owned(found: dict[tuple[str, ...], Someone]) -> dict[tuple[str, ...], Someo
         for key, value in who.values.items():
             into.values.setdefault(key, value)
         into.lines += who.lines
+        into.more += who.more
         if owners[-1] in ("bride", "wife"):
             into.values.setdefault("sex", "F")
         if owners[-1] in ("groom", "husband"):
@@ -387,6 +402,7 @@ def read_page(text: str, url: str = "", page_title: str = "", source: str = "") 
             for key, value in row.values.items():
                 known.values.setdefault(key, value)
             known.lines += row.lines
+            known.more += [x for x in row.more if x[:2] not in {y[:2] for y in known.more}]
             known.role = row.role or known.role
         members.append(known or row)
     if not main.role and said:
@@ -437,11 +453,15 @@ def read_page(text: str, url: str = "", page_title: str = "", source: str = "") 
     source = source or host
 
     reading = Reading(
-        transcription="\n".join([*([f"Collection: {collection}"] if collection else []), *page.kept]),
+        transcription="\n".join([*([f"Collection: {collection}"] if collection else []), *page.kept, *page.extra]),
         record_type=kind, record_date=day, record_place=place,
         people=[_person(who, f"p{n + 1}") for n, who in enumerate(order) if who.name][:400],
         relations=[ReadRelation.model_validate({"a": f"p{a + 1}", "type": t, "b": f"p{b + 1}", "stated": stated,
-                                                "quote": quote}) for a, t, b, stated, quote in relations][:1000])
+                                                "quote": quote}) for a, t, b, stated, quote in relations][:1000],
+        details=[ReadDetail(about=about, type="reference" if not about else "other", label=label[:300], value=value,
+                            quote=line)
+                 for about, found in [*((f"p{n + 1}", who.more) for n, who in enumerate(order) if who.name),
+                                      ("", page.more)] for label, value, line in found])
     name = full(*split_full(main.name))
     what = f"{kind[0].upper()}{kind[1:]} record" if kind != "other" else "Record"
     title = f"{what} of {name}" + (f", {collection}" if collection else "")

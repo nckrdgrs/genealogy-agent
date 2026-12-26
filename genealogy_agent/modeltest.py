@@ -73,6 +73,8 @@ def _checks(first: Reading, second: Reading) -> list[tuple[str, bool]]:
         ("Census: child linked to the head", _linked(second, "Barnabas", "Hester")),
         ("Census: boarder not made part of the family",
          bool(_person(second, "Josiah")) and not _linked(second, "Barnabas", "Josiah")),
+        ("Certificate: number of the record kept as another detail",
+         any("2219" in d.text for d in first.details)),
         ("Quotes match the copied text", bool(quotes) and sum(quotes) >= 0.8 * len(quotes))]
 
 
@@ -86,7 +88,7 @@ def run(model: Model, endpoint_id: str) -> dict[str, Any]:
             raise ModelError("The model answered, but not in the form the app needs. Try a larger model.") from exc
     checks = _checks(*readings)
     passed = sum(ok for _, ok in checks)
-    good = passed >= 10
+    good = passed >= 11
     return {"passed": passed, "total": len(checks), "good": good,
             "checks": [{"label": label, "ok": ok} for label, ok in checks],
             "summary": ("Good enough to read clear printed records. Handwriting is harder, so check its first few "

@@ -326,6 +326,21 @@ CREATE INDEX idx_doubt_proposal ON doubt(proposal_id);
 """
 
 
+_DETAILS = """
+-- Everything else a record says, about someone it names or, with no person, about nobody in particular.
+CREATE TABLE record_detail (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, reading_id INTEGER NOT NULL REFERENCES reading(id) ON DELETE CASCADE,
+  record_person_id INTEGER REFERENCES record_person(id) ON DELETE CASCADE,
+  type TEXT NOT NULL DEFAULT 'other', label TEXT NOT NULL DEFAULT '', value TEXT NOT NULL DEFAULT '',
+  date TEXT NOT NULL DEFAULT '', place TEXT NOT NULL DEFAULT '', quote TEXT NOT NULL DEFAULT '',
+  quote_ok INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX idx_detail_reading ON record_detail(reading_id);
+CREATE INDEX idx_detail_person ON record_detail(record_person_id);
+-- "full" when everything on the page was asked for, "wanted" while an older reading waits for that, or else empty.
+ALTER TABLE reading ADD COLUMN extent TEXT NOT NULL DEFAULT '';
+"""
+
+
 def _statements(script: str) -> list[str]:
     """Split a script, because executescript would commit the transaction half way."""
     result, current = [], ""
@@ -449,4 +464,4 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (13, _runs(_COSTS)), (14, _runs(_SETBACKS)), (15, _runs(_DIGESTS)),
     (16, _runs(_PAGES)), (17, _runs(_SCREEN)), (18, _runs(_ORDER)), (19, _runs(_LOOKS)),
     (20, _runs(_CORRECTIONS)), (21, _runs(_THEORIES)), (22, _runs(_INFORMANTS)),
-    (23, _second), (24, _runs(_DOUBTS))]
+    (23, _second), (24, _runs(_DOUBTS)), (25, _runs(_DETAILS))]

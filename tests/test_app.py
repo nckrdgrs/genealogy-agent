@@ -419,3 +419,42 @@ def test_a_doubt_about_approved_parents_is_shown_and_answered(inside: TestClient
     assert inside.post("/api/proposal/1/keep").status_code == 200
     assert inside.post("/api/proposal/1/reopen").status_code == 422
     assert not inside.get("/api/cases").json()[0]["doubted"]
+
+
+def test_the_other_details_of_a_record_are_shown_kept_and_used(inside: TestClient) -> None:
+    start(inside)
+    text, reading = certificate()
+    lines = "Buried at Oak Hill, 6 May 1910\nThe mill burned"
+    more = [{"about": "p1", "type": "burial", "label": "Burial", "date": "6 May 1910", "place": "Oak Hill",
+             "quote": "Buried at Oak Hill, 6 May 1910"}, {"type": "event", "value": "The mill burned"}]
+    doc = inside.post("/api/artifacts/typed", json={"title": "Certificate", "source": "Family papers", "reading": {
+        **reading, "transcription": f"{text}\n{lines}", "details": more}}).json()["id"]
+    r = inside.get(f"/api/artifact/{doc}").json()["readings"][0]
+    burial, mill = r["details"]
+    assert burial["about"] == r["people"][0]["id"] and mill["about"] == "" and burial["for"] == ""
+    assert inside.post(f"/api/artifact/{doc}/detail/{burial['id']}").status_code == 422  # nobody in the tree yet
+    thomas = inside.get("/api/people").json()["people"][0]
+    inside.post(f"/api/artifact/{doc}/people/{r['people'][0]['id']}", json={"person_id": thomas["id"]})
+    burial = inside.get(f"/api/artifact/{doc}").json()["readings"][0]["details"][0]
+    assert burial["for"] == "Thomas Hawthorne" and not burial["held"]
+    assert inside.post(f"/api/artifact/{doc}/detail/{mill['id']}").status_code == 422
+    assert inside.post(f"/api/artifact/{doc}/detail/{burial['id']}").json() == {"name": "Thomas Hawthorne"}
+    assert inside.post(f"/api/artifact/{doc}/detail/{burial['id']}").status_code == 409
+    assert inside.get(f"/api/artifact/{doc}").json()["readings"][0]["details"][0]["held"]
+    facts = inside.get(f"/api/person/{thomas['personId']}").json()["facts"]
+    assert [(f["date"], f["place"]) for f in facts if f["type"] == "burial"] == [("6 May 1910", "Oak Hill")]
+
+
+def test_older_depositions_are_read_again_only_when_asked(inside: TestClient) -> None:
+    start(inside)
+    text, reading = certificate()
+    db = inside.app.state.services.db
+    library = inside.app.state.services.library
+    with db.change("agent", "artifact", "Added") as c:
+        doc, _ = library.add(c, text.encode(), "Certificate")
+        save(c.conn, doc, Reading.model_validate({**reading, "transcription": text}), "a model")
+        c.conn.execute("UPDATE reading SET extent = ''")
+    assert inside.get("/api/artifacts/older").json() == {"count": 1, "requests": 1, "dollars": 0, "waiting": 0}
+    assert inside.get(f"/api/artifact/{doc}").json()["older"] == 1
+    assert inside.post("/api/artifacts/older").json() == {"count": 1}
+    assert inside.get("/api/artifacts/older").json()["waiting"] == 1

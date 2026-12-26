@@ -14,11 +14,12 @@ export async function artifacts(view = "all", id, which) {
   if (view === "add") return add(id);
   if (view === "paste") return paste(id, which);
   const show = ["check", "waiting", "failed"].includes(view) ? view : "all";
-  const [docs, dropped] = await Promise.all([api("artifacts?show=" + show), api("inbox")]);
+  const [docs, dropped, older] = await Promise.all([api("artifacts?show=" + show), api("inbox"), api("artifacts/older")]);
   return [heading("Artifacts", { about: h("p", {}, "Every scan, page and typed record, with what each one says."),
     actions: [h("a", { class: "button", href: "#/artifacts/paste" }, "Paste a link or record"), h("a", { class: "button main", href: "#/artifacts/add" }, "Add artifacts")] }),
     tabs("Show", [["all", "All"], ["check", "To check"], ["waiting", "Waiting to be deposed"], ["failed", "Could not be deposed"]].map(([key, name]) => ["#/artifacts/" + key, name, key === show])),
     show === "all" && inbox(dropped),
+    show === "all" && again(older),
     docs.length ? h("ul", { class: "list" }, docs.map((d) => {
       const [text, tone] = DOC[d.status];
       const item = line(`#/artifacts/item/${d.id}`, d.title, meta([d.source, plural(d.people, "person", "people") + " named", `Linked to ${d.linked}`, when(d.created_at)]),
@@ -26,6 +27,15 @@ export async function artifacts(view = "all", id, which) {
       item.prepend(d.mime === "text/plain" ? h("span", { class: "mini thumb-text" }, "Text") : h("img", { class: "mini", src: `/api/artifact/${d.id}/thumbnail`, alt: "", loading: "lazy" }));
       return item;
     })) : h("p", { class: "soft" }, show === "all" ? "No artifacts yet. Certificates, Bible pages, letters and census pages are the best place to start." : "None.")];
+}
+
+// Records read by a version that did not ask for everything. Reading them again costs requests, so it waits for a word.
+function again(older) {
+  if (older.waiting) return h("p", { class: "soft" }, `${plural(older.waiting, "deposition")} waiting to be read again for what was left out.`);
+  if (!older.count) return null;
+  const cost = older.dollars ? `, about $${older.dollars.toFixed(2)} at the average cost so far` : "";
+  return h("section", { class: "note" }, h("p", {}, `${plural(older.count, "deposition")} may lack details, because earlier versions took down only what concerned the family. Reading them again takes ${plural(older.requests, "model request")}${cost}, and up to twice that where lines are left over. What they hold now is kept, with your corrections.`),
+    act("Read them again", async () => { await api("artifacts/older", { method: "POST" }); redraw(); }));
 }
 
 // The files still in the inbox folder, and why. Those that were added have left it and are in the list of artifacts.
@@ -45,7 +55,10 @@ async function artifact(id) {
   const manual = !d.readings.length && d.status !== "new";
   return [heading(d.title, { back: ["#/artifacts", "Artifacts"], about: meta([d.source, d.kind === "clue" ? "Hearsay, not proof" : "", d.pages > 1 ? `${d.pages} pages, ${d.pages_read} deposed` : "",
     d.ai_allowed ? "" : "Kept away from models", outside(d.url, "Open the source")], { class: "soft" }),
-  actions: [d.ai_allowed ? act(d.readings.length ? "Depose it again" : "Depose it now", async () => {
+  actions: [d.older ? act("Read again for what was left out", async () => {
+    await api(`artifacts/older?did=${id}`, { method: "POST" });
+    after("The agent will add what was left out. Nothing you have is changed.");
+  }) : null, d.ai_allowed ? act(d.readings.length ? "Depose it again" : "Depose it now", async () => {
     if (d.readings.length && !confirm("This discards the current deposition, including your corrections. Continue?")) return;
     await api(`artifact/${id}/read`, { method: "POST" });
     after("The agent will depose it shortly.");
@@ -63,9 +76,12 @@ async function artifact(id) {
     d.readings.map((r) => h("section", { class: "block" },
       h("div", { class: "row between" }, h("h2", {}, d.pages > 1 ? `Deposition, pages ${r.page_from}–${r.page_to}` : "Deposition"),
         h("span", { class: `tag ${r.checked ? "good" : ""}` }, r.checked ? "Checked by you" : `Taken by ${r.reader}, not checked`)),
-      h("div", { class: "compare" }, h("div", { class: "original" }, scan(d, r.page_from, r.page_to) || highlighted(r.transcription, r.people.map((p) => p.quote))),
+      h("div", { class: "compare" }, h("div", { class: "original" }, scan(d, r.page_from, r.page_to) || highlighted(r.transcription, [...r.people, ...r.details].map((x) => x.quote))),
         h("section", {}, h("p", { class: "soft" }, "Compare this with the record and fix anything that is wrong."),
-          readingForm(r, { label: "This is right", submit: async (reading) => {
+          readingForm(r, { label: "This is right", use: async (x) => {
+            const { name } = await api(`artifact/${id}/detail/${x.id}`, { method: "POST" });
+            after(`Added to ${name}’s page. Undo is in the research trail.`);
+          }, submit: async (reading) => {
             await api(`artifact/${id}/reading/${r.id}`, { method: "PUT", json: reading });
             after("Saved. Matches built on this record are being worked out again.");
           } }))),

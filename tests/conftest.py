@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from genealogy_agent import advice, leads, questions, strategy
+from genealogy_agent import advice, extraction, leads, questions, strategy
 from genealogy_agent.agent import Agent
 from genealogy_agent.artifacts import Library
 from genealogy_agent.connectors import Registry
@@ -21,6 +21,7 @@ class FakeModel:
 
     def __init__(self) -> None:
         self.readings: list[dict[str, Any]] = []
+        self.more: dict[str, Any] = {}  # what a second question about a record brings up
         self.verdict: dict[str, Any] = {"same_person": "yes", "relationship_shown": True, "against": [],
                                         "argument": "The dates and place agree."}
         self.ruling: dict[str, Any] = {"ruling": "justified", "relies_on": ["T1"], "missing": "",
@@ -46,6 +47,8 @@ class FakeModel:
         self.prompts.append((purpose, prompt, private))
         if self.error:
             raise self.error
+        if system == extraction.MORE_SYSTEM:
+            return self.more
         if system == advice.SYSTEM:
             return self.advice
         if system == questions.SYSTEM:

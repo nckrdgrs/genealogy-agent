@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import urlencode, urlsplit
 
-from ..artifacts import passages
+from ..artifacts import WHOLE_PAGE, passages
 from ..names import fold, same_name, split_full
 from ..tree import Known
 from .base import Connector, Found, Lead, Query, SourceError
@@ -67,7 +67,7 @@ class Assisted(Connector):
         if not self.overridden:
             return None
         page = open_page(self.http, lead.url, self._own)
-        near = passages(page.text, person.names)
+        near = passages(page.text, person.names, whole=WHOLE_PAGE)
         # A web page about a record is not the record, so it can only be a clue.
         return Found(lead.title, page.url, text=f"{lead.title}\n\n{near}", kind="clue") if near else None
 
