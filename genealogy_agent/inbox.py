@@ -239,7 +239,8 @@ class Inbox:
         url, draft, barred = self._page(data)
         with self.db.change("app", "artifact", f"Added {name} from the inbox", source="Inbox") as c:
             doc_id, fresh = self.library.add(
-                c, data, draft.title if draft else path.stem, source=draft.source if draft else "Inbox", url=url,
+                c, data, draft.title if draft else path.stem, source=draft.source if draft else "Inbox",
+                url=draft.url if draft else url,
                 ai_allowed=not barred, original_name=name)
             c.conn.execute("UPDATE event SET artifact_id = ?, message = ? WHERE id = ?", (
                 doc_id, f"Added {name} from the inbox" if fresh else f"{name} in the inbox was already here",

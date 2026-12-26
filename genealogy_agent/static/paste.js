@@ -1,5 +1,5 @@
 // Bringing in a record from another site: paste its link or the copied page, or send it with the bookmark button.
-import { act, api, field, form, h, heading, outside, toast } from "./core.js";
+import { act, api, field, form, h, heading, meta, outside, plural, toast, when } from "./core.js";
 import { readingForm } from "./reading.js";
 
 const LONGEST = 60000; // characters the button sends, so the address stays within what browsers accept
@@ -30,26 +30,77 @@ function upload(file, more = {}) {
 }
 
 // The filled-in form, for the user to check and save.
-function review(d, { person, request, file }) {
+function review(d, { person, request, file, stored }) {
   const mine = d.searches.filter((s) => !person || s.person_id === person.person_id);
   const last = localStorage.getItem("searching");
   const chosen = mine.find((s) => s.id === request)
     || mine.find((s) => String(s.id) === last && (s.fits || !mine.some((x) => x.fits)))
     || mine.find((s) => s.fits && s.source_name === d.source);
-  return [h("p", { class: "note" }, "Check this against the record before you save it. Nothing has been saved yet, and no model was used."),
+  const which = mine.length ? field("Finishes this search", "search", { wide: true, value: chosen?.id ?? "",
+    options: [["", "None of them"], ...mine.map((s) => [s.id, `${s.person}: ${s.title}, ${s.source_name}`])] }) : null;
+  const whose = (v) => {
+    const search = d.searches.find((s) => String(s.id) === v.search);
+    return { request_id: search?.id ?? null, person_id: person?.person_id ?? search?.person_id ?? null };
+  };
+  const finish = (id, message) => {
+    brought = null;
+    toast(message);
+    location.hash = `#/artifacts/item/${id}`;
+  };
+  const original = stored && h("p", {}, h("a", { href: `/api/artifact/${stored}/file`, target: "_blank", rel: "noopener" }, "Download the original"));
+  if (stored && !d.reading) { // too much for the form, or nothing in it that plain code can read
+    const waiting = d.status === "new";
+    return [h("section", {}, h("h2", {}, d.title), original,
+      h("p", {}, waiting ? "The app cannot fill in the form from this file by itself. The agent will depose it, and you can check what it read afterwards."
+        : "This has been deposed in several parts. You can check each on the artifact's own page."),
+      person || mine.length ? form({ class: "stack" }, async (el) => {
+        const saved = await api(`artifact/${stored}/found`, { method: "POST", json: whose({ search: el.elements.search?.value }) });
+        finish(saved.id, waiting ? "Saved. The agent will depose it." : "Saved.");
+      }, which, h("div", { class: "row" }, h("button", { type: "submit", class: "main" }, person ? `Use it for ${person.name}` : "Use it for this search")))
+        : h("p", {}, h("a", { href: `#/artifacts/item/${stored}` }, "Open the artifact")))];
+  }
+  const by = !stored || d.reader === "the app" ? "Check this against the record before you save it. No model was used."
+    : !d.reader ? "The app cannot read this file by itself, and a model may not or could not. Type in what it says."
+      : d.reader === "you" ? "This is what you typed in or checked before." : `This was read by ${d.reader}. Check it against the record before you save it.`;
+  return [h("p", { class: "note" }, by, stored ? "" : " Nothing has been saved yet."), original,
     h("section", {}, readingForm(d.reading, { label: "Save record", submit: async (reading, v) => {
-      const search = d.searches.find((s) => String(s.id) === v.search);
-      const record = { title: v.title, source: v.source, url: v.url, reading,
-        request_id: search?.id ?? null, person_id: person?.person_id ?? search?.person_id ?? null };
-      const saved = file ? await api("artifacts/printed/save", { method: "POST", form: upload(file, { body: JSON.stringify(record) }) })
+      const record = { title: v.title, source: v.source, url: v.url, reading, ...whose(v) };
+      const saved = stored ? await api(`artifact/${stored}/found`, { method: "POST", json: record }) : file ? await api("artifacts/printed/save", { method: "POST", form: upload(file, { body: JSON.stringify(record) }) })
         : await api("artifacts/typed", { method: "POST", json: record });
-      brought = null;
-      toast("Saved. The agent will compare it with the tree.");
-      location.hash = `#/artifacts/item/${saved.id}`;
+      finish(saved.id, "Saved. The agent will compare it with the tree.");
     }, extra: h("div", { class: "fields" }, field("Title", "title", { required: true, wide: true, value: d.title, maxLength: 200 }),
       field("Source", "source", { value: d.source }), field("Web address", "url", { type: "url", value: d.url }),
-      mine.length ? field("Finishes this search", "search", { wide: true, value: chosen?.id ?? "",
-        options: [["", "None of them"], ...mine.map((s) => [s.id, `${s.person}: ${s.title}, ${s.source_name}`])] }) : null) }))];
+      which) }))];
+}
+
+// The files that came in through the inbox folder, latest first. One dropped in while this is open appears by itself.
+function fromInbox(choose) {
+  let limit = 6, mark = "", seen = false;
+  const list = h("ul", { class: "list" }), notes = h("div", {});
+  const more = h("button", { type: "button", class: "hide", onclick: () => { limit = Math.min(limit * 3, 200); refresh().catch((error) => toast(error.message)); } }, "Show older files");
+  const item = (f) => h("li", { class: "row nowrap" },
+    f.mime === "text/plain" ? h("span", { class: "mini thumb-text" }, "Text") : h("img", { class: "mini", src: `/api/artifact/${f.id}/thumbnail`, alt: "", loading: "lazy" }),
+    h("div", {}, act(f.original_name, () => choose(f.id), { class: "link" }),
+      h("div", { class: "soft small" }, meta([`Came in ${when(f.at)}`, !f.original_name.includes(f.title) && f.title, f.people.length ? `Linked to ${f.people.join(", ")}` : ""]))));
+  async function refresh() {
+    const page = await api("inbox/recent?limit=" + limit);
+    const now = JSON.stringify([page, page.files.map((f) => when(f.at))]);
+    if (now === mark) return;
+    mark = now;
+    list.replaceChildren(...page.files.map(item));
+    more.classList.toggle("hide", !page.more || limit >= 200);
+    notes.replaceChildren(...[
+      page.arriving && h("p", { class: "soft" }, `${plural(page.arriving, "file")} arriving.`),
+      page.problems && h("p", { class: "soft" }, `${plural(page.problems, "file")} in the inbox could not be added. `, h("a", { href: "#/artifacts" }, "See why")),
+      !page.files.length && !page.arriving && h("p", { class: "soft" }, "Nothing has come in yet. Put a file into the inbox folder and it appears here within about 10 seconds."),
+    ].filter(Boolean));
+  }
+  const el = h("section", { class: "sheet stack" }, h("h2", {}, "Choose a file from the inbox"), notes, list, more);
+  const timer = setInterval(() => {
+    if (el.isConnected) seen = true; else if (seen) return clearInterval(timer);
+    if (seen && !el.classList.contains("hide") && !document.hidden) refresh().catch(() => {}); // the next try may go better
+  }, 3000);
+  return { el, refresh };
 }
 
 export async function paste(kind = "", id = "") {
@@ -64,13 +115,33 @@ export async function paste(kind = "", id = "") {
   const out = h("div", {});
   const box = field("Link or copied page", "text", { type: "textarea", required: true, autofocus: true,
     placeholder: "https://…, or the whole page", onpaste: () => setTimeout(() => el.requestSubmit()) });
-  const show = (d, file) => { el.classList.add("hide"); out.replaceChildren(...review(d, { person, request, file }).flat(), act("Paste something else", () => {
-    out.replaceChildren();
-    el.classList.remove("hide");
-  })); };
-  const pdf = async (file) => {
+  const show = (d, file, stored) => {
+    for (const x of [el, inbox.el]) x.classList.add("hide");
+    out.replaceChildren(...review(d, { person, request, file, stored }).flat().filter(Boolean), act("Choose something else", () => {
+      out.replaceChildren();
+      for (const x of [el, inbox.el]) x.classList.remove("hide");
+    }));
+    scrollTo(0, 0);
+  };
+  const choose = async (id) => show(await api(`artifact/${id}/draft${request ? "?request_id=" + request : ""}`), null, id);
+  const inbox = fromInbox(choose);
+  const take = async (file) => {
     if (!file) return;
-    try { show(await api("artifacts/printed", { method: "POST", form: upload(file) }), file); } catch (error) { toast(error.message); }
+    try {
+      if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) {
+        let draft;
+        try { draft = await api("artifacts/printed", { method: "POST", form: upload(file) }); } catch (error) { if (error.status !== 422) throw error; }
+        if (draft) return show(draft, file);
+      }
+      // A scan or photo has no text to fill the form in from, so it is stored first, like one from the inbox.
+      const data = new FormData();
+      data.append("files", file);
+      if (request) data.append("request_id", request);
+      if (site) data.append("source", site);
+      const result = await api("artifacts", { method: "POST", form: data });
+      if (result.problems.length) throw new Error(result.problems.join(" "));
+      await choose(result.added[0]);
+    } catch (error) { toast(error.message); }
   };
   const el = form({ class: "sheet stack" }, async () => {
     const area = el.elements.text, text = area.value.trim();
@@ -92,19 +163,20 @@ export async function paste(kind = "", id = "") {
       h("ol", {}, h("li", {}, outside(text, "Open the page")), h("li", {}, "Select everything with Ctrl+A and copy it with Ctrl+C. On a Mac, use Cmd."), h("li", {}, "Come back and paste it above. The link is kept with it.")),
       h("p", {}, "The one-click button below does all three.")));
   }, box, h("div", { class: "row" }, h("button", { type: "submit", class: "main" }, "Read it")),
-  h("label", {}, "Or the page printed to PDF", h("input", { type: "file", accept: ".pdf,application/pdf", onchange: async (e) => {
-    await pdf(e.target.files[0]);
+  h("label", {}, "Or upload a PDF, scan or photo ", h("input", { type: "file", accept: "image/*,.pdf,.txt,.tif,.tiff", onchange: async (e) => {
+    await take(e.target.files[0]);
     e.target.value = "";
   } })));
   el.addEventListener("dragover", (e) => e.preventDefault());
   el.addEventListener("drop", (e) => {
     if (!e.dataTransfer.files.length) return;
     e.preventDefault();
-    pdf(e.dataTransfer.files[0]);
+    take(e.dataTransfer.files[0]);
   });
+  await inbox.refresh();
   return [heading(person ? `Paste a record for ${person.name}` : "Paste a link or record", { back: person ? [`#/leads/person/${person.person_id}`, `Leads for ${person.name}`] : ["#/artifacts", "Artifacts"] }),
-    h("p", {}, "Paste a link to a record, paste the record's whole page, or drop in a PDF you printed the page to. The app fills in the form for you to check. FamilySearch and other sites that need a sign-in work with the copied page, the PDF or the one-click button, not the link."),
-    h("div", { class: "steps" }, el, out, setup())];
+    h("p", {}, "Paste a link to a record, paste the record's whole page, choose a file that came in through the inbox, or upload one. The app fills in the form for you to check. FamilySearch and other sites that need a sign-in work with the copied page, the PDF or the one-click button, not the link."),
+    h("div", { class: "steps" }, el, inbox.el, out, setup())];
 }
 
 // Opened by the bookmark button, with the page in the address.

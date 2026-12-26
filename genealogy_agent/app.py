@@ -253,6 +253,17 @@ class Typed(BaseModel):
     person_id: int | None = None  # who it was found for
 
 
+class Found(BaseModel):
+    """What a stored artifact turned out to be. Without a reading, it only says who and what it was found for."""
+
+    title: str = Field("", max_length=200)
+    source: str = Field("", max_length=200)
+    url: str = Field("", max_length=1000)
+    reading: Reading | None = None
+    request_id: int | None = None
+    person_id: int | None = None
+
+
 class Pasted(BaseModel):
     text: str = Field(min_length=1, max_length=MAX_PASTE)
     url: str = Field("", max_length=2000)
@@ -1093,11 +1104,28 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         """The files still in the inbox folder, and why. One that was added is moved out, so it is not among them."""
         return [vars(x) for x in s.inbox.files]
 
+    @app.get("/api/inbox/recent", dependencies=private)
+    def inbox_recent(limit: int = Query(6, ge=1, le=200)) -> dict[str, Any]:
+        """The artifacts that came in through the inbox, latest first. One dropped in again counts as just come in."""
+        found = db.all(
+            "SELECT a.id, a.title, a.original_name, a.mime, a.status, e.at, max(e.id) AS last FROM event e "
+            "JOIN artifact a ON a.id = e.artifact_id WHERE e.actor = 'app' AND e.kind = 'artifact' AND "
+            "(e.message LIKE 'Added % from the inbox' OR e.message LIKE '% in the inbox was already here') "
+            "GROUP BY a.id ORDER BY last DESC LIMIT ?", limit + 1)
+        return {"files": [{**dict(a), "people": [person_name(x["person_id"]) for x in db.all(
+                    "SELECT DISTINCT person_id FROM artifact_person WHERE artifact_id = ?", a["id"])]}
+                    for a in found[:limit]],
+                "more": len(found) > limit,
+                "arriving": sum(x.state == "waiting" for x in s.inbox.files),
+                "problems": sum(x.state == "problem" for x in s.inbox.files)}
+
     @app.post("/api/artifacts", dependencies=private)
     def upload(files: Annotated[list[UploadFile], File()], source: Annotated[str, Form()] = "Uploaded by you",
                mentions_living: Annotated[bool, Form()] = False, ai_allowed: Annotated[bool, Form()] = True,
-               ) -> dict[str, Any]:
+               request_id: Annotated[int | None, Form()] = None) -> dict[str, Any]:
+        """Store files. One found with a prepared search keeps to the rules of the site that was searched."""
         added, problems = [], []
+        ai_allowed = ai_allowed and not models_barred(request_id)
         for f in files:
             name = Path(f.filename or "record").name
             try:
@@ -1161,11 +1189,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             raise HTTPException(422, "Add at least one person from the record.")
         check_found_for(body.person_id, body.request_id)
         r = body.reading
-        named = {p.id: full(p.given, p.surname) for p in r.people}
-        if not r.transcription.strip():
-            r.transcription = "\n".join(
-                [f"{r.record_type}, {r.record_date}, {r.record_place}"] + list(named.values())
-                + [f"{named.get(x.a)} {x.type.replace('_', ' ')} {named.get(x.b)}" for x in r.relations])
+        put_in_words(r)
         link = body.url if urlsplit(body.url).scheme in ("http", "https") else ""
         text = f"{body.title}\n{body.source}\n{body.url}\n\n{r.transcription}"
         with db.change("you", "artifact", f"Typed in {body.title}", source=body.source) as c:
@@ -1181,6 +1205,88 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         found_for(doc, body.person_id, body.request_id)
         s.agent.wake()
         return {"id": doc}
+
+    def put_in_words(r: Reading) -> None:
+        """Give a typed record without a transcription one made from its details."""
+        if not r.transcription.strip():
+            named = {p.id: full(p.given, p.surname) for p in r.people}
+            r.transcription = "\n".join(
+                [f"{r.record_type}, {r.record_date}, {r.record_place}"] + list(named.values())
+                + [f"{named.get(x.a)} {x.type.replace('_', ' ')} {named.get(x.b)}" for x in r.relations])
+
+    def models_barred(request_id: int | None) -> bool:
+        """Whether what was found with a prepared search must stay away from models."""
+        if request_id is None:
+            return False
+        c = s.registry.connectors.get(row("SELECT source FROM request WHERE id = ?", request_id)["source"])
+        return bool(c) and not s.registry.ai_allowed(c)
+
+    @app.get("/api/artifact/{did}/draft", dependencies=private)
+    def stored_draft(did: int, request_id: int | None = None) -> dict[str, Any]:
+        """The form for an artifact already stored, filled in from its deposition or, failing that, by plain code.
+
+        ``reading`` is missing when neither can fill it in and a model may still depose it.
+        """
+        d = artifact(did)
+        source = one_request(request_id)["source_name"] if request_id and d["source"] == "Inbox" else d["source"]
+        about = {"title": d["title"], "source": source, "url": d["url"], "status": d["status"]}
+        if len(d["readings"]) == 1 and d["status"] != "new":
+            r = d["readings"][0]
+            return {**about, "reading": r, "reader": r["reader"],
+                    "searches": open_searches([(p["given"], p["surname"]) for p in r["people"]])}
+        if not d["readings"] and d["mime"] in ("application/pdf", "text/plain"):
+            try:
+                if d["mime"] == "text/plain":
+                    draft = read_page(d["text"], d["url"], "", source)
+                else:
+                    page = read_print((s.library.folder / d["file"]).read_bytes())
+                    draft = read_page(page.text, page.url or d["url"], page.title)
+                return {**about, **shown(draft), "reader": "the app"}
+            except PasteError:
+                pass
+        about["searches"] = open_searches([])
+        if not d["readings"] and (d["status"] != "new" or not d["ai_allowed"] or models_barred(request_id)):
+            return {**about, "reading": {}, "reader": ""}
+        return about
+
+    @app.post("/api/artifact/{did}/found", dependencies=private)
+    def stored_found(did: int, body: Found) -> dict[str, int]:
+        """Save the checked form of a stored artifact, link it to a person, and finish the search it was found with."""
+        d = row("SELECT * FROM artifact WHERE id = ?", did)
+        check_found_for(body.person_id, body.request_id)
+        r = body.reading
+        if r is None and body.person_id is None:
+            raise HTTPException(422, "Choose the search this belongs to.")
+        if r is not None and not r.people:
+            raise HTTPException(422, "Add at least one person from the record.")
+        named_source = s.registry.named(body.source)
+        link = body.url if urlsplit(body.url).scheme in ("http", "https") else ""
+        barred = (models_barred(body.request_id) or bool(named_source and not s.registry.ai_allowed(named_source))
+                  or bool(link and not s.registry.page_ai_allowed(link)))
+        living = body.person_id is not None and tree.maybe_living(db, body.person_id)
+        title = body.title.strip() or d["title"]
+        with db.change("you", "check", f"Checked the deposition of {title}" if r else f"Chose {title} from the inbox",
+                       artifact_id=did) as c:
+            status = "manual" if barred and d["status"] == "new" else d["status"]
+            if r:
+                put_in_words(r)
+                have = [x["id"] for x in c.conn.execute("SELECT id FROM reading WHERE artifact_id = ?", (did,))]
+                if len(have) > 1:
+                    raise HTTPException(409, "This was deposed in several parts meanwhile. Check them on its own page.")
+                if have:
+                    proposals.withdraw_reading(db, c, have[0])
+                    save(c.conn, did, r, "", checked=True, reading_id=have[0])
+                else:
+                    save(c.conn, did, r, "you", pages=(1, d["pages"]), checked=True)
+                c.conn.execute("UPDATE artifact SET pages_read = pages, error = '' WHERE id = ?", (did,))
+                status = "read"
+            c.conn.execute(
+                "UPDATE artifact SET title = ?, source = ?, url = ?, status = ?, ai_allowed = ai_allowed AND ?, "
+                "mentions_living = mentions_living OR ? WHERE id = ?",
+                (title, body.source or d["source"], link or d["url"], status, int(not barred), int(living), did))
+        found_for(did, body.person_id, body.request_id)
+        s.agent.wake()
+        return {"id": did}
 
     def check_found_for(person_id: int | None, request_id: int | None) -> None:
         if person_id is not None:
@@ -1258,7 +1364,14 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     def shown(draft: Draft) -> dict[str, Any]:
         """A draft for the form, with the open searches it could belong to."""
         r = draft.reading
-        names = [(p.given, p.surname) for p in r.people]
+        searches = open_searches([(p.given, p.surname) for p in r.people])
+        return {"title": draft.title, "source": draft.source, "url": draft.url, "searches": searches, "reading": {
+            **r.model_dump(exclude={"relations"}),
+            "relations": [{"a_id": x.a, "type": x.type, "b_id": x.b, "stated": x.stated, "quote": x.quote}
+                          for x in r.relations]}}
+
+    def open_searches(names: list[tuple[str, str]]) -> list[dict[str, Any]]:
+        """The prepared searches a record could belong to, and whether it names who each is about."""
         searches = []
         for x in db.all("SELECT * FROM request WHERE status = 'open' ORDER BY id DESC"):
             connector = s.registry.connectors.get(x["source"])
@@ -1267,10 +1380,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             searches.append({"id": x["id"], "person_id": x["person_id"], "person": person_name(x["person_id"]),
                              "title": x["title"], "source_name": connector.name if connector else x["source"],
                              "fits": any(same_name(a, b) for a in wanted for b in names)})
-        return {"title": draft.title, "source": draft.source, "url": draft.url, "searches": searches, "reading": {
-            **r.model_dump(exclude={"relations"}),
-            "relations": [{"a_id": x.a, "type": x.type, "b_id": x.b, "stated": x.stated, "quote": x.quote}
-                          for x in r.relations]}}
+        return searches
 
     @app.get("/api/artifact/{did}", dependencies=private)
     def artifact(did: int) -> dict[str, Any]:
