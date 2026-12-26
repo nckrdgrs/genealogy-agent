@@ -70,7 +70,7 @@ None that stop the work. The user is needed to run the benchmark with a real mod
 - [x] **1.2 (item 2)** Look-alike tests: the same module
   - Strangers planted beside the real records: another state, another birth year, a cousin in the same county, and a son named after his father. The score lists who got through and what stopped the others.
   - Verify: a credulous interrogator still lets no stranger into the tree by the rules alone, or the test names the ones it does.
-- [ ] **1.3 (item 3)** Learn from your decisions: `track.py` (new)
+- [x] **1.3 (item 3)** Learn from your decisions: `track.py` (new)
   - From proposals the user decided and the ruling that stood then: agreed or overruled, by judge and record type. `shaky(db, judge, record_type)` is true from 3 wrongly justified out of the last 10. Shown on Results. Step 5.6 uses `shaky`.
   - Verify: approve and deny in a test, counts match.
 - [ ] **1.4 (item 4)** Cost per proven link: `costs.py` (new), migration 13

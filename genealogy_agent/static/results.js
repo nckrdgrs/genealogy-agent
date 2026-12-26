@@ -21,7 +21,8 @@ export async function results() {
   };
   show(data.benchmark);
   return [heading("Results", { about: h("p", {}, "How often the agent is right, how your decisions compare with the judge’s, and what each proven link costs.") }),
-    h("section", { class: "block" }, h("h2", {}, "Benchmark"), h("p", {}, "Hides parents that are already known and lets a separate agent look for them, from the first search to the last ruling. Run it again after changing a model to see whether the change helped."), benchmark)];
+    h("section", { class: "block" }, h("h2", {}, "Benchmark"), h("p", {}, "Hides parents that are already known and lets a separate agent look for them, from the first search to the last ruling. Run it again after changing a model to see whether the change helped."), benchmark),
+    h("section", { class: "block" }, h("h2", {}, "Your decisions and the judge’s"), judged(data.track))];
 }
 
 function oneBenchmark(family, b, status, show) {
@@ -37,6 +38,14 @@ function oneBenchmark(family, b, status, show) {
     earlier.length ? h("details", {}, h("summary", {}, plural(earlier.length, "earlier run")), table(["When", "Version", "Judge", "Right", "Wrong", "Missed"], earlier.map((x) => [when(x.at), x.version, x.models.judge, x.right, x.wrong, x.missed]))) : null,
     h("div", { class: "row gap" }, b.running ? act("Stop", async () => { show(await api("benchmark", { method: "DELETE" })); redraw(); })
       : act("Run it", async () => show(await api("benchmark/" + family, { method: "POST" })), { disabled: busy, busy: "Starting…" })));
+}
+
+// Where you overruled the judge, by model and by kind of record.
+function judged({ judges, records }) {
+  if (!judges.length) return h("p", { class: "soft" }, "Nothing to compare yet. This fills in as you approve and deny claims the judge has ruled on.");
+  const rows = (list) => list.map((x) => [x.shaky ? [x.name, " ", h("span", { class: "tag bad" }, "Often overruled")] : x.name, x.decided, x.agreed, x.too_easy, x.too_strict, x.open]);
+  const heads = ["Decided", "Agreed", "You denied what it justified", "You approved what it rejected", "It took no side"];
+  return [table(["Judge", ...heads], rows(judges)), records.length ? h("div", { class: "gap" }, table(["Kind of record", ...heads], rows(records))) : null];
 }
 
 // Records of other people of the same names, planted beside the real ones.

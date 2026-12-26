@@ -38,6 +38,7 @@ from . import (
     questions,
     relatives,
     strategy,
+    track,
     tree,
 )
 from .actions import ActionLog
@@ -1918,7 +1919,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     @app.get("/api/results", dependencies=private)
     def results() -> dict[str, Any]:
         """How well the agent does its work."""
-        return {"benchmark": s.benchmark.status()}
+        return {"benchmark": s.benchmark.status(), "track": track.summary(db)}
 
     @app.post("/api/benchmark/{family}", dependencies=private)
     def start_benchmark(family: Literal["made-up", "own"]) -> dict[str, Any]:
