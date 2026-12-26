@@ -16,17 +16,17 @@ export async function cases(which = "active") {
   const trees = "?trees=" + (which === "all" ? "all" : "active");
   const [list, asked, appeals] = await Promise.all([api("cases" + trees), api("questions" + trees), api("appeals" + trees)]);
   const parents = (c) => caseLine(`#/case/${c.person_id}`, `Who were the parents of ${c.name}?`, [c.claim && h("div", { class: "claimed" }, c.claim), meta([c.life, !c.claim && (c.reason || (c.state !== "settled" && "Waiting its turn."))])],
-    c.on_appeal && h("span", { class: "tag" }, "On appeal"), c.ruling && tag(VERDICTS[c.ruling]), c.pending ? null : c.decided ? h("span", { class: "tag good" }, "Approved") : tag(STATES[c.state]));
-  const settled = (c) => !c.pending && (c.decided || c.state === "settled");
+    c.on_appeal && h("span", { class: "tag" }, "On appeal"), c.ruling && tag(VERDICTS[c.ruling]), c.doubted ? h("span", { class: "tag warn" }, "New evidence against it") : c.pending ? null : c.decided ? h("span", { class: "tag good" }, "Approved") : tag(STATES[c.state]));
+  const settled = (c) => !c.pending && !c.doubted && (c.decided || c.state === "settled");
   // One entry for each person: the parents first, then the other questions.
   const people = new Map(asked.map((p) => [p.person_id, { ...p, parents: null }]));
   for (const c of list) people.set(c.person_id, { person_id: c.person_id, name: c.name, life: c.life, questions: [], ...people.get(c.person_id), parents: c });
   const all = [...people.values()];
-  const waiting = [...list.filter((c) => c.pending).map(parents), ...waitingFor(asked).map((q) => questionLine(q.person_id, q))];
+  const waiting = [...list.filter((c) => c.pending || c.doubted).map(parents), ...waitingFor(asked).map((q) => questionLine(q.person_id, q))];
   const lines = (p, keepParents, keep) => [p.parents && keepParents(p.parents) && parents(p.parents), ...p.questions.filter(keep).map((q) => questionLine(p.person_id, q))].filter(Boolean);
   const group = (keepParents, keep, one, many) => all.map((p) => [p, lines(p, keepParents, keep)]).filter(([, found]) => found.length).map(([p, found], n) =>
     h("details", { class: "case-group", open: n < 3 && one === "open case" }, h("summary", {}, h("span", { class: "name" }, p.name), " ", h("span", { class: "soft small" }, meta([p.life, plural(found.length, one, many)]))), h("ul", { class: "list" }, found)));
-  const open = group((c) => !c.pending && !settled(c), (q) => q.status === "open", "open case");
+  const open = group((c) => !c.pending && !c.doubted && !settled(c), (q) => q.status === "open", "open case");
   const done = group(settled, (q) => q.status === "answered" || q.status === "closed", "answered case");
   return [heading("Cases", { about: h("p", {}, "Each case asks one question about one person: who their parents were, when and where they were born and died, where they lived, who they married, and whether they had brothers or sisters. The agent gathers evidence, a judge rules, and the last word is yours.") }),
     tabs("Trees", [["#/cases/active", "Active tree", which !== "all"], ["#/cases/all", "Every tree", which === "all"]]),
@@ -41,7 +41,7 @@ export async function cases(which = "active") {
 function rehear({ older, waiting }, trees) {
   if (!older && !waiting) return null;
   return h("section", { class: "sheet" }, h("h2", {}, "Appeals"),
-    older ? [h("p", {}, `${plural(older, "open case was", "open cases were")} ruled on before the judge could name the records to look for next. On appeal, the judge hears the same testimony again and writes a new ruling. Claims already justified are left alone.`),
+    older ? [h("p", {}, `${plural(older, "open case was", "open cases were")} ruled on before the judge was told who gave the information, which records are copies, what was missing and who else had the name. On appeal, the judge hears the same testimony again and writes a new ruling. Claims already justified are left alone.`),
       act(older === 1 ? "Appeal the older ruling" : `Appeal all ${older} older rulings`, async () => {
         const { filed } = await api("appeals" + trees, { method: "POST" });
         toast(`${plural(filed, "appeal")} filed. Each ruling stands until the judge has heard its appeal.`);
@@ -74,6 +74,8 @@ export async function oneCase(id, kind = "") {
     h("div", { class: "columns" }, h("section", {}, h("h2", {}, "Discovery"),
       !(c.searches.length || c.leads.length || c.requests.length) && h("p", { class: "soft" }, "Nothing has been searched yet."),
       c.review && h("details", {}, h("summary", {}, "What the last review of this case said"), h("p", {}, c.review.assessment),
+        c.review.theories.length ? [h("p", { class: "soft" }, "Theories it works with. They guide the search and are never evidence."), h("ul", { class: "list" }, c.review.theories.map((t) => h("li", {}, h("div", { class: "row between" }, h("span", {}, t.theory), h("span", { class: `tag ${t.state === "likely" ? "good" : ""}` }, t.state[0].toUpperCase() + t.state.slice(1))),
+          [["For", t.for], ["Against", t.against], ["To test it", t.next]].map(([label, text]) => text && h("div", { class: "soft small" }, `${label}: ${text}`)))))] : null,
         c.review.searches.length ? h("ul", {}, c.review.searches.map((x) => h("li", {}, suggestion(x)))) : null,
         h("p", { class: "soft small" }, `${c.review.reviewer}, ${when(c.review.created_at)}. It only suggests where to look, and is not evidence.`)),
       c.leads.length ? h("details", {}, h("summary", {}, plural(c.leads.length, "lead")), h("ul", { class: "list" }, c.leads.map((x) => h("li", { class: "row between" },
@@ -81,6 +83,13 @@ export async function oneCase(id, kind = "") {
       c.searches.length ? h("details", {}, h("summary", {}, plural(c.searches.length, "search", "searches")), h("ul", { class: "list" }, c.searches.map((s) =>
         h("li", {}, `${s.description}: ${plural(s.results, "lead")}`, h("div", { class: "soft small" }, `${s.source}, ${when(s.searched_at)}`))))) : null,
       c.requests.length ? h("p", { class: "gap" }, h("a", { href: `#/leads/person/${id}` }, plural(c.requests.length, "prepared search", "prepared searches"))) : null),
+    c.circle.length ? h("section", {}, h("h2", {}, "People around them"),
+      h("p", { class: "soft" }, "Each of these had a part in more than one of the family’s records without being named as family. They may be kin."),
+      h("ul", { class: "list" }, c.circle.map((x) => h("li", {}, x.name, h("div", { class: "soft small" }, x.records.flatMap((r, n) => [n ? ", " : "", `${r.role} in `, h("a", { href: `#/artifacts/item/${r.id}` }, r.title)])))))) : null,
+    c.candidates.length ? h("section", {}, h("h2", {}, "People of this name"),
+      h("p", { class: "soft" }, "The records seem to describe more than one person of this name. The app sorts each record to one of them by dates, places and relatives."),
+      h("ul", { class: "list" }, c.candidates.map((x) => h("li", {}, h("div", { class: "row between" }, h("span", {}, cap(x.summary)), x.ours && h("span", { class: "tag good" }, "The one you are researching")),
+        x.records.length ? h("div", { class: "soft small" }, x.records.flatMap((r, n) => [n ? ", " : "", h("a", { href: `#/artifacts/item/${r.id}` }, r.title)])) : null)))) : null,
     c.examined.length ? h("section", {}, h("h2", {}, "Artifacts examined"), h("ul", { class: "list" }, c.examined.map((x) =>
       h("li", {}, h("div", { class: "row between" }, h("a", { href: `#/artifacts/item/${x.id}` }, x.title), h("span", { class: "tag" }, { match: "Testified", different: "Ruled out", weak: "Too vague", unnamed: "Names no parent" }[x.outcome] || x.outcome)),
         x.detail && h("div", { class: "soft small" }, x.detail))))) : null)];
@@ -115,13 +124,13 @@ function claim(p) {
   const pending = p.status === "pending";
   return h("article", { class: `claim-card ${p.status}` },
     h("div", { class: "row between" }, h("h2", { class: "question" }, p.names), h("span", { class: "row" }, !(current && ruling.verdict === "justified") && strength(p.strength), pending ? h("span", { class: "tag" }, p.placed ? "In the tree as claimed" : "Not in the tree") : h("span", { class: "tag" }, `${cap(p.status)} by you`))),
-    p.note && h("p", { class: "note" }, p.note), p.conflicts.map((c) => h("p", { class: "note" }, c)),
+    doubt(p), p.note && h("p", { class: "note" }, p.note), p.conflicts.map((c) => h("p", { class: "note" }, c)),
     p.shared.length ? h("p", { class: "note" }, `This couple is already known as the parents of ${p.shared.join(", ")}, so they were linked rather than added again.`) : null,
     h("div", { class: pending ? "claim-body" : "claim-body whole" },
       h("section", { class: "ruling" }, h("div", { class: "row between" }, h("h3", {}, "The ruling"), current && tag(VERDICTS[ruling.verdict])),
         current ? [h("p", { class: "justification" }, ruling.justification), ruling.missing && h("p", {}, h("strong", {}, "What would settle it: "), ruling.missing),
           ruling.leads.length ? h("div", {}, h("strong", {}, "Records to look for next"), h("ul", {}, ruling.leads.map((x) => h("li", {}, wanted(x, p))))) : null,
-          h("p", { class: "soft small" }, signed(ruling)),
+          h("p", { class: "soft small" }, signed(ruling)), secondOpinion(ruling.second),
           h("details", {}, h("summary", {}, "Reasoning"), reasons(ruling.deductive, ruling.inductive))]
           : [h("p", { class: "justification" }, p.argument), pending && h("p", { class: "soft" }, ruling ? "The testimony has changed, so the judge will rule again." : "The judge has not ruled yet."),
             h("details", {}, h("summary", {}, "Reasoning"), reasons(p.reasoning.filter((s) => s.kind === "deductive"), p.reasoning.filter((s) => s.kind === "inductive")))],
@@ -131,6 +140,22 @@ function claim(p) {
       h("section", { class: "testimonies" }, h("h3", {}, "Testimony"), p.evidence.map(testify),
         p.ruled_out.length ? h("details", { class: "gap" }, h("summary", {}, `${plural(p.ruled_out.length, "other artifact")} ruled out`), h("ul", { class: "gap" }, p.ruled_out.map((x) => h("li", {}, x)))) : null,
         !pending && p.decided_at && h("p", { class: "soft gap" }, `Decided ${when(p.decided_at)}. You can undo this in the `, h("a", { href: "#/trail" }, "research trail"), "."))));
+}
+
+// Something new speaks against parents you approved. Only you decide what follows from it.
+function doubt(p) {
+  if (!p.doubt) return null;
+  const answer = (what, said) => async () => { await api(`proposal/${p.id}/${what}`, { method: "POST" }); toast(said); redraw(); };
+  return h("div", { class: "sheet" }, h("h3", {}, "New evidence speaks against this"), h("ul", {}, p.doubt.reasons.map((x) => h("li", {}, x))),
+    h("p", { class: "soft" }, "You approved these parents, so they stay in the tree unless you say otherwise. If you open the case again, the judge hears the claim afresh and you decide anew."),
+    h("div", { class: "row" }, act("Keep my approval", answer("keep", "Kept. The same evidence is not brought up again."), { class: "main" }),
+      act("Open the case again", answer("reopen", "Opened again. Undo is in the research trail."))));
+}
+
+function secondOpinion(x) {
+  if (!x) return null;
+  return h("details", { open: x.verdict !== x.first }, h("summary", {}, x.verdict === x.first ? "A second judge agreed" : "A second judge disagreed, so the lower verdict stands"),
+    h("p", {}, x.verdict !== x.first && `The first judge ruled “${x.first}” and the second “${x.verdict}”: `, x.justification), h("p", { class: "soft small" }, x.judge));
 }
 
 const signed = (r) => `${r.judge}${r.on_appeal ? ", on appeal" : ""}, ${when(r.created_at)}${r.grounds ? `. Grounds: ${r.grounds}` : ""}`;

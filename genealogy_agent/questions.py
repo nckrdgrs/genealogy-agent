@@ -15,10 +15,11 @@ from datetime import UTC, datetime
 from typing import Any
 
 from .conflicts import facts_differ
+from .copies import same
 from .court import CAP, ORDER, RECORDS, VERDICTS, Wanted, read_leads, same_record
 from .dates import years
 from .db import Database, now
-from .matching import compare, independent
+from .matching import compare
 from .names import full, same_name
 from .proposals import DecisionError, filed_under, record_facts
 from .relatives import relatives
@@ -93,6 +94,8 @@ class Finding:
     ai_allowed: bool = True
     mentions_living: bool = False
     transcription: str = ""
+    record_date: str = ""
+    record_place: str = ""
 
     @property
     def mark(self) -> list[int]:
@@ -256,7 +259,8 @@ def _finding(r: Any, rp: Any, **more: Any) -> Finding:
                    sure=bool(r["linked"] or r["checked"] or r["held"]),
                    hearsay=r["source_kind"] == "clue" or r["record_type"] == "family tree",
                    ai_allowed=bool(r["ai_allowed"]), mentions_living=bool(r["mentions_living"]),
-                   transcription=r["transcription"], **more)
+                   transcription=r["transcription"], record_date=r["record_date"],
+                   record_place=r["record_place"], **more)
 
 
 def _dates(kind: str, seen: list[Any]) -> list[Finding]:
@@ -317,7 +321,7 @@ def _strength(kind: str, found: list[Finding], judged: bool) -> str:
         return "possible"
     clear = [f for f in records if not f.against and (f.sure or judged)]
     direct = any(f.stated and f.record_type in DIRECT[kind] and (len(f.supports) > 1 or f.sure) for f in clear)
-    pair = any(a.artifact_id != b.artifact_id and independent(a.transcription, b.transcription)
+    pair = any(a.artifact_id != b.artifact_id and not same(vars(a), vars(b))
                for i, a in enumerate(clear) for b in clear[i + 1:])
     return "proven" if direct or pair else "probable"
 

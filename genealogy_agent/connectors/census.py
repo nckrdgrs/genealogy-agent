@@ -63,6 +63,7 @@ class Census1950(Connector):
     birth_name = True
     interval = 5.0
     same_for_everyone = True
+    complete = "It covers everyone counted, but a computer read the names, so some families are missed"
     API = "https://1950census.archives.gov/api/search"
     MOST = 3  # pages kept from one search, because each has to be read
 

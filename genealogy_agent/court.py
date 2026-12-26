@@ -13,7 +13,9 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from .matching import NAMES_PARENTS, independent
+from .copies import repeats, same
+from .informants import stranger, told
+from .matching import NAMES_PARENTS
 from .names import fold, full
 
 VERDICTS = ("justified", "insufficient", "not justified")
@@ -24,7 +26,7 @@ RECORDS = ("birth", "baptism", "marriage", "death", "burial", "obituary", "censu
 WHO = ("person", "father", "mother")
 MOST_LEADS = 3
 # Raise this when a change to the judge's instructions makes older rulings worth hearing again.
-EDITION = 1
+EDITION = 2
 BY_RULES = "The rules of evidence"  # signs a ruling no judge made
 
 
@@ -33,7 +35,7 @@ class Wanted:
     """A record the judge said would settle a case, with the name it would be filed under."""
 
     record: str  # one of RECORDS
-    who: str  # one of WHO: whose record it is
+    who: str  # one of WHO, or "associate": whose record it is
     given: str
     surname: str
     low: int | None  # years to look in; both or neither
@@ -78,7 +80,7 @@ What was known about {child} before this testimony:
 The testimony:
 {testimony}
 
-{rivals}{appeal}The reasoning so far:
+{rivals}{others}{absent}{appeal}The reasoning so far:
 {reasoning}
 
 Rule on the matter. Reason in both ways:
@@ -124,9 +126,12 @@ def _clear(rows: list[Any]) -> list[Any]:
 
 
 def _direct(rows: list[Any]) -> list[Any]:
-    """Records made to state the parents, by someone who should have known."""
+    """Records made to state the parents, by someone who should have known.
+
+    On a death record the informant speaks for someone who cannot, so a stranger's word on the parents is hearsay.
+    """
     return [r for r in _clear(rows) if r["stated"] and r["kind"] == "record" and r["record_type"] in NAMES_PARENTS
-            and len(json.loads(r["supports"])) >= 2]
+            and not (r["record_type"] == "death" and stranger(r["informant"])) and len(json.loads(r["supports"])) >= 2]
 
 
 def _corroborated(rows: list[Any]) -> list[Any]:
@@ -134,7 +139,7 @@ def _corroborated(rows: list[Any]) -> list[Any]:
     clear = _clear(rows)
     for i, a in enumerate(clear):
         for b in clear[i + 1:]:
-            if a["doc_id"] != b["doc_id"] and independent(a["transcription"], b["transcription"]):
+            if a["doc_id"] != b["doc_id"] and not same(a, b):
                 return [a, b]
     return []
 
@@ -179,6 +184,15 @@ def reasoning(rows: list[Any], conflicts: list[str], claim: str, child: str) -> 
     elif stated := [r for r in records(rows) if r["stated"] and not r["sibling"]]:
         step("deductive", [f"{stated[0]['title']} states the relationship.", f"It is about {child}."],
              "What it states about the parents applies here, as far as the record can be trusted.")
+    for r in rows:
+        if r["record_type"] == "death" and stranger(r["informant"]) and not r["sibling"]:
+            step("inductive", [f"What {r['title']} says came from {r['informant']}, who was no relative."],
+                 "The informant could hardly know the parents at first hand, so this record cannot prove them alone.",
+                 False)
+    copied = repeats(rows)
+    for n, first in copied.items():
+        step("deductive", [f"{rows[n]['title']} and {rows[first]['title']} record the same event."],
+             "They repeat one another, so together they count as one witness.", False)
     pair = _corroborated(rows)
     if pair:
         step("inductive", [f"{r['title']} names the same parents." for r in pair]
@@ -207,8 +221,10 @@ def docket(p: Any, rows: list[Any], rivals: list[int]) -> str:
 
 
 def prompt(child: str, claim: str, facts: list[str], rows: list[dict[str, Any]], rivals: list[str],
-           steps: list[dict[str, Any]], grounds: str = "") -> str:
+           steps: list[dict[str, Any]], grounds: str = "", absent: str = "",
+           others: str = "") -> str:
     testimony = []
+    copied = repeats(rows)
     for n, r in enumerate(rows, 1):
         where = ", ".join(x for x in (r["record_type"], r["record_date"], r["record_place"]) if x)
         lines = [f"T{n}. {r['title']} ({where})" + (" [hearsay]" if r not in records(rows) else "")]
@@ -217,6 +233,10 @@ def prompt(child: str, claim: str, facts: list[str], rows: list[dict[str, Any]],
                          f"{child}'s only if they share both.")
         lines += [f'  It says: "{q}"' for q in r["quotes"] if q]
         lines += ["  The relationship is stated outright." if r["stated"] else "  The relationship is inferred."]
+        if n - 1 in copied:
+            lines.append(f"  This records the same event as T{copied[n - 1] + 1}. Count the two as one witness.")
+        if word := told(r["record_type"], r["informant"]):
+            lines.append(f"  {word}")
         lines += [f"  For: {x}" for x in json.loads(r["supports"])]
         lines += [f"  Against: {x}" for x in json.loads(r["against"])]
         if r["opinion"]:
@@ -230,8 +250,8 @@ def prompt(child: str, claim: str, facts: list[str], rows: list[dict[str, Any]],
               "This is argument, not testimony. It proves nothing by itself, so check it against the testimony.\n\n")
     shown = [f"- {s['kind'].capitalize()}: {' '.join(s['premises'])} Therefore: {s['conclusion']}" for s in steps]
     return JUDGE_PROMPT.format(child=child, claim=claim, facts="\n".join(facts), testimony="\n\n".join(testimony),
-                               rivals=against if rivals else "", appeal=appeal if grounds else "",
-                               reasoning="\n".join(shown))
+                               rivals=against if rivals else "", absent=absent, others=others,
+                               appeal=appeal if grounds else "", reasoning="\n".join(shown))
 
 
 def _arguments(value: Any) -> list[dict[str, Any]]:
@@ -287,6 +307,23 @@ def parse(answer: dict[str, Any], heard: int) -> dict[str, Any]:
             "deductive": _arguments(answer.get("deductive")), "inductive": _arguments(answer.get("inductive")),
             "missing": str(answer.get("missing") or "").strip()[:600],
             "leads": read_leads(answer.get("leads"))}
+
+
+def close_call(rows: list[Any], rivals: list[str]) -> bool:
+    """Whether a justified claim hangs by a thread, so that a second judge should hear it."""
+    if rivals or any(json.loads(r["against"]) or r["verdict"] == "unsure" for r in rows):
+        return True
+    return not _corroborated(rows)
+
+
+def together(first: dict[str, Any], second: dict[str, Any], judge: str) -> dict[str, Any]:
+    """Two rulings on the same testimony as one. The lower verdict stands, so a second opinion never lifts a claim."""
+    asked = {"judge": judge, "verdict": second["verdict"], "justification": second["justification"],
+             "first": first["verdict"]}
+    if ORDER[CAP[second["verdict"]]] >= ORDER[CAP[first["verdict"]]]:
+        return {**first, "second": asked}
+    return {**first, "verdict": second["verdict"], "missing": first["missing"] or second["missing"],
+            "leads": first["leads"] or second["leads"], "second": asked}
 
 
 def by_rules(rows: list[Any], strength: str, steps: list[dict[str, Any]], why: str) -> dict[str, Any]:

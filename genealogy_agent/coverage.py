@@ -86,3 +86,16 @@ def told(places: Iterable[str]) -> list[str]:
         lines.append("United States: censuses before 1850 name only the head of the household, those from 1880 give "
                      "each person's relationship to the head, and nearly all of 1890 is lost.")
     return lines
+
+
+def in_united_states(places: Iterable[str]) -> bool:
+    return bool(states(places))
+
+
+def regular_from(record: str, places: Iterable[str]) -> int | None:
+    """The year from which such records were kept throughout these places, or None when it is not known."""
+    given = list(places)
+    homes = _homes(given)
+    if record not in _BEFORE or not homes or len(homes) < len(states(given)):
+        return None
+    return max(whole for _, _, _, whole in homes)

@@ -25,6 +25,8 @@ export async function results() {
       data.digests.length > 1 ? h("details", {}, h("summary", {}, plural(data.digests.length - 1, "earlier week")), data.digests.slice(1).map(weekly)) : null) : null,
     h("section", { class: "block" }, h("h2", {}, "Benchmark"), h("p", {}, "Hides parents that are already known and lets a separate agent look for them, from the first search to the last ruling. Run it again after changing a model to see whether the change helped."), benchmark),
     h("section", { class: "block" }, h("h2", {}, "Your decisions and the judge’s"), judged(data.track)),
+    data.reader.corrections ? h("section", { class: "block" }, h("h2", {}, "What the reader learned from you"), h("p", {}, `You corrected ${plural(data.reader.corrections, "detail")} in depositions. Only the letters that were confused are kept, never a name.`),
+      data.reader.lessons.length ? h("ul", {}, data.reader.lessons.map((x) => h("li", {}, x))) : h("p", { class: "soft" }, "No slip came up twice yet.")) : null,
     h("section", { class: "block" }, h("h2", {}, "Cost of a proven link"), spent(data.costs))];
 }
 

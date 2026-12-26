@@ -167,7 +167,8 @@ def _judge(reading: Any, person: Known, rp: Any, people: dict[int, Any], relatio
                                         f"for a child born about {child_born}.")
     if not m.supports:
         kind = "different" if m.against else "weak"
-        return Outcome(kind, " ".join(m.against) or f"Only the name {who} matches. A date or place is needed.")
+        return Outcome(kind, " ".join(m.against) or f"Only the name {who} matches. A date or place is needed.",
+                       weighed=m)
     return Outcome("match", match=m, weighed=m)
 
 

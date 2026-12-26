@@ -144,7 +144,7 @@ def test_an_answer_that_does_not_fit_is_asked_for_one_page_at_a_time(world: Worl
         conn.execute("UPDATE artifact SET pages = 3 WHERE id = ?", (doc,))
     seen = []
 
-    def read(model, library, d, first, last, *, endpoint_id="", problem=""):
+    def read(model, library, d, first, last, *, endpoint_id="", problem="", lessons=""):
         seen.append((first, last))
         if last > first:
             raise ModelError("ran out of room", too_long=True)
@@ -646,3 +646,20 @@ def test_leads_the_small_model_calls_unlikely_are_opened_last(world: World) -> N
     world.time += timedelta(minutes=1)
     world.run()
     assert world.db.value("SELECT count(*) FROM lead WHERE status = 'new'") == 0
+
+
+def test_theories_are_carried_from_one_review_to_the_next(world: World) -> None:
+    child = thomas(world)
+    world.registry.add(Shelf())
+    world.model.review = {"assessment": "Look in Vermont.", "searches": [], "theories": [
+        {"theory": "The family came from Vermont.", "for": "A neighbor did.", "next": "A Vermont baptism"},
+        "nonsense", {"for": "nothing"}, {"theory": "He was adopted.", "state": "surely"}]}
+    world.run()
+    assert len(reviews(world)) == 1 and "- none yet" in reviews(world)[0]
+    kept = strategy.details(world.db, child)["theories"]
+    assert [(x["theory"], x["state"]) for x in kept] == [
+        ("The family came from Vermont.", "open"), ("He was adopted.", "open")]
+    world.model.ruling = {"ruling": "insufficient", "relies_on": ["T1"], "justification": "Too thin."}
+    world.record(*certificate(kind="obituary"), kind="newspaper")
+    world.run()
+    assert "The family came from Vermont. (so far open). For: A neighbor did." in reviews(world)[1]

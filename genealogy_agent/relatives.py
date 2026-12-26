@@ -7,6 +7,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from .db import Change, Database
+from .households import look_again
 from .matching import birth_years
 from .names import fold, full, same_given, same_surname, words
 from .proposals import DecisionError, record_facts, refresh
@@ -169,6 +170,7 @@ def identify(db: Database, c: Change, rp_id: int, person_id: int) -> None:
     for old in db.all("SELECT id FROM record_link WHERE record_person_id = ?", rp_id):
         c.delete("record_link", old["id"])
     c.insert("record_link", record_person_id=rp_id, person_id=person_id)
+    look_again(c.conn, person_id)
 
 
 def relate(db: Database, c: Change, person_id: int, relations: Iterable[tuple[str, int]]) -> None:

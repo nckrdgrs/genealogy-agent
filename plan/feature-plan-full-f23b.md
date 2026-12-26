@@ -13,9 +13,9 @@
 Build every item of the improvement list that came with the evaluation of version 3.18.0: measure the loop, keep it running well, and make it search, read and reason better. Steps carry the item's number on that list.
 
 **Done when:**
-- [ ] Each of the 34 items has a commit of its own, with tests
-- [ ] The full test suite and ruff pass, and a database made by 3.18.0 opens and keeps its undo history
-- [ ] The app runs with no model, one model, or a model for every job, and none of the new settings is required
+- [x] Each of the 34 items has a commit of its own, with tests
+- [x] The full test suite and ruff pass, and a database made by 3.18.0 opens and keeps its undo history
+- [x] The app runs with no model, one model, or a model for every job, and none of the new settings is required
 
 **Out of scope:**
 - Running the benchmark with a real model, which needs the user's endpoint
@@ -98,22 +98,22 @@ None that stop the work. The user is needed to run the benchmark with a real mod
 - [x] **3.8 (item 21)** Screen leads with the small model: `leads.screen`, `lead.screen` in migration 16. Unlikely ones go last. Needs 2.5. Verify: order changes, nothing is dropped.
 
 ### Phase 4: read better
-- [ ] **4.1 (item 24)** Prompts by record type: `reading.RULES` and `guess`. Verify: a census title brings census rules.
-- [ ] **4.2 (item 25)** Right pages first: `skim.py` (new), migration 17, `artifact.page_order`. Text layer first, then small images. Verify: page 40 of 50 is read first when it names the family, and all pages are read in the end.
-- [ ] **4.3 (item 22)** Second look at doubtful words: `look.py` (new), migration 18, `reading.looks`, `record_person.at`. Zooms in on the part of the page. Verify: a doubtful name is corrected, the old one kept in the note.
-- [ ] **4.4 (item 23)** Two readings compared: names and dates where the OCR text differs go to the same look, with both versions. Needs 4.3. Verify: only the differences are sent.
-- [ ] **4.5 (item 26)** Learn from corrections: `corrections.py` (new), migration 19. Letters confused and fields often wrong are told to the reader, by kind of record. Never names. Verify: no name reaches the prompt.
+- [x] **4.1 (item 24)** Prompts by record type: `reading.RULES` and `guess`. Verify: a census title brings census rules.
+- [x] **4.2 (item 25)** Right pages first: `skim.py` (new), migration 17, `artifact.page_order`. Text layer first, then small images. Verify: page 40 of 50 is read first when it names the family, and all pages are read in the end.
+- [x] **4.3 (item 22)** Second look at doubtful words: `look.py` (new), migration 18, `reading.looks`, `record_person.at`. Zooms in on the part of the page. Verify: a doubtful name is corrected, the old one kept in the note.
+- [x] **4.4 (item 23)** Two readings compared: names and dates where the OCR text differs go to the same look, with both versions. Needs 4.3. Verify: only the differences are sent.
+- [x] **4.5 (item 26)** Learn from corrections: `corrections.py` (new), migration 19. Letters confused and fields often wrong are told to the reader, by kind of record. Never names. Verify: no name reaches the prompt.
 
 ### Phase 5: reason better
-- [ ] **5.1 (item 5)** Research plan per case: `strategy.py`, migration 20, `case_review.theories`. Refreshed after every find. Verify: an earlier theory is carried, updated and shown.
-- [ ] **5.2 (item 6)** Missing records as evidence: `absence.py` (new), `Connector.complete`. Told to the judge as light evidence. Verify: only when they should have been listed.
-- [ ] **5.3 (item 11)** Weigh who gave the information: `reading.informant`, `record_person.role` in migration 21. A stranger's word on a death record is not direct proof. Verify: rules test.
-- [ ] **5.4 (item 12)** Circular evidence: `copies.py` (new). Copies of one record count once. Verify: an index entry and its certificate are one.
-- [ ] **5.5 (item 9)** Rival candidates: `candidates.py` (new). Each record of the name goes to one candidate; shown to the judge and on the case page. Verify: two men, five records.
-- [ ] **5.6 (item 10)** Second opinion: `second_judge_endpoint`, `ruling.second` in migration 22. Asked when a ruling is thin, disputed or shaky by 1.3. The lower verdict stands. Verify: disagreement lowers, never raises.
-- [ ] **5.7 (item 8)** Households across censuses: `households.py` (new). Matches families by names and ages. Verify: a family ten years apart fits, a neighbor's does not.
-- [ ] **5.8 (item 7)** The people around them: `circle.py` (new). Needs 5.3. Those who recur support a match and are searched. Verify: one witness in two records.
-- [ ] **5.9 (item 13)** Reopen old conclusions: `reopen.py` (new), migration 23, table `doubt`. Asks the user; never changes an approval alone. Verify: keep and reopen.
+- [x] **5.1 (item 5)** Research plan per case: `strategy.py`, migration 20, `case_review.theories`. Refreshed after every find. Verify: an earlier theory is carried, updated and shown.
+- [x] **5.2 (item 6)** Missing records as evidence: `absence.py` (new), `Connector.complete`. Told to the judge as light evidence. Verify: only when they should have been listed.
+- [x] **5.3 (item 11)** Weigh who gave the information: `reading.informant`, `record_person.role` in migration 21. A stranger's word on a death record is not direct proof. Verify: rules test.
+- [x] **5.4 (item 12)** Circular evidence: `copies.py` (new). Copies of one record count once. Verify: an index entry and its certificate are one.
+- [x] **5.5 (item 9)** Rival candidates: `candidates.py` (new). Each record of the name goes to one candidate; shown to the judge and on the case page. Verify: two men, five records.
+- [x] **5.6 (item 10)** Second opinion: `second_judge_endpoint`, `ruling.second` in migration 22. Asked when a ruling is thin, disputed or shaky by 1.3. The lower verdict stands. Verify: disagreement lowers, never raises.
+- [x] **5.7 (item 8)** Households across censuses: `households.py` (new). Matches families by names and ages. Verify: a family ten years apart fits, a neighbor's does not.
+- [x] **5.8 (item 7)** The people around them: `circle.py` (new). Needs 5.3. Those who recur support a match and are searched. Verify: one witness in two records.
+- [x] **5.9 (item 13)** Reopen old conclusions: `reopen.py` (new), migration 23, table `doubt`. Asks the user; never changes an approval alone. Verify: keep and reopen.
 
 **Check for every phase:** all tests and ruff pass, README and version updated, pushed to the pull request.
 

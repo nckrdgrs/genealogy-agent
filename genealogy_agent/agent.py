@@ -12,11 +12,32 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Hashable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any
 from urllib.parse import quote, quote_plus
 from zoneinfo import ZoneInfo
 
-from . import advice, court, coverage, digest, leads, proposals, questions, siblings, spellings, strategy
+from . import (
+    absence,
+    advice,
+    candidates,
+    circle,
+    corrections,
+    court,
+    coverage,
+    digest,
+    households,
+    leads,
+    look,
+    proposals,
+    questions,
+    reopen,
+    siblings,
+    skim,
+    spellings,
+    strategy,
+    track,
+)
 from .actions import ActionLog
 from .artifacts import PAGES_PER_READ, ArtifactError, Library
 from .backup import Backups
@@ -30,7 +51,7 @@ from .llm import Model, ModelError, NotAvailable
 from .matching import Match, Outcome, compare
 from .names import fold, full
 from .payoff import Payoff
-from .reading import Reading, in_text, read, save
+from .reading import Reading, guess, in_text, read, save
 from .review import Review
 from .settings import SecretError, SettingsFile
 from .siblings import Sibling
@@ -157,6 +178,7 @@ class Agent:
         self.health = Health(clock, db)
         self._here = _Here()
         self._turns: defaultdict[str, threading.RLock] = defaultdict(threading.RLock)  # one request at a time per model
+        self._doubted: int | None = None  # the last change looked at for doubts about what the user approved
         self._reads = 0  # depositions since other work had a turn
         self._page_by_page: set[int] = set()  # artifacts whose answers did not fit, so they are read page by page
         self._working: tuple[int, tuple[str, str, str]] | None = None  # the person and job under way
@@ -282,16 +304,16 @@ class Agent:
 
     def _evidence_stages(self) -> list[Callable[[], bool]]:
         # What has been read is used before more is read, so that every deposition counts at once.
-        stages = [self._compare_one, self._interrogate_one, self._rule_one, self._advise_one, self._answer_one,
-                  self._screen_leads]
+        stages = [self._look_one, self._compare_one, self._interrogate_one, self._rule_one, self._doubt_one,
+                  self._advise_one, self._answer_one, self._screen_leads]
         # A large pile of records must not hold up everything else.
-        stages.insert(1 if self._reads < READS_IN_A_ROW else len(stages), self._read_one)
+        stages.insert(2 if self._reads < READS_IN_A_ROW else len(stages), self._read_one)
         return stages
 
     def _step(self, stages: list[Callable[[], bool]]) -> bool:
         for stage in stages:
             if self._attempt(stage):
-                if stage != self._compare_one:
+                if stage not in (self._compare_one, self._look_one):
                     self._reads = self._reads + 1 if stage == self._read_one else 0
                 return True
         if not slots(self.db, 1):
@@ -420,17 +442,23 @@ class Agent:
         self.blockers.pop(f"model {endpoint}", None)
         return result
 
-    def _quick_answer(self, purpose: str, system: str, asked: str, private: bool) -> dict[str, Any]:
+    def _quick_answer(self, purpose: str, system: str, asked: str, private: bool,
+                      images: list[bytes] | None = None) -> dict[str, Any]:
         """What the small model says, or nothing when there is none, it may not, or it fails. No work waits for it."""
-        small = self.settings.get().small_endpoint
-        if (not small or self._barred(purpose, small, private) or not self.health.ready(small)
-                or self.model.share_spent(small)):
+        return self._aside(self.settings.get().small_endpoint, ("quick", purpose), purpose, system, asked, private,
+                           images)
+
+    def _aside(self, endpoint: str, item: Hashable, purpose: str, system: str, asked: str, private: bool,
+               images: list[bytes] | None = None) -> dict[str, Any]:
+        """Ask a model the work can do without. Its trouble is noted, and the answer is then empty."""
+        if (not endpoint or self._barred(purpose, endpoint, private) or not self.health.ready(endpoint)
+                or self.model.share_spent(endpoint)):
             return {}
         try:
-            return self._consult(small, ("quick", purpose), lambda: self.model.ask(
-                purpose, system, asked, private=private, endpoint_id=small))
+            return self._consult(endpoint, item, lambda: self.model.ask(
+                purpose, system, asked, images, private=private, endpoint_id=endpoint))
         except (ModelError, NotAvailable, Later) as exc:
-            log.info("The small model gave no answer: %s", exc)
+            log.info("%s gave no answer: %s", endpoint, exc)
             return {}
 
     def _screen_leads(self) -> bool:
@@ -464,22 +492,44 @@ class Agent:
                 continue
             if not self._model_ready("read", bool(doc["mentions_living"])):
                 continue  # the one model that may see this is resting
+            if doc["pages"] >= skim.LONG and not doc["pages_read"] and not doc["page_order"]:
+                self._leaf_through(doc)
+                return True
             return self._read(doc)
         return False
 
+    def _leaf_through(self, doc: Any) -> None:
+        """Find the pages of a long file that name the family: in its own text, or else with the small model."""
+        self._here.item = "read", doc["id"]
+        self._doing(f"Leafing through {doc['title']}")
+        names = skim.surnames(self.db, doc["id"], [x.person_id for x in self.targets() if x.person_id])
+        first: list[int] | None = []
+        with self.actions.run("Deposition", f"Leaf through {doc['title']}", artifact_id=doc["id"]) as action:
+            if names and (first := skim.by_text(self.library.page_texts(doc), names) if doc["mime"] == "application/pdf"
+                          else None) is None and self.settings.get().small_endpoint:
+                first = []
+                for n in range(1, min(doc["pages"], skim.SHEET * skim.MOST_SHEETS) + 1, skim.SHEET):
+                    last = min(n + skim.SHEET - 1, doc["pages"])
+                    first += skim.pages_of(self._quick_answer(
+                        "read", skim.SYSTEM, skim.PROMPT.format(first=n, last=last, names=", ".join(names)),
+                        bool(doc["mentions_living"]), [self.library.small_image(doc, p) for p in range(n, last + 1)]),
+                        n, last)
+            action.detail = f"{len(first or [])} pages to read first"
+        self._set_doc(doc["id"], page_order=json.dumps(skim.order(doc["pages"], first or [])))
+
     def _read(self, doc: Any) -> bool:
-        first = doc["pages_read"] + 1
-        last = min(first + PAGES_PER_READ - 1, doc["pages"]) if doc["id"] not in self._page_by_page else first
+        first, last = skim.batch(doc, 1 if doc["id"] in self._page_by_page else PAGES_PER_READ)
         item = self._here.item = "read", doc["id"]
         pages = "" if doc["pages"] == 1 else f", pages {first}–{last} of {doc['pages']}"
         self._doing(f"Deposing {doc['title']}{pages}")
         attempts = doc["attempts"] + 1
         self._set_doc(doc["id"], attempts=attempts)
         by = self._endpoint("read", bool(doc["mentions_living"]))
+        lessons = corrections.lessons(self.db, guess(doc["title"]))
         try:
             with self.actions.run("Deposition", f"{doc['title']}{pages}", artifact_id=doc["id"]) as action:
                 reading = self._consult(by, item, lambda: read(self.model, self.library, doc, first, last,
-                                                               problem=doc["error"], endpoint_id=by))
+                                                               problem=doc["error"], endpoint_id=by, lessons=lessons))
                 action.detail = f"{len(reading.people)} people named"
         except (Later, NotAvailable) as exc:
             self._set_doc(doc["id"], attempts=doc["attempts"])
@@ -512,13 +562,45 @@ class Agent:
                 return True
             save(c.conn, doc["id"], reading, endpoint.model if endpoint else "model", pages=(first, last))
             c.conn.execute("UPDATE artifact SET pages_read = ?, status = ?, attempts = 0, error = '' WHERE id = ?",
-                           (last, "read" if last >= doc["pages"] else "new", doc["id"]))
+                           (done := doc["pages_read"] + last - first + 1,
+                            "read" if done >= doc["pages"] else "new", doc["id"]))
         return True
 
     def _set_doc(self, doc_id: int, **values: Any) -> None:
         with self.db.tx() as conn:
             conn.execute(f"UPDATE artifact SET {', '.join(f'{k} = ?' for k in values)} WHERE id = ?",
                          (*values.values(), doc_id))
+
+    def _look_one(self) -> bool:
+        """Look again at what a reader was unsure of. It comes first, so that a name is right when compared."""
+        for r in look.waiting(self.db):
+            item = "look", r["id"]
+            doc = self.db.one("SELECT * FROM artifact WHERE id = ?", r["artifact_id"])
+            private = bool(doc["mentions_living"])
+            if self.health.resting(item) or not self._model_ready("read", private):
+                continue
+            self._here.item = item
+
+            def ask(asked: str, images: list[bytes], doc: Any = doc, item: Any = item,
+                    private: bool = private) -> dict[str, Any]:
+                self._doing(f"Looking again at {doc['title']}")
+                self._check("read", private)
+                by = self._endpoint("read", private)
+                with self.actions.run("Deposition", f"Look again at {doc['title']}", artifact_id=doc["id"]):
+                    return self._consult(by, item, lambda: self.model.ask(
+                        "read", look.SYSTEM, asked, images, private=private, endpoint_id=by))
+
+            try:
+                if look.run(self.db, r, doc["title"], partial(self.library.band, doc), ask):
+                    return True
+            except (Later, NotAvailable):
+                continue
+            except ModelError:
+                self.health.set_aside(item)
+                if self.health.tries(item) >= MAX_ATTEMPTS:
+                    with self.db.tx() as conn:
+                        conn.execute("UPDATE reading SET looks = 'failed, with OCR' WHERE id = ?", (r["id"],))
+        return False
 
     # Comparing ----------------------------------------------------------------------
 
@@ -554,7 +636,8 @@ class Agent:
         """Compare one reading with one person. True if anything worth a step happened."""
         item = self._here.item = "compare", person.id, reading["id"]
         done = proposals.evidence_for(self.db, person.id, reading["id"])
-        outcome, sibling = compare(self.db, reading, person), None
+        outcome, sibling = households.weigh(self.db, reading, person, compare(self.db, reading, person)), None
+        outcome = circle.weigh(self.db, reading, person, outcome)
         if not done and outcome.kind in ("silent", "unnamed"):
             outcome, sibling = self._about_a_sibling(person, reading) or (outcome, None)
         doc = self.db.one("SELECT * FROM artifact WHERE id = ?", reading["artifact_id"])
@@ -602,6 +685,8 @@ class Agent:
                             person_id=person.id, artifact_id=doc["id"], source=doc["source"])
             else:
                 self._note_comparison(conn, reading["id"], person.id, "match", "")
+                if verdict == "yes" and not sibling and reading["record_type"] == "census":
+                    households.look_again(conn, person.id)
         return True
 
     def _interrogate_one(self) -> bool:
@@ -766,7 +851,9 @@ class Agent:
                     "AND status != 'provisional' LIMIT 12",
                     child.id)]
             asked = court.prompt(heard["child"], heard["claim"], facts, rows, heard["rivals"], heard["open_steps"],
-                                 appeal["grounds"] if appeal else "")
+                                 appeal["grounds"] if appeal else "",
+                                 absence.told(absence.lines(self.db, child, self.registry.connectors)),
+                                 candidates.told(candidates.find(self.db, child), rows, child.name))
             if again and self._no_judge(private):
                 return False
             if appeal and (barred := self._no_judge(private)):
@@ -784,6 +871,7 @@ class Agent:
                         "judge", court.JUDGE_SYSTEM, asked, private=private, endpoint_id=by)), len(rows))
                     action.detail = ruling["verdict"].capitalize()
                 judge = name
+                ruling = self._second_opinion(claim, child, heard, ruling, judge, asked, private, by)
             except Later:
                 return False
             except NotAvailable as exc:
@@ -806,6 +894,25 @@ class Agent:
             proposals.dismiss(self.db, claim, appeal, problem)
         return True
 
+    def _second_opinion(self, claim: Any, child: Known, heard: dict[str, Any], ruling: dict[str, Any], judge: str,
+                        asked: str, private: bool, first: str) -> dict[str, Any]:
+        """Have another judge hear a claim that was justified on little. Only its doubts count."""
+        second, rows = self.settings.get().second_judge_endpoint, heard["rows"]
+        if not second or second == first or ruling["verdict"] != "justified":
+            return ruling
+        if not court.close_call(rows, heard["rivals"]) and not track.shaky(
+                self.db, judge, {r["record_type"] for r in court.records(rows)}):
+            return ruling
+        with self.actions.run("Ruling", f"A second opinion on {heard['claim']} as the parents of {child.name}",
+                              child.id) as action:
+            answer = self._aside(second, ("second", claim["id"]), "judge", court.JUDGE_SYSTEM, asked, private)
+            if not answer:
+                action.detail = "The second judge gave no answer, so the first ruling stands"
+                return ruling
+            said = court.parse(answer, len(rows))
+            action.detail = said["verdict"].capitalize()
+        return court.together(ruling, said, self.model.name("judge", second))
+
     def _private_claim(self, child: Known, rows: list[Any]) -> bool:
         """Whether the testimony touches someone who may be living."""
         dead = {"", *(x.known.name for x in siblings.find(self.db, child) if not x.living)}
@@ -819,6 +926,15 @@ class Agent:
         except NotAvailable as exc:
             return str(exc)
         return ""
+
+    def _doubt_one(self) -> bool:
+        """Notice when something new speaks against parents the user approved. Looked at only after a change."""
+        state = self.db.value("SELECT max(id) FROM change")
+        if self._doubted == state:
+            return False
+        found = reopen.look(self.db)
+        self._doubted = state
+        return found
 
     # Advising -----------------------------------------------------------------------
 
@@ -1014,6 +1130,8 @@ class Agent:
         later = False
         if not living:
             person.hints = self._hints(person_id)
+            if strategy.outdated(self.db, person) and self._review_case(person):
+                return True  # what was found may change what is worth looking for next
             for job in self._jobs(person, s):
                 if not self._source_ready(job.connector):
                     later = True
@@ -1083,7 +1201,7 @@ class Agent:
         except ModelError:
             self.health.set_aside(item)
             return False
-        strategy.enter(self.db, person, heard, review, reviewer)
+        strategy.enter(self.db, person, heard, review, reviewer, private)
         return True
 
     def _work(self, person: Known, job: Job) -> None:
@@ -1458,8 +1576,9 @@ class Agent:
                            key)
         if living:
             return None
-        return self._ask_for(person, self._suggested(person), asked, "The case review suggested this record.",
-                             False) or self._ask_about(person, asked)
+        return (self._ask_for(person, self._suggested(person), asked, "The case review suggested this record.", False)
+                or self._ask_about(person, asked)
+                or self._ask_for(person, circle.wanted(self.db, person), asked, "They may be kin.", False))
 
     def _ask_about(self, person: Known, asked: dict[tuple[str, str], str]) -> Ask | None:
         """A search for a record that would answer one of the other questions, in at most two sources."""
@@ -1539,6 +1658,9 @@ def _subject(person: Known, wanted: Wanted) -> Known:
     places = [wanted.place] if wanted.place else []
     if wanted.who == "person":
         return replace(person, surname=wanted.surname, places=places + [p for p in person.places if p not in places])
+    if wanted.who == "associate":
+        return Known(person.id, wanted.given, wanted.surname, "", [(wanted.given, wanted.surname)], (None, None), False,
+                     (wanted.low, wanted.high), places or person.places[:1])
     born = person.birth_year or person.birth_guess
     sex = "M" if wanted.who == "father" else "F"
     return Known(person.id, wanted.given, wanted.surname, sex, [(wanted.given, wanted.surname)], (None, None),

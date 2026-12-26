@@ -151,7 +151,7 @@ TRACKED = {"person", "person_name", "fact", "parent_link", "couple", "proposal",
            "record_link", "deduction", "settled", "question", "refusal"}
 PUBLIC_ID = {"person": "uid", "artifact": "asset_id"}  # ids that outlive any one database
 
-UNDOABLE = {"approve", "deny", "edit", "conflict", "deduction", "answer", "question"}
+UNDOABLE = {"approve", "deny", "edit", "conflict", "deduction", "answer", "question", "reopen"}
 
 
 def now() -> str:
