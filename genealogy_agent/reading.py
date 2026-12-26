@@ -211,8 +211,12 @@ def save(conn: sqlite3.Connection, artifact_id: int, reading: Reading, reader: s
     return reading_id
 
 
-def read(model: Model, library: Library, doc: Any, first: int, last: int, *, endpoint_id: str = "") -> Reading:
-    """Ask the model to read some pages. Tree facts are never included, so it cannot echo them."""
+def read(model: Model, library: Library, doc: Any, first: int, last: int, *, endpoint_id: str = "",
+         problem: str = "") -> Reading:
+    """Ask the model to read some pages. Tree facts are never included, so it cannot echo them.
+
+    ``problem`` says what was wrong with its last try, so that it does not make the same mistake again.
+    """
     private = bool(doc["mentions_living"])
     if doc["mime"] == "text/plain":
         prompt = f"{PROMPT}\n\n<record title={json.dumps(doc['title'])}>\n{library.text(doc)}\n</record>"
@@ -220,6 +224,8 @@ def read(model: Model, library: Library, doc: Any, first: int, last: int, *, end
     else:
         prompt = PROMPT
         images = [library.page_image(doc, n) for n in range(first, last + 1)]
+    if problem:
+        prompt += f"\n\nAn earlier try at this record could not be used: {problem} Avoid that this time."
     data = model.ask("read", SYSTEM, prompt, images, private=private, endpoint_id=endpoint_id)
     try:
         reading = Reading.model_validate(data)

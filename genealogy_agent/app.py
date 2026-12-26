@@ -27,7 +27,19 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import __version__, advice, conflicts, deductions, gedcom, modeltest, proposals, questions, relatives, tree
+from . import (
+    __version__,
+    advice,
+    conflicts,
+    deductions,
+    gedcom,
+    modeltest,
+    proposals,
+    questions,
+    relatives,
+    strategy,
+    tree,
+)
 from .actions import ActionLog
 from .agent import Agent
 from .artifacts import MAX_BYTES, ArtifactError, Library, passages
@@ -961,6 +973,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             "leads": every("SELECT id, title, url, source, status, artifact_id FROM lead WHERE person_id = ? "
                            "ORDER BY id DESC LIMIT 100"),
             "requests": every("SELECT id, source, title, status FROM request WHERE person_id = ? ORDER BY id"),
+            "review": strategy.details(db, pid),
             "examined": every("SELECT a.id, a.title, c.outcome, c.detail FROM comparison c JOIN reading r "
                               "ON r.id = c.reading_id JOIN artifact a ON a.id = r.artifact_id WHERE c.person_id = ? "
                               "AND c.outcome != 'silent' ORDER BY a.id DESC LIMIT 200"),

@@ -236,6 +236,46 @@ def awaiting_judge(db: Database, child_id: int) -> list[Any]:
             if standing_ruling(db, p) is None]
 
 
+def heard_by_rules(db: Database, child_id: int) -> list[Any]:
+    """Open claims the rules of evidence decided alone, although a judge could hear them."""
+    found = []
+    for p in db.all("SELECT * FROM proposal WHERE child_id = ? AND status = 'pending' ORDER BY id", child_id):
+        rows = _rows(db, p["id"])
+        ruling = standing_ruling(db, p, rows)
+        if ruling and ruling["judge"] == court.BY_RULES and court.records(rows) and all(r["ai_allowed"] for r in rows):
+            found.append(p)
+    return found
+
+
+def never_interrogated(db: Database, child_id: int) -> list[Any]:
+    """Testimony on open claims that no model questioned, such as while none was set up."""
+    return db.all("SELECT e.* FROM evidence e JOIN proposal p ON p.id = e.proposal_id JOIN reading r ON r.id = "
+                  "e.reading_id JOIN artifact a ON a.id = r.artifact_id WHERE p.child_id = ? AND p.status = 'pending' "
+                  "AND e.verdict = 'not asked' AND r.checked = 0 AND a.ai_allowed = 1 AND a.kind != 'clue' "
+                  "ORDER BY e.id", child_id)
+
+
+def interrogated(db: Database, evidence: Any, version: int, child_id: int, title: str, verdict: str, opinion: str,
+                 against: list[str], questions: list[dict[str, str]]) -> None:
+    """Enter an interrogation that came after the testimony. The judge then hears the claim again."""
+    with db.tx() as conn:
+        if db.one("SELECT 1 FROM evidence e JOIN reading r ON r.id = e.reading_id WHERE e.id = ? AND r.version = ? "
+                  "AND e.verdict = 'not asked'", evidence["id"], version) is None:
+            return  # corrected or withdrawn while the model was thinking
+        said = {"yes": "it holds up", "no": "it is about someone else"}.get(verdict, "it is not certain")
+        with db.change("agent", "different" if verdict == "no" else "evidence",
+                       f"Interrogated {title}, which had been heard without it: {said}", person_id=child_id) as c:
+            if verdict == "no":
+                c.delete("evidence", evidence["id"])
+                conn.execute("INSERT OR REPLACE INTO comparison VALUES (?,?,'different',?)",
+                             (evidence["reading_id"], child_id, opinion))
+            else:
+                c.update("evidence", evidence["id"], verdict=verdict, opinion=opinion,
+                         against=json.dumps(json.loads(evidence["against"]) + against),
+                         interrogation=json.dumps(questions))
+            refresh(db, c, evidence["proposal_id"])
+
+
 def hearing(db: Database, p: Any) -> dict[str, Any]:
     """Everything put before the judge."""
     rows = _rows(db, p["id"])

@@ -73,6 +73,9 @@ export async function oneCase(id, kind = "") {
     c.claims.length ? c.claims.map(claim) : h("p", { class: "soft" }, "No one has testified yet."),
     h("div", { class: "columns" }, h("section", {}, h("h2", {}, "Discovery"),
       !(c.searches.length || c.leads.length || c.requests.length) && h("p", { class: "soft" }, "Nothing has been searched yet."),
+      c.review && h("details", {}, h("summary", {}, "What the last review of this case said"), h("p", {}, c.review.assessment),
+        c.review.searches.length ? h("ul", {}, c.review.searches.map((x) => h("li", {}, suggestion(x)))) : null,
+        h("p", { class: "soft small" }, `${c.review.reviewer}, ${when(c.review.created_at)}. It only suggests where to look, and is not evidence.`)),
       c.leads.length ? h("details", {}, h("summary", {}, plural(c.leads.length, "lead")), h("ul", { class: "list" }, c.leads.map((x) => h("li", { class: "row between" },
         x.artifact_id ? h("a", { href: `#/artifacts/item/${x.artifact_id}` }, x.title) : outside(x.url, x.title) || h("span", {}, x.title), h("span", { class: "tag" }, LEAD[x.status]))))) : null,
       c.searches.length ? h("details", {}, h("summary", {}, plural(c.searches.length, "search", "searches")), h("ul", { class: "list" }, c.searches.map((s) =>
@@ -95,7 +98,12 @@ function reasons(deductive, inductive) {
 
 // One record the judge asked for, such as "Death record of the father, 1870–1880, Ohio. It may name his children."
 function wanted(x, p) {
-  const whose = x.who === "person" ? full(p.child) : `the ${x.who}`;
+  return recordOf(x, x.who === "person" ? full(p.child) : `the ${x.who}`);
+}
+
+const suggestion = (x) => recordOf(x, full(x));
+
+function recordOf(x, whose) {
   const years = x.from && (x.from === x.to ? x.from : `${x.from}–${x.to}`);
   return `${[`${cap(x.record)} record of ${whose}`, years, x.place].filter(Boolean).join(", ")}. ${x.why}`;
 }
