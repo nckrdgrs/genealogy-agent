@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from conftest import World, certificate
@@ -16,7 +17,7 @@ from genealogy_agent.db import SCHEMA, Database
 from genealogy_agent.health import Health
 from genealogy_agent.llm import ModelError, NotAvailable, _explain
 from genealogy_agent.migrations import MIGRATIONS
-from genealogy_agent.settings import Settings
+from genealogy_agent.settings import Endpoint, Settings
 from genealogy_agent.tree import known
 
 
@@ -141,7 +142,7 @@ def test_an_answer_that_does_not_fit_is_asked_for_one_page_at_a_time(world: Worl
         conn.execute("UPDATE artifact SET pages = 3 WHERE id = ?", (doc,))
     seen = []
 
-    def read(model, library, d, first, last, *, problem=""):
+    def read(model, library, d, first, last, *, endpoint_id="", problem=""):
         seen.append((first, last))
         if last > first:
             raise ModelError("ran out of room", too_long=True)
@@ -478,3 +479,53 @@ def test_once_the_days_share_is_spent_claims_wait_for_tomorrow(world: World) -> 
     world.run()
     [claim] = world.proposals()
     assert claim["strength"] == "proven" and not world.agent.blockers
+
+
+# Backup models ----------------------------------------------------------------------------
+
+
+def two_models(world: World, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """A main model and a backup for every job. Returns the list of which one was asked, as it grows."""
+    world.settings.save(world.settings.get().model_copy(update={
+        "endpoints": [Endpoint(id="m", name="M", base_url="http://m", models=[{"name": "main"}, {"name": "spare"}])],
+        "reading_endpoint": "m/main", "reasoning_endpoint": "m/main",
+        "reading_backup": "m/spare", "reasoning_backup": "m/spare"}))
+    asked: list[str] = []
+    ask = world.model.ask
+
+    def noted(purpose: str, *args: Any, endpoint_id: str = "", **kept: Any) -> dict[str, Any]:
+        asked.append(endpoint_id)
+        if endpoint_id == "m/main":
+            raise ModelError("It is not running.", temporary=True)
+        return ask(purpose, *args, endpoint_id=endpoint_id, **kept)
+
+    monkeypatch.setattr(world.model, "ask", noted)
+    return asked
+
+
+def test_a_backup_model_takes_over_when_the_first_is_down(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    thomas(world)
+    asked = two_models(world, monkeypatch)
+    world.record(*certificate())
+    world.run()
+    assert asked == ["m/main", "m/spare", "m/spare", "m/spare"]
+    [claim] = world.proposals()
+    assert claim["strength"] == "proven"
+
+
+def test_a_backup_model_takes_what_the_first_may_not_see(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    asked = two_models(world, monkeypatch)
+
+    def check(purpose: str, *, private: bool = False, endpoint_id: str = "") -> None:
+        if private and endpoint_id == "m/main":
+            raise NotAvailable("It is about living people.")
+
+    monkeypatch.setattr(world.model, "check", check)
+    doc = world.record(*certificate())
+    with world.db.tx() as conn:
+        conn.execute("UPDATE artifact SET mentions_living = 1 WHERE id = ?", (doc,))
+    world.run()
+    assert asked == ["m/spare"]
+    monkeypatch.setattr(world.model, "check", lambda *_, **__: (_ for _ in ()).throw(NotAvailable("No model.")))
+    with pytest.raises(NotAvailable):
+        world.agent._check("read", False)

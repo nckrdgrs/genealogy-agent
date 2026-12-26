@@ -95,8 +95,11 @@ class Health:
             if self._items.pop(_key(item), None):
                 self._save(_key(item), None)
 
-    def failed(self, service: str, item: Hashable) -> bool:
-        """Note a failure that may pass. True if this work is to blame: it keeps failing while other work gets done."""
+    def failed(self, service: str, item: Hashable, *, spare: bool = False) -> bool:
+        """Note a failure that may pass. True if this work is to blame: it keeps failing while other work gets done.
+
+        With a ``spare`` service to turn to, the work itself need not wait.
+        """
         with self._lock:
             trouble = self._items.setdefault(_key(item), _Trouble(self._done[service]))
             trouble.tries += 1
@@ -106,7 +109,7 @@ class Health:
             self._failures[service] += 1
             wait = timedelta(seconds=min(30 * 2 ** min(self._failures[service], 10), 3600))
             self._rest[service] = self.clock() + wait
-            trouble.until = self.clock() + 2 * wait  # other work goes first once the service is back
+            trouble.until = None if spare else self.clock() + 2 * wait  # other work goes first once the service is back
             self._save(_key(item), trouble)
             return False
 

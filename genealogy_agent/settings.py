@@ -113,6 +113,9 @@ class Endpoint(BaseModel):
 
 
 JOBS = ("reading_endpoint", "reasoning_endpoint", "judge_endpoint")
+# Models that step in when the one for a job is down, spent or not allowed. None is needed.
+BACKUPS = ("reading_backup", "reasoning_backup", "judge_backup")
+ROLES = (*JOBS, *BACKUPS)
 
 
 class SourceConfig(BaseModel):
@@ -126,6 +129,9 @@ class Settings(BaseModel):
     reading_endpoint: str = ""
     reasoning_endpoint: str = ""
     judge_endpoint: str = ""  # empty means the reasoning one
+    reading_backup: str = ""
+    reasoning_backup: str = ""
+    judge_backup: str = ""  # empty means the reasoning one
     ocr: bool = False
     ocr_model: str = ""  # one the app downloads, or "endpoint/model"
     monthly_limit: float = Field(10.0, ge=0, description="US dollars; 0 means no limit")
@@ -172,7 +178,7 @@ class Settings(BaseModel):
         ids = [e.id for e in self.endpoints]
         if len(ids) != len(set(ids)):
             raise ValueError("Two endpoints have the same id")
-        for job in JOBS:
+        for job in ROLES:
             if chosen := getattr(self, job):
                 found = self.chosen(chosen)
                 if found is None:

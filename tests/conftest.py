@@ -34,7 +34,7 @@ class FakeModel:
     def check(self, purpose: str, *, private: bool = False, endpoint_id: str = "") -> None:
         pass
 
-    def name(self, purpose: str) -> str:
+    def name(self, purpose: str, endpoint_id: str = "") -> str:
         return "fake-judge"
 
     def share_spent(self, endpoint_id: str) -> str:

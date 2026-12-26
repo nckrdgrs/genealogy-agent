@@ -143,6 +143,7 @@ class Agent:
         self._thread: threading.Thread | None = None
         self.health = Health(clock, db)
         self._item: Hashable = None  # the work under way, to set aside if it fails
+        self._fell_back = False  # whether the model asked was down and another can take over
         self._reads = 0  # depositions since other work had a turn
         self._page_by_page: set[int] = set()  # artifacts whose answers did not fit, so they are read page by page
         self._working: tuple[int, tuple[str, str, str]] | None = None  # the person and job under way
@@ -255,9 +256,10 @@ class Agent:
         name = stage.__name__
         if self.health.resting(name):
             return False
-        self._item = None
+        self._item, self._fell_back = None, False
         try:
-            return stage()
+            # When a model turns out to be down and another can take over, there is work to do at once.
+            return stage() or self._fell_back
         except Exception as exc:
             if _whole_app(exc):
                 raise
@@ -307,29 +309,57 @@ class Agent:
 
     # Models ---------------------------------------------------------------------------
 
-    def _endpoint(self, purpose: str) -> str:
-        """The model that does a job. Each one rests by itself when it fails."""
+    def _choices(self, purpose: str) -> list[str]:
+        """The models that may do a job, first choice first."""
         s = self.settings.get()
-        return {"read": s.reading_endpoint, "judge": s.judge_endpoint or s.reasoning_endpoint}.get(
-            purpose, s.reasoning_endpoint)
+        main, spare = {
+            "read": (s.reading_endpoint, s.reading_backup),
+            "judge": (s.judge_endpoint or s.reasoning_endpoint, s.judge_backup or s.reasoning_backup),
+        }.get(purpose, (s.reasoning_endpoint, s.reasoning_backup))
+        return list(dict.fromkeys([main, *([spare] if spare else [])]))
 
-    def _model_ready(self, purpose: str) -> bool:
-        endpoint = self._endpoint(purpose)
+    def _spares(self) -> set[str]:
+        s = self.settings.get()
+        return {s.reading_backup, s.reasoning_backup, s.judge_backup} - {""}
+
+    def _barred(self, purpose: str, endpoint: str, private: bool) -> NotAvailable | None:
+        """Why a model may not do some work: privacy, prices, the monthly limit, or because there is none."""
+        try:
+            self.model.check(purpose, private=private, endpoint_id=endpoint)
+        except NotAvailable as exc:
+            return exc
+        return None
+
+    def _check(self, purpose: str, private: bool) -> None:
+        """Raise NotAvailable when no model may do this, with the reason of the first choice."""
+        reasons = [self._barred(purpose, x, private) for x in self._choices(purpose)]
+        if all(reasons):
+            raise reasons[0]  # type: ignore[misc]
+
+    def _endpoint(self, purpose: str, private: bool = False) -> str:
+        """The model to do a job now: the first that is allowed to and is up. Each one rests by itself when it fails."""
+        choices = self._choices(purpose)
+        allowed = [x for x in choices if not self._barred(purpose, x, private)] if len(choices) > 1 else choices
+        return next((x for x in allowed if self.health.ready(x) and not self.model.share_spent(x)),
+                    (allowed or choices)[0])
+
+    def _model_ready(self, purpose: str, private: bool = False) -> bool:
+        endpoint = self._endpoint(purpose, private)
         if spent := self.model.share_spent(endpoint):
             self.blockers["budget"] = spent
             return False
         self.blockers.pop("budget", None)
         return self.health.ready(endpoint)
 
-    def _consult[T](self, purpose: str, item: Hashable, work: Callable[[], T]) -> T:
+    def _consult[T](self, endpoint: str, item: Hashable, work: Callable[[], T]) -> T:
         """Have a model do some work. Raises Later when its endpoint is the trouble, which then rests."""
-        endpoint = self._endpoint(purpose)
         try:
             result = work()
         except ModelError as exc:
             if not exc.temporary:
                 raise
-            if self.health.failed(endpoint, item):
+            self._fell_back = any(x != endpoint and self.health.ready(x) for x in self._spares())
+            if self.health.failed(endpoint, item, spare=self._fell_back):
                 tries = self.health.tries(item)
                 raise ModelError(f"It failed {tries} times while other work succeeded. {exc}") from exc
             self.blockers[f"model {endpoint}"] = str(exc)
@@ -351,10 +381,12 @@ class Agent:
             if self.health.resting(("read", doc["id"])):
                 continue
             try:
-                self.model.check("read", private=bool(doc["mentions_living"]))
+                self._check("read", bool(doc["mentions_living"]))
             except NotAvailable as exc:
                 self.blockers["reading"] = f"{len(waiting)} artifacts are waiting to be deposed. {exc}"
                 continue
+            if not self._model_ready("read", bool(doc["mentions_living"])):
+                continue  # the one model that may see this is resting
             return self._read(doc)
         return False
 
@@ -366,10 +398,11 @@ class Agent:
         self._doing(f"Deposing {doc['title']}{pages}")
         attempts = doc["attempts"] + 1
         self._set_doc(doc["id"], attempts=attempts)
+        by = self._endpoint("read", bool(doc["mentions_living"]))
         try:
             with self.actions.run("Deposition", f"{doc['title']}{pages}", artifact_id=doc["id"]) as action:
-                reading = self._consult("read", item, lambda: read(self.model, self.library, doc, first, last,
-                                                                   problem=doc["error"]))
+                reading = self._consult(by, item, lambda: read(self.model, self.library, doc, first, last,
+                                                               problem=doc["error"], endpoint_id=by))
                 action.detail = f"{len(reading.people)} people named"
         except (Later, NotAvailable) as exc:
             self._set_doc(doc["id"], attempts=doc["attempts"])
@@ -393,7 +426,7 @@ class Agent:
             if attempts >= MAX_ATTEMPTS:
                 self._set_doc(doc["id"], status="failed", error=f"The file could not be opened ({type(exc).__name__}).")
             raise
-        endpoint = self.settings.get().chosen(self.settings.get().reading_endpoint)
+        endpoint = self.settings.get().chosen(by)
         with self.db.change("agent", "reading", f"Deposed {doc['title']}{pages}: it names "
                             f"{len(reading.people)} people",
                             artifact_id=doc["id"], source=doc["source"]) as c:
@@ -467,7 +500,7 @@ class Agent:
         self._doing(f"Interrogating {doc['title']} about {subject.name}", person.id)
         verdict, opinion, against, questions = "not asked", "", [], []
         if doc["ai_allowed"] and doc["kind"] != "clue":
-            if not self._model_ready("check"):
+            if not self._model_ready("check", self._private(person, doc, sibling)):
                 return False
             try:
                 verdict, opinion, against, questions = self._interrogate(item, person, reading, doc, match, sibling)
@@ -511,7 +544,7 @@ class Agent:
                 reading = self.db.one("SELECT * FROM reading WHERE id = ?", e["reading_id"])
                 doc = self.db.one("SELECT * FROM artifact WHERE id = ?", reading["artifact_id"])
                 try:
-                    self.model.check("check", private=self._private(person, doc, sibling))
+                    self._check("check", self._private(person, doc, sibling))
                 except NotAvailable:
                     continue
                 match = Match(*(self.db.one("SELECT * FROM record_person WHERE id = ?", e[k])
@@ -580,10 +613,11 @@ class Agent:
         head = f"{reading['record_type']}, {reading['record_date']}, {reading['record_place']}"
         asked = CHECK_PROMPT.format(person="\n".join(facts), title=doc["title"], record=f"({head})\n{text}",
                                     who=full(m.child["given"], m.child["surname"]), claim=claim)
-        subject = sibling.known if sibling else person
+        subject, private = sibling.known if sibling else person, self._private(person, doc, sibling)
+        by = self._endpoint("check", private)
         with self.actions.run("Interrogation", f"{doc['title']}: is this {subject.name}?", person.id) as action:
-            answer = self._consult("check", item, lambda: self.model.ask(
-                "check", CHECK_SYSTEM, asked, private=self._private(person, doc, sibling)))
+            answer = self._consult(by, item, lambda: self.model.ask(
+                "check", CHECK_SYSTEM, asked, private=private, endpoint_id=by))
             verdict = str(answer.get("same_person", "")).strip().lower()
             verdict = verdict if verdict in ("yes", "no", "unsure") else "unsure"
             if answer.get("relationship_shown") is False and verdict == "yes":
@@ -642,13 +676,9 @@ class Agent:
         elif not all(r["ai_allowed"] for r in rows):
             problem = "No model may see some of this evidence."
             why = "No model may see some of this evidence, so the rules of evidence decided."
-        elif not self._model_ready("judge"):
+        elif not self._model_ready("judge", private := self._private_claim(child, rows)):
             return False
         else:
-            dead = {"", *(x.known.name for x in siblings.find(self.db, child) if not x.living)}
-            private = maybe_living(self.db, child.id) or any(
-                r["sibling"] not in dead for r in rows) or any(self.db.value(
-                "SELECT mentions_living FROM artifact WHERE id = ?", r["doc_id"]) for r in rows)
             facts = [f"Name: {child.name}"] + [
                 f"{f['type'].capitalize()}: {', '.join(x for x in (f['date'], f['place']) if x)}" for f in self.db.all(
                     "SELECT type, date, place FROM fact WHERE person_id = ? AND set_aside = 0 "
@@ -666,10 +696,11 @@ class Agent:
             self._doing(f"{'Hearing an appeal' if appeal and not waits else 'Ruling'} on the parents of {child.name}",
                         child.id)
             try:
-                name = self.model.name("judge")
+                by = self._endpoint("judge", private)
+                name = self.model.name("judge", by)
                 with self.actions.run("Ruling", f"{heard['claim']} as the parents of {child.name}", child.id) as action:
-                    ruling = court.parse(self._consult("judge", item, lambda: self.model.ask(
-                        "judge", court.JUDGE_SYSTEM, asked, private=private)), len(rows))
+                    ruling = court.parse(self._consult(by, item, lambda: self.model.ask(
+                        "judge", court.JUDGE_SYSTEM, asked, private=private, endpoint_id=by)), len(rows))
                     action.detail = ruling["verdict"].capitalize()
                 judge = name
             except Later:
@@ -694,10 +725,16 @@ class Agent:
             proposals.dismiss(self.db, claim, appeal, problem)
         return True
 
+    def _private_claim(self, child: Known, rows: list[Any]) -> bool:
+        """Whether the testimony touches someone who may be living."""
+        dead = {"", *(x.known.name for x in siblings.find(self.db, child) if not x.living)}
+        return maybe_living(self.db, child.id) or any(r["sibling"] not in dead for r in rows) or any(
+            self.db.value("SELECT mentions_living FROM artifact WHERE id = ?", r["doc_id"]) for r in rows)
+
     def _no_judge(self, private: bool) -> str:
         """Why no judge may be asked now, or empty. Asked before an appeal, so a waiting one does not fill the log."""
         try:
-            self.model.check("judge", private=private)
+            self._check("judge", private)
         except NotAvailable as exc:
             return str(exc)
         return ""
@@ -721,11 +758,11 @@ class Agent:
                 unadvised[x.key] = "No model may see some of these sources."
                 continue
             try:
-                self.model.check("judge", private=case.private)
+                self._check("judge", case.private)
             except NotAvailable as exc:
                 unadvised[x.key] = str(exc)
                 continue
-            if not self._model_ready("judge"):
+            if not self._model_ready("judge", case.private):
                 break
             item = "advise", x.key
             if self.health.resting(item):
@@ -733,10 +770,11 @@ class Agent:
             self._item = item
             self._doing(f"Weighing a conflict: {x.title}", x.people[0])
             try:
-                judge = self.model.name("judge")
+                by = self._endpoint("judge", case.private)
+                judge = self.model.name("judge", by)
                 with self.actions.run("Advice", x.title, x.people[0]) as action:
-                    given = advice.parse(self._consult("judge", item, lambda case=case: self.model.ask(
-                        "judge", advice.SYSTEM, case.prompt, private=case.private)), x)
+                    given = advice.parse(self._consult(by, item, lambda case=case, by=by: self.model.ask(
+                        "judge", advice.SYSTEM, case.prompt, private=case.private, endpoint_id=by)), x)
                     action.detail = f"Most likely {x.pick}: {given['side']['text']}" if given["side"] else "Not sure"
             except Later:
                 break
@@ -770,11 +808,11 @@ class Agent:
                     continue
                 private = questions.private(self.db, q)
                 try:
-                    self.model.check("judge", private=private)
+                    self._check("judge", private)
                 except NotAvailable as exc:
                     unheard[person_id, q.kind] = str(exc)
                     continue
-                if not self._model_ready("judge"):
+                if not self._model_ready("judge", private):
                     return False
                 item = "answer", person_id, q.kind
                 if self.health.resting(item):
@@ -782,12 +820,13 @@ class Agent:
                 self._item = item
                 self._doing(f"Weighing the answers: {q.title}", person_id)
                 try:
-                    judge = self.model.name("judge")
+                    by = self._endpoint("judge", private)
+                    judge = self.model.name("judge", by)
                     with self.actions.run("Ruling", q.title, person_id) as action:
                         asking = questions.prompt(self.db, q)
                         ruling = questions.parse(self._consult(
-                            "judge", item, lambda asking=asking, private=private: self.model.ask(
-                                "judge", questions.SYSTEM, asking, private=private)), q)
+                            by, item, lambda asking=asking, private=private, by=by: self.model.ask(
+                                "judge", questions.SYSTEM, asking, private=private, endpoint_id=by)), q)
                         action.detail = "; ".join(f"{a.text}: {ruling['verdicts'][str(a.id)]}" for a in q.answers)[:400]
                 except Later:
                     return False
@@ -935,17 +974,18 @@ class Agent:
         asked, private = strategy.prompt(self.db, person, self._facts(person))
         private |= maybe_living(self.db, person.id)
         try:
-            self.model.check("plan", private=private)
+            self._check("plan", private)
         except NotAvailable:
             return False
         self._item = item
         self._doing(f"Reviewing the case of {person.name}", person.id)
         heard = strategy.basis(self.db, person)
         try:
-            reviewer = self.model.name("plan")
+            by = self._endpoint("plan", private)
+            reviewer = self.model.name("plan", by)
             with self.actions.run("Review", f"What else to try for the parents of {person.name}", person.id) as action:
-                review = strategy.parse(self.db, person, self._consult("plan", item, lambda: self.model.ask(
-                    "plan", strategy.SYSTEM, asked, private=private)))
+                review = strategy.parse(self.db, person, self._consult(by, item, lambda: self.model.ask(
+                    "plan", strategy.SYSTEM, asked, private=private, endpoint_id=by)))
                 action.detail = f"{len(review['searches'])} suggestions"
         except Later:
             return False

@@ -193,7 +193,7 @@ def parse_json(text: str) -> dict[str, Any]:
 class Model(Protocol):
     def check(self, purpose: str, *, private: bool = False, endpoint_id: str = "") -> Any: ...
 
-    def name(self, purpose: str) -> str: ...
+    def name(self, purpose: str, endpoint_id: str = "") -> str: ...
 
     def share_spent(self, endpoint_id: str) -> str: ...
 
@@ -252,9 +252,9 @@ class ModelClient:
                     raise NotAvailable(f"The monthly spending limit of ${s.monthly_limit:.2f} has been reached.")
         return endpoint
 
-    def name(self, purpose: str) -> str:
+    def name(self, purpose: str, endpoint_id: str = "") -> str:
         """The model that does a job, for signing its work."""
-        return self.check(purpose).model
+        return self.check(purpose, endpoint_id=endpoint_id).model
 
     def _send(self, endpoint: Chosen, purpose: str, system: str, prompt: str, images: list[bytes], *,
               as_json: bool = True) -> Reply:

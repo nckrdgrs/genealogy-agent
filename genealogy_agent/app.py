@@ -63,7 +63,7 @@ from .ocrmodels import MODELS as OCR_MODELS
 from .pasted import MAX_PASTE, Draft, PasteError, read_page
 from .printed import read_print
 from .reading import RELATIONS, Reading, save
-from .settings import JOBS, Secrets, SettingsFile, looks_local
+from .settings import JOBS, ROLES, Secrets, SettingsFile, looks_local
 
 HERE = Path(str(files("genealogy_agent")))
 SESSION_DAYS = 30
@@ -1892,7 +1892,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                 if done == "Enabled" and not any(getattr(config, job) for job in JOBS):
                     # The first model does every job until the user says otherwise.
                     changes = {"reading_endpoint": ref, "reasoning_endpoint": ref}
-            elif ref in [config.ocr_model, *(getattr(config, job) for job in JOBS)]:
+            elif ref in [config.ocr_model, *(getattr(config, job) for job in ROLES)]:
                 raise HTTPException(422, f"{name} has a job. Give that job to another model first.")
             else:
                 models.pop(name, None)
