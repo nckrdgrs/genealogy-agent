@@ -29,6 +29,7 @@ from .health import MAX_ATTEMPTS, Health
 from .llm import Model, ModelError, NotAvailable
 from .matching import Match, Outcome, compare
 from .names import fold, full
+from .payoff import Payoff
 from .reading import Reading, in_text, read, save
 from .review import Review
 from .settings import SecretError, SettingsFile
@@ -143,6 +144,7 @@ class Agent:
         self._activities: dict[str, dict[str, Any]] = {}  # what each worker is doing
         self.blockers: dict[str, str] = {}
         self.review = Review(db)
+        self.payoff = Payoff(db, clock)
         self.unadvised: dict[str, str] = {}  # conflicts no judge may weigh now, and why
         self.unheard: dict[tuple[int, str], str] = {}  # questions no judge may rule on now, and why
         self._errand_first = True  # conflicts and other questions take turns with parents
@@ -1088,7 +1090,7 @@ class Agent:
                 if not self.health.resting(("job", person.id, job.key)))
 
     def _all_jobs(self, person: Known, s: Any, errand: bool) -> Iterator[Job]:
-        sources = self.registry.ready("automatic")
+        sources = self.payoff.order(self.registry.ready("automatic"), person)
         by_id = {c.id: c for c in sources}
 
         def tries(source: str, *key: str) -> int:
@@ -1363,7 +1365,7 @@ class Agent:
             tried = {source: status for (source, key), status in asked.items() if key and same_record(key, w.key)}
             if any(status != "nothing" for status in tried.values()):
                 continue  # already found, or still being looked for in one source
-            connector = next((c for c in self.registry.ready("assisted")
+            connector = next((c for c in self.payoff.order(self.registry.ready("assisted"), person, w.record)
                               if w.record in c.records and c.id not in tried and c.covers(_subject(person, w))), None)
             if connector:
                 span = "" if not w.low else str(w.low) if w.low == w.high else f"{w.low}–{w.high}"
@@ -1378,8 +1380,9 @@ class Agent:
             return found
         if errand:
             return self._ask_about(person, asked)
-        choices = [(connector, names[n]) for n in range(len(person.by_surname()))
-                   for connector in self.registry.ready("assisted") if n < len(names := _named(connector, person))]
+        assisted = self.payoff.order(self.registry.ready("assisted"), person)
+        choices = [(connector, names[n]) for n in range(len(person.by_surname())) for connector in assisted
+                   if n < len(names := _named(connector, person))]
         for connector, subject in choices:
             if living and connector.id != "own-papers":
                 continue
