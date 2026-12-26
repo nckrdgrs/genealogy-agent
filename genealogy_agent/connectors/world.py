@@ -86,6 +86,16 @@ class OpenArchives(Connector):
                       {"name": f"{name} {span[0]}-{span[1]}", "given": person.given, "surname": person.surname,
                        "born": person.birth_year, "died": person.death_year})]
 
+    def follow(self, person: Known, wanted: Wanted) -> list[Query]:
+        if wanted.record not in self.records or not wanted.low or not wanted.high or not {
+                "netherlands", "belgium"} & set(countries([wanted.place, *person.places])):
+            return []
+        name = f"{wanted.given.split()[0]} {wanted.surname}"
+        return [Query(f"{fold(name)}|{wanted.low}-{wanted.high}|{wanted.record}",
+                      f"{wanted.record.capitalize()} of “{name}”, {wanted.low}–{wanted.high}",
+                      {"name": f"{name} {wanted.low}-{wanted.high}", "given": wanted.given, "surname": wanted.surname,
+                       "record": wanted.record})]
+
     def search(self, query: Query) -> list[Lead]:
         data = self.http.json(f"{self.API}search.json", {"name": query.params["name"], "lang": "en",
                                                          "number_show": 50, "start": 0})
@@ -102,6 +112,8 @@ class OpenArchives(Connector):
             year = (d.get("eventdate") or {}).get("year") if isinstance(d.get("eventdate"), dict) else ""
             place = ", ".join(str(p) for p in _many(d.get("eventplace")))
             what = self.EVENTS.get(fold(str(d.get("eventtype") or "")), "record")
+            if query.params.get("record") not in (None, what):
+                continue
             known = {"birth": born, "baptism": born, "death": died, "burial": died}.get(what)
             apart = abs(int(year) - known) if known and str(year or "").isdigit() else None
             if apart is not None and apart > 5:  # a namesake: born or died in another year
@@ -277,6 +289,17 @@ class UkArchives(Connector):
                       {"q": f'"{f}"', "from": span[0], "to": span[1], "surname": person.surname})
                 for f in search_forms(person.given, person.surname)[:1]]
 
+    def follow(self, person: Known, wanted: Wanted) -> list[Query]:
+        words = {"probate": "(will OR probate OR administration)", "military": "(service OR regiment OR pension)",
+                 "immigration": "(naturalisation OR passenger)"}.get(wanted.record)
+        if not words or not wanted.low or not wanted.high or not {"england", "wales", "scotland", "ireland"} & set(
+                countries([wanted.place, *person.places])):
+            return []
+        return [Query(f"{fold(f)}|{wanted.low}-{wanted.high}|{wanted.record}",
+                      f"“{f}”, {wanted.record} {wanted.low}–{wanted.high} (the judge asked for this)",
+                      {"q": f'"{f}" AND {words}', "from": wanted.low, "to": wanted.high, "surname": wanted.surname})
+                for f in search_forms(wanted.given, wanted.surname)[:1]]
+
     def search(self, query: Query) -> list[Lead]:
         p = query.params
         data = self.http.json(f"{self.website}API/search/records", {
@@ -322,6 +345,16 @@ class PublicLibrary(Connector):
         abroad = countries(person.places) and not states(person.places)
         return [] if abroad else [Query(fold(f), f"“{f}”", {"q": f'"{f}"', "surname": person.surname})
                                   for f in search_forms(person.given, person.surname)[:2]]
+
+    def follow(self, person: Known, wanted: Wanted) -> list[Query]:
+        words = {"obituary": "(obituary OR funeral)", "bible": "bible", "burial": "(cemetery OR funeral)",
+                 "military": "(military OR pension)", "probate": "(will OR estate)"}.get(wanted.record)
+        places = [wanted.place, *person.places]
+        if not words or (countries(places) and not states(places)):
+            return []
+        return [Query(f"{fold(f)}|{wanted.record}", f"“{f}”, {wanted.record} (the judge asked for this)",
+                      {"q": f'"{f}" AND {words}', "surname": wanted.surname})
+                for f in search_forms(wanted.given, wanted.surname)[:1]]
 
     def search(self, query: Query) -> list[Lead]:
         data = self.http.json("https://api.dp.la/v2/items", {

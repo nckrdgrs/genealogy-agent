@@ -260,6 +260,23 @@ class InternetArchive(Connector):
             "q": f'title:("{name}") AND subject:(genealogy) AND mediatype:(texts)'})]
         return result
 
+    def follow(self, person: Known, wanted: Wanted) -> list[Query]:
+        """Printed registers of the town, such as the vital records of a New England town."""
+        what = {"birth": "vital records", "baptism": "church records", "marriage": "vital records",
+                "death": "vital records", "burial": "cemetery"}.get(wanted.record, "")
+        if not what:
+            return []
+        for place in [wanted.place, *person.places]:
+            parts = [x.strip().replace('"', "") for x in place.split(",")]
+            state = states([place])
+            if len(parts) > 1 and state and not states(parts[:1]):
+                town = re.sub(r"\s+(county|co\.?)$", "", parts[0], flags=re.I)
+                return [Query(f"{fold(town)}|{state[0]}|{what}|{fold(full(wanted.given, wanted.surname))}",
+                              f"Printed {what} of {town}, {state[0].title()} (the judge asked for this)", {
+                                  "q": f'title:("{what}") AND title:("{town}") AND mediatype:(texts)',
+                                  "names": [[wanted.given, wanted.surname]]})]
+        return []
+
     def search(self, query: Query) -> list[Lead]:
         data = self.http.json(f"{self.website}advancedsearch.php", {
             "q": query.params["q"], "fl[]": ["identifier", "title", "date"], "rows": 8, "page": 1, "output": "json"})
@@ -267,7 +284,8 @@ class InternetArchive(Connector):
         if docs is None:
             raise SourceError(f"{self.name} did not send usable data. It may be down.")
         return [Lead(d["identifier"], _first(d.get("title")) or d["identifier"],
-                     f"{self.website}details/{d['identifier']}", _first(d.get("date"))[:4])
+                     f"{self.website}details/{d['identifier']}", _first(d.get("date"))[:4],
+                     {"names": query.params.get("names", [])})
                 for d in docs if re.fullmatch(r"[\w.-]+", d.get("identifier", ""))]
 
     def fetch(self, lead: Lead, person: Known) -> Found | None:
@@ -280,7 +298,7 @@ class InternetArchive(Connector):
         if not text_file:
             raise SourceError("The text of this book is not open.", permanent=True)
         text = self.http.get(f"{self.website}download/{name}/{quote(text_file)}").decode("utf-8", "replace")
-        near = passages(text, person.names)
+        near = passages(text, person.names + [(g, s) for g, s in lead.data.get("names", [])])
         if not near:
             raise SourceError("The person is not named in this book.", permanent=True)
         return Found(lead.title, lead.url, text=f"{lead.title}\n\n{near}")
@@ -307,6 +325,13 @@ class NationalArchives(Connector):
     def plan(self, person: Known) -> list[Query]:
         return [Query(f"name|{fold(f)}", f"“{f}”", {"q": f'"{f}"', "names": [person.given, person.surname]})
                 for f in search_forms(person.given, person.surname)[:2]]
+
+    def follow(self, person: Known, wanted: Wanted) -> list[Query]:
+        words = {"military": "(pension OR military OR draft)", "immigration": "(naturalization OR passenger)",
+                 "probate": "(probate OR estate)", "bible": "(pension AND bible)"}.get(wanted.record)
+        return [Query(f"name|{fold(f)}|{wanted.record}", f"“{f}”, {wanted.record} files (the judge asked for this)",
+                      {"q": f'"{f}" AND {words}', "names": [wanted.given, wanted.surname]})
+                for f in search_forms(wanted.given, wanted.surname)[:2]] if words else []
 
     def search(self, query: Query) -> list[Lead]:
         body = self.http.get(f"{self.website}api/v2/records/search", {"q": query.params["q"], "limit": 10},
