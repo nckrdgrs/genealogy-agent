@@ -27,6 +27,7 @@ MAX_BYTES = 60 * 1024 * 1024
 MAX_PAGES = 200
 MAX_TEXT = 60_000
 PAGES_PER_READ = 3
+SKIM_SIDE = 1100
 THUMB_SIDE = 360
 MODEL_SIDE = 2400  # long side sent to a model; enough for census handwriting
 Image.MAX_IMAGE_PIXELS = 250_000_000
@@ -173,6 +174,17 @@ class Library:
     def page_image(self, doc: Any, page: int) -> bytes:
         """One page as an upright JPEG, counted from 1."""
         return self._made(doc, f"preview_{page}", page, MODEL_SIDE)
+
+    def small_image(self, doc: Any, page: int) -> bytes:
+        """A page just large enough to make out the names on it."""
+        return self._render(doc, page, SKIM_SIDE)
+
+    def page_texts(self, doc: Any) -> list[str]:
+        """The text inside a PDF, page by page. Empty for scans and for anything else."""
+        if doc["mime"] != "application/pdf":
+            return []
+        with pdfium.PdfDocument(self.folder / doc["file"]) as pdf:
+            return [pdf[n].get_textpage().get_text_bounded() for n in range(len(pdf))]
 
     def _render(self, doc: Any, page: int, side: int) -> bytes:
         path, mime = self.folder / doc["file"], doc["mime"]

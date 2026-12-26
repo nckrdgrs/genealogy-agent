@@ -16,7 +16,7 @@ from typing import Any
 from urllib.parse import quote, quote_plus
 from zoneinfo import ZoneInfo
 
-from . import advice, court, coverage, digest, leads, proposals, questions, siblings, spellings, strategy
+from . import advice, court, coverage, digest, leads, proposals, questions, siblings, skim, spellings, strategy
 from .actions import ActionLog
 from .artifacts import PAGES_PER_READ, ArtifactError, Library
 from .backup import Backups
@@ -420,7 +420,8 @@ class Agent:
         self.blockers.pop(f"model {endpoint}", None)
         return result
 
-    def _quick_answer(self, purpose: str, system: str, asked: str, private: bool) -> dict[str, Any]:
+    def _quick_answer(self, purpose: str, system: str, asked: str, private: bool,
+                      images: list[bytes] | None = None) -> dict[str, Any]:
         """What the small model says, or nothing when there is none, it may not, or it fails. No work waits for it."""
         small = self.settings.get().small_endpoint
         if (not small or self._barred(purpose, small, private) or not self.health.ready(small)
@@ -428,7 +429,7 @@ class Agent:
             return {}
         try:
             return self._consult(small, ("quick", purpose), lambda: self.model.ask(
-                purpose, system, asked, private=private, endpoint_id=small))
+                purpose, system, asked, images, private=private, endpoint_id=small))
         except (ModelError, NotAvailable, Later) as exc:
             log.info("The small model gave no answer: %s", exc)
             return {}
@@ -464,12 +465,33 @@ class Agent:
                 continue
             if not self._model_ready("read", bool(doc["mentions_living"])):
                 continue  # the one model that may see this is resting
+            if doc["pages"] >= skim.LONG and not doc["pages_read"] and not doc["page_order"]:
+                self._leaf_through(doc)
+                return True
             return self._read(doc)
         return False
 
+    def _leaf_through(self, doc: Any) -> None:
+        """Find the pages of a long file that name the family: in its own text, or else with the small model."""
+        self._here.item = "read", doc["id"]
+        self._doing(f"Leafing through {doc['title']}")
+        names = skim.surnames(self.db, doc["id"], [x.person_id for x in self.targets() if x.person_id])
+        first: list[int] | None = []
+        with self.actions.run("Deposition", f"Leaf through {doc['title']}", artifact_id=doc["id"]) as action:
+            if names and (first := skim.by_text(self.library.page_texts(doc), names) if doc["mime"] == "application/pdf"
+                          else None) is None and self.settings.get().small_endpoint:
+                first = []
+                for n in range(1, min(doc["pages"], skim.SHEET * skim.MOST_SHEETS) + 1, skim.SHEET):
+                    last = min(n + skim.SHEET - 1, doc["pages"])
+                    first += skim.pages_of(self._quick_answer(
+                        "read", skim.SYSTEM, skim.PROMPT.format(first=n, last=last, names=", ".join(names)),
+                        bool(doc["mentions_living"]), [self.library.small_image(doc, p) for p in range(n, last + 1)]),
+                        n, last)
+            action.detail = f"{len(first or [])} pages to read first"
+        self._set_doc(doc["id"], page_order=json.dumps(skim.order(doc["pages"], first or [])))
+
     def _read(self, doc: Any) -> bool:
-        first = doc["pages_read"] + 1
-        last = min(first + PAGES_PER_READ - 1, doc["pages"]) if doc["id"] not in self._page_by_page else first
+        first, last = skim.batch(doc, 1 if doc["id"] in self._page_by_page else PAGES_PER_READ)
         item = self._here.item = "read", doc["id"]
         pages = "" if doc["pages"] == 1 else f", pages {first}–{last} of {doc['pages']}"
         self._doing(f"Deposing {doc['title']}{pages}")
@@ -512,7 +534,8 @@ class Agent:
                 return True
             save(c.conn, doc["id"], reading, endpoint.model if endpoint else "model", pages=(first, last))
             c.conn.execute("UPDATE artifact SET pages_read = ?, status = ?, attempts = 0, error = '' WHERE id = ?",
-                           (last, "read" if last >= doc["pages"] else "new", doc["id"]))
+                           (done := doc["pages_read"] + last - first + 1,
+                            "read" if done >= doc["pages"] else "new", doc["id"]))
         return True
 
     def _set_doc(self, doc_id: int, **values: Any) -> None:
