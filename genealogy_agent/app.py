@@ -43,6 +43,7 @@ from . import (
     proposals,
     questions,
     relatives,
+    reopen,
     strategy,
     track,
     tree,
@@ -537,6 +538,8 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             "waiting": {
                 "claims": sum(r["child_id"] in here for r in db.all(
                     "SELECT child_id FROM proposal WHERE status = 'pending'")),
+                "doubts": sum(x in here and not db.one(  # with a claim open, the case is counted above already
+                    "SELECT 1 FROM proposal WHERE child_id = ? AND status = 'pending'", x) for x in reopen.waiting(db)),
                 "answers": sum(q.status == "decide" for asked in s.agent.questions().values() for q in asked),
                 "readings": db.value("SELECT count(*) FROM reading r JOIN artifact d ON d.id = r.artifact_id "
                                      "WHERE r.checked = 0 AND d.kind = 'record'"),
@@ -956,7 +959,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     @app.get("/api/cases", dependencies=private)
     def cases(trees: Literal["active", "all"] = "active") -> list[dict[str, Any]]:
         """One case for each person whose parents are, or were, in question."""
-        here = tree_people(trees)
+        here, doubted = tree_people(trees), set(reopen.waiting(db))
         result = []
         for p in db.all("SELECT p.*, r.state, r.reason, r.worked_at FROM person p LEFT JOIN research r "
                         "ON r.person_id = p.id WHERE r.person_id NOT NULL OR EXISTS "
@@ -973,10 +976,10 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                 "state": p["state"] or "", "reason": p["reason"] or "", "worked_at": p["worked_at"] or "",
                 "pending": sum(c["status"] == "pending" for c in claims), "claims": len(claims),
                 "claim": proposals.named(shown) if shown else "", "strength": shown["strength"] if shown else "",
-                "decided": bool(shown and shown["status"] == "approved"),
+                "decided": bool(shown and shown["status"] == "approved"), "doubted": p["id"] in doubted,
                 "ruling": ruling["verdict"] if ruling else "",
                 "on_appeal": any(proposals.open_appeal(db, c["id"]) for c in claims if c["status"] != "denied")})
-        return sorted(result, key=lambda c: (not c["pending"], c["decided"], -c["person_id"]))
+        return sorted(result, key=lambda c: (not c["doubted"], not c["pending"], c["decided"], -c["person_id"]))
 
     @app.get("/api/case/{pid}", dependencies=private)
     def case(pid: int) -> dict[str, Any]:
@@ -1000,7 +1003,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             "examined": every("SELECT a.id, a.title, c.outcome, c.detail FROM comparison c JOIN reading r "
                               "ON r.id = c.reading_id JOIN artifact a ON a.id = r.artifact_id WHERE c.person_id = ? "
                               "AND c.outcome != 'silent' ORDER BY a.id DESC LIMIT 200"),
-            "claims": [proposals.details(db, x["id"]) for x in db.all(
+            "claims": [{**proposals.details(db, x["id"]), "doubt": reopen.standing(db, x["id"])} for x in db.all(
                 "SELECT id FROM proposal WHERE child_id = ? AND status != 'withdrawn' "
                 "ORDER BY status = 'denied', status = 'pending', id", pid)]}
 
@@ -1017,6 +1020,19 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     @app.post("/api/proposal/{pid}/deny", dependencies=private)
     def deny(pid: int, body: Denial) -> dict[str, bool]:
         proposals.deny(db, pid, body.reason)
+        s.agent.wake()
+        return {"ok": True}
+
+    @app.post("/api/proposal/{pid}/keep", dependencies=private)
+    def keep(pid: int) -> dict[str, bool]:
+        """Stand by parents you approved, although something new speaks against them."""
+        reopen.keep(db, pid)
+        return {"ok": True}
+
+    @app.post("/api/proposal/{pid}/reopen", dependencies=private)
+    def open_again(pid: int) -> dict[str, bool]:
+        """Take back an approval that is in doubt, so that the case is heard and decided again."""
+        reopen.reopen(db, pid)
         s.agent.wake()
         return {"ok": True}
 

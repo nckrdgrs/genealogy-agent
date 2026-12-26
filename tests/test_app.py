@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 import pytest
 import yaml
-from conftest import certificate
+from conftest import FakeModel, certificate
 from fastapi.testclient import TestClient
 
 from genealogy_agent.app import create_app, download
@@ -396,3 +396,26 @@ def test_a_question_for_the_family_is_asked_until_answered(inside: TestClient) -
     question = inside.get("/api/ask").json()["question"]
     assert question["kind"] == "birth"
     assert inside.post("/api/ask/skip", json={"key": question["key"]}).json() == {"question": None}
+
+
+def test_a_doubt_about_approved_parents_is_shown_and_answered(inside: TestClient) -> None:
+    pid = start(inside)
+    model = FakeModel()
+    s = inside.app.state.services  # type: ignore[attr-defined]
+    s.agent.model = model
+    for kind, father in (("baptism", "Nathaniel Hawthorne"), ("marriage", "Silas Hawthorne")):
+        text, reading = certificate(kind=kind, made="1842" if kind == "baptism" else "1865", father=father)
+        with s.db.change("you", "artifact", kind) as c:
+            doc, _ = s.library.add(c, text.encode(), kind, kind="record")
+            save(c.conn, doc, Reading.model_validate({"transcription": text, **reading}), "test")
+            c.conn.execute("UPDATE artifact SET status = 'read', pages_read = 1 WHERE id = ?", (doc,))
+        work(inside)
+        if kind == "baptism":
+            assert inside.post("/api/proposal/1/approve", json={}).status_code == 200
+    assert inside.get("/api/cases").json()[0]["doubted"]
+    shown = {x["id"]: x["doubt"] for x in inside.get(f"/api/case/{pid}").json()["claims"]}
+    assert "Silas Hawthorne" in shown[1]["reasons"][0] and shown[2] is None
+    assert inside.get("/api/home").json()["waiting"]["doubts"] == 0  # the open claim counts for the same case
+    assert inside.post("/api/proposal/1/keep").status_code == 200
+    assert inside.post("/api/proposal/1/reopen").status_code == 422
+    assert not inside.get("/api/cases").json()[0]["doubted"]

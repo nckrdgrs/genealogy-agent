@@ -31,6 +31,7 @@ from . import (
     look,
     proposals,
     questions,
+    reopen,
     siblings,
     skim,
     spellings,
@@ -177,6 +178,7 @@ class Agent:
         self.health = Health(clock, db)
         self._here = _Here()
         self._turns: defaultdict[str, threading.RLock] = defaultdict(threading.RLock)  # one request at a time per model
+        self._doubted: int | None = None  # the last change looked at for doubts about what the user approved
         self._reads = 0  # depositions since other work had a turn
         self._page_by_page: set[int] = set()  # artifacts whose answers did not fit, so they are read page by page
         self._working: tuple[int, tuple[str, str, str]] | None = None  # the person and job under way
@@ -302,8 +304,8 @@ class Agent:
 
     def _evidence_stages(self) -> list[Callable[[], bool]]:
         # What has been read is used before more is read, so that every deposition counts at once.
-        stages = [self._look_one, self._compare_one, self._interrogate_one, self._rule_one, self._advise_one,
-                  self._answer_one, self._screen_leads]
+        stages = [self._look_one, self._compare_one, self._interrogate_one, self._rule_one, self._doubt_one,
+                  self._advise_one, self._answer_one, self._screen_leads]
         # A large pile of records must not hold up everything else.
         stages.insert(2 if self._reads < READS_IN_A_ROW else len(stages), self._read_one)
         return stages
@@ -924,6 +926,15 @@ class Agent:
         except NotAvailable as exc:
             return str(exc)
         return ""
+
+    def _doubt_one(self) -> bool:
+        """Notice when something new speaks against parents the user approved. Looked at only after a change."""
+        state = self.db.value("SELECT max(id) FROM change")
+        if self._doubted == state:
+            return False
+        found = reopen.look(self.db)
+        self._doubted = state
+        return found
 
     # Advising -----------------------------------------------------------------------
 

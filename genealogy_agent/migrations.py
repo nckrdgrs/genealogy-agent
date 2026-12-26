@@ -315,6 +315,16 @@ _SECOND = """
 ALTER TABLE ruling ADD COLUMN second TEXT NOT NULL DEFAULT '';
 """
 
+_DOUBTS = """
+-- New evidence against parents you approved. "mark" is what a doubt rests on, so that the same is not asked twice.
+CREATE TABLE doubt (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, proposal_id INTEGER NOT NULL REFERENCES proposal(id) ON DELETE CASCADE,
+  mark TEXT NOT NULL, reasons TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('open', 'kept', 'reopened')),
+  created_at TEXT NOT NULL, closed_at TEXT);
+CREATE INDEX idx_doubt_proposal ON doubt(proposal_id);
+"""
+
 
 def _statements(script: str) -> list[str]:
     """Split a script, because executescript would commit the transaction half way."""
@@ -439,4 +449,4 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (13, _runs(_COSTS)), (14, _runs(_SETBACKS)), (15, _runs(_DIGESTS)),
     (16, _runs(_PAGES)), (17, _runs(_SCREEN)), (18, _runs(_ORDER)), (19, _runs(_LOOKS)),
     (20, _runs(_CORRECTIONS)), (21, _runs(_THEORIES)), (22, _runs(_INFORMANTS)),
-    (23, _second)]
+    (23, _second), (24, _runs(_DOUBTS))]
