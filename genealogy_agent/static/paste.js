@@ -47,7 +47,7 @@ function review(d, { person, request, file, stored }) {
     toast(message);
     location.hash = `#/artifacts/item/${id}`;
   };
-  const original = stored && h("p", {}, h("a", { href: `/api/artifact/${stored}/file`, target: "_blank", rel: "noopener" }, "Open the file"));
+  const original = stored && h("p", {}, h("a", { href: `/api/artifact/${stored}/file`, target: "_blank", rel: "noopener" }, "Download the original"));
   if (stored && !d.reading) { // too much for the form, or nothing in it that plain code can read
     const waiting = d.status === "new";
     return [h("section", {}, h("h2", {}, d.title), original,
