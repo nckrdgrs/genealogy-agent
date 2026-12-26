@@ -11,6 +11,7 @@ const PRESETS = {
 const JOBS = [["reading_endpoint", "Takes depositions", "takes depositions"], ["reasoning_endpoint", "Interrogates", "interrogates"], ["judge_endpoint", "Judges", "judges"]];
 // Models that step in when the one for a job is down, has spent its share, or may not see private records.
 const BACKUPS = [["reading_backup", "Takes depositions instead"], ["reasoning_backup", "Interrogates instead"], ["judge_backup", "Judges instead"]];
+const SMALL = [["small_endpoint", "Does the easy work"]];
 let openNext = ""; // the endpoint just added, whose list of models opens by itself
 
 export function modelSection(data, setting, save) {
@@ -135,7 +136,8 @@ export function modelSection(data, setting, save) {
     const choices = s.endpoints.flatMap((e) => e.models.map((m) => [`${e.id}/${m.name}`, `${m.name} (${e.name})`]));
     if (!choices.length) return [];
     return [h("h3", { class: "gap" }, "Which model does what"), choose(JOBS, choices),
-      choices.length > 1 && [h("h3", { class: "gap" }, "When that model is not available"), h("p", { class: "soft" }, "A model that steps in when the first one is down, has spent its share, or may not be shown a private record. A local one keeps the work going once a hosted one has reached its limit."), choose(BACKUPS, choices)]];
+      choices.length > 1 && [h("h3", { class: "gap" }, "When that model is not available"), h("p", { class: "soft" }, "A model that steps in when the first one is down, has spent its share, or may not be shown a private record. A local one keeps the work going once a hosted one has reached its limit."), choose(BACKUPS, choices),
+        h("h3", { class: "gap" }, "A small model for the easy work"), h("p", { class: "soft" }, "It interrogates evidence that already fits well. Anything it has the least doubt about is asked again of the model above, so a small, quick or cheap one will do."), choose(SMALL, choices)]];
   };
 
   const endpoints = s.endpoints.map((e) => h("div", { class: "endpoint" }, h("div", { class: "row between" },
@@ -176,7 +178,7 @@ export function endpointScreen(editing, s, keys, save) {
     preset && h("p", { class: "soft" }, "Next, choose from the models it offers."),
     h("div", { class: "row" }, h("button", { type: "submit", class: "main" }, "Save"), !preset && act("Remove", async () => {
       if (!confirm(`Remove ${e.name}?`)) return;
-      const freed = Object.fromEntries([...JOBS, ...BACKUPS].filter(([job]) => s[job].split("/")[0] === e.id).map(([job]) => [job, ""]));
+      const freed = Object.fromEntries([...JOBS, ...BACKUPS, ...SMALL].filter(([job]) => s[job].split("/")[0] === e.id).map(([job]) => [job, ""]));
       if (s.ocr_model.startsWith(e.id + "/")) freed.ocr_model = "";
       await save({ endpoints: s.endpoints.filter((x) => x.id !== e.id), ...freed });
       location.hash = "#/settings";

@@ -115,7 +115,7 @@ class Endpoint(BaseModel):
 JOBS = ("reading_endpoint", "reasoning_endpoint", "judge_endpoint")
 # Models that step in when the one for a job is down, spent or not allowed. None is needed.
 BACKUPS = ("reading_backup", "reasoning_backup", "judge_backup")
-ROLES = (*JOBS, *BACKUPS)
+ROLES = (*JOBS, *BACKUPS, "small_endpoint")
 
 
 class SourceConfig(BaseModel):
@@ -132,6 +132,7 @@ class Settings(BaseModel):
     reading_backup: str = ""
     reasoning_backup: str = ""
     judge_backup: str = ""  # empty means the reasoning one
+    small_endpoint: str = ""  # a quick model for the easy work, whose doubts go to the reasoning one
     ocr: bool = False
     ocr_model: str = ""  # one the app downloads, or "endpoint/model"
     monthly_limit: float = Field(10.0, ge=0, description="US dollars; 0 means no limit")

@@ -529,3 +529,32 @@ def test_a_backup_model_takes_what_the_first_may_not_see(world: World, monkeypat
     monkeypatch.setattr(world.model, "check", lambda *_, **__: (_ for _ in ()).throw(NotAvailable("No model.")))
     with pytest.raises(NotAvailable):
         world.agent._check("read", False)
+
+
+@pytest.mark.parametrize(("small", "asked"), [
+    ({"same_person": "yes", "relationship_shown": True, "against": [], "argument": "It fits."}, ["m/small"]),
+    ({"same_person": "unsure", "relationship_shown": True, "against": []}, ["m/small", "m/main"]),
+    (ModelError("Nonsense."), ["m/small", "m/main"]),
+])
+def test_easy_interrogations_go_to_the_small_model_and_its_doubts_to_the_main_one(
+        world: World, monkeypatch: pytest.MonkeyPatch, small: Any, asked: list[str]) -> None:
+    thomas(world)
+    world.settings.save(world.settings.get().model_copy(update={
+        "endpoints": [Endpoint(id="m", name="M", base_url="http://m", models=[{"name": "main"}, {"name": "small"}])],
+        "reading_endpoint": "m/main", "reasoning_endpoint": "m/main", "small_endpoint": "m/small"}))
+    seen, ask = [], world.model.ask
+
+    def noted(purpose: str, *args: Any, endpoint_id: str = "", **kept: Any) -> dict[str, Any]:
+        if purpose == "check":
+            seen.append(endpoint_id)
+        if endpoint_id == "m/small":
+            if isinstance(small, Exception):
+                raise small
+            return small
+        return ask(purpose, *args, endpoint_id=endpoint_id, **kept)
+
+    monkeypatch.setattr(world.model, "ask", noted)
+    world.record(*certificate())
+    world.run()
+    assert seen == asked
+    assert world.proposals()[0]["strength"] == "proven"

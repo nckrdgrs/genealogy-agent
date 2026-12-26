@@ -129,7 +129,7 @@ For Ollama outside Docker, set `OLLAMA_CONTEXT_LENGTH=16384`. The usual default 
 
 One model can take depositions, another can interrogate, and a third can judge. A judge that differs from the interrogator gives a more independent ruling. Run "Test judging" again after you change the judge. Hosted models have a monthly spending limit, which you set in Settings along with each model's prices. It is shared out over the days of the month, so that a busy first week does not use it all: once a day's share is spent, hosted models rest until midnight UTC while the searches go on, and what a day leaves over goes to the later ones. Tests you start yourself need only the monthly limit. You can turn the sharing out off.
 
-Each job can also have a backup model, which steps in when the first one is down, has spent its share, or may not be shown a private record. A local model as backup keeps the research going once a hosted one has reached its limit. OpenRouter's prices are filled in when you enable a model.
+Each job can also have a backup model, which steps in when the first one is down, has spent its share, or may not be shown a private record. A local model as backup keeps the research going once a hosted one has reached its limit. A small, quick model can take the easy interrogations: those where the record states the parents, two or more things fit and nothing speaks against it. Any doubt it has goes to the main model. OpenRouter's prices are filled in when you enable a model.
 
 ## OCR
 

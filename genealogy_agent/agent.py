@@ -368,6 +368,19 @@ class Agent:
         self.blockers.pop(f"model {endpoint}", None)
         return result
 
+    def _quick_answer(self, purpose: str, system: str, asked: str, private: bool) -> dict[str, Any]:
+        """What the small model says, or nothing when there is none, it may not, or it fails. No work waits for it."""
+        small = self.settings.get().small_endpoint
+        if (not small or self._barred(purpose, small, private) or not self.health.ready(small)
+                or self.model.share_spent(small)):
+            return {}
+        try:
+            return self._consult(small, ("quick", purpose), lambda: self.model.ask(
+                purpose, system, asked, private=private, endpoint_id=small))
+        except (ModelError, NotAvailable, Later) as exc:
+            log.info("The small model gave no answer: %s", exc)
+            return {}
+
     # Reading ------------------------------------------------------------------------
 
     def _read_one(self) -> bool:
@@ -616,8 +629,12 @@ class Agent:
         subject, private = sibling.known if sibling else person, self._private(person, doc, sibling)
         by = self._endpoint("check", private)
         with self.actions.run("Interrogation", f"{doc['title']}: is this {subject.name}?", person.id) as action:
-            answer = self._consult(by, item, lambda: self.model.ask(
-                "check", CHECK_SYSTEM, asked, private=private, endpoint_id=by))
+            easy = m.stated and len(m.supports) >= 2 and not m.against
+            answer = self._quick_answer("check", CHECK_SYSTEM, asked, private) if easy else {}
+            if (str(answer.get("same_person", "")).strip().lower() != "yes" or answer.get("against")
+                    or answer.get("relationship_shown") is not True):  # any doubt goes to the main model
+                answer = self._consult(by, item, lambda: self.model.ask(
+                    "check", CHECK_SYSTEM, asked, private=private, endpoint_id=by))
             verdict = str(answer.get("same_person", "")).strip().lower()
             verdict = verdict if verdict in ("yes", "no", "unsure") else "unsure"
             if answer.get("relationship_shown") is False and verdict == "yes":
