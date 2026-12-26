@@ -85,7 +85,7 @@ None that stop the work. The user is needed to run the benchmark with a real mod
 - [x] **2.5 (item 30)** Match the model to the job: `small_endpoint`. Interrogations the rules find easy (two or more points for, none against, relationship stated) go to it. Anything but a clear yes is asked again of the main model. Verify: test counts who was asked.
 - [x] **2.6 (item 27)** Search and read at the same time: two threads, one for model work and one for sources. `_item` becomes per thread, `Health` and `Review` get locks. `step()` without arguments stays as it is, for tests. Verify: a slow model does not hold up a search.
 - [x] **2.7 (item 33)** Weekly summary: `digest.py` (new), migration 15, table `digest`. Made on Mondays from the trail by plain code; on Home and Results. Verify: test over a week.
-- [ ] **2.8 (item 34)** Ask better questions: `asking.py` (new), `/api/ask`. Scores the missing family facts (whether someone has died, a birth date or place, a maiden name) by how many open cases each holds up, and asks one on Home, with "I don't know". Verify: test on a tree where one answer unlocks a line.
+- [x] **2.8 (item 34)** Ask better questions: `asking.py` (new), `/api/ask`. Scores the missing family facts (whether someone has died, a birth date or place, a maiden name) by how many open cases each holds up, and asks one on Home, with "I don't know". Verify: test on a tree where one answer unlocks a line.
 
 ### Phase 3: search better
 - [ ] **3.1 (item 16)** Know which records exist: `coverage.py` (new): start of official birth and death records by state. Used in `_cleared`, and told to the case review. Verify: no search for an 1842 Ohio birth certificate, but a baptism is still sought.

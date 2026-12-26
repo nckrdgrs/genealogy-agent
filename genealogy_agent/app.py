@@ -30,6 +30,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from . import (
     __version__,
     advice,
+    asking,
     conflicts,
     costs,
     deductions,
@@ -164,6 +165,10 @@ class PersonEdit(BaseModel):
     birth_place: str | None = Field(None, max_length=200)
     death_date: str | None = Field(None, max_length=80)
     death_place: str | None = Field(None, max_length=200)
+
+
+class SkipIn(BaseModel):
+    key: str = Field(max_length=60)
 
 
 class FactIn(BaseModel):
@@ -1925,6 +1930,16 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return s.judge_test.status(endpoint(eid, model))
 
     # Results ----------------------------------------------------------------------------
+
+    @app.get("/api/ask", dependencies=private)
+    def ask() -> dict[str, Any]:
+        """The question for the family that would help the research most."""
+        return {"question": asking.shown(asking.choose(db, s.agent.targets()))}
+
+    @app.post("/api/ask/skip", dependencies=private)
+    def skip_question(body: SkipIn) -> dict[str, Any]:
+        asking.skip(db, body.key)
+        return ask()
 
     @app.get("/api/results", dependencies=private)
     def results() -> dict[str, Any]:

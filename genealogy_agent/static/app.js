@@ -185,13 +185,35 @@ async function home() {
     }
   };
   await show(info);
-  const page = h("div", { class: "home" }, h("div", { class: "home-main stack-wide" }, waiting, latest), aside);
+  const asked = h("div", {});
+  question(asked).catch((error) => toast(error.message));
+  const page = h("div", { class: "home" }, h("div", { class: "home-main stack-wide" }, asked, waiting, latest), aside);
   const refresh = setInterval(async () => {
     if (!page.isConnected) return clearInterval(refresh);
     if (document.hidden || page.contains(document.activeElement)) return;
     try { info = await api("home"); await show(info); badges(info); } catch { /* the next try may work */ }
   }, 5000);
   return [top, notes, page];
+}
+
+// The one question for the family that would help the research most.
+async function question(box) {
+  const show = ({ question: q }) => {
+    if (!q) return box.replaceChildren();
+    const send = async (json) => { await api("person/" + q.person_id, { method: "PATCH", json }); toast("Saved. The research goes on with it."); show(await api("ask")); };
+    const skip = act("I don’t know", async () => show(await api("ask/skip", { method: "POST", json: { key: q.key } })));
+    const typed = (...fields) => form({ class: "stack" }, async (el) => {
+      const given = Object.fromEntries(Object.entries(values(el)).filter(([, x]) => x));
+      if (!Object.keys(given).length) throw new Error("Fill in what you know, or choose “I don’t know”.");
+      await send(given);
+    }, h("div", { class: "fields" }, fields), h("div", { class: "row" }, h("button", { type: "submit" }, "Save"), skip));
+    box.replaceChildren(h("section", { class: "sheet" }, h("h2", {}, q.text), h("p", { class: "soft" }, q.why, " ", h("a", { href: `#/case/${q.person_id}` }, "Open the case")),
+      q.kind === "died" ? [typed(field("Date of death, if you know it", "death_date", { placeholder: "about 1950" })),
+        h("div", { class: "row gap" }, act("Yes, but I don’t know when", () => send({ living: "no" })), act("No, still living", () => send({ living: "yes" })))]
+        : q.kind === "maiden" ? typed(field("Maiden name", "surname"))
+          : typed(field("Born", "birth_date", { placeholder: "about 1870" }), field("Birthplace", "birth_place", { placeholder: "County, state or country" }))));
+  };
+  show(await api("ask"));
 }
 
 // Starting out ---------------------------------------------------------------------------

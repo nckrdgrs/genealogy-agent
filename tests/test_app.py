@@ -385,3 +385,14 @@ def test_the_page_can_load_its_own_fonts(client: TestClient) -> None:
     css = client.get("/style.css").text
     fonts = re.findall(r"url\((fonts/[^)]+)\)", css)
     assert fonts and all(client.get("/" + f).status_code == 200 for f in fonts)
+
+
+def test_a_question_for_the_family_is_asked_until_answered(inside: TestClient) -> None:
+    r = inside.post("/api/trees", json={"person": {"given": "Ada", "surname": "Reed", "sex": "F"}})
+    assert r.status_code == 200
+    question = inside.get("/api/ask").json()["question"]
+    assert question["kind"] == "died"
+    inside.patch(f"/api/person/{question['person_id']}", json={"living": "no"})
+    question = inside.get("/api/ask").json()["question"]
+    assert question["kind"] == "birth"
+    assert inside.post("/api/ask/skip", json={"key": question["key"]}).json() == {"question": None}
