@@ -164,7 +164,7 @@ async function home() {
     const w = d.waiting, total = Object.values(w).reduce((a, b) => a + b, 0);
     top.replaceChildren(heading(total ? `${plural(total, "thing is", "things are")} waiting for you` : "Nothing is waiting for you",
       { about: h("p", { class: "soft" }, d.tree?.name, d.queue ? `. ${plural(d.queue, "artifact")} waiting to be deposed.` : "") }));
-    notes.replaceChildren(...d.warnings.concat(d.blockers).map((text) => h("p", { class: "note" }, linked(text))));
+    notes.replaceChildren(...d.alarms.length ? [h("div", { class: "note" }, d.alarms.map((text) => h("p", {}, linked(text))), act("Try failed work again now", async () => { await api("agent/retry", { method: "POST" }); toast("Everything that was set aside will be tried again."); }))] : [], ...d.warnings.concat(d.blockers).map((text) => h("p", { class: "note" }, linked(text))));
     aside.replaceChildren(
       d.chart.length ? h("section", {}, h("div", { class: "row between" }, h("h2", {}, "Ancestors"), h("a", { class: "small", href: "#/tree" }, "Open the tree")), pedigree(d.chart),
         h("p", { class: "soft small gap" }, `Of ${d.total} places, ${d.slots.proven} justified, ${d.slots.unproven} not yet justified and ${d.slots.missing} unknown.`)) : "",

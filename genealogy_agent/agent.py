@@ -41,6 +41,9 @@ LONGEST_RECHECK = 365  # days
 MOST_SIBLINGS = 6  # searched for, for any one person
 SIBLING_SEARCHES = 2  # in each source, for each surname of each sibling
 SPELLING_SEARCHES = 2  # in each source, for each spelling a case review suggested
+HELD_UP = timedelta(days=1)  # a model or an appeal that cannot go on for this long calls for the user
+SOURCE_DOWN = timedelta(days=3)
+MANY = 5  # pieces of work that keep failing before the user hears of it
 PACING = timedelta(minutes=1)  # a source that waits longer than this between requests is resting, not pacing itself
 
 
@@ -143,6 +146,7 @@ class Agent:
         self._reads = 0  # depositions since other work had a turn
         self._page_by_page: set[int] = set()  # artifacts whose answers did not fit, so they are read page by page
         self._working: tuple[int, tuple[str, str, str]] | None = None  # the person and job under way
+        self._step_began: datetime | None = None  # empty between steps
 
     # Running --------------------------------------------------------------------
 
@@ -222,6 +226,14 @@ class Agent:
 
     def step(self) -> bool:
         """Do one small piece of work. False means there is nothing to do right now."""
+        self._step_began = self.clock()
+        try:
+            return self._step()
+        finally:
+            self._step_began = None
+            self._note_trouble()
+
+    def _step(self) -> bool:
         # What has been read is used before more is read, so that every deposition counts at once.
         stages = [self._compare_one, self._interrogate_one, self._rule_one, self._advise_one, self._answer_one,
                   self._research_one]
@@ -254,6 +266,44 @@ class Agent:
             self.db.log("app", "error", f"“{self.activity['text']}” failed ({type(exc).__name__}). It is set aside for "
                                         "a while and the other work goes on. Details are in the container log.")
             return True
+
+    # Alarms ---------------------------------------------------------------------------
+
+    def _note_trouble(self) -> None:
+        """Keep the time since when each thing has been held up. A restart does not hide how long it has been."""
+        held = self.db.get("held_up", {})
+        found = {*self.blockers, *(f"source {r['source']}" for r in self.db.all(
+            "SELECT source FROM source_state WHERE failures > 0"))}
+        if found != set(held):
+            self.db.set("held_up", {k: held.get(k, self.clock().isoformat()) for k in sorted(found)})
+
+    def alarms(self) -> list[str]:
+        """What has been stuck for so long that the user should look at it."""
+        if self.db.get("paused", False):
+            return []
+        found, s = [], self.settings.get()
+        began, longest = self._step_began, max((e.timeout for e in s.endpoints), default=0)
+        # One step may ask a model twice, and a source may take minutes.
+        if began and self.clock() - began > timedelta(hours=1, seconds=2 * longest):
+            hours = int((self.clock() - began).total_seconds() // 3600)
+            found.append(f"The agent has been on one step for {hours} {'hour' if hours == 1 else 'hours'}: "
+                         f"{self.activity['text']}. Restart the app if this goes on.")
+        if self._thread and not self._thread.is_alive() and not self._stop.is_set():
+            found.append("The research has stopped by itself. Restart the app to go on.")
+        for key, since in self.db.get("held_up", {}).items():
+            days = (waited := self.clock() - datetime.fromisoformat(since)).days
+            length = f"{days} {'day' if days == 1 else 'days'}"
+            if key.startswith("source "):
+                source = self.registry.connectors.get(key.removeprefix("source "))
+                if source and waited > SOURCE_DOWN and self.registry.enabled(source):
+                    error = self.db.value("SELECT error FROM source_state WHERE source = ?", source.id)
+                    found.append(f"{source.name} has not answered for {length}. {error} Turn it off in Sources if it "
+                                 "no longer works.")
+            elif waited > HELD_UP and key in self.blockers:
+                found.append(f"Work has been held up for {length}. {self.blockers[key]}")
+        if (count := self.health.stubborn()) >= MANY:
+            found.append(f"{count} pieces of work keep failing and are left alone for now. The Action log shows why.")
+        return found
 
     # Models ---------------------------------------------------------------------------
 

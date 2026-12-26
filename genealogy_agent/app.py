@@ -522,6 +522,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             "tree": dict(current) if (current := tree.active(db)) else None,
             "activity": {**s.agent.activity, "person": person_name(s.agent.activity["person_id"])},
             "paused": db.get("paused", False), "blockers": list(s.agent.blockers.values()), "warnings": warnings,
+            "alarms": s.agent.alarms(),
             "slots": {k: sum(x.state == k for x in found) for k in ("proven", "unproven", "missing")},
             "total": len(found), "chart": pedigree(config.generations),
             "waiting": {
@@ -554,6 +555,13 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         db.log("you", "agent", "Paused the research" if body.paused else "Resumed the research")
         s.agent.wake()
         return {"paused": body.paused}
+
+    @app.post("/api/agent/retry", dependencies=private)
+    def retry_everything() -> dict[str, bool]:
+        """Try all the work that was set aside after failing."""
+        s.agent.retry_model()
+        db.log("you", "settings", "Asked for failed work to be tried again now")
+        return {"ok": True}
 
     @app.get("/api/actions", dependencies=private)
     def actions(status: Literal["", "running", "failed", "success"] = "", phase: str = "", person_id: int = 0,

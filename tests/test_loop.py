@@ -416,3 +416,48 @@ def test_new_settings_forget_old_failures_for_good(world: World) -> None:
     world.time += timedelta(days=60)
     assert Health(lambda: world.time, world.db).tries("y") == 0
     assert world.db.value("SELECT count(*) FROM setback") == 0
+
+
+# Alarms -----------------------------------------------------------------------------------
+
+
+def test_a_model_that_stays_away_raises_the_alarm_after_a_day(world: World) -> None:
+    thomas(world)
+    world.record(*certificate())
+    only(world, "read", ModelError("X could not be reached.", temporary=True))
+    world.run()
+    assert world.agent.blockers and not world.agent.alarms()
+    world.time += timedelta(hours=30)
+    world.run()
+    [alarm] = world.agent.alarms()
+    assert "held up for 1 day" in alarm and "X could not be reached" in alarm
+    only(world, "read", None)
+    world.time += timedelta(hours=2)
+    world.run()
+    assert not world.agent.alarms() and world.db.get("held_up") == {}
+
+
+def test_a_step_that_never_ends_and_a_dead_source_raise_the_alarm(world: World) -> None:
+    world.agent._step_began = world.time
+    assert not world.agent.alarms()
+    world.time += timedelta(hours=2)
+    assert "on one step for 2 hours" in world.agent.alarms()[0]
+    world.agent._step_began = None
+    world.registry.connectors["wikitree"].enabled_by_default = True
+    with world.db.tx() as conn:
+        conn.execute("INSERT INTO source_state (source, failures, error) VALUES ('wikitree', 9, 'Error 500.')")
+    world.agent.step()
+    world.time += timedelta(days=4)
+    [alarm] = world.agent.alarms()
+    assert "WikiTree has not answered for 4 days. Error 500." in alarm
+    world.db.set("paused", True)
+    assert not world.agent.alarms()
+
+
+def test_work_that_keeps_failing_is_reported_once_there_is_much_of_it(world: World) -> None:
+    for item in range(5):
+        for _ in range(4):
+            world.agent.health.set_aside(item)
+    assert "5 pieces of work keep failing" in world.agent.alarms()[0]
+    world.agent.retry_model()
+    assert not world.agent.alarms()
