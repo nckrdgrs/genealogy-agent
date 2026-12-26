@@ -21,6 +21,7 @@ from . import (
     absence,
     advice,
     candidates,
+    circle,
     corrections,
     court,
     coverage,
@@ -634,6 +635,7 @@ class Agent:
         item = self._here.item = "compare", person.id, reading["id"]
         done = proposals.evidence_for(self.db, person.id, reading["id"])
         outcome, sibling = households.weigh(self.db, reading, person, compare(self.db, reading, person)), None
+        outcome = circle.weigh(self.db, reading, person, outcome)
         if not done and outcome.kind in ("silent", "unnamed"):
             outcome, sibling = self._about_a_sibling(person, reading) or (outcome, None)
         doc = self.db.one("SELECT * FROM artifact WHERE id = ?", reading["artifact_id"])
@@ -1563,8 +1565,9 @@ class Agent:
                            key)
         if living:
             return None
-        return self._ask_for(person, self._suggested(person), asked, "The case review suggested this record.",
-                             False) or self._ask_about(person, asked)
+        return (self._ask_for(person, self._suggested(person), asked, "The case review suggested this record.", False)
+                or self._ask_about(person, asked)
+                or self._ask_for(person, circle.wanted(self.db, person), asked, "They may be kin.", False))
 
     def _ask_about(self, person: Known, asked: dict[tuple[str, str], str]) -> Ask | None:
         """A search for a record that would answer one of the other questions, in at most two sources."""
@@ -1644,6 +1647,9 @@ def _subject(person: Known, wanted: Wanted) -> Known:
     places = [wanted.place] if wanted.place else []
     if wanted.who == "person":
         return replace(person, surname=wanted.surname, places=places + [p for p in person.places if p not in places])
+    if wanted.who == "associate":
+        return Known(person.id, wanted.given, wanted.surname, "", [(wanted.given, wanted.surname)], (None, None), False,
+                     (wanted.low, wanted.high), places or person.places[:1])
     born = person.birth_year or person.birth_guess
     sex = "M" if wanted.who == "father" else "F"
     return Known(person.id, wanted.given, wanted.surname, sex, [(wanted.given, wanted.surname)], (None, None),

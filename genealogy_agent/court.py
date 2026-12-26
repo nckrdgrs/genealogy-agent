@@ -35,7 +35,7 @@ class Wanted:
     """A record the judge said would settle a case, with the name it would be filed under."""
 
     record: str  # one of RECORDS
-    who: str  # one of WHO: whose record it is
+    who: str  # one of WHO, or "associate": whose record it is
     given: str
     surname: str
     low: int | None  # years to look in; both or neither

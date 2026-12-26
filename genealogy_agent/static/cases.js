@@ -83,6 +83,9 @@ export async function oneCase(id, kind = "") {
       c.searches.length ? h("details", {}, h("summary", {}, plural(c.searches.length, "search", "searches")), h("ul", { class: "list" }, c.searches.map((s) =>
         h("li", {}, `${s.description}: ${plural(s.results, "lead")}`, h("div", { class: "soft small" }, `${s.source}, ${when(s.searched_at)}`))))) : null,
       c.requests.length ? h("p", { class: "gap" }, h("a", { href: `#/leads/person/${id}` }, plural(c.requests.length, "prepared search", "prepared searches"))) : null),
+    c.circle.length ? h("section", {}, h("h2", {}, "People around them"),
+      h("p", { class: "soft" }, "Each of these had a part in more than one of the family’s records without being named as family. They may be kin."),
+      h("ul", { class: "list" }, c.circle.map((x) => h("li", {}, x.name, h("div", { class: "soft small" }, x.records.flatMap((r, n) => [n ? ", " : "", `${r.role} in `, h("a", { href: `#/artifacts/item/${r.id}` }, r.title)])))))) : null,
     c.candidates.length ? h("section", {}, h("h2", {}, "People of this name"),
       h("p", { class: "soft" }, "The records seem to describe more than one person of this name. The app sorts each record to one of them by dates, places and relatives."),
       h("ul", { class: "list" }, c.candidates.map((x) => h("li", {}, h("div", { class: "row between" }, h("span", {}, cap(x.summary)), x.ours && h("span", { class: "tag good" }, "The one you are researching")),

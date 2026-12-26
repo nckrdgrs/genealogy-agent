@@ -32,6 +32,7 @@ from . import (
     advice,
     asking,
     candidates,
+    circle,
     conflicts,
     corrections,
     costs,
@@ -994,7 +995,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             "leads": every("SELECT id, title, url, source, status, artifact_id FROM lead WHERE person_id = ? "
                            "ORDER BY id DESC LIMIT 100"),
             "requests": every("SELECT id, source, title, status FROM request WHERE person_id = ? ORDER BY id"),
-            "review": strategy.details(db, pid),
+            "review": strategy.details(db, pid), "circle": circle.shown(db, tree.known(db, pid)),
             "candidates": candidates.shown(candidates.find(db, tree.known(db, pid))),
             "examined": every("SELECT a.id, a.title, c.outcome, c.detail FROM comparison c JOIN reading r "
                               "ON r.id = c.reading_id JOIN artifact a ON a.id = r.artifact_id WHERE c.person_id = ? "

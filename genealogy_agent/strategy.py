@@ -11,7 +11,7 @@ import json
 from dataclasses import replace
 from typing import Any
 
-from . import coverage
+from . import circle, coverage
 from .court import RECORDS, Wanted, read_leads
 from .db import Database, now
 from .names import fold, full, same_name
@@ -42,6 +42,9 @@ Which records exist where they lived:
 
 Records that turned out to be about someone else:
 {ruled_out}
+
+People who keep turning up in the family's records without being named as family, who may be kin or friends:
+{circle}
 
 The theories you worked with so far:
 {theories}
@@ -114,7 +117,10 @@ def prompt(db: Database, person: Known, facts: list[str]) -> tuple[str, bool]:
     theories = [f"- {x['theory']} (so far {x['state']}). For: {x['for'] or 'nothing'}. Against: "
                 f"{x['against'] or 'nothing'}. To be tested by: {x['next'] or 'nothing named'}"
                 for x in (earlier["theories"] if earlier else [])]
+    around, theirs = circle.told(db, person)
+    private |= theirs
     return PROMPT.format(
+        circle="\n".join(f"- {x}" for x in around) or "- none",
         theories="\n".join(theories) or "- none yet",
         name=person.name, facts="\n".join(f"- {x}" for x in facts), claims="\n".join(claims) or "- none",
         exist="\n".join(f"- {x}" for x in coverage.told(person.places)) or "- not known",
