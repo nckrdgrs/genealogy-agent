@@ -248,6 +248,28 @@ UPDATE artifact SET status = 'new', attempts = 0, error = '' WHERE status = 'fai
 """
 
 
+_COSTS = """
+-- What each model request was for, so that costs can be told by person and by record.
+ALTER TABLE usage ADD COLUMN person_id INTEGER;
+ALTER TABLE usage ADD COLUMN artifact_id INTEGER;
+
+-- One row for each request to a source.
+CREATE TABLE visit (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, source TEXT NOT NULL, person_id INTEGER);
+CREATE INDEX idx_visit_source ON visit(source);
+"""
+
+
+_SETBACKS = """
+-- Work that kept failing, how often, and until when it is left alone.
+CREATE TABLE setback (item TEXT PRIMARY KEY, tries INTEGER NOT NULL, until TEXT NOT NULL);
+"""
+
+_DIGESTS = """
+-- One summary for each week, by the Monday it began on.
+CREATE TABLE digest (week TEXT PRIMARY KEY, data TEXT NOT NULL, made_at TEXT NOT NULL);
+"""
+
+
 def _statements(script: str) -> list[str]:
     """Split a script, because executescript would commit the transaction half way."""
     result, current = [], ""
@@ -345,6 +367,14 @@ def _questions(conn: sqlite3.Connection) -> None:
         conn.execute(sql)
 
 
+def _runs(script: str) -> Callable[[sqlite3.Connection], None]:
+    """A migration that is only a script."""
+    def upgrade(conn: sqlite3.Connection) -> None:
+        for sql in _statements(script):
+            conn.execute(sql)
+    return upgrade
+
+
 def _case_reviews(conn: sqlite3.Connection) -> None:
     for sql in _statements(_CASE_REVIEWS):
         conn.execute(sql)
@@ -353,4 +383,5 @@ def _case_reviews(conn: sqlite3.Connection) -> None:
 MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (2, _court), (3, _follow), (4, _siblings), (5, _appeals), (6, _living), (7, _kin),
     (8, _ocr), (9, _review), (10, _advice), (11, _questions),
-    (12, _case_reviews)]
+    (12, _case_reviews),
+    (13, _runs(_COSTS)), (14, _runs(_SETBACKS)), (15, _runs(_DIGESTS))]

@@ -7,7 +7,8 @@ import json
 import logging
 import sqlite3
 import threading
-from collections import Counter
+import time
+from collections import Counter, defaultdict
 from collections.abc import Callable, Hashable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -15,7 +16,7 @@ from typing import Any
 from urllib.parse import quote, quote_plus
 from zoneinfo import ZoneInfo
 
-from . import advice, court, leads, proposals, questions, siblings, strategy
+from . import advice, court, digest, leads, proposals, questions, siblings, strategy
 from .actions import ActionLog
 from .artifacts import PAGES_PER_READ, ArtifactError, Library
 from .backup import Backups
@@ -41,6 +42,9 @@ LONGEST_RECHECK = 365  # days
 MOST_SIBLINGS = 6  # searched for, for any one person
 SIBLING_SEARCHES = 2  # in each source, for each surname of each sibling
 SPELLING_SEARCHES = 2  # in each source, for each spelling a case review suggested
+HELD_UP = timedelta(days=1)  # a model or an appeal that cannot go on for this long calls for the user
+SOURCE_DOWN = timedelta(days=3)
+MANY = 5  # pieces of work that keep failing before the user hears of it
 PACING = timedelta(minutes=1)  # a source that waits longer than this between requests is resting, not pacing itself
 
 
@@ -120,6 +124,14 @@ Say "no" if a date, age, place or relative contradicts the person above. Say "un
 name agrees. Leave "against" empty if nothing in the record counts against the claim."""
 
 
+class _Here(threading.local):
+    """What the worker in this thread is on."""
+
+    name = ""
+    item: Hashable = None  # the work under way, to set aside if it fails
+    fell_back = False  # whether the model asked was down and another can take over
+
+
 class Agent:
     def __init__(self, db: Database, settings: SettingsFile, library: Library, registry: Registry, model: Model,
                  actions: ActionLog | None = None, backups: Backups | None = None,
@@ -128,7 +140,7 @@ class Agent:
         self.registry, self.model, self.clock = registry, model, clock
         self.actions = actions or ActionLog(db)
         self.backups = backups or Backups(db, library)
-        self.activity: dict[str, Any] = {"text": "Starting", "person_id": None, "since": now()}
+        self._activities: dict[str, dict[str, Any]] = {}  # what each worker is doing
         self.blockers: dict[str, str] = {}
         self.review = Review(db)
         self.unadvised: dict[str, str] = {}  # conflicts no judge may weigh now, and why
@@ -136,29 +148,37 @@ class Agent:
         self._errand_first = True  # conflicts and other questions take turns with parents
         self._heard: list[str] = []  # the conflicts that were open at the last look
         self._stop = threading.Event()
-        self._wake = threading.Event()
-        self._thread: threading.Thread | None = None
-        self.health = Health(clock)
-        self._item: Hashable = None  # the work under way, to set aside if it fails
+        self._threads: dict[str, threading.Thread] = {}
+        self._wakes: dict[str, threading.Event] = {}
+        self.health = Health(clock, db)
+        self._here = _Here()
+        self._turns: defaultdict[str, threading.RLock] = defaultdict(threading.RLock)  # one request at a time per model
         self._reads = 0  # depositions since other work had a turn
         self._page_by_page: set[int] = set()  # artifacts whose answers did not fit, so they are read page by page
         self._working: tuple[int, tuple[str, str, str]] | None = None  # the person and job under way
+        self._began: dict[str, datetime] = {}  # when each worker began the step it is on
 
     # Running --------------------------------------------------------------------
 
     def start(self) -> None:
-        self._thread = threading.Thread(target=self._run, name="research", daemon=True)
-        self._thread.start()
+        """Weigh evidence and search for it at the same time, so that a slow model never holds up a search."""
+        for name, stages in (("evidence", self._evidence_stages), ("searches", lambda: [self._research_one])):
+            self._wakes[name] = threading.Event()
+            self._threads[name] = threading.Thread(target=self._run, args=(name, stages), name=name, daemon=True)
+        for thread in self._threads.values():
+            thread.start()
 
     def stop(self, timeout: float = 8) -> None:
         self._stop.set()
-        self._wake.set()
-        if self._thread:
-            self._thread.join(timeout)
+        self.wake()
+        until = time.monotonic() + timeout
+        for thread in self._threads.values():
+            thread.join(max(0, until - time.monotonic()))
 
     def wake(self) -> None:
         """Look for work now instead of waiting out the pause between checks."""
-        self._wake.set()
+        for event in self._wakes.values():
+            event.set()
 
     def retry_model(self) -> None:
         """Forget earlier model failures, because the settings have changed."""
@@ -166,20 +186,27 @@ class Agent:
         self.blockers.clear()
         self.wake()
 
-    def _run(self) -> None:
+    def _run(self, name: str, stages: Callable[[], list[Callable[[], bool]]]) -> None:
+        self._here.name = name
         failures = 0
         while not self._stop.is_set():
             pause = 0.2
             try:
-                self._daily_backup()
+                if name == "evidence":
+                    self._daily_backup()
+                    self._weekly_summary()
                 if self.db.get("paused", False):
-                    self._doing("Paused")
+                    self._doing("Paused", idle=True)
                     pause = 30
                 elif not self._working_hours():
                     s = self.settings.get()
-                    self._doing(f"Resting until {s.work_from:02d}:00")
+                    self._doing(f"Resting until {s.work_from:02d}:00", idle=True)
                     pause = 60
-                elif not self.step():
+                elif self.step(stages()):
+                    for other, event in self._wakes.items():
+                        if other != name:
+                            event.set()  # what one finds is work for the other
+                else:
                     pause = 20
                 failures = 0
             except Exception as exc:  # the service must outlive any single failure
@@ -193,8 +220,8 @@ class Agent:
                                                     "the container log.")
                     except Exception:
                         log.exception("Could not record the failure")
-            self._wake.wait(pause)
-            self._wake.clear()
+            self._wakes[name].wait(pause)
+            self._wakes[name].clear()
 
     def _working_hours(self) -> bool:
         s = self.settings.get()
@@ -214,28 +241,58 @@ class Agent:
         self.backups.run("daily")
         self.db.set("last_backup", self.clock().isoformat())
 
-    def _doing(self, text: str, person_id: int | None = None) -> None:
-        if self.activity["text"] != text:
-            self.activity = {"text": text, "person_id": person_id, "since": now()}
+    def _weekly_summary(self) -> None:
+        if digest.make(self.db, self.clock(), self.settings.get().timezone):
+            self.db.log("agent", "summary", "Summed up last week. The summary is on the Results page.")
+
+    def _doing(self, text: str, person_id: int | None = None, *, idle: bool = False) -> None:
+        name = self._here.name
+        if self._activities.get(name, {}).get("text") != text:
+            self._activities[name] = {"text": text, "person_id": person_id, "since": now(), "idle": idle}
+
+    @property
+    def activity(self) -> dict[str, Any]:
+        """What the agent is doing, which may be two things at once."""
+        found = [self._activities[x] for x in sorted(self._activities)]
+        busy = [x for x in found if not x["idle"]] or found[:1]
+        if not busy:
+            return {"text": "Starting", "person_id": None, "since": now()}
+        text = " Meanwhile: ".join(x["text"] if x is busy[-1] else x["text"].rstrip(".") + "." for x in busy)
+        return {**busy[0], "text": text, "person_id": next((x["person_id"] for x in busy if x["person_id"]), None)}
 
     # One step -------------------------------------------------------------------
 
-    def step(self) -> bool:
-        """Do one small piece of work. False means there is nothing to do right now."""
+    def step(self, stages: list[Callable[[], bool]] | None = None) -> bool:
+        """Do one small piece of work, of any kind or of those given. False means there is nothing to do right now."""
+        name = self._here.name
+        self._began[name] = self.clock()
+        try:
+            if stages is None:
+                stages = self._evidence_stages()
+                stages.insert(-1 if stages[-1] == self._read_one else len(stages), self._research_one)
+            return self._step(stages)
+        finally:
+            self._began.pop(name, None)
+            if name != "searches":  # one worker keeps the record of what is held up
+                self._note_trouble()
+
+    def _evidence_stages(self) -> list[Callable[[], bool]]:
         # What has been read is used before more is read, so that every deposition counts at once.
-        stages = [self._compare_one, self._interrogate_one, self._rule_one, self._advise_one, self._answer_one,
-                  self._research_one]
+        stages = [self._compare_one, self._interrogate_one, self._rule_one, self._advise_one, self._answer_one]
         # A large pile of records must not hold up everything else.
         stages.insert(1 if self._reads < READS_IN_A_ROW else len(stages), self._read_one)
+        return stages
+
+    def _step(self, stages: list[Callable[[], bool]]) -> bool:
         for stage in stages:
             if self._attempt(stage):
                 if stage != self._compare_one:
                     self._reads = self._reads + 1 if stage == self._read_one else 0
                 return True
         if not slots(self.db, 1):
-            self._doing("Waiting for an active tree with a starting person")
+            self._doing("Waiting for an active tree with a starting person", idle=True)
         else:
-            self._doing("Watching for new evidence. Every lead available now has been followed.")
+            self._doing("Watching for new evidence. Every lead available now has been followed.", idle=True)
         return False
 
     def _attempt(self, stage: Callable[[], bool]) -> bool:
@@ -243,38 +300,113 @@ class Agent:
         name = stage.__name__
         if self.health.resting(name):
             return False
-        self._item = None
+        self._here.item, self._here.fell_back = None, False
         try:
-            return stage()
+            # When a model turns out to be down and another can take over, there is work to do at once.
+            return stage() or self._here.fell_back
         except Exception as exc:
             if _whole_app(exc):
                 raise
-            log.exception("Research step %s failed on %s", name, self._item)
-            self.health.set_aside(self._item or name)
+            log.exception("Research step %s failed on %s", name, self._here.item)
+            self.health.set_aside(self._here.item or name)
             self.db.log("app", "error", f"“{self.activity['text']}” failed ({type(exc).__name__}). It is set aside for "
                                         "a while and the other work goes on. Details are in the container log.")
             return True
 
+    # Alarms ---------------------------------------------------------------------------
+
+    def _note_trouble(self) -> None:
+        """Keep the time since when each thing has been held up. A restart does not hide how long it has been."""
+        held = self.db.get("held_up", {})
+        found = {*list(self.blockers), *(f"source {r['source']}" for r in self.db.all(
+            "SELECT source FROM source_state WHERE failures > 0"))}
+        if found != set(held):
+            self.db.set("held_up", {k: held.get(k, self.clock().isoformat()) for k in sorted(found)})
+
+    def alarms(self) -> list[str]:
+        """What has been stuck for so long that the user should look at it."""
+        if self.db.get("paused", False):
+            return []
+        found, s = [], self.settings.get()
+        longest = max((e.timeout for e in s.endpoints), default=0)
+        # One step may ask a model twice, each time after the other worker's request, and a source may take minutes.
+        for name, began in list(self._began.items()):
+            if self.clock() - began <= timedelta(hours=1, seconds=4 * longest):
+                continue
+            hours = int((self.clock() - began).total_seconds() // 3600)
+            found.append(f"The agent has been on one step for {hours} {'hour' if hours == 1 else 'hours'}: "
+                         f"{self._activities.get(name, self.activity)['text']}. Restart the app if this goes on.")
+        if not self._stop.is_set() and any(not x.is_alive() for x in self._threads.values()):
+            found.append("The research has stopped by itself. Restart the app to go on.")
+        for key, since in self.db.get("held_up", {}).items():
+            days = (waited := self.clock() - datetime.fromisoformat(since)).days
+            length = f"{days} {'day' if days == 1 else 'days'}"
+            if key.startswith("source "):
+                source = self.registry.connectors.get(key.removeprefix("source "))
+                if source and waited > SOURCE_DOWN and self.registry.enabled(source):
+                    error = self.db.value("SELECT error FROM source_state WHERE source = ?", source.id)
+                    found.append(f"{source.name} has not answered for {length}. {error} Turn it off in Sources if it "
+                                 "no longer works.")
+            elif waited > HELD_UP and key != "budget" and (why := self.blockers.get(key)):
+                found.append(f"Work has been held up for {length}. {why}")
+        if (count := self.health.stubborn()) >= MANY:
+            found.append(f"{count} pieces of work keep failing and are left alone for now. The Action log shows why.")
+        return found
+
     # Models ---------------------------------------------------------------------------
 
-    def _endpoint(self, purpose: str) -> str:
-        """The model that does a job. Each one rests by itself when it fails."""
+    def _choices(self, purpose: str) -> list[str]:
+        """The models that may do a job, first choice first."""
         s = self.settings.get()
-        return {"read": s.reading_endpoint, "judge": s.judge_endpoint or s.reasoning_endpoint}.get(
-            purpose, s.reasoning_endpoint)
+        main, spare = {
+            "read": (s.reading_endpoint, s.reading_backup),
+            "judge": (s.judge_endpoint or s.reasoning_endpoint, s.judge_backup or s.reasoning_backup),
+        }.get(purpose, (s.reasoning_endpoint, s.reasoning_backup))
+        return list(dict.fromkeys([main, *([spare] if spare else [])]))
 
-    def _model_ready(self, purpose: str) -> bool:
-        return self.health.ready(self._endpoint(purpose))
+    def _spares(self) -> set[str]:
+        s = self.settings.get()
+        return {s.reading_backup, s.reasoning_backup, s.judge_backup} - {""}
 
-    def _consult[T](self, purpose: str, item: Hashable, work: Callable[[], T]) -> T:
-        """Have a model do some work. Raises Later when its endpoint is the trouble, which then rests."""
-        endpoint = self._endpoint(purpose)
+    def _barred(self, purpose: str, endpoint: str, private: bool) -> NotAvailable | None:
+        """Why a model may not do some work: privacy, prices, the monthly limit, or because there is none."""
         try:
-            result = work()
+            self.model.check(purpose, private=private, endpoint_id=endpoint)
+        except NotAvailable as exc:
+            return exc
+        return None
+
+    def _check(self, purpose: str, private: bool) -> None:
+        """Raise NotAvailable when no model may do this, with the reason of the first choice."""
+        reasons = [self._barred(purpose, x, private) for x in self._choices(purpose)]
+        if all(reasons):
+            raise reasons[0]  # type: ignore[misc]
+
+    def _endpoint(self, purpose: str, private: bool = False) -> str:
+        """The model to do a job now: the first that is allowed to and is up. Each one rests by itself when it fails."""
+        choices = self._choices(purpose)
+        allowed = [x for x in choices if not self._barred(purpose, x, private)] if len(choices) > 1 else choices
+        return next((x for x in allowed if self.health.ready(x) and not self.model.share_spent(x)),
+                    (allowed or choices)[0])
+
+    def _model_ready(self, purpose: str, private: bool = False) -> bool:
+        endpoint = self._endpoint(purpose, private)
+        if spent := self.model.share_spent(endpoint):
+            self.blockers["budget"] = spent
+            return False
+        self.blockers.pop("budget", None)
+        return self.health.ready(endpoint)
+
+    def _consult[T](self, endpoint: str, item: Hashable, work: Callable[[], T]) -> T:
+        """Have a model do some work. Raises Later when its endpoint is the trouble, which then rests."""
+        try:
+            with self._turns[endpoint]:
+                result = work()
         except ModelError as exc:
             if not exc.temporary:
                 raise
-            if self.health.failed(endpoint, item):
+            self._here.fell_back = any(x != endpoint and self.health.ready(x) for x in self._spares())
+            if self.health.failed(endpoint, item, spare=self._here.fell_back):
                 tries = self.health.tries(item)
                 raise ModelError(f"It failed {tries} times while other work succeeded. {exc}") from exc
             self.blockers[f"model {endpoint}"] = str(exc)
@@ -282,6 +414,19 @@ class Agent:
         self.health.worked(endpoint, item)
         self.blockers.pop(f"model {endpoint}", None)
         return result
+
+    def _quick_answer(self, purpose: str, system: str, asked: str, private: bool) -> dict[str, Any]:
+        """What the small model says, or nothing when there is none, it may not, or it fails. No work waits for it."""
+        small = self.settings.get().small_endpoint
+        if (not small or self._barred(purpose, small, private) or not self.health.ready(small)
+                or self.model.share_spent(small)):
+            return {}
+        try:
+            return self._consult(small, ("quick", purpose), lambda: self.model.ask(
+                purpose, system, asked, private=private, endpoint_id=small))
+        except (ModelError, NotAvailable, Later) as exc:
+            log.info("The small model gave no answer: %s", exc)
+            return {}
 
     # Reading ------------------------------------------------------------------------
 
@@ -296,25 +441,28 @@ class Agent:
             if self.health.resting(("read", doc["id"])):
                 continue
             try:
-                self.model.check("read", private=bool(doc["mentions_living"]))
+                self._check("read", bool(doc["mentions_living"]))
             except NotAvailable as exc:
                 self.blockers["reading"] = f"{len(waiting)} artifacts are waiting to be deposed. {exc}"
                 continue
+            if not self._model_ready("read", bool(doc["mentions_living"])):
+                continue  # the one model that may see this is resting
             return self._read(doc)
         return False
 
     def _read(self, doc: Any) -> bool:
         first = doc["pages_read"] + 1
         last = min(first + PAGES_PER_READ - 1, doc["pages"]) if doc["id"] not in self._page_by_page else first
-        item = self._item = "read", doc["id"]
+        item = self._here.item = "read", doc["id"]
         pages = "" if doc["pages"] == 1 else f", pages {first}–{last} of {doc['pages']}"
         self._doing(f"Deposing {doc['title']}{pages}")
         attempts = doc["attempts"] + 1
         self._set_doc(doc["id"], attempts=attempts)
+        by = self._endpoint("read", bool(doc["mentions_living"]))
         try:
-            with self.actions.run("Deposition", f"{doc['title']}{pages}") as action:
-                reading = self._consult("read", item, lambda: read(self.model, self.library, doc, first, last,
-                                                                   problem=doc["error"]))
+            with self.actions.run("Deposition", f"{doc['title']}{pages}", artifact_id=doc["id"]) as action:
+                reading = self._consult(by, item, lambda: read(self.model, self.library, doc, first, last,
+                                                               problem=doc["error"], endpoint_id=by))
                 action.detail = f"{len(reading.people)} people named"
         except (Later, NotAvailable) as exc:
             self._set_doc(doc["id"], attempts=doc["attempts"])
@@ -338,7 +486,7 @@ class Agent:
             if attempts >= MAX_ATTEMPTS:
                 self._set_doc(doc["id"], status="failed", error=f"The file could not be opened ({type(exc).__name__}).")
             raise
-        endpoint = self.settings.get().chosen(self.settings.get().reading_endpoint)
+        endpoint = self.settings.get().chosen(by)
         with self.db.change("agent", "reading", f"Deposed {doc['title']}{pages}: it names "
                             f"{len(reading.people)} people",
                             artifact_id=doc["id"], source=doc["source"]) as c:
@@ -387,7 +535,7 @@ class Agent:
 
     def _compare(self, person: Known, reading: Any) -> bool:
         """Compare one reading with one person. True if anything worth a step happened."""
-        item = self._item = "compare", person.id, reading["id"]
+        item = self._here.item = "compare", person.id, reading["id"]
         done = proposals.evidence_for(self.db, person.id, reading["id"])
         outcome, sibling = compare(self.db, reading, person), None
         if not done and outcome.kind in ("silent", "unnamed"):
@@ -412,7 +560,7 @@ class Agent:
         self._doing(f"Interrogating {doc['title']} about {subject.name}", person.id)
         verdict, opinion, against, questions = "not asked", "", [], []
         if doc["ai_allowed"] and doc["kind"] != "clue":
-            if not self._model_ready("check"):
+            if not self._model_ready("check", self._private(person, doc, sibling)):
                 return False
             try:
                 verdict, opinion, against, questions = self._interrogate(item, person, reading, doc, match, sibling)
@@ -448,7 +596,7 @@ class Agent:
                 item = "interrogate", e["id"]
                 if self.health.resting(item):
                     continue
-                self._item = item
+                self._here.item = item
                 person = known(self.db, slot.person_id)  # type: ignore[arg-type]
                 sibling = next((x for x in siblings.find(self.db, person) if x.known.name == e["sibling"]), None)
                 if e["sibling"] and sibling is None:
@@ -456,7 +604,7 @@ class Agent:
                 reading = self.db.one("SELECT * FROM reading WHERE id = ?", e["reading_id"])
                 doc = self.db.one("SELECT * FROM artifact WHERE id = ?", reading["artifact_id"])
                 try:
-                    self.model.check("check", private=self._private(person, doc, sibling))
+                    self._check("check", self._private(person, doc, sibling))
                 except NotAvailable:
                     continue
                 match = Match(*(self.db.one("SELECT * FROM record_person WHERE id = ?", e[k])
@@ -525,10 +673,15 @@ class Agent:
         head = f"{reading['record_type']}, {reading['record_date']}, {reading['record_place']}"
         asked = CHECK_PROMPT.format(person="\n".join(facts), title=doc["title"], record=f"({head})\n{text}",
                                     who=full(m.child["given"], m.child["surname"]), claim=claim)
-        subject = sibling.known if sibling else person
+        subject, private = sibling.known if sibling else person, self._private(person, doc, sibling)
+        by = self._endpoint("check", private)
         with self.actions.run("Interrogation", f"{doc['title']}: is this {subject.name}?", person.id) as action:
-            answer = self._consult("check", item, lambda: self.model.ask(
-                "check", CHECK_SYSTEM, asked, private=self._private(person, doc, sibling)))
+            easy = m.stated and len(m.supports) >= 2 and not m.against
+            answer = self._quick_answer("check", CHECK_SYSTEM, asked, private) if easy else {}
+            if (str(answer.get("same_person", "")).strip().lower() != "yes" or answer.get("against")
+                    or answer.get("relationship_shown") is not True):  # any doubt goes to the main model
+                answer = self._consult(by, item, lambda: self.model.ask(
+                    "check", CHECK_SYSTEM, asked, private=private, endpoint_id=by))
             verdict = str(answer.get("same_person", "")).strip().lower()
             verdict = verdict if verdict in ("yes", "no", "unsure") else "unsure"
             if answer.get("relationship_shown") is False and verdict == "yes":
@@ -570,9 +723,9 @@ class Agent:
         """
         appeal = proposals.open_appeal(self.db, claim["id"])
         due = claim["status"] == "pending" and proposals.standing_ruling(self.db, claim) is None
-        self._item = "rule", claim["id"]
+        self._here.item = "rule", claim["id"]
         heard = proposals.hearing(self.db, claim)
-        item = self._item = "rule", claim["id"], heard["docket"]
+        item = self._here.item = "rule", claim["id"], heard["docket"]
         if self.health.resting(item) and not appeal:
             return False
         child = known(self.db, claim["child_id"])
@@ -587,13 +740,9 @@ class Agent:
         elif not all(r["ai_allowed"] for r in rows):
             problem = "No model may see some of this evidence."
             why = "No model may see some of this evidence, so the rules of evidence decided."
-        elif not self._model_ready("judge"):
+        elif not self._model_ready("judge", private := self._private_claim(child, rows)):
             return False
         else:
-            dead = {"", *(x.known.name for x in siblings.find(self.db, child) if not x.living)}
-            private = maybe_living(self.db, child.id) or any(
-                r["sibling"] not in dead for r in rows) or any(self.db.value(
-                "SELECT mentions_living FROM artifact WHERE id = ?", r["doc_id"]) for r in rows)
             facts = [f"Name: {child.name}"] + [
                 f"{f['type'].capitalize()}: {', '.join(x for x in (f['date'], f['place']) if x)}" for f in self.db.all(
                     "SELECT type, date, place FROM fact WHERE person_id = ? AND set_aside = 0 "
@@ -611,10 +760,11 @@ class Agent:
             self._doing(f"{'Hearing an appeal' if appeal and not waits else 'Ruling'} on the parents of {child.name}",
                         child.id)
             try:
-                name = self.model.name("judge")
+                by = self._endpoint("judge", private)
+                name = self.model.name("judge", by)
                 with self.actions.run("Ruling", f"{heard['claim']} as the parents of {child.name}", child.id) as action:
-                    ruling = court.parse(self._consult("judge", item, lambda: self.model.ask(
-                        "judge", court.JUDGE_SYSTEM, asked, private=private)), len(rows))
+                    ruling = court.parse(self._consult(by, item, lambda: self.model.ask(
+                        "judge", court.JUDGE_SYSTEM, asked, private=private, endpoint_id=by)), len(rows))
                     action.detail = ruling["verdict"].capitalize()
                 judge = name
             except Later:
@@ -639,10 +789,16 @@ class Agent:
             proposals.dismiss(self.db, claim, appeal, problem)
         return True
 
+    def _private_claim(self, child: Known, rows: list[Any]) -> bool:
+        """Whether the testimony touches someone who may be living."""
+        dead = {"", *(x.known.name for x in siblings.find(self.db, child) if not x.living)}
+        return maybe_living(self.db, child.id) or any(r["sibling"] not in dead for r in rows) or any(
+            self.db.value("SELECT mentions_living FROM artifact WHERE id = ?", r["doc_id"]) for r in rows)
+
     def _no_judge(self, private: bool) -> str:
         """Why no judge may be asked now, or empty. Asked before an appeal, so a waiting one does not fill the log."""
         try:
-            self.model.check("judge", private=private)
+            self._check("judge", private)
         except NotAvailable as exc:
             return str(exc)
         return ""
@@ -666,22 +822,23 @@ class Agent:
                 unadvised[x.key] = "No model may see some of these sources."
                 continue
             try:
-                self.model.check("judge", private=case.private)
+                self._check("judge", case.private)
             except NotAvailable as exc:
                 unadvised[x.key] = str(exc)
                 continue
-            if not self._model_ready("judge"):
+            if not self._model_ready("judge", case.private):
                 break
             item = "advise", x.key
             if self.health.resting(item):
                 continue
-            self._item = item
+            self._here.item = item
             self._doing(f"Weighing a conflict: {x.title}", x.people[0])
             try:
-                judge = self.model.name("judge")
+                by = self._endpoint("judge", case.private)
+                judge = self.model.name("judge", by)
                 with self.actions.run("Advice", x.title, x.people[0]) as action:
-                    given = advice.parse(self._consult("judge", item, lambda case=case: self.model.ask(
-                        "judge", advice.SYSTEM, case.prompt, private=case.private)), x)
+                    given = advice.parse(self._consult(by, item, lambda case=case, by=by: self.model.ask(
+                        "judge", advice.SYSTEM, case.prompt, private=case.private, endpoint_id=by)), x)
                     action.detail = f"Most likely {x.pick}: {given['side']['text']}" if given["side"] else "Not sure"
             except Later:
                 break
@@ -715,24 +872,25 @@ class Agent:
                     continue
                 private = questions.private(self.db, q)
                 try:
-                    self.model.check("judge", private=private)
+                    self._check("judge", private)
                 except NotAvailable as exc:
                     unheard[person_id, q.kind] = str(exc)
                     continue
-                if not self._model_ready("judge"):
+                if not self._model_ready("judge", private):
                     return False
                 item = "answer", person_id, q.kind
                 if self.health.resting(item):
                     continue
-                self._item = item
+                self._here.item = item
                 self._doing(f"Weighing the answers: {q.title}", person_id)
                 try:
-                    judge = self.model.name("judge")
+                    by = self._endpoint("judge", private)
+                    judge = self.model.name("judge", by)
                     with self.actions.run("Ruling", q.title, person_id) as action:
                         asking = questions.prompt(self.db, q)
                         ruling = questions.parse(self._consult(
-                            "judge", item, lambda asking=asking, private=private: self.model.ask(
-                                "judge", questions.SYSTEM, asking, private=private)), q)
+                            by, item, lambda asking=asking, private=private, by=by: self.model.ask(
+                                "judge", questions.SYSTEM, asking, private=private, endpoint_id=by)), q)
                         action.detail = "; ".join(f"{a.text}: {ruling['verdicts'][str(a.id)]}" for a in q.answers)[:400]
                 except Later:
                     return False
@@ -776,7 +934,7 @@ class Agent:
         def turn(work: Callable[[int, Any], bool], people: list[int]) -> bool:
             for x in people:
                 if not self.health.resting(("research", x)):
-                    self._item = "research", x
+                    self._here.item = "research", x
                     if work(x, s):
                         return True
             return False
@@ -880,17 +1038,18 @@ class Agent:
         asked, private = strategy.prompt(self.db, person, self._facts(person))
         private |= maybe_living(self.db, person.id)
         try:
-            self.model.check("plan", private=private)
+            self._check("plan", private)
         except NotAvailable:
             return False
-        self._item = item
+        self._here.item = item
         self._doing(f"Reviewing the case of {person.name}", person.id)
         heard = strategy.basis(self.db, person)
         try:
-            reviewer = self.model.name("plan")
+            by = self._endpoint("plan", private)
+            reviewer = self.model.name("plan", by)
             with self.actions.run("Review", f"What else to try for the parents of {person.name}", person.id) as action:
-                review = strategy.parse(self.db, person, self._consult("plan", item, lambda: self.model.ask(
-                    "plan", strategy.SYSTEM, asked, private=private)))
+                review = strategy.parse(self.db, person, self._consult(by, item, lambda: self.model.ask(
+                    "plan", strategy.SYSTEM, asked, private=private, endpoint_id=by)))
                 action.detail = f"{len(review['searches'])} suggestions"
         except Later:
             return False
@@ -902,7 +1061,7 @@ class Agent:
 
     def _work(self, person: Known, job: Job) -> None:
         self._working = person.id, job.key
-        self._item = "job", person.id, job.key
+        self._here.item = "job", person.id, job.key
         try:
             if job.query:
                 self._search(job.connector, job.query, person, job.sibling)
@@ -1072,6 +1231,8 @@ class Agent:
             with self.db.tx() as conn:
                 conn.execute("INSERT OR REPLACE INTO source_state VALUES (?,?,?,?,?,?)",
                              (connector.id, next_at, failures, error, month, calls))
+                conn.execute("INSERT INTO visit (at, source, person_id) VALUES (?,?,?)",
+                             (self.clock().isoformat(timespec="seconds"), connector.id, self.actions.about()[0]))
 
     def _source_failed(self, connector: Connector, item: Hashable, exc: SourceError) -> bool:
         """Whether to give up on one search or lead: it is gone, or it fails while the source answers others."""

@@ -55,7 +55,7 @@ export function toast(message) {
 }
 
 // Turns the name of a screen in a message into a link to it, so "Undo is in the research trail" leads there.
-const PLACES = { "research trail": "#/trail", "Settings": "#/settings", "Artifacts page": "#/artifacts", "Conflicts": "#/conflicts" };
+const PLACES = { "research trail": "#/trail", "Settings": "#/settings", "Artifacts page": "#/artifacts", "Conflicts": "#/conflicts", "Action log": "#/log", "Sources": "#/sources" };
 export const linked = (message) => message.split(new RegExp(`\\b(${Object.keys(PLACES).join("|")})\\b`))
   .map((part) => (PLACES[part] ? h("a", { href: PLACES[part] }, part) : part));
 

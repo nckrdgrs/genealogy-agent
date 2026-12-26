@@ -6,6 +6,7 @@ import { icon } from "./icons.js";
 import { agentStatus, log } from "./log.js";
 import { leads, settings, sources, trail } from "./manage.js";
 import { gist, questionsOf, waitingFor } from "./questions.js";
+import { results } from "./results.js";
 import { conflicts, deductions, estimate } from "./review.js";
 import { drawTree } from "./tree.js";
 import { thumb } from "./tree-person.js";
@@ -14,8 +15,8 @@ const app = document.getElementById("app");
 // The menu: the family, what needs a decision, and the agent that does the research.
 const NAV = [["", [["home", "Home"], ["tree", "Tree"], ["people", "People"], ["artifacts", "Artifacts"]]],
   ["Review", [["cases", "Cases"], ["conflicts", "Conflicts"], ["deductions", "Deductions"], ["leads", "Leads"]]],
-  ["Agent", [["log", "Action log"], ["trail", "Research trail"], ["sources", "Sources"], ["settings", "Settings"]]]];
-const SCREENS = { home, tree, trees, case: oneCase, cases, conflicts, deductions, leads, log, artifacts, people, person, trail, sources, settings, start, bring };
+  ["Agent", [["log", "Action log"], ["trail", "Research trail"], ["results", "Results"], ["sources", "Sources"], ["settings", "Settings"]]]];
+const SCREENS = { home, tree, trees, case: oneCase, cases, conflicts, deductions, leads, log, artifacts, people, person, trail, results, sources, settings, start, bring };
 const UNDER = { person: "people", case: "cases", trees: "tree", start: "tree", bring: "artifacts" }; // which menu entry lights up
 let main, links, poll, picker, side, drawing = 0;
 
@@ -163,12 +164,13 @@ async function home() {
     const w = d.waiting, total = Object.values(w).reduce((a, b) => a + b, 0);
     top.replaceChildren(heading(total ? `${plural(total, "thing is", "things are")} waiting for you` : "Nothing is waiting for you",
       { about: h("p", { class: "soft" }, d.tree?.name, d.queue ? `. ${plural(d.queue, "artifact")} waiting to be deposed.` : "") }));
-    notes.replaceChildren(...d.warnings.concat(d.blockers).map((text) => h("p", { class: "note" }, linked(text))));
+    notes.replaceChildren(...d.alarms.length ? [h("div", { class: "note" }, d.alarms.map((text) => h("p", {}, linked(text))), act("Try failed work again now", async () => { await api("agent/retry", { method: "POST" }); toast("Everything that was set aside will be tried again."); }))] : [], ...d.warnings.concat(d.blockers.filter((x) => !d.alarms.some((a) => a.includes(x)))).map((text) => h("p", { class: "note" }, linked(text))));
     aside.replaceChildren(
       d.chart.length ? h("section", {}, h("div", { class: "row between" }, h("h2", {}, "Ancestors"), h("a", { class: "small", href: "#/tree" }, "Open the tree")), pedigree(d.chart),
         h("p", { class: "soft small gap" }, `Of ${d.total} places, ${d.slots.proven} justified, ${d.slots.unproven} not yet justified and ${d.slots.missing} unknown.`)) : "",
       h("section", {}, h("h2", {}, "Last 7 days"), h("dl", { class: "tally" }, [["Searches", d.week.searches], ["Artifacts discovered", d.week.records], ["Depositions", d.week.readings], ["Wrong matches ruled out", d.week.ruled_out],
         ["Rulings", d.week.rulings], ["Approved by you", d.week.approved]].map(([name, n]) => h("div", {}, h("dt", {}, name), h("dd", {}, n)))),
+      d.digest ? h("p", { class: "gap" }, d.digest.proven_count ? `Last week the parents of ${plural(d.digest.proven_count, "person", "people")} were justified. ` : "Last week no parents were justified. ", h("a", { href: "#/results" }, "Read the weekly summary")) : null,
       h("p", { class: "soft small gap" }, `Hosted models this month: $${d.spent.toFixed(2)}` + (d.limit ? ` of $${d.limit.toFixed(2)}` : ", no limit set"))));
     latest.replaceChildren(h("div", { class: "row between" }, h("h2", {}, "Latest"), h("a", { class: "small", href: "#/trail" }, "Open the research trail")),
       d.recent.length ? h("ul", { class: "list" }, d.recent.slice(0, 5).map((e) => h("li", { class: "row between nowrap" }, h("span", {}, e.message), h("span", { class: "soft small keep" }, when(e.at)))))
@@ -183,13 +185,35 @@ async function home() {
     }
   };
   await show(info);
-  const page = h("div", { class: "home" }, h("div", { class: "home-main stack-wide" }, waiting, latest), aside);
+  const asked = h("div", {});
+  question(asked).catch((error) => toast(error.message));
+  const page = h("div", { class: "home" }, h("div", { class: "home-main stack-wide" }, asked, waiting, latest), aside);
   const refresh = setInterval(async () => {
     if (!page.isConnected) return clearInterval(refresh);
     if (document.hidden || page.contains(document.activeElement)) return;
     try { info = await api("home"); await show(info); badges(info); } catch { /* the next try may work */ }
   }, 5000);
   return [top, notes, page];
+}
+
+// The one question for the family that would help the research most.
+async function question(box) {
+  const show = ({ question: q }) => {
+    if (!q) return box.replaceChildren();
+    const send = async (json) => { await api("person/" + q.person_id, { method: "PATCH", json }); toast("Saved. The research goes on with it."); show(await api("ask")); };
+    const skip = act("I don’t know", async () => show(await api("ask/skip", { method: "POST", json: { key: q.key } })));
+    const typed = (...fields) => form({ class: "stack" }, async (el) => {
+      const given = Object.fromEntries(Object.entries(values(el)).filter(([, x]) => x));
+      if (!Object.keys(given).length) throw new Error("Fill in what you know, or choose “I don’t know”.");
+      await send(given);
+    }, h("div", { class: "fields" }, fields), h("div", { class: "row" }, h("button", { type: "submit" }, "Save"), skip));
+    box.replaceChildren(h("section", { class: "sheet" }, h("h2", {}, q.text), h("p", { class: "soft" }, q.why, " ", h("a", { href: `#/case/${q.person_id}` }, "Open the case")),
+      q.kind === "died" ? [typed(field("Date of death, if you know it", "death_date", { placeholder: "about 1950" })),
+        h("div", { class: "row gap" }, act("Yes, but I don’t know when", () => send({ living: "no" })), act("No, still living", () => send({ living: "yes" })))]
+        : q.kind === "maiden" ? typed(field("Maiden name", "surname"))
+          : typed(field("Born", "birth_date", { placeholder: "about 1870" }), field("Birthplace", "birth_place", { placeholder: "County, state or country" }))));
+  };
+  show(await api("ask"));
 }
 
 // Starting out ---------------------------------------------------------------------------

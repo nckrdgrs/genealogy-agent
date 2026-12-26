@@ -113,6 +113,9 @@ class Endpoint(BaseModel):
 
 
 JOBS = ("reading_endpoint", "reasoning_endpoint", "judge_endpoint")
+# Models that step in when the one for a job is down, spent or not allowed. None is needed.
+BACKUPS = ("reading_backup", "reasoning_backup", "judge_backup")
+ROLES = (*JOBS, *BACKUPS, "small_endpoint")
 
 
 class SourceConfig(BaseModel):
@@ -126,9 +129,14 @@ class Settings(BaseModel):
     reading_endpoint: str = ""
     reasoning_endpoint: str = ""
     judge_endpoint: str = ""  # empty means the reasoning one
+    reading_backup: str = ""
+    reasoning_backup: str = ""
+    judge_backup: str = ""  # empty means the reasoning one
+    small_endpoint: str = ""  # a quick model for the easy work, whose doubts go to the reasoning one
     ocr: bool = False
     ocr_model: str = ""  # one the app downloads, or "endpoint/model"
     monthly_limit: float = Field(10.0, ge=0, description="US dollars; 0 means no limit")
+    spread_budget: bool = True  # share the monthly limit out over the days, so it lasts the month
     withhold_living: bool = True
     timezone: str = "UTC"
     work_from: int = Field(0, ge=0, le=23)
@@ -171,7 +179,7 @@ class Settings(BaseModel):
         ids = [e.id for e in self.endpoints]
         if len(ids) != len(set(ids)):
             raise ValueError("Two endpoints have the same id")
-        for job in JOBS:
+        for job in ROLES:
             if chosen := getattr(self, job):
                 found = self.chosen(chosen)
                 if found is None:
@@ -192,7 +200,8 @@ class Settings(BaseModel):
         return endpoint.choose(model) if endpoint and model else None
 
 
-ENV_SETTINGS = {"MONTHLY_LIMIT": "monthly_limit", "WITHHOLD_LIVING": "withhold_living", "TZ": "timezone",
+ENV_SETTINGS = {"MONTHLY_LIMIT": "monthly_limit", "SPREAD_BUDGET": "spread_budget",
+                "WITHHOLD_LIVING": "withhold_living", "TZ": "timezone",
                 "WORK_FROM": "work_from", "WORK_TO": "work_to", "GENERATIONS": "generations",
                 "RECHECK_DAYS": "recheck_days", "OPEN_REQUESTS": "open_requests",
                 "OCR": "ocr", "OCR_MODEL": "ocr_model",

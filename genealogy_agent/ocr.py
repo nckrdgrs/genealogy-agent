@@ -316,7 +316,7 @@ class SecondReader:
             if "/" not in ref:
                 self._fetch_all(MODELS[ref])
             self.error = ""
-            if self.resting() or not self._waiting():
+            if self.resting() or ("/" in ref and self.model.share_spent(ref)) or not self._waiting():
                 return
             with self._reader(ref) as (name, read):
                 tried: set[int] = set()

@@ -72,9 +72,22 @@ When a person's own records do not name the parents, the agent also looks for th
 
 **When a case runs dry,** the interrogation model reads what is known and every search already made, and suggests up to six more, such as another spelling of the surname or a kind of record nobody looked for. A suggestion must fit the name already known and only aims searches. It is never evidence. The case shows what the last review said. This takes one request per case, and another only when something new is known about the person.
 
-**What the agent does first.** It opens the leads that look most like the person before the rest, and leaves the other results of a search once three in a row were about strangers, until its fresh searches are done. A large pile of records waiting to be deposed does not hold up the searches.
+**What the agent does first.** It opens the leads that look most like the person before the rest, and leaves the other results of a search once three in a row were about strangers, until its fresh searches are done. Searches and model work go on side by side, so neither a slow model nor a large pile of records holds up the searches.
+
+**A question for you.** When an answer from the family would help more than another search, such as whether someone has died, when they were born or a maiden name, the home page asks for the one that would help most. "I don't know" is an answer too, and it is not asked again.
 
 **Women are searched for under their married name first,** then under their maiden name. The married name comes from the husband in the tree, the latest one if there were several. Censuses of children at home and Dutch, Belgian and Italian registers list women by their maiden name, so only that is used there. For a search you run yourself, the maiden name is prepared once you report that the married name found nothing.
+
+## Results
+
+The Results page tells how well the agent does its work:
+
+- **Benchmark.** Parents that are already known are hidden, and a separate agent has to find them, from the first search to the last ruling. It runs on a made-up family with look-alikes planted beside it, or on a copy of your own tree with the depositions already taken. Your tree is not touched. Run it before and after changing a model. It uses your models, so a hosted one costs what it usually does.
+- **Your decisions and the judge's.** How often you agreed with each judge model, by kind of record. A judge you often overrule is marked.
+- **Cost of a proven link,** in model requests, requests to sources and dollars, by person and by source.
+- **Week by week.** Each Monday the agent sums up the last week: what was justified, what is stuck, what it cost and what waits for you.
+
+The home page raises an alarm when something has been stuck for long, such as a source that has not answered for days. Work that keeps failing is left alone for longer each time, also after a restart, until you ask for it to be tried again.
 
 ## Trees, people and artifacts
 
@@ -127,7 +140,9 @@ For Ollama outside Docker, set `OLLAMA_CONTEXT_LENGTH=16384`. The usual default 
 
 **Choose models** beside an endpoint lists what that endpoint offers. Tick a model to enable it, and it can then be given a job: taking depositions, interrogating or judging. If an endpoint does not list its models, type the name instead. Prices and the longest answer are set for each model.
 
-One model can take depositions, another can interrogate, and a third can judge. A judge that differs from the interrogator gives a more independent ruling. Run "Test judging" again after you change the judge. Hosted models have a monthly spending limit, which you set in Settings along with each model's prices. OpenRouter's prices are filled in when you enable a model.
+One model can take depositions, another can interrogate, and a third can judge. A judge that differs from the interrogator gives a more independent ruling. Run "Test judging" again after you change the judge. Hosted models have a monthly spending limit, which you set in Settings along with each model's prices. It is shared out over the days of the month, so that a busy first week does not use it all: once a day's share is spent, hosted models rest until midnight UTC while the searches go on, and what a day leaves over goes to the later ones. Tests you start yourself need only the monthly limit. You can turn the sharing out off.
+
+Each job can also have a backup model, which steps in when the first one is down, has spent its share, or may not be shown a private record. A local model as backup keeps the research going once a hosted one has reached its limit. A small, quick model can take the easy interrogations: those where the record states the parents, two or more things fit and nothing speaks against it. Any doubt it has goes to the main model. OpenRouter's prices are filled in when you enable a model.
 
 ## OCR
 
@@ -316,6 +331,7 @@ cp .env.example .env
 | `MODEL_MAX_TOKENS`, `MODEL_TIMEOUT` | Longest answer, and seconds to wait | 16000, 600 |
 | `OCR`, `OCR_MODEL` | Turn OCR on, and the model to download: `lightonocr-2`, `glm-ocr`, `chandra-ocr-2` or `churro-3b`. Naming one accepts its license. | false, none |
 | `MONTHLY_LIMIT` | US dollars a month for hosted models | 10 |
+| `SPREAD_BUDGET` | Give each day an equal share of what is left of the monthly limit | true |
 | `WITHHOLD_LIVING` | Keep people who may be living from hosted models | true |
 | `TZ`, `WORK_FROM`, `WORK_TO` | Time zone and working hours | UTC, 0, 24 |
 | `GENERATIONS` | Generations of ancestors to find | 4 |

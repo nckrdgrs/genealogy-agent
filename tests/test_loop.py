@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
+import time
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from conftest import World, certificate
@@ -16,7 +19,7 @@ from genealogy_agent.db import SCHEMA, Database
 from genealogy_agent.health import Health
 from genealogy_agent.llm import ModelError, NotAvailable, _explain
 from genealogy_agent.migrations import MIGRATIONS
-from genealogy_agent.settings import Settings
+from genealogy_agent.settings import Endpoint, Settings
 from genealogy_agent.tree import known
 
 
@@ -141,7 +144,7 @@ def test_an_answer_that_does_not_fit_is_asked_for_one_page_at_a_time(world: Worl
         conn.execute("UPDATE artifact SET pages = 3 WHERE id = ?", (doc,))
     seen = []
 
-    def read(model, library, d, first, last, *, problem=""):
+    def read(model, library, d, first, last, *, endpoint_id="", problem=""):
         seen.append((first, last))
         if last > first:
             raise ModelError("ran out of room", too_long=True)
@@ -375,7 +378,7 @@ def test_records_blamed_for_a_refused_key_are_read_again_after_the_upgrade(tmp_p
     path = tmp_path / "genealogy.sqlite3"
     old = sqlite3.connect(path, isolation_level=None)
     old.executescript(SCHEMA)
-    for number, upgrade in MIGRATIONS[:-1]:
+    for number, upgrade in MIGRATIONS[:10]:
         old.execute("BEGIN")
         upgrade(old)
         old.execute(f"PRAGMA user_version = {number}")
@@ -386,3 +389,210 @@ def test_records_blamed_for_a_refused_key_are_read_again_after_the_upgrade(tmp_p
     old.close()
     db = Database(path)
     assert [r["status"] for r in db.all("SELECT status FROM artifact ORDER BY id")] == ["new", "failed"]
+
+
+# Remembering failures ---------------------------------------------------------------------
+
+
+def test_work_that_kept_failing_is_still_left_alone_after_a_restart(world: World) -> None:
+    item = "job", 3, ("wikitree", "search", "a b|1842")
+    world.agent.health.set_aside(item)
+    world.agent.health.set_aside(item)
+    again = Health(lambda: world.time, world.db)
+    assert again.resting(item) and again.tries(item) == 2 and not again.resting(("job", 4, ("a", "b", "c")))
+    world.time += timedelta(hours=5)
+    assert not again.resting(item)
+    again.worked("source wikitree", item)
+    assert Health(lambda: world.time, world.db).tries(item) == 0
+
+
+def test_a_service_that_was_down_is_tried_again_after_a_restart(world: World) -> None:
+    world.agent.health.failed("a", "x")
+    assert not world.agent.health.ready("a") and Health(lambda: world.time, world.db).ready("a")
+
+
+def test_new_settings_forget_old_failures_for_good(world: World) -> None:
+    world.agent.health.set_aside("x")
+    world.agent.retry_model()
+    assert Health(lambda: world.time, world.db).tries("x") == 0
+    world.agent.health.set_aside("y")
+    world.time += timedelta(days=60)
+    assert Health(lambda: world.time, world.db).tries("y") == 0
+    assert world.db.value("SELECT count(*) FROM setback") == 0
+
+
+# Alarms -----------------------------------------------------------------------------------
+
+
+def test_a_model_that_stays_away_raises_the_alarm_after_a_day(world: World) -> None:
+    thomas(world)
+    world.record(*certificate())
+    only(world, "read", ModelError("X could not be reached.", temporary=True))
+    world.run()
+    assert world.agent.blockers and not world.agent.alarms()
+    world.time += timedelta(hours=30)
+    world.run()
+    [alarm] = world.agent.alarms()
+    assert "held up for 1 day" in alarm and "X could not be reached" in alarm
+    only(world, "read", None)
+    world.time += timedelta(hours=2)
+    world.run()
+    assert not world.agent.alarms() and world.db.get("held_up") == {}
+
+
+def test_a_step_that_never_ends_and_a_dead_source_raise_the_alarm(world: World) -> None:
+    world.agent._began["searches"] = world.time
+    assert not world.agent.alarms()
+    world.time += timedelta(hours=2)
+    assert "on one step for 2 hours" in world.agent.alarms()[0]
+    world.agent._began.clear()
+    world.registry.connectors["wikitree"].enabled_by_default = True
+    with world.db.tx() as conn:
+        conn.execute("INSERT INTO source_state (source, failures, error) VALUES ('wikitree', 9, 'Error 500.')")
+    world.agent.step()
+    world.time += timedelta(days=4)
+    [alarm] = world.agent.alarms()
+    assert "WikiTree has not answered for 4 days. Error 500." in alarm
+    world.db.set("paused", True)
+    assert not world.agent.alarms()
+
+
+def test_work_that_keeps_failing_is_reported_once_there_is_much_of_it(world: World) -> None:
+    for item in range(5):
+        for _ in range(4):
+            world.agent.health.set_aside(item)
+    assert "5 pieces of work keep failing" in world.agent.alarms()[0]
+    world.agent.retry_model()
+    assert not world.agent.alarms()
+
+
+# Budget -----------------------------------------------------------------------------------
+
+
+def test_once_the_days_share_is_spent_claims_wait_for_tomorrow(world: World) -> None:
+    thomas(world)
+    world.record(*certificate())
+    world.model.share_spent = lambda endpoint: "Today’s share is spent."  # type: ignore[method-assign]
+    world.run()
+    assert not world.model.prompts and world.agent.blockers == {"budget": "Today’s share is spent."}
+    world.time += timedelta(days=2)
+    assert not world.agent.alarms()
+    del world.model.share_spent
+    world.run()
+    [claim] = world.proposals()
+    assert claim["strength"] == "proven" and not world.agent.blockers
+
+
+# Backup models ----------------------------------------------------------------------------
+
+
+def two_models(world: World, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """A main model and a backup for every job. Returns the list of which one was asked, as it grows."""
+    world.settings.save(world.settings.get().model_copy(update={
+        "endpoints": [Endpoint(id="m", name="M", base_url="http://m", models=[{"name": "main"}, {"name": "spare"}])],
+        "reading_endpoint": "m/main", "reasoning_endpoint": "m/main",
+        "reading_backup": "m/spare", "reasoning_backup": "m/spare"}))
+    asked: list[str] = []
+    ask = world.model.ask
+
+    def noted(purpose: str, *args: Any, endpoint_id: str = "", **kept: Any) -> dict[str, Any]:
+        asked.append(endpoint_id)
+        if endpoint_id == "m/main":
+            raise ModelError("It is not running.", temporary=True)
+        return ask(purpose, *args, endpoint_id=endpoint_id, **kept)
+
+    monkeypatch.setattr(world.model, "ask", noted)
+    return asked
+
+
+def test_a_backup_model_takes_over_when_the_first_is_down(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    thomas(world)
+    asked = two_models(world, monkeypatch)
+    world.record(*certificate())
+    world.run()
+    assert asked == ["m/main", "m/spare", "m/spare", "m/spare"]
+    [claim] = world.proposals()
+    assert claim["strength"] == "proven"
+
+
+def test_a_backup_model_takes_what_the_first_may_not_see(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    asked = two_models(world, monkeypatch)
+
+    def check(purpose: str, *, private: bool = False, endpoint_id: str = "") -> None:
+        if private and endpoint_id == "m/main":
+            raise NotAvailable("It is about living people.")
+
+    monkeypatch.setattr(world.model, "check", check)
+    doc = world.record(*certificate())
+    with world.db.tx() as conn:
+        conn.execute("UPDATE artifact SET mentions_living = 1 WHERE id = ?", (doc,))
+    world.run()
+    assert asked == ["m/spare"]
+    monkeypatch.setattr(world.model, "check", lambda *_, **__: (_ for _ in ()).throw(NotAvailable("No model.")))
+    with pytest.raises(NotAvailable):
+        world.agent._check("read", False)
+
+
+@pytest.mark.parametrize(("small", "asked"), [
+    ({"same_person": "yes", "relationship_shown": True, "against": [], "argument": "It fits."}, ["m/small"]),
+    ({"same_person": "unsure", "relationship_shown": True, "against": []}, ["m/small", "m/main"]),
+    (ModelError("Nonsense."), ["m/small", "m/main"]),
+])
+def test_easy_interrogations_go_to_the_small_model_and_its_doubts_to_the_main_one(
+        world: World, monkeypatch: pytest.MonkeyPatch, small: Any, asked: list[str]) -> None:
+    thomas(world)
+    world.settings.save(world.settings.get().model_copy(update={
+        "endpoints": [Endpoint(id="m", name="M", base_url="http://m", models=[{"name": "main"}, {"name": "small"}])],
+        "reading_endpoint": "m/main", "reasoning_endpoint": "m/main", "small_endpoint": "m/small"}))
+    seen, ask = [], world.model.ask
+
+    def noted(purpose: str, *args: Any, endpoint_id: str = "", **kept: Any) -> dict[str, Any]:
+        if purpose == "check":
+            seen.append(endpoint_id)
+        if endpoint_id == "m/small":
+            if isinstance(small, Exception):
+                raise small
+            return small
+        return ask(purpose, *args, endpoint_id=endpoint_id, **kept)
+
+    monkeypatch.setattr(world.model, "ask", noted)
+    world.record(*certificate())
+    world.run()
+    assert seen == asked
+    assert world.proposals()[0]["strength"] == "proven"
+
+
+# Two things at once -----------------------------------------------------------------------
+
+
+def test_a_slow_model_does_not_hold_up_a_search(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    thomas(world)
+    searched, answered = threading.Event(), threading.Event()
+    busy: list[str] = []
+
+    class Quick(Shelf):
+        def search(self, query: Query) -> list[Lead]:
+            searched.set()
+            return []
+
+    ask = world.model.ask
+
+    def slow(*args: Any, **kept: Any) -> dict[str, Any]:
+        searched.wait(10)
+        busy.append(world.agent.activity["text"])
+        answered.set()
+        return ask(*args, **kept)
+
+    monkeypatch.setattr(world.model, "ask", slow)
+    world.record(*certificate())
+    world.registry.connectors["shelf"] = Quick()
+    world.agent.start()
+    try:
+        assert answered.wait(10) and searched.is_set()
+        until = time.monotonic() + 10
+        while not world.proposals() and time.monotonic() < until:
+            time.sleep(0.02)
+    finally:
+        world.agent.stop()
+    assert "Deposing A record" in busy[0]
+    assert world.proposals() and not any(x.is_alive() for x in world.agent._threads.values())

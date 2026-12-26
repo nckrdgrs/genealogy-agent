@@ -34,8 +34,11 @@ class FakeModel:
     def check(self, purpose: str, *, private: bool = False, endpoint_id: str = "") -> None:
         pass
 
-    def name(self, purpose: str) -> str:
+    def name(self, purpose: str, endpoint_id: str = "") -> str:
         return "fake-judge"
+
+    def share_spent(self, endpoint_id: str) -> str:
+        return ""
 
     def ask(self, purpose: str, system: str, prompt: str, images: list[bytes] | None = None, *,
             private: bool = False, endpoint_id: str = "") -> dict[str, Any]:

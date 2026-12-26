@@ -30,20 +30,25 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from . import (
     __version__,
     advice,
+    asking,
     conflicts,
+    costs,
     deductions,
+    digest,
     gedcom,
     modeltest,
     proposals,
     questions,
     relatives,
     strategy,
+    track,
     tree,
 )
 from .actions import ActionLog
 from .agent import Agent
 from .artifacts import MAX_BYTES, ArtifactError, Library, passages
 from .backup import Backups
+from .benchmark import Benchmark
 from .connectors import Registry, rank
 from .connectors.base import USER_AGENT, SourceError
 from .connectors.census import page_1940
@@ -60,7 +65,7 @@ from .ocrmodels import MODELS as OCR_MODELS
 from .pasted import MAX_PASTE, Draft, PasteError, read_page
 from .printed import read_print
 from .reading import RELATIONS, Reading, save
-from .settings import JOBS, Secrets, SettingsFile, looks_local
+from .settings import JOBS, ROLES, Secrets, SettingsFile, looks_local
 
 HERE = Path(str(files("genealogy_agent")))
 SESSION_DAYS = 30
@@ -90,6 +95,7 @@ class Services:
         self.registry = Registry(self.settings, self.secrets, data / "connectors")
         self.model = ModelClient(self.db, self.settings, self.secrets, self.actions)
         self.judge_test = JudgeTest(self.db, self.model, self.actions)
+        self.benchmark = Benchmark(self.db, self.settings, self.model, self.actions, self.library.folder)
         self.agent = Agent(self.db, self.settings, self.library, self.registry, self.model, self.actions,
                            self.backups)
         self.inbox = Inbox(self.db, self.library, self.registry, self.actions, inbox, self.agent.wake)
@@ -97,6 +103,7 @@ class Services:
                                 self.agent.resting)
 
     def close(self) -> None:
+        self.benchmark.stop()
         self.ocr.stop()
         self.inbox.stop()
         self.agent.stop()
@@ -158,6 +165,10 @@ class PersonEdit(BaseModel):
     birth_place: str | None = Field(None, max_length=200)
     death_date: str | None = Field(None, max_length=80)
     death_place: str | None = Field(None, max_length=200)
+
+
+class SkipIn(BaseModel):
+    key: str = Field(max_length=60)
 
 
 class FactIn(BaseModel):
@@ -517,6 +528,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             "tree": dict(current) if (current := tree.active(db)) else None,
             "activity": {**s.agent.activity, "person": person_name(s.agent.activity["person_id"])},
             "paused": db.get("paused", False), "blockers": list(s.agent.blockers.values()), "warnings": warnings,
+            "alarms": s.agent.alarms(), "digest": next(iter(digest.recent(db, 1)), None),
             "slots": {k: sum(x.state == k for x in found) for k in ("proven", "unproven", "missing")},
             "total": len(found), "chart": pedigree(config.generations),
             "waiting": {
@@ -549,6 +561,13 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         db.log("you", "agent", "Paused the research" if body.paused else "Resumed the research")
         s.agent.wake()
         return {"paused": body.paused}
+
+    @app.post("/api/agent/retry", dependencies=private)
+    def retry_everything() -> dict[str, bool]:
+        """Try all the work that was set aside after failing."""
+        s.agent.retry_model()
+        db.log("you", "settings", "Asked for failed work to be tried again now")
+        return {"ok": True}
 
     @app.get("/api/actions", dependencies=private)
     def actions(status: Literal["", "running", "failed", "success"] = "", phase: str = "", person_id: int = 0,
@@ -1879,7 +1898,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                 if done == "Enabled" and not any(getattr(config, job) for job in JOBS):
                     # The first model does every job until the user says otherwise.
                     changes = {"reading_endpoint": ref, "reasoning_endpoint": ref}
-            elif ref in [config.ocr_model, *(getattr(config, job) for job in JOBS)]:
+            elif ref in [config.ocr_model, *(getattr(config, job) for job in ROLES)]:
                 raise HTTPException(422, f"{name} has a job. Give that job to another model first.")
             else:
                 models.pop(name, None)
@@ -1909,6 +1928,34 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     @app.get("/api/endpoint/{eid}/judge-test", dependencies=private)
     def judge_test(eid: str, model: str = "") -> dict[str, Any]:
         return s.judge_test.status(endpoint(eid, model))
+
+    # Results ----------------------------------------------------------------------------
+
+    @app.get("/api/ask", dependencies=private)
+    def ask() -> dict[str, Any]:
+        """The question for the family that would help the research most."""
+        return {"question": asking.shown(asking.choose(db, s.agent.targets()))}
+
+    @app.post("/api/ask/skip", dependencies=private)
+    def skip_question(body: SkipIn) -> dict[str, Any]:
+        asking.skip(db, body.key)
+        return ask()
+
+    @app.get("/api/results", dependencies=private)
+    def results() -> dict[str, Any]:
+        """How well the agent does its work."""
+        return {"digests": digest.recent(db), "benchmark": s.benchmark.status(), "track": track.summary(db),
+                "costs": costs.summary(db, {c.id: c.name for c in s.registry.connectors.values()})}
+
+    @app.post("/api/benchmark/{family}", dependencies=private)
+    def start_benchmark(family: Literal["made-up", "own"]) -> dict[str, Any]:
+        s.benchmark.start(family)
+        return s.benchmark.status()
+
+    @app.delete("/api/benchmark", dependencies=private)
+    def stop_benchmark() -> dict[str, Any]:
+        s.benchmark.stop()
+        return s.benchmark.status()
 
     @app.get("/api/ocr", dependencies=private)
     def ocr_status() -> dict[str, Any]:

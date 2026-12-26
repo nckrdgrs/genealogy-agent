@@ -33,23 +33,29 @@ class ActionLog:
                          "finished_at = ? WHERE status = 'running'", (now(),))
 
     @contextmanager
-    def run(self, phase: str, label: str, person_id: int | None = None) -> Iterator[Action]:
+    def run(self, phase: str, label: str, person_id: int | None = None,
+            artifact_id: int | None = None) -> Iterator[Action]:
         """Log some work as running, then as success or failed. Work inside it is listed beneath it."""
-        parent = getattr(self._local, "current", None)
+        parent, about = getattr(self._local, "current", None), self.about()
         with self.db.tx() as conn:
             row = insert(conn, "action", parent_id=parent, phase=phase, label=label[:600], status="running",
                          person_id=person_id, started_at=now())
             conn.execute("DELETE FROM action WHERE id <= ?", (row - KEEP,))
         action = Action()
         self._local.current = row
+        self._local.about = person_id or about[0], artifact_id or about[1]
         try:
             yield action
         except Exception as exc:
             action.fail(str(exc) or type(exc).__name__)
             raise
         finally:
-            self._local.current = parent
+            self._local.current, self._local.about = parent, about
             self._finish(row, action)
+
+    def about(self) -> tuple[int | None, int | None]:
+        """The person and the artifact that the work under way in this thread is about."""
+        return getattr(self._local, "about", (None, None))
 
     def _finish(self, row: int, action: Action) -> None:
         try:

@@ -180,11 +180,12 @@ export async function settings(view = "models", id = "") {
       h("p", {}, "Hosted models receive the records and family details they are asked about. Local models keep everything on your own network."),
       form({ class: "stack" }, async (el) => {
         const v = values(el);
-        await save({ withhold_living: v.withhold_living ?? s.withhold_living, monthly_limit: Number(v.monthly_limit) });
+        await save({ withhold_living: v.withhold_living ?? s.withhold_living, spread_budget: v.spread_budget ?? s.spread_budget, monthly_limit: Number(v.monthly_limit) });
         redraw();
       }, fixed.withhold_living ? h("p", { class: "soft" }, `People who may be living are ${s.withhold_living ? "kept from" : "sent to"} hosted models. Set by ${fixed.withhold_living} in .env.`)
         : check("Keep people who may be living from hosted models", "withhold_living", s.withhold_living),
       h("div", { class: "fields" }, setting("Monthly limit for hosted models, in US dollars", "monthly_limit", { type: "number", min: 0, step: "0.01", value: s.monthly_limit, hint: "0 means no limit. One request may go slightly over." })),
+      fixed.spread_budget ? h("p", { class: "soft" }, `The limit is ${s.spread_budget ? "" : "not "}shared out over the days. Set by ${fixed.spread_budget} in .env.`) : check("Share the limit out over the days of the month", "spread_budget", s.spread_budget),
       h("p", { class: "soft" }, `Spent this month: $${spent.toFixed(2)}`),
       usage.length ? h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ["Model", "Requests", "Tokens in", "Tokens out", "Cost"].map((t) => h("th", {}, t)))),
         h("tbody", {}, usage.map((u) => h("tr", {}, h("td", {}, u.model), h("td", {}, u.calls), h("td", {}, u.tokens_in.toLocaleString()), h("td", {}, u.tokens_out.toLocaleString()), h("td", {}, `$${u.cost.toFixed(2)}`)))))) : null,
