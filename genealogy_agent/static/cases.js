@@ -41,7 +41,7 @@ export async function cases(which = "active") {
 function rehear({ older, waiting }, trees) {
   if (!older && !waiting) return null;
   return h("section", { class: "sheet" }, h("h2", {}, "Appeals"),
-    older ? [h("p", {}, `${plural(older, "open case was", "open cases were")} ruled on before the judge could name the records to look for next. On appeal, the judge hears the same testimony again and writes a new ruling. Claims already justified are left alone.`),
+    older ? [h("p", {}, `${plural(older, "open case was", "open cases were")} ruled on before the judge was told who gave the information, which records are copies, what was missing and who else had the name. On appeal, the judge hears the same testimony again and writes a new ruling. Claims already justified are left alone.`),
       act(older === 1 ? "Appeal the older ruling" : `Appeal all ${older} older rulings`, async () => {
         const { filed } = await api("appeals" + trees, { method: "POST" });
         toast(`${plural(filed, "appeal")} filed. Each ruling stands until the judge has heard its appeal.`);
@@ -83,6 +83,10 @@ export async function oneCase(id, kind = "") {
       c.searches.length ? h("details", {}, h("summary", {}, plural(c.searches.length, "search", "searches")), h("ul", { class: "list" }, c.searches.map((s) =>
         h("li", {}, `${s.description}: ${plural(s.results, "lead")}`, h("div", { class: "soft small" }, `${s.source}, ${when(s.searched_at)}`))))) : null,
       c.requests.length ? h("p", { class: "gap" }, h("a", { href: `#/leads/person/${id}` }, plural(c.requests.length, "prepared search", "prepared searches"))) : null),
+    c.candidates.length ? h("section", {}, h("h2", {}, "People of this name"),
+      h("p", { class: "soft" }, "The records seem to describe more than one person of this name. The app sorts each record to one of them by dates, places and relatives."),
+      h("ul", { class: "list" }, c.candidates.map((x) => h("li", {}, h("div", { class: "row between" }, h("span", {}, cap(x.summary)), x.ours && h("span", { class: "tag good" }, "The one you are researching")),
+        x.records.length ? h("div", { class: "soft small" }, x.records.flatMap((r, n) => [n ? ", " : "", h("a", { href: `#/artifacts/item/${r.id}` }, r.title)])) : null)))) : null,
     c.examined.length ? h("section", {}, h("h2", {}, "Artifacts examined"), h("ul", { class: "list" }, c.examined.map((x) =>
       h("li", {}, h("div", { class: "row between" }, h("a", { href: `#/artifacts/item/${x.id}` }, x.title), h("span", { class: "tag" }, { match: "Testified", different: "Ruled out", weak: "Too vague", unnamed: "Names no parent" }[x.outcome] || x.outcome)),
         x.detail && h("div", { class: "soft small" }, x.detail))))) : null)];

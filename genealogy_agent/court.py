@@ -26,7 +26,7 @@ RECORDS = ("birth", "baptism", "marriage", "death", "burial", "obituary", "censu
 WHO = ("person", "father", "mother")
 MOST_LEADS = 3
 # Raise this when a change to the judge's instructions makes older rulings worth hearing again.
-EDITION = 1
+EDITION = 2
 BY_RULES = "The rules of evidence"  # signs a ruling no judge made
 
 
@@ -80,7 +80,7 @@ What was known about {child} before this testimony:
 The testimony:
 {testimony}
 
-{rivals}{absent}{appeal}The reasoning so far:
+{rivals}{others}{absent}{appeal}The reasoning so far:
 {reasoning}
 
 Rule on the matter. Reason in both ways:
@@ -221,7 +221,8 @@ def docket(p: Any, rows: list[Any], rivals: list[int]) -> str:
 
 
 def prompt(child: str, claim: str, facts: list[str], rows: list[dict[str, Any]], rivals: list[str],
-           steps: list[dict[str, Any]], grounds: str = "", absent: str = "") -> str:
+           steps: list[dict[str, Any]], grounds: str = "", absent: str = "",
+           others: str = "") -> str:
     testimony = []
     copied = repeats(rows)
     for n, r in enumerate(rows, 1):
@@ -249,8 +250,8 @@ def prompt(child: str, claim: str, facts: list[str], rows: list[dict[str, Any]],
               "This is argument, not testimony. It proves nothing by itself, so check it against the testimony.\n\n")
     shown = [f"- {s['kind'].capitalize()}: {' '.join(s['premises'])} Therefore: {s['conclusion']}" for s in steps]
     return JUDGE_PROMPT.format(child=child, claim=claim, facts="\n".join(facts), testimony="\n\n".join(testimony),
-                               rivals=against if rivals else "", absent=absent, appeal=appeal if grounds else "",
-                               reasoning="\n".join(shown))
+                               rivals=against if rivals else "", absent=absent, others=others,
+                               appeal=appeal if grounds else "", reasoning="\n".join(shown))
 
 
 def _arguments(value: Any) -> list[dict[str, Any]]:

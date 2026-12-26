@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from conftest import World, certificate
 
-from genealogy_agent import court, proposals
+from genealogy_agent import proposals
 from genealogy_agent.db import SCHEMA, Database
 from genealogy_agent.llm import ModelError, NotAvailable
 from genealogy_agent.migrations import MIGRATIONS
@@ -184,4 +184,4 @@ def test_only_rulings_from_before_the_judge_named_records_count_as_older(tmp_pat
                     "VALUES (1, 'd', 'insufficient', 'j', 'm', '', ?)", (leads,))
     old.execute("COMMIT")
     old.close()
-    assert [r["edition"] for r in Database(path).all("SELECT * FROM ruling ORDER BY id")] == [0, court.EDITION]
+    assert [r["edition"] for r in Database(path).all("SELECT * FROM ruling ORDER BY id")] == [0, 1]
