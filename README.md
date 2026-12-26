@@ -154,16 +154,19 @@ A login does not make the prepared sources automatic, because those sites do not
 
 ### Bring in what you found
 
-Open a prepared search under Leads, find the record, then choose **Paste what I found**. A person's page has **Paste a link or record** for anything else you come across. There are four ways, and each fills in a form for you to check:
+Open a prepared search under Leads, find the record, then choose **Paste what I found**. A person's page has **Paste a link or record** for anything else you come across. There are five ways, and each fills in a form for you to check:
 
 | Way | Best for |
 |---|---|
 | **One-click button.** Drag it from the paste page to your bookmarks bar once, then press it on any record page | FamilySearch and other sites that need a sign-in |
 | **The copied page.** Select everything on the record's page, copy it and paste it | The same, in any browser |
 | **A PDF.** Print the record's page with "Save as PDF" and drop it in. The PDF is kept with the record | The same, when you want to keep the page as it looked |
+| **A file from the inbox.** Put the PDF into the [inbox folder](#the-inbox), then pick it from the list, latest first. It appears within about 10 seconds, even while the page is open | The same, without looking for the file in your browser |
 | **The link** | Pages that open without a sign-in and let programs read them |
 
-Plain code fills in the form, never a model, so this fits FamilySearch's rules on AI. Nothing is saved until you press **Save record**, which also links the record to the person and finishes the search. If a linked page is not laid out as a record, the part that names the person is kept as hearsay instead.
+Plain code fills in the form, never a model, so this fits FamilySearch's rules on AI. Nothing is saved until you press **Save record**, which also links the record to the person and finishes the search. A scan or photo has no text for plain code to read. It is linked and the search finished all the same, and the agent deposes it. If the site you searched bars models, you type in what it says instead.
+
+If a linked page is not laid out as a record, the part that names the person is kept as hearsay instead.
 
 ### Web search
 
