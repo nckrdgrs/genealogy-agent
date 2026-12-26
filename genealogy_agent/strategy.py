@@ -19,6 +19,7 @@ from .proposals import filed_under, named, names
 from .tree import Known
 
 MOST = 6  # searches taken from one review
+MOST_THEORIES = 3
 MOST_SPELLINGS = 2  # other names of the person to run the usual searches under
 
 SYSTEM = """You plan the research in a genealogy case that has run dry. You are given what is known and what was \
@@ -42,16 +43,25 @@ Which records exist where they lived:
 Records that turned out to be about someone else:
 {ruled_out}
 
-Think about why these searches may have missed the right record: a spelling a clerk or a scanning program would \
+The theories you worked with so far:
+{theories}
+
+Keep up to three theories about who the parents were or where the proof may be. Test the earlier ones against what \
+has been found since: keep, change or drop them. Then think about why these searches may \
+have missed the right record: a spelling a clerk or a scanning program would \
 have used, a short form of the first name, the years or the state searched, or a kind of record nobody has looked for. \
 Then suggest up to six searches that were not made yet, most promising first.
 
 Reply with one JSON object:
 {{
   "assessment": "two or three plain sentences: what is holding this case up, and what would move it",
+  "theories": [{{"theory": "one sentence", "for": "what speaks for it", "against": "what speaks against it",
+                "next": "what would show whether it is right", "state": "open, likely or ruled out"}}],
   "searches": [{{"record": "death", "who": "person", "given": "Thos", "surname": "Hawthorn", "from": 1900, "to": 1910,
                 "place": "Ohio", "why": "what this could show that the earlier searches could not"}}]
 }}
+
+A theory is only a guide for the search. It is never evidence.
 
 "record" is one of: RECORD_KINDS. "who" is whose record it is: "person" for {name}, or "father" or "mother" for a \
 parent claimed above. "given" and "surname" are the name to search under. They must be the same name, another spelling \
@@ -71,6 +81,12 @@ def basis(db: Database, person: Known) -> str:
     evidence = [r[0] for r in db.all("SELECT e.id FROM evidence e JOIN proposal p ON p.id = e.proposal_id WHERE "
                                      "p.child_id = ? AND p.status != 'withdrawn' ORDER BY e.id", person.id)]
     return hashlib.sha256(json.dumps([told, evidence]).encode()).hexdigest()
+
+
+def outdated(db: Database, person: Known) -> bool:
+    """Whether something was found since the case was last reviewed, so that its theories should be tested again."""
+    row = db.one("SELECT basis, theories FROM case_review WHERE person_id = ?", person.id)
+    return bool(row) and row["theories"] != "[]" and row["basis"] != basis(db, person)
 
 
 def standing(db: Database, person: Known) -> bool:
@@ -93,7 +109,13 @@ def prompt(db: Database, person: Known, facts: list[str]) -> tuple[str, bool]:
         "JOIN artifact a ON a.id = r.artifact_id WHERE c.person_id = ? AND c.outcome IN ('different', 'weak') "
         "AND a.ai_allowed = 1 ORDER BY r.id DESC LIMIT 12", person.id)
     private |= any(r["mentions_living"] for r in ruled_out)
+    earlier = details(db, person.id)
+    private |= bool(earlier and earlier["private"] and earlier["theories"])
+    theories = [f"- {x['theory']} (so far {x['state']}). For: {x['for'] or 'nothing'}. Against: "
+                f"{x['against'] or 'nothing'}. To be tested by: {x['next'] or 'nothing named'}"
+                for x in (earlier["theories"] if earlier else [])]
     return PROMPT.format(
+        theories="\n".join(theories) or "- none yet",
         name=person.name, facts="\n".join(f"- {x}" for x in facts), claims="\n".join(claims) or "- none",
         exist="\n".join(f"- {x}" for x in coverage.told(person.places)) or "- not known",
         searches="\n".join(searches) or "- none by the agent itself",
@@ -121,23 +143,30 @@ def parse(db: Database, person: Known, answer: dict[str, Any]) -> dict[str, Any]
             entry = lead | {"given": name[0], "surname": name[1]}
             if all(name) and entry not in found:
                 found.append(entry)
-    return {"assessment": str(answer.get("assessment") or "").strip()[:1000] or "The review gave no assessment.",
+    theories = answer.get("theories")
+    kept = [{k: str(x.get(k) or "").strip()[:300] for k in ("theory", "for", "against", "next")} | {
+        "state": x["state"] if x.get("state") in ("open", "likely", "ruled out") else "open"}
+        for x in (theories if isinstance(theories, list) else []) if isinstance(x, dict) and x.get("theory")]
+    return {"theories": kept[:MOST_THEORIES],
+            "assessment": str(answer.get("assessment") or "").strip()[:1000] or "The review gave no assessment.",
             "searches": found[:MOST]}
 
 
-def enter(db: Database, person: Known, heard: str, review: dict[str, Any], reviewer: str) -> None:
+def enter(db: Database, person: Known, heard: str, review: dict[str, Any], reviewer: str,
+          private: bool = False) -> None:
     count = len(review["searches"])
     more = f"{count} more {'search' if count == 1 else 'searches'} to try" if count else "nothing more to try for now"
     with db.change("agent", "review", f"Reviewed the case of {person.name}’s parents: {more}. {review['assessment']}",
                    person_id=person.id) as c:
         c.conn.execute("INSERT OR REPLACE INTO case_review (person_id, basis, assessment, searches, reviewer, "
-                       "created_at) VALUES (?,?,?,?,?,?)", (person.id, heard, review["assessment"],
-                                                            json.dumps(review["searches"]), reviewer, now()))
+                       "created_at, theories, private) VALUES (?,?,?,?,?,?,?,?)",
+                       (person.id, heard, review["assessment"], json.dumps(review["searches"]), reviewer, now(),
+                        json.dumps(review["theories"], ensure_ascii=False), private))
 
 
 def details(db: Database, person_id: int) -> dict[str, Any] | None:
     r = db.one("SELECT * FROM case_review WHERE person_id = ?", person_id)
-    return {**dict(r), "searches": json.loads(r["searches"])} if r else None
+    return {**dict(r), **{k: json.loads(r[k]) for k in ("searches", "theories")}} if r else None
 
 
 def suggested(db: Database, person: Known) -> list[Wanted]:

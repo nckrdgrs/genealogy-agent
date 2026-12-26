@@ -105,7 +105,7 @@ None that stop the work. The user is needed to run the benchmark with a real mod
 - [x] **4.5 (item 26)** Learn from corrections: `corrections.py` (new), migration 19. Letters confused and fields often wrong are told to the reader, by kind of record. Never names. Verify: no name reaches the prompt.
 
 ### Phase 5: reason better
-- [ ] **5.1 (item 5)** Research plan per case: `strategy.py`, migration 20, `case_review.theories`. Refreshed after every find. Verify: an earlier theory is carried, updated and shown.
+- [x] **5.1 (item 5)** Research plan per case: `strategy.py`, migration 20, `case_review.theories`. Refreshed after every find. Verify: an earlier theory is carried, updated and shown.
 - [ ] **5.2 (item 6)** Missing records as evidence: `absence.py` (new), `Connector.complete`. Told to the judge as light evidence. Verify: only when they should have been listed.
 - [ ] **5.3 (item 11)** Weigh who gave the information: `reading.informant`, `record_person.role` in migration 21. A stranger's word on a death record is not direct proof. Verify: rules test.
 - [ ] **5.4 (item 12)** Circular evidence: `copies.py` (new). Copies of one record count once. Verify: an index entry and its certificate are one.

@@ -74,6 +74,8 @@ export async function oneCase(id, kind = "") {
     h("div", { class: "columns" }, h("section", {}, h("h2", {}, "Discovery"),
       !(c.searches.length || c.leads.length || c.requests.length) && h("p", { class: "soft" }, "Nothing has been searched yet."),
       c.review && h("details", {}, h("summary", {}, "What the last review of this case said"), h("p", {}, c.review.assessment),
+        c.review.theories.length ? [h("p", { class: "soft" }, "Theories it works with. They guide the search and are never evidence."), h("ul", { class: "list" }, c.review.theories.map((t) => h("li", {}, h("div", { class: "row between" }, h("span", {}, t.theory), h("span", { class: `tag ${t.state === "likely" ? "good" : ""}` }, t.state[0].toUpperCase() + t.state.slice(1))),
+          [["For", t.for], ["Against", t.against], ["To test it", t.next]].map(([label, text]) => text && h("div", { class: "soft small" }, `${label}: ${text}`)))))] : null,
         c.review.searches.length ? h("ul", {}, c.review.searches.map((x) => h("li", {}, suggestion(x)))) : null,
         h("p", { class: "soft small" }, `${c.review.reviewer}, ${when(c.review.created_at)}. It only suggests where to look, and is not evidence.`)),
       c.leads.length ? h("details", {}, h("summary", {}, plural(c.leads.length, "lead")), h("ul", { class: "list" }, c.leads.map((x) => h("li", { class: "row between" },

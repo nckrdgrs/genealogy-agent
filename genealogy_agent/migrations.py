@@ -298,6 +298,12 @@ CREATE TABLE correction (
   letters TEXT NOT NULL);
 """
 
+_THEORIES = """
+-- What the reviews of a case hold to be possible, each with what speaks for and against it.
+ALTER TABLE case_review ADD COLUMN theories TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE case_review ADD COLUMN private INTEGER NOT NULL DEFAULT 0;
+"""
+
 
 def _statements(script: str) -> list[str]:
     """Split a script, because executescript would commit the transaction half way."""
@@ -414,4 +420,5 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (8, _ocr), (9, _review), (10, _advice), (11, _questions),
     (12, _case_reviews),
     (13, _runs(_COSTS)), (14, _runs(_SETBACKS)), (15, _runs(_DIGESTS)),
-    (16, _runs(_PAGES)), (17, _runs(_SCREEN)), (18, _runs(_ORDER)), (19, _runs(_LOOKS)), (20, _runs(_CORRECTIONS))]
+    (16, _runs(_PAGES)), (17, _runs(_SCREEN)), (18, _runs(_ORDER)), (19, _runs(_LOOKS)),
+    (20, _runs(_CORRECTIONS)), (21, _runs(_THEORIES))]

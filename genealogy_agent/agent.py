@@ -1084,6 +1084,8 @@ class Agent:
         later = False
         if not living:
             person.hints = self._hints(person_id)
+            if strategy.outdated(self.db, person) and self._review_case(person):
+                return True  # what was found may change what is worth looking for next
             for job in self._jobs(person, s):
                 if not self._source_ready(job.connector):
                     later = True
@@ -1153,7 +1155,7 @@ class Agent:
         except ModelError:
             self.health.set_aside(item)
             return False
-        strategy.enter(self.db, person, heard, review, reviewer)
+        strategy.enter(self.db, person, heard, review, reviewer, private)
         return True
 
     def _work(self, person: Known, job: Job) -> None:
