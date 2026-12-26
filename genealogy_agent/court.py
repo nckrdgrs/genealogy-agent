@@ -13,8 +13,9 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from .copies import repeats, same
 from .informants import stranger, told
-from .matching import NAMES_PARENTS, independent
+from .matching import NAMES_PARENTS
 from .names import fold, full
 
 VERDICTS = ("justified", "insufficient", "not justified")
@@ -138,7 +139,7 @@ def _corroborated(rows: list[Any]) -> list[Any]:
     clear = _clear(rows)
     for i, a in enumerate(clear):
         for b in clear[i + 1:]:
-            if a["doc_id"] != b["doc_id"] and independent(a["transcription"], b["transcription"]):
+            if a["doc_id"] != b["doc_id"] and not same(a, b):
                 return [a, b]
     return []
 
@@ -188,6 +189,10 @@ def reasoning(rows: list[Any], conflicts: list[str], claim: str, child: str) -> 
             step("inductive", [f"What {r['title']} says came from {r['informant']}, who was no relative."],
                  "The informant could hardly know the parents at first hand, so this record cannot prove them alone.",
                  False)
+    copied = repeats(rows)
+    for n, first in copied.items():
+        step("deductive", [f"{rows[n]['title']} and {rows[first]['title']} record the same event."],
+             "They repeat one another, so together they count as one witness.", False)
     pair = _corroborated(rows)
     if pair:
         step("inductive", [f"{r['title']} names the same parents." for r in pair]
@@ -218,6 +223,7 @@ def docket(p: Any, rows: list[Any], rivals: list[int]) -> str:
 def prompt(child: str, claim: str, facts: list[str], rows: list[dict[str, Any]], rivals: list[str],
            steps: list[dict[str, Any]], grounds: str = "", absent: str = "") -> str:
     testimony = []
+    copied = repeats(rows)
     for n, r in enumerate(rows, 1):
         where = ", ".join(x for x in (r["record_type"], r["record_date"], r["record_place"]) if x)
         lines = [f"T{n}. {r['title']} ({where})" + (" [hearsay]" if r not in records(rows) else "")]
@@ -226,6 +232,8 @@ def prompt(child: str, claim: str, facts: list[str], rows: list[dict[str, Any]],
                          f"{child}'s only if they share both.")
         lines += [f'  It says: "{q}"' for q in r["quotes"] if q]
         lines += ["  The relationship is stated outright." if r["stated"] else "  The relationship is inferred."]
+        if n - 1 in copied:
+            lines.append(f"  This records the same event as T{copied[n - 1] + 1}. Count the two as one witness.")
         if word := told(r["record_type"], r["informant"]):
             lines.append(f"  {word}")
         lines += [f"  For: {x}" for x in json.loads(r["supports"])]
