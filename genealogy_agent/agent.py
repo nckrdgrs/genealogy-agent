@@ -148,6 +148,7 @@ class Agent:
         self.unadvised: dict[str, str] = {}  # conflicts no judge may weigh now, and why
         self.unheard: dict[tuple[int, str], str] = {}  # questions no judge may rule on now, and why
         self._errand_first = True  # conflicts and other questions take turns with parents
+        self._turn = 0  # how often the searches had a turn
         self._heard: list[str] = []  # the conflicts that were open at the last look
         self._stop = threading.Event()
         self._threads: dict[str, threading.Thread] = {}
@@ -947,6 +948,10 @@ class Agent:
         def lines() -> bool:
             return turn(self._research, waiting)
 
+        self._turn += 1
+        if self._turn % 4 > 1:  # every other round of errands and lines, those close to an answer go first
+            close = self._close(waiting)
+            waiting.sort(key=lambda x: x not in close)
         self._errand_first = not self._errand_first
         first, second = (errands, lines) if self._errand_first else (lines, errands)
         return first() or second()
@@ -967,6 +972,12 @@ class Agent:
             waiting.append((worked.get(person_id, ""), len(links) == 2, slot.generation, person_id))
         # Least recently worked first, so one stubborn line never starves the others.
         return [w[3] for w in sorted(waiting, key=lambda w: w[:3])], justified
+
+    def _close(self, people: list[int]) -> set[int]:
+        """Those with a probable claim, whom one more good record may settle."""
+        return {r["child_id"] for r in self.db.all(
+            "SELECT child_id FROM proposal WHERE strength = 'probable' AND status IN ('pending', 'approved')")
+                } & set(people)
 
     def _state(self, person_id: int | None, state: str, reason: str) -> None:
         row = self.db.one("SELECT * FROM research WHERE person_id = ?", person_id)
