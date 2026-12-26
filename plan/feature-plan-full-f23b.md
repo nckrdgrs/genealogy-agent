@@ -98,7 +98,7 @@ None that stop the work. The user is needed to run the benchmark with a real mod
 - [x] **3.8 (item 21)** Screen leads with the small model: `leads.screen`, `lead.screen` in migration 16. Unlikely ones go last. Needs 2.5. Verify: order changes, nothing is dropped.
 
 ### Phase 4: read better
-- [ ] **4.1 (item 24)** Prompts by record type: `reading.RULES` and `guess`. Verify: a census title brings census rules.
+- [x] **4.1 (item 24)** Prompts by record type: `reading.RULES` and `guess`. Verify: a census title brings census rules.
 - [ ] **4.2 (item 25)** Right pages first: `skim.py` (new), migration 17, `artifact.page_order`. Text layer first, then small images. Verify: page 40 of 50 is read first when it names the family, and all pages are read in the end.
 - [ ] **4.3 (item 22)** Second look at doubtful words: `look.py` (new), migration 18, `reading.looks`, `record_person.at`. Zooms in on the part of the page. Verify: a doubtful name is corrected, the old one kept in the note.
 - [ ] **4.4 (item 23)** Two readings compared: names and dates where the OCR text differs go to the same look, with both versions. Needs 4.3. Verify: only the differences are sent.
