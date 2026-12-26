@@ -14,10 +14,11 @@ export async function artifacts(view = "all", id, which) {
   if (view === "add") return add(id);
   if (view === "paste") return paste(id, which);
   const show = ["check", "waiting", "failed"].includes(view) ? view : "all";
-  const docs = await api("artifacts?show=" + show);
+  const [docs, dropped] = await Promise.all([api("artifacts?show=" + show), api("inbox")]);
   return [h("div", { class: "row between" }, h("h1", {}, "Artifacts"), h("div", { class: "row" }, h("a", { class: "button", href: "#/artifacts/paste" }, "Paste a link or record"), h("a", { class: "button main", href: "#/artifacts/add" }, "Add artifacts"))),
     h("div", { class: "tabs" }, [["all", "All"], ["check", "To check"], ["waiting", "Waiting to be deposed"], ["failed", "Could not be deposed"]].map(([key, name]) =>
       h("a", { href: "#/artifacts/" + key, "aria-current": key === show ? "page" : null }, name))),
+    show === "all" && inbox(dropped),
     docs.length ? h("ul", { class: "list card" }, docs.map((d) => {
       const [text, tone] = DOC[d.status];
       return h("li", { class: "row between" }, h("div", { class: "row nowrap" }, d.mime === "text/plain" ? h("span", { class: "mini thumb-text" }, "Text") : h("img", { class: "mini", src: `/api/artifact/${d.id}/thumbnail`, alt: "", loading: "lazy" }),
@@ -26,6 +27,19 @@ export async function artifacts(view = "all", id, which) {
       h("span", { class: "row" }, d.kind === "clue" && h("span", { class: "tag warn" }, "Hearsay"), h("span", { class: `tag ${tone}` }, text),
         d.unchecked && d.kind === "record" ? h("span", { class: "tag" }, "Not checked") : null));
     })) : h("p", { class: "soft" }, show === "all" ? "No artifacts yet. Certificates, Bible pages, letters and census pages are the best place to start." : "None.")];
+}
+
+// What became of the files in the inbox folder. Problems are always in sight; the rest unfolds.
+function inbox(files) {
+  const problems = files.filter((f) => f.state === "problem"), waiting = files.filter((f) => f.state === "waiting");
+  const added = files.filter((f) => f.state === "added");
+  if (!files.length) return h("p", { class: "soft small" }, "You can also drop files into the inbox folder. They are added here by themselves.");
+  return h("section", { class: "card" }, h("h2", {}, "Inbox folder"),
+    problems.length ? h("ul", { class: "list" }, problems.map((f) => h("li", {}, h("span", { class: "tag bad" }, "Not added"), " ", f.name, h("div", { class: "soft small" }, f.problem)))) : null,
+    waiting.length ? h("p", { class: "soft" }, `${plural(waiting.length, "file")} arriving.`) : null,
+    added.length ? h("details", {}, h("summary", {}, `${plural(added.length, "file")} added`), h("ul", { class: "list" }, added.map((f) => h("li", { class: "row between" },
+      f.status === "deleted" ? h("span", {}, f.name) : h("a", { href: `#/artifacts/item/${f.artifact_id}` }, f.name),
+      f.status === "deleted" ? h("span", { class: "tag" }, "Deleted here since") : h("span", { class: `tag ${DOC[f.status][1]}` }, DOC[f.status][0]))))) : null);
 }
 
 async function artifact(id) {
