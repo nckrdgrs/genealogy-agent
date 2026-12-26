@@ -613,3 +613,18 @@ def test_a_line_close_to_an_answer_gets_every_other_turn(world: World) -> None:
     for _ in range(8):
         world.agent._research_one()
     assert turns.count(father) == turns.count(child) == 4
+
+
+def test_the_next_page_follows_a_full_one_after_everything_else(world: World) -> None:
+    thomas(world)
+
+    class Deep(Shelf):
+        def search(self, query: Query) -> list[Lead]:
+            query.more = query.key.startswith("Thomas Hawthorne 0")
+            return super().search(query)
+
+    shelf = Deep()
+    world.registry.add(shelf)
+    world.run()
+    assert shelf.searched == ["Thomas Hawthorne 0", "Thomas Hawthorne 1", "Thomas Hawthorne 0|page 2",
+                              "Thomas Hawthorne 0|page 3"]

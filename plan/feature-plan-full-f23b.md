@@ -94,7 +94,7 @@ None that stop the work. The user is needed to run the benchmark with a real mod
 - [x] **3.4 (item 15)** Spend effort where it counts: `_lines` favors cases with a probable claim on every other turn. Verify: both kinds get turns.
 - [x] **3.5 (item 18)** Spellings learned from finds: `spellings.py` (new), used in `_all_jobs`. Verify: "Hawthorn" on a proven record is searched next.
 - [x] **3.6 (item 19)** `follow()` for Open Archives, National Archives, UK National Archives, Digital Public Library, Internet Archive. Verify: a query for each.
-- [ ] **3.7 (item 20)** Look past the first page: `Connector.page`, `search.more` in migration 16, at most 3 pages. Verify: page 2 follows a full page 1.
+- [x] **3.7 (item 20)** Look past the first page: `Connector.page`, `search.more` in migration 16, at most 3 pages. Verify: page 2 follows a full page 1.
 - [ ] **3.8 (item 21)** Screen leads with the small model: `leads.screen`, `lead.screen` in migration 16. Unlikely ones go last. Needs 2.5. Verify: order changes, nothing is dropped.
 
 ### Phase 4: read better

@@ -269,6 +269,11 @@ _DIGESTS = """
 CREATE TABLE digest (week TEXT PRIMARY KEY, data TEXT NOT NULL, made_at TEXT NOT NULL);
 """
 
+_PAGES = """
+-- Whether the source had more results than this page of the search gave.
+ALTER TABLE search ADD COLUMN more INTEGER NOT NULL DEFAULT 0;
+"""
+
 
 def _statements(script: str) -> list[str]:
     """Split a script, because executescript would commit the transaction half way."""
@@ -384,4 +389,5 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (2, _court), (3, _follow), (4, _siblings), (5, _appeals), (6, _living), (7, _kin),
     (8, _ocr), (9, _review), (10, _advice), (11, _questions),
     (12, _case_reviews),
-    (13, _runs(_COSTS)), (14, _runs(_SETBACKS)), (15, _runs(_DIGESTS))]
+    (13, _runs(_COSTS)), (14, _runs(_SETBACKS)), (15, _runs(_DIGESTS)),
+    (16, _runs(_PAGES))]

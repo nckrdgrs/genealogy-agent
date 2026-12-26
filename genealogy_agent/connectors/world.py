@@ -98,10 +98,11 @@ class OpenArchives(Connector):
 
     def search(self, query: Query) -> list[Lead]:
         data = self.http.json(f"{self.API}search.json", {"name": query.params["name"], "lang": "en",
-                                                         "number_show": 50, "start": 0})
+                                                         "number_show": 50, "start": 50 * (query.page - 1)})
         answer = data.get("response") if isinstance(data, dict) else None
         if not isinstance(answer, dict) or not isinstance(answer.get("docs", []), list):
             raise SourceError(f"{self.name} did not send usable data.")
+        query.more = len(answer.get("docs", [])) >= 50
         born, died = query.params.get("born"), query.params.get("died")
         leads: dict[str, tuple[int, Lead]] = {}
         for d in answer.get("docs", []):
@@ -358,10 +359,12 @@ class PublicLibrary(Connector):
 
     def search(self, query: Query) -> list[Lead]:
         data = self.http.json("https://api.dp.la/v2/items", {
-            "q": query.params["q"], "page_size": 20, "api_key": self.secrets.get("api_key", "")})
+            "q": query.params["q"], "page_size": 20, "api_key": self.secrets.get("api_key", ""),
+            **({"page": query.page} if query.page > 1 else {})})
         found = data.get("docs") if isinstance(data, dict) else None
         if not isinstance(found, list):
             raise SourceError(f"{self.name} did not send usable data.")
+        query.more = len(found) >= 20
         leads = []
         for x in found:
             about = x.get("sourceResource") or {}

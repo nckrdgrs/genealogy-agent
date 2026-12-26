@@ -42,6 +42,7 @@ READS_IN_A_ROW = 5  # depositions before other work gets a turn
 LONGEST_RECHECK = 365  # days
 MOST_SIBLINGS = 6  # searched for, for any one person
 SIBLING_SEARCHES = 2  # in each source, for each surname of each sibling
+MOST_PAGES = 3  # of the results of one search
 SPELLING_SEARCHES = 2  # in each source, for each other spelling
 HELD_UP = timedelta(days=1)  # a model or an appeal that cannot go on for this long calls for the user
 SOURCE_DOWN = timedelta(days=3)
@@ -1115,9 +1116,15 @@ class Agent:
         promising, doubtful = leads.ranked(self.db, person)
         yield from follow(promising)
         # A search that keeps finding nothing new is repeated less and less often.
-        done = {(r["source"], r["key"]) for r in self.db.all("SELECT * FROM search WHERE person_id = ?", person.id)
+        before = self.db.all("SELECT * FROM search WHERE person_id = ?", person.id)
+        done = {(r["source"], r["key"]) for r in before
                 if datetime.fromisoformat(r["searched_at"]) > self.clock() - timedelta(
                     days=max(s.recheck_days, min(s.recheck_days * 2 ** min(r["barren"], 9), LONGEST_RECHECK)))}
+
+        # Where a search had more to give, its next page comes after everything else, unless it only found strangers.
+        strangers = leads.spent(self.db, person.id)
+        more = {(r["source"], r["key"]) for r in before if r["more"] and r["id"] not in strangers}
+        deeper: list[tuple[Connector, Query, Sibling | None]] = []
 
         def fresh(connector: Connector, queries: list[Query], sibling: Sibling | None = None) -> Iterator[Job]:
             # One search the source keeps choking on must not hold up the others.
@@ -1125,6 +1132,14 @@ class Agent:
                 if (connector.id, q.key) not in done:
                     done.add((connector.id, q.key))
                     yield Job(connector, q, sibling)
+                if (connector.id, q.key) in more and q.page < MOST_PAGES:
+                    more.discard((connector.id, q.key))
+                    deeper.append((connector, q.next_page(), sibling))
+
+        def pages() -> Iterator[Job]:
+            while deeper:
+                c, q, sibling = deeper.pop(0)
+                yield from fresh(c, [q], sibling)
 
         # What the judge asked for comes before the usual searches, whichever source holds it.
         wanted = self._wanted(person)
@@ -1140,6 +1155,7 @@ class Agent:
 
         if errand:
             yield from answers()
+            yield from pages()
             yield from follow(doubtful)
             return
         # Every source under a woman's married name, then every source under her maiden name.
@@ -1162,6 +1178,7 @@ class Agent:
                 yield from fresh(c, [replace(q, description=f"{q.description}, a spelling the case review suggested")
                                      for q in c.plan(other)[:SPELLING_SEARCHES]])
         yield from answers()
+        yield from pages()
         yield from follow(doubtful)
 
     def queue(self) -> list[dict[str, Any]]:
@@ -1274,11 +1291,12 @@ class Agent:
         with self.db.change("agent", "search", f"Searched {connector.name} for {query.description}: {note}",
                             person_id=person.id, source=connector.name) as c:
             c.conn.execute(
-                "INSERT INTO search (person_id, source, key, description, results, searched_at) VALUES (?,?,?,?,?,?) "
-                "ON CONFLICT (person_id, source, key) DO UPDATE SET results = excluded.results, "
+                "INSERT INTO search (person_id, source, key, description, results, searched_at, more) "
+                "VALUES (?,?,?,?,?,?,?) "
+                "ON CONFLICT (person_id, source, key) DO UPDATE SET results = excluded.results, more = excluded.more, "
                 "searched_at = excluded.searched_at, barren = search.barren + 1",
                 (person.id, connector.id, query.key, query.description, len(leads),
-                 self.clock().isoformat(timespec="seconds")))
+                 self.clock().isoformat(timespec="seconds"), query.more))
             search_id = self.db.value("SELECT id FROM search WHERE person_id = ? AND source = ? AND key = ?",
                                       person.id, connector.id, query.key)
             # A source that offers no way to read its items leaves them for the user to open.

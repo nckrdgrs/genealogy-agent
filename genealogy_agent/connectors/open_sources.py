@@ -82,10 +82,13 @@ class Newspapers(Connector):
                   "start_date": f"{p['from']}-01-01", "end_date": f"{p['to']}-12-31", "at": "results,pagination"}
         if p["state"]:
             params["location_state"] = p["state"]
+        if query.page > 1:
+            params["sp"] = query.page
         data = self.http.json(self.website, params)
         results = data.get("results") if isinstance(data, dict) else None
         if not isinstance(results, list):
             raise SourceError(f"{self.name} did not send usable data. It may be down.")
+        query.more = len(results) >= 10
         leads = []
         for item in results:
             url = _first(item.get("id")) or _first(item.get("url"))
@@ -182,7 +185,9 @@ class WikiTree(Connector):
                        "dateSpread": spread})]
 
     def search(self, query: Query) -> list[Lead]:
-        data = self._call(action="searchPerson", fields=self.FIELDS, limit=10, **query.params)
+        later = {"start": 10 * (query.page - 1)} if query.page > 1 else {}
+        data = self._call(action="searchPerson", fields=self.FIELDS, limit=10, **query.params, **later)
+        query.more = len(data.get("matches") or []) >= 10
         leads = []
         for m in data.get("matches") or []:
             if not m.get("Name") or not m.get("FirstName") or str(m.get("IsLiving")) == "1":
@@ -279,10 +284,12 @@ class InternetArchive(Connector):
 
     def search(self, query: Query) -> list[Lead]:
         data = self.http.json(f"{self.website}advancedsearch.php", {
-            "q": query.params["q"], "fl[]": ["identifier", "title", "date"], "rows": 8, "page": 1, "output": "json"})
+            "q": query.params["q"], "fl[]": ["identifier", "title", "date"], "rows": 8, "page": query.page,
+            "output": "json"})
         docs = (data.get("response") or {}).get("docs") if isinstance(data, dict) else None
         if docs is None:
             raise SourceError(f"{self.name} did not send usable data. It may be down.")
+        query.more = len(docs) >= 8
         return [Lead(d["identifier"], _first(d.get("title")) or d["identifier"],
                      f"{self.website}details/{d['identifier']}", _first(d.get("date"))[:4],
                      {"names": query.params.get("names", [])})
@@ -334,7 +341,8 @@ class NationalArchives(Connector):
                 for f in search_forms(wanted.given, wanted.surname)[:2]] if words else []
 
     def search(self, query: Query) -> list[Lead]:
-        body = self.http.get(f"{self.website}api/v2/records/search", {"q": query.params["q"], "limit": 10},
+        later = {"page": query.page} if query.page > 1 else {}
+        body = self.http.get(f"{self.website}api/v2/records/search", {"q": query.params["q"], "limit": 10, **later},
                              {"x-api-key": self.secrets.get("api_key", ""), "Content-Type": "application/json"})
         if body.lstrip()[:1] == b"<":  # without a valid key the catalog answers with its web page
             raise SourceError(f"{self.name} did not accept the key, or is down.")
@@ -342,6 +350,7 @@ class NationalArchives(Connector):
             hits = json.loads(body)["body"]["hits"]["hits"]
         except (KeyError, TypeError, ValueError) as exc:
             raise SourceError(f"{self.name} did not send usable data.") from exc
+        query.more = len(hits) >= 10
         leads = []
         want = tuple(query.params.get("names") or ("", ""))
         for h in hits:
