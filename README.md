@@ -23,6 +23,8 @@ Open <http://localhost:8080>, choose a password, then:
 4. **Press "Test judging"** on the model that will judge. It rules on ten made-up cases, some of them strangers with the right name. Do not let a model judge if it justifies one of those.
 5. **Add records** you already have, in the browser or by dropping files into the `inbox` folder. Certificates, family Bible pages and obituaries are the best start.
 
+**Finding your way.** Home lists what is waiting for you as plain questions, beside a chart of the ancestors found so far. In the menu, the first group is your family and its records, **Review** holds what needs your decision, and **Agent** shows and sets up the research. The foot of the menu says what the agent is doing on every screen, with a button to pause it.
+
 The agent then works by itself. The action log has its own page. It shows every step and request as it happens, marked running, success or failed. Above them, a Queued section lists the searches and leads still waiting, soonest first. You can filter the page by step, person or words.
 
 A model that already knows the Kennedys can give right answers without reading anything. Use the sample to learn the app, and the two tests or your own records to judge a model.

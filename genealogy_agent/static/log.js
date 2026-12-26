@@ -1,6 +1,6 @@
 // The live action log: what is queued, then each step the agent takes, with the requests it sent beneath it. New steps arrive by themselves,
 // and only what changed is redrawn, so opened steps, selected text and the place on the page stay as they are.
-import { api, field, h, plural, toast } from "./core.js";
+import { api, field, h, heading as title, linked, plural, toast } from "./core.js";
 
 const WORD = { running: "Running", success: "Success", failed: "Failed" };
 const PAGE = 60;
@@ -26,7 +26,7 @@ function plain(text) {
 
 const status = (a) => h("span", { class: `status ${a.status}` }, WORD[a.status]);
 const time = (a) => {
-  const el = h("span", { class: "soft log-time" }, `${clock(a.started_at)} · `);
+  const el = h("span", { class: "soft log-time" }, `${clock(a.started_at)}, `);
   const length = h("span", {}, took(a));
   if (a.status === "running") { length.dataset.since = a.started_at; }
   el.append(length);
@@ -159,7 +159,7 @@ export async function log() {
     const text = page.paused ? "The agent is paused." : page.activity;
     if (now.dataset.text === text + page.blockers) return;
     now.dataset.text = text + page.blockers;
-    now.replaceChildren(h("p", {}, h("strong", {}, "Now: "), text), ...page.blockers.map((b) => h("p", { class: "note" }, b)));
+    now.replaceChildren(h("p", {}, h("strong", {}, "Now: "), text), ...page.blockers.map((b) => h("p", { class: "note" }, linked(b))));
   }
 
   // Asks for the newest steps. What the answer covers replaces what was known, and older pages stay.
@@ -201,7 +201,7 @@ export async function log() {
   await Promise.all([refresh(), queue.refresh()]);
   setTimeout(poll, 1500);
   let typing;
-  return [h("h1", {}, "Action log"), now,
+  return [title("Action log", { about: now }),
     h("div", { class: "log-tools" }, chips, h("div", { class: "fields" },
       field("Step", "phase", { value: wanted.phase, options: [["", "Every step"], ...choices.phases.map((p) => [p, p])], onchange: (e) => change({ phase: e.target.value }) }),
       field("Person", "person_id", { value: wanted.person_id, options: [["0", "Everyone"], ...choices.people.map((p) => [p.id, p.name])], onchange: (e) => change({ person_id: e.target.value }) }),
@@ -211,21 +211,31 @@ export async function log() {
       } }))), queue.el, list, older];
 }
 
-// One line at the foot of the other screens, which leads to the log.
-export function logBar() {
-  const now = h("span", { class: "log-now" }, "No actions yet");
-  const box = h("a", { class: "log-bar", href: "#/log" }, now, h("span", { class: "log-open" }, "Action log"));
-  let seen = false;
+// What the agent is doing, at the foot of the menu on every screen, with the switch that pauses it.
+export function agentStatus() {
+  const word = h("strong", {}, "Connecting"), text = h("span", { class: "agent-now" });
+  let paused = false, seen = false;
+  const button = h("button", { type: "button", class: "small-button hide", onclick: async () => {
+    button.disabled = true;
+    try { await api("agent", { method: "POST", json: { paused: !paused } }); await refresh(); } catch (error) { toast(error.message); }
+    button.disabled = false;
+  } });
+  const box = h("section", { class: "agent", "aria-label": "Agent" }, h("div", { class: "row between nowrap" }, word, button), h("a", { href: "#/log", title: "Open the action log" }, text));
+  const refresh = async () => {
+    const page = await api("actions?limit=1");
+    paused = page.paused;
+    const stuck = !paused && page.blockers.length;
+    box.dataset.state = paused ? "paused" : stuck ? "stuck" : "working";
+    word.textContent = paused ? "Paused" : stuck ? "Needs attention" : "Working";
+    text.textContent = paused ? "No research until you resume it." : page.activity;
+    button.textContent = paused ? "Resume" : "Pause";
+    button.classList.toggle("main", paused);
+    button.classList.remove("hide");
+  };
   const poll = async () => {
     if (box.isConnected) seen = true; else if (seen) return;
-    if (!document.hidden && !box.classList.contains("hide")) {
-      try {
-        const { steps } = await api("actions?limit=5");
-        const a = steps.find((x) => x.status === "running") || steps[0];
-        if (a) now.replaceChildren(status(a), ` ${a.phase}: ${plain(a.label)}`);
-      } catch { /* the next try may work */ }
-    }
-    setTimeout(poll, 2000);
+    if (!document.hidden) try { await refresh(); } catch { word.textContent = "Not answering"; box.dataset.state = "stuck"; }
+    setTimeout(poll, 3000);
   };
   poll();
   return box;

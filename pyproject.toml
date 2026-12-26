@@ -33,7 +33,7 @@ version = { attr = "genealogy_agent.__version__" }
 include = ["genealogy_agent*"]
 
 [tool.setuptools.package-data]
-genealogy_agent = ["static/*", "samples/*"]
+genealogy_agent = ["static/*", "static/fonts/*", "samples/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

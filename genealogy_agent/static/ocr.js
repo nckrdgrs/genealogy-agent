@@ -21,7 +21,7 @@ export function ocrSection(s, first) {
   };
   const report = () => status.replaceChildren(...[
     words() && h("p", { class: now.state === "error" ? "error" : "soft" }, words()),
-    now.state === "downloading" && h("progress", { class: "bar", max: now.total, value: now.done, "aria-label": "Download" }),
+    now.state === "downloading" && h("progress", { max: now.total, value: now.done, "aria-label": "Download" }),
     now.state === "error" && act("Try again", () => send({})),
   ].filter(Boolean));
   const watch = () => {
@@ -69,7 +69,7 @@ export function ocrSection(s, first) {
     watch();
   };
   draw();
-  return h("section", { class: "card" }, h("h2", {}, "OCR"),
+  return h("section", {}, h("h2", {}, "OCR"),
     h("p", {}, "A second reader for scans and photos. An OCR model copies the text by itself, and the app points out where it differs from the deposition."),
     h("p", { class: "soft" }, "Without a graphics card a census page can take a quarter of an hour or more. Research carries on meanwhile. A model on your own endpoint, such as Ollama, can use your graphics card."), body);
 }
@@ -82,7 +82,7 @@ export function ocrReading(d, r) {
     window.dispatchEvent(new Event("redraw"));
   });
   if (r.ocr_error) return h("p", { class: "note gap" }, `OCR could not read this: ${r.ocr_error} `, again);
-  return h("details", { class: "card gap" }, h("summary", {}, `What OCR read, by ${r.ocr_by}`),
+  return h("details", { class: "gap" }, h("summary", {}, `What OCR read, by ${r.ocr_by}`),
     h("p", { class: "soft gap" }, "OCR makes mistakes too, so a difference means one of the two is wrong. The scan decides."),
     r.ocr_text ? h("pre", { class: "ocr-text" }, r.ocr_text) : h("p", {}, "It found no text."), again);
 }

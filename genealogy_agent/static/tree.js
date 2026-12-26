@@ -1,29 +1,14 @@
 // The family tree: a canvas to drag and zoom, a toolbar down its left side, and a panel for whoever is selected.
 import { api, h, plural } from "./core.js";
+import { icon } from "./icons.js";
 import { FAN, fan } from "./tree-fan.js";
 import { branches, graph, H, horizontal, kinship, maiden, shown, vertical, W } from "./tree-graph.js";
 import { adding, editing, finding, profile } from "./tree-person.js";
 
 const LAYOUTS = [["vertical", "Vertical", "Everyone, with ancestors above and descendants below"], ["horizontal", "Horizontal", "Ancestors only, from left to right"], ["fan", "Fan", "Seven generations of ancestors"]];
-const ICONS = {
-  vertical: "M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4M6 16v-4h12v4", horizontal: "M3 9h5v6H3zM16 3h5v6h-5zM16 15h5v6h-5zM8 12h4M16 6h-4v12h4",
-  fan: "M2 18a10 10 0 0 1 20 0zM8 18a4 4 0 0 1 8 0M12 14V8M9 15 5 11M15 15l4-4", home: "M3 11l9-8 9 8M6 9v11h12V9", find: "M10 4a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM15 15l6 6",
-  in: "M12 5v14M5 12h14", out: "M5 12h14", fit: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5", key: "M12 11v6M12 7.5v.5M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z",
-  person: "M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 21c0-5 4-7 8-7s8 2 8 7", up: "M6 15l6-6 6 6", down: "M6 9l6 6 6-6", left: "M15 6l-6 6 6 6", right: "M9 6l6 6-6 6",
-};
 const STATE = { unresolved: "Cold case", waiting: "Waiting for you", searching: "Under investigation", review: "Claim to rule on" };
 const opened = new Map(); // branches opened or closed by hand, kept while the app is open
 const kept = { key: "", at: null, select: null }; // so a change to the family leaves the tree where it was
-
-function icon(name) {
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("aria-hidden", "true");
-  svg.setAttribute("class", "icon");
-  path.setAttribute("d", ICONS[name]);
-  svg.append(path);
-  return svg;
-}
 
 export async function drawTree(tid, personId) {
   const data = await api(`tree/${tid}${personId ? `?person_id=${personId}` : ""}`);
@@ -89,7 +74,7 @@ export async function drawTree(tid, personId) {
     const says = [shown(p), maiden(p), p.life, claim && "claimed, waiting for you", look === "justified" && "justified", tie].filter(Boolean).join(", ");
     return h("div", { class: `node ${look} ${typeof key === "string" ? "relative" : ""} ${chosen === id ? "chosen" : ""}` },
       h("button", { type: "button", class: "node-main", title: says, "aria-label": says, onclick: () => choose(id) }, h("span", { class: "face" }, icon("person")),
-        h("span", { class: "node-words" }, h("span", { class: "node-name" }, shown(p)), maiden(p) && h("span", { class: "node-maiden" }, maiden(p)), h("span", { class: "node-life" }, [p.life, claim ? "Claimed" : tie].filter(Boolean).join(" · ")))));
+        h("span", { class: "node-words" }, h("span", { class: "node-name" }, shown(p)), maiden(p) && h("span", { class: "node-maiden" }, maiden(p)), h("span", { class: "node-life" }, [p.life, claim ? "Claimed" : tie].filter(Boolean).join(", ")))));
   }
 
   // A place for someone not known yet. The agent may already be on it, so the case is one step away.

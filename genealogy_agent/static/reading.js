@@ -96,5 +96,5 @@ export function readingForm(reading, { submit, label, transcription = true, extr
     h("button", { type: "button", onclick: () => { addPerson(); sync(); } }, "Add a person"),
     h("h3", {}, "How they are related"), links,
     act("Add a relationship", () => { const n = names(); addLink(n[1]?.[0] || n[0]?.[0], "parent_of", n[0]?.[0]); }),
-    h("div", { class: "row" }, h("button", { type: "submit", class: "main" }, label)));
+    h("div", { class: "row form-end" }, h("button", { type: "submit", class: "main" }, label)));
 }

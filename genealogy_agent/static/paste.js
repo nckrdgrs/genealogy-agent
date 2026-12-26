@@ -1,5 +1,5 @@
 // Bringing in a record from another site: paste its link or the copied page, or send it with the bookmark button.
-import { act, api, field, form, h, outside, toast } from "./core.js";
+import { act, api, field, form, h, heading, outside, toast } from "./core.js";
 import { readingForm } from "./reading.js";
 
 const LONGEST = 60000; // characters the button sends, so the address stays within what browsers accept
@@ -15,7 +15,7 @@ function button() {
   return "javascript:" + encodeURIComponent(code);
 }
 
-const setup = () => h("details", { class: "card" }, h("summary", {}, "Set up a one-click button"),
+const setup = () => h("details", { class: "block" }, h("summary", {}, "Set up a one-click button"),
   h("p", { class: "gap" }, "Drag this to your browser's bookmarks bar. Then press it on any record page, and the record opens here, filled in."),
   h("p", {}, h("a", { class: "button", href: button(), onclick: (e) => { e.preventDefault(); toast("Drag this to your bookmarks bar instead."); } }, "Send to Genealogy agent")),
   h("p", { class: "soft small" }, "No bookmarks bar? Add any bookmark, then replace its address with this:"),
@@ -37,7 +37,7 @@ function review(d, { person, request, file }) {
     || mine.find((s) => String(s.id) === last && (s.fits || !mine.some((x) => x.fits)))
     || mine.find((s) => s.fits && s.source_name === d.source);
   return [h("p", { class: "note" }, "Check this against the record before you save it. Nothing has been saved yet, and no model was used."),
-    h("section", { class: "card" }, readingForm(d.reading, { label: "Save record", submit: async (reading, v) => {
+    h("section", {}, readingForm(d.reading, { label: "Save record", submit: async (reading, v) => {
       const search = d.searches.find((s) => String(s.id) === v.search);
       const record = { title: v.title, source: v.source, url: v.url, reading,
         request_id: search?.id ?? null, person_id: person?.person_id ?? search?.person_id ?? null };
@@ -72,7 +72,7 @@ export async function paste(kind = "", id = "") {
     if (!file) return;
     try { show(await api("artifacts/printed", { method: "POST", form: upload(file) }), file); } catch (error) { toast(error.message); }
   };
-  const el = form({ class: "card stack" }, async () => {
+  const el = form({ class: "sheet stack" }, async () => {
     const area = el.elements.text, text = area.value.trim();
     if (!/^https?:\/\/\S+$/.test(text)) {
       show(await api("artifacts/pasted", { method: "POST", json: { text, url: link, source: link ? "" : site } }));
@@ -102,8 +102,7 @@ export async function paste(kind = "", id = "") {
     e.preventDefault();
     pdf(e.dataTransfer.files[0]);
   });
-  return [h("p", {}, person ? h("a", { href: `#/leads/person/${person.person_id}` }, `Back to leads for ${person.name}`) : h("a", { href: "#/artifacts" }, "Back to artifacts")),
-    h("h1", {}, person ? `Paste a record for ${person.name}` : "Paste a link or record"),
+  return [heading(person ? `Paste a record for ${person.name}` : "Paste a link or record", { back: person ? [`#/leads/person/${person.person_id}`, `Leads for ${person.name}`] : ["#/artifacts", "Artifacts"] }),
     h("p", {}, "Paste a link to a record, paste the record's whole page, or drop in a PDF you printed the page to. The app fills in the form for you to check. FamilySearch and other sites that need a sign-in work with the copied page, the PDF or the one-click button, not the link."),
     h("div", { class: "steps" }, el, out, setup())];
 }
@@ -123,5 +122,5 @@ export async function bring(sent = "") {
     if (error.status === 401) throw error;
     return [h("h1", {}, "No record on that page"), h("p", { class: "error" }, error.message), h("p", {}, h("a", { href: "#/artifacts/paste" }, "Paste it instead"))];
   }
-  return [h("p", {}, h("a", { href: "#/artifacts" }, "Back to artifacts")), h("h1", {}, "Check this record"), h("div", { class: "steps" }, review(d, {}))];
+  return [heading("Check this record", { back: ["#/artifacts", "Artifacts"] }), h("div", { class: "steps" }, review(d, {}))];
 }

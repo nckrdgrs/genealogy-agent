@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import shutil
 from collections.abc import Iterator
 from pathlib import Path
@@ -363,3 +364,24 @@ def test_the_action_log_can_be_filtered_and_paged(inside: TestClient) -> None:
     choices = inside.get("/api/actions/choices").json()
     assert choices["phases"] == ["Discovery", "Request", "Ruling"]
     assert choices["people"][0]["name"] == "Thomas Hawthorne"
+
+
+def test_home_charts_every_place_in_the_ancestry(inside: TestClient) -> None:
+    assert inside.get("/api/home").json()["chart"] == []  # before there is a tree
+    start(inside)
+    thomas = inside.get("/api/people").json()["people"][0]
+    made = inside.post(f"/api/person/{thomas['id']}/parent",
+                       json={"role": "father", "given": "Nathaniel", "surname": "Hawthorne"})
+    assert made.status_code == 200, made.text
+    home = inside.get("/api/home").json()
+    me, father, mother = home["chart"][:3]
+    assert [x["number"] for x in home["chart"]] == list(range(1, home["total"] + 2))
+    assert me["name"] == "Thomas Hawthorne" and me["personId"] == thomas["personId"]
+    assert father["name"] == "Nathaniel Hawthorne" and not father["claimed"]
+    assert mother["state"] == "missing" and mother["child_id"] == thomas["id"] and not mother["personId"]
+
+
+def test_the_page_can_load_its_own_fonts(client: TestClient) -> None:
+    css = client.get("/style.css").text
+    fonts = re.findall(r"url\((fonts/[^)]+)\)", css)
+    assert fonts and all(client.get("/" + f).status_code == 200 for f in fonts)
