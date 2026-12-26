@@ -10,7 +10,7 @@ services:
     volumes:
       - ./data:/data          # your tree, records, settings and backups. Keep it on a local disk.
       - ./secrets:/secrets    # the key that encrypts your saved logins. Back it up apart from ./data.
-      - ./inbox:/inbox:ro     # drop scans and PDFs here and the app adds them. It never changes this folder.
+      - ./inbox:/inbox        # drop scans and PDFs here and the app moves them into its own storage
       - models:/models        # OCR models, downloaded only if you turn OCR on
     environment:
       # Defaults live in the program. Anything set in .env arrives here and wins over both the default and whatever was

@@ -28,17 +28,15 @@ export async function artifacts(view = "all", id, which) {
     })) : h("p", { class: "soft" }, show === "all" ? "No artifacts yet. Certificates, Bible pages, letters and census pages are the best place to start." : "None.")];
 }
 
-// What became of the files in the inbox folder. Problems are always in sight; the rest unfolds.
+// The files still in the inbox folder, and why. Those that were added have left it and are in the list of artifacts.
+const LEFT = { problem: ["Not added", "bad"], stuck: ["Added, not removed", "warn"], deleted: ["Deleted here", ""] };
 function inbox(files) {
-  const problems = files.filter((f) => f.state === "problem"), waiting = files.filter((f) => f.state === "waiting");
-  const added = files.filter((f) => f.state === "added");
-  if (!files.length) return h("p", { class: "soft small" }, "You can also drop files into the inbox folder. They are added here by themselves.");
-  return h("section", { class: "block" }, h("h2", {}, "Inbox folder"),
-    problems.length ? h("ul", { class: "list" }, problems.map((f) => h("li", {}, h("span", { class: "tag bad" }, "Not added"), " ", f.name, h("div", { class: "soft small" }, f.problem)))) : null,
-    waiting.length ? h("p", { class: "soft" }, `${plural(waiting.length, "file")} arriving.`) : null,
-    added.length ? h("details", {}, h("summary", {}, `${plural(added.length, "file")} added`), h("ul", { class: "list" }, added.map((f) => h("li", { class: "row between" },
-      f.status === "deleted" ? h("span", {}, f.name) : h("a", { href: `#/artifacts/item/${f.artifact_id}` }, f.name),
-      f.status === "deleted" ? h("span", { class: "tag" }, "No longer in the app") : h("span", { class: `tag ${DOC[f.status][1]}` }, DOC[f.status][0]))))) : null);
+  const waiting = files.filter((f) => f.state === "waiting").length, left = files.filter((f) => LEFT[f.state]);
+  if (!files.length) return h("p", { class: "soft small" }, "You can also drop files into the inbox folder. They are moved here by themselves.");
+  return h("section", { class: "block" }, h("h2", {}, "Still in the inbox folder"),
+    waiting ? h("p", { class: "soft" }, `${plural(waiting, "file")} arriving.`) : null,
+    left.length ? h("ul", { class: "list" }, left.map((f) => h("li", {}, h("span", { class: `tag ${LEFT[f.state][1]}` }, LEFT[f.state][0]), " ",
+      f.state === "stuck" ? h("a", { href: `#/artifacts/item/${f.artifact_id}` }, f.name) : f.name, h("div", { class: "soft small" }, f.problem)))) : null);
 }
 
 async function artifact(id) {

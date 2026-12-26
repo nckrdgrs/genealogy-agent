@@ -1,7 +1,8 @@
-"""Bringing in the files dropped into the inbox folder.
+"""Moving the files dropped into the inbox folder into the library.
 
 It runs beside the research, so a file is stored within seconds even while the agent is paused, resting or busy with
-a slow model. The folder itself is only ever read.
+a slow model. A file may be the only copy there is, so it leaves the inbox only once the stored one has been read back
+and found to be the same. Whatever could not be stored stays where it is.
 """
 
 from __future__ import annotations
@@ -26,18 +27,19 @@ from .printed import Printed, read_print
 from .reading import save
 
 EVERY = 5.0  # seconds between looks. Folders shared into Docker do not reliably announce new files.
-RETRY = 60.0  # seconds before trying a file again that could not be opened or stored
-LITTER = {"thumbs.db", "desktop.ini"}
+RETRY = 60.0  # seconds before trying a file again that could not be opened, stored or removed
+SETTLED = 60.0  # seconds a folder must stay empty before it is removed, as more may be on its way into it
+LITTER = {".ds_store", "thumbs.db", "desktop.ini"}
 UNFINISHED = (".part", ".partial", ".crdownload", ".download", ".tmp")
 log = logging.getLogger(__name__)
 
 
 @dataclass
 class Dropped:
-    """A file in the inbox and what became of it."""
+    """A file still in the inbox, and why."""
 
     name: str
-    state: str  # waiting, added or problem
+    state: str  # waiting, problem (not added), stuck (added but not removed) or deleted (its artifact was)
     problem: str = ""
     artifact_id: int | None = None
 
@@ -54,6 +56,16 @@ def _reason(exc: Exception) -> str:
     return f"It could not be read ({type(exc).__name__})."
 
 
+def _digest(path: Path) -> str:
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def _stamp(path: Path) -> tuple[int, int]:
+    stat = path.stat()
+    return stat.st_size, stat.st_mtime_ns
+
+
 class Inbox:
     def __init__(self, db: Database, library: Library, registry: Registry, actions: ActionLog, folder: Path | None,
                  added: Callable[[], None] = lambda: None) -> None:
@@ -62,6 +74,7 @@ class Inbox:
         self.files: list[Dropped] = []  # as of the last look
         self._sizes: dict[str, tuple[int, int]] = {}
         self._again: dict[str, float] = {}  # when to try a file again
+        self._emptied: set[Path] = set()  # folders that files were moved out of
         self._closing = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -94,9 +107,11 @@ class Inbox:
                 found.append(self._trouble(name, trouble))
                 continue
             file, fresh = self._file(path, name)
-            found.append(file)
+            if file:
+                found.append(file)
             new += fresh
         self.files = found
+        self._tidy()
         if new:
             self.added()
         return new
@@ -116,8 +131,8 @@ class Inbox:
                       and x.lower() not in LITTER and not x.lower().endswith(UNFINISHED)]
         return sorted(found, key=lambda x: x[0])
 
-    def _file(self, path: Path, name: str) -> tuple[Dropped, bool]:
-        """What became of a file, and whether it was brought in just now."""
+    def _file(self, path: Path, name: str) -> tuple[Dropped | None, bool]:
+        """Why a file is still here, or nothing once it has moved, and whether it was brought in just now."""
         if path.is_symlink():
             return Dropped(name, "problem", "It is a link to another place. Put the file itself here."), False
         try:
@@ -132,14 +147,75 @@ class Inbox:
             seen = self._from_before(path, seen, stamp)
             self.db.set(f"inbox:{name}", seen)
         if seen and seen["stamp"] == list(stamp):
+            if not seen["problem"]:
+                return self._move_out(path, name, stamp, seen["artifact"], told=True), False
             if not seen["again"] or time.monotonic() < self._again.get(name, 0):
-                return self._told(name, seen), False
+                return Dropped(name, "problem", seen["problem"]), False
         elif self._sizes.get(name) != stamp:  # still being copied; look again next time round
             self._sizes[name] = stamp
             return Dropped(name, "waiting"), False
         now = self._bring_in(path, name, seen["problem"] if seen else "")
         self.db.set(f"inbox:{name}", {"stamp": stamp, **now})
-        return self._told(name, now), now["artifact"] is not None
+        if now["problem"]:
+            return Dropped(name, "problem", now["problem"]), False
+        return self._move_out(path, name, stamp, now["artifact"]), True
+
+    def _move_out(self, path: Path, name: str, stamp: tuple[int, int], artifact: int | None,
+                  told: bool = False) -> Dropped | None:
+        """Remove a file that was added, if the library holds the very same bytes."""
+        doc = self.db.one("SELECT sha256, file FROM artifact WHERE id = ?", artifact)
+        if not doc:
+            return Dropped(name, "deleted", "You deleted its artifact, so it is not added again. Delete this file too, "
+                                            "or rename it to add it once more.", artifact)
+        before = next((x for x in self.files if x.name == name and x.state == "stuck"), None)
+        if before and time.monotonic() < self._again.get(name, 0):
+            return before
+        problem = ""
+        if not os.access(path.parent, os.W_OK):
+            problem = ("It was added, but the app is not allowed to remove files from this folder. Check that the "
+                       "inbox line in compose.yaml does not end in :ro, and that the folder can be written to.")
+        else:
+            try:
+                if _digest(self.library.folder / doc["file"]) != doc["sha256"]:
+                    problem = "It was added, but the stored copy is damaged, so this one was left in place."
+                elif _digest(path) != doc["sha256"] or _stamp(path) != stamp:
+                    return Dropped(name, "waiting")  # it changed just now, and the next look adds the new version
+                else:
+                    path.unlink()
+            except OSError as exc:
+                problem = ("It was added, but the stored copy could not be compared or this one not removed "
+                           f"({exc.strerror or type(exc).__name__}).")
+        if problem:
+            self._again[name] = time.monotonic() + RETRY
+            if not before or before.problem != problem:
+                self.db.log("app", "error", f"{name} is still in the inbox. {problem}", artifact_id=artifact)
+            return Dropped(name, "stuck", problem, artifact)
+        self._emptied.add(path.parent)
+        self._sizes.pop(name, None)
+        with self.db.tx() as conn:  # so that the same file can be dropped in again
+            conn.execute("DELETE FROM kv WHERE key = ?", (f"inbox:{name}",))
+        if told:
+            self.db.log("app", "artifact", f"Removed {name} from the inbox, because the app holds the same file",
+                        artifact_id=artifact)
+        return None
+
+    def _tidy(self) -> None:
+        """Remove the subfolders that files were moved out of, once nothing is left in them."""
+        for folder in sorted(self._emptied, reverse=True):  # the deepest first
+            try:
+                if folder == self.folder or not folder.exists():
+                    self._emptied.discard(folder)
+                    continue
+                inside = list(folder.iterdir())
+                if any(x.name.lower() not in LITTER for x in inside) or time.time() - folder.stat().st_mtime < SETTLED:
+                    continue
+                for x in inside:
+                    x.unlink()
+                folder.rmdir()
+                self._emptied.discard(folder)
+                self._emptied.add(folder.parent)
+            except OSError:  # an empty folder does no harm
+                self._emptied.discard(folder)
 
     def _bring_in(self, path: Path, name: str, before: str) -> dict[str, Any]:
         try:
@@ -164,7 +240,7 @@ class Inbox:
         with self.db.change("app", "artifact", f"Added {name} from the inbox", source="Inbox") as c:
             doc_id, fresh = self.library.add(
                 c, data, draft.title if draft else path.stem, source=draft.source if draft else "Inbox", url=url,
-                ai_allowed=not barred, original_name=path.name)
+                ai_allowed=not barred, original_name=name)
             c.conn.execute("UPDATE event SET artifact_id = ?, message = ? WHERE id = ?", (
                 doc_id, f"Added {name} from the inbox" if fresh else f"{name} in the inbox was already here",
                 c.event_id))
@@ -219,11 +295,9 @@ class Inbox:
         problem, artifact = self._failed_before(path.name), None
         if not problem and seen == list(stamp):
             try:
-                with path.open("rb") as file:
-                    digest = hashlib.file_digest(file, "sha256").hexdigest()
-                artifact = self.db.value("SELECT id FROM artifact WHERE sha256 = ?", digest)
-            except OSError:
-                pass  # it was added once, so all that is missing is the way to its artifact
+                artifact = self.db.value("SELECT id FROM artifact WHERE sha256 = ?", _digest(path))
+            except OSError as exc:
+                problem = _reason(exc)
         return {"stamp": seen, "artifact": artifact, "problem": problem, "again": bool(problem)}
 
     def _failed_before(self, file_name: str) -> str:
@@ -231,7 +305,3 @@ class Inbox:
         message = self.db.value("SELECT message FROM event WHERE kind = 'error' AND substr(message, 1, ?) = ? "
                                 "ORDER BY id DESC", len(start), start)
         return message.removeprefix(start) if message else ""
-
-    @staticmethod
-    def _told(name: str, seen: dict[str, Any]) -> Dropped:
-        return Dropped(name, "problem" if seen["problem"] else "added", seen["problem"], seen["artifact"])

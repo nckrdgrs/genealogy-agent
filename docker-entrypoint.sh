@@ -10,6 +10,10 @@ if [ "$(id -u)" = "0" ]; then
       chown -R "$uid:$gid" "$folder" || echo "Could not change the owner of $folder" >&2
     fi
   done
+  # Files are moved out of the inbox, which Docker creates as root when it is missing. Any other owner is left alone.
+  if [ -d /inbox ] && [ "$(stat -c %u /inbox)" = "0" ]; then
+    chown "$uid:$gid" /inbox || echo "Could not change the owner of /inbox" >&2
+  fi
   exec setpriv --reuid="$uid" --regid="$gid" --clear-groups "$@"
 fi
 exec "$@"

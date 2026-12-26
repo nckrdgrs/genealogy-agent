@@ -475,9 +475,9 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                             "to a local disk.")
         if problem := db.get("backup_problem", ""):
             warnings.append(problem)
-        if stuck := sum(x.state == "problem" for x in s.inbox.files):
-            warnings.append(f"{stuck} {'item' if stuck == 1 else 'items'} in the inbox could not be added. "
-                            "The Artifacts page says why.")
+        if stuck := sum(x.state in ("problem", "stuck") for x in s.inbox.files):
+            warnings.append(f"{stuck} {'item' if stuck == 1 else 'items'} in the inbox could not be moved into the "
+                            "app. The Artifacts page says why.")
         if not config.reading_endpoint:
             warnings.append("No model takes depositions, so artifacts cannot be deposed. Choose one in Settings.")
         return {
@@ -1090,10 +1090,8 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
 
     @app.get("/api/inbox", dependencies=private)
     def inbox_files() -> list[dict[str, Any]]:
-        """What became of each file now in the inbox folder. An artifact deleted since then is marked so."""
-        kept = {r["id"]: r["status"] for r in db.all("SELECT id, status FROM artifact")}
-        return [{"name": x.name, "state": x.state, "problem": x.problem, "artifact_id": x.artifact_id,
-                 "status": kept.get(x.artifact_id, "deleted") if x.state == "added" else ""} for x in s.inbox.files]
+        """The files still in the inbox folder, and why. One that was added is moved out, so it is not among them."""
+        return [vars(x) for x in s.inbox.files]
 
     @app.post("/api/artifacts", dependencies=private)
     def upload(files: Annotated[list[UploadFile], File()], source: Annotated[str, Form()] = "Uploaded by you",
