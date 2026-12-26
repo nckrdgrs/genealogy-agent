@@ -32,6 +32,7 @@ from . import (
     advice,
     asking,
     conflicts,
+    corrections,
     costs,
     deductions,
     digest,
@@ -1394,6 +1395,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                     raise HTTPException(409, "This was deposed in several parts meanwhile. Check them on its own page.")
                 if have:
                     proposals.withdraw_reading(db, c, have[0])
+                    corrections.note(c.conn, have[0], r)
                     save(c.conn, did, r, "", checked=True, reading_id=have[0])
                 else:
                     save(c.conn, did, r, "you", pages=(1, d["pages"]), checked=True)
@@ -1644,6 +1646,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         with db.change("you", "check", f"Checked the deposition of {d['title']}", artifact_id=did) as c:
             if rid:
                 proposals.withdraw_reading(db, c, rid)
+                corrections.note(c.conn, rid, body)
                 save(c.conn, did, body, "", checked=True, reading_id=rid)
             else:  # typed in from the image, for a record no model may see
                 save(c.conn, did, body, "you", pages=(1, d["pages"]), checked=True)
@@ -1945,6 +1948,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     def results() -> dict[str, Any]:
         """How well the agent does its work."""
         return {"digests": digest.recent(db), "benchmark": s.benchmark.status(), "track": track.summary(db),
+                "reader": corrections.count(db),
                 "costs": costs.summary(db, {c.id: c.name for c in s.registry.connectors.values()})}
 
     @app.post("/api/benchmark/{family}", dependencies=private)

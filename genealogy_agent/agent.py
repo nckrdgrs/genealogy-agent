@@ -17,7 +17,21 @@ from typing import Any
 from urllib.parse import quote, quote_plus
 from zoneinfo import ZoneInfo
 
-from . import advice, court, coverage, digest, leads, look, proposals, questions, siblings, skim, spellings, strategy
+from . import (
+    advice,
+    corrections,
+    court,
+    coverage,
+    digest,
+    leads,
+    look,
+    proposals,
+    questions,
+    siblings,
+    skim,
+    spellings,
+    strategy,
+)
 from .actions import ActionLog
 from .artifacts import PAGES_PER_READ, ArtifactError, Library
 from .backup import Backups
@@ -31,7 +45,7 @@ from .llm import Model, ModelError, NotAvailable
 from .matching import Match, Outcome, compare
 from .names import fold, full
 from .payoff import Payoff
-from .reading import Reading, in_text, read, save
+from .reading import Reading, guess, in_text, read, save
 from .review import Review
 from .settings import SecretError, SettingsFile
 from .siblings import Sibling
@@ -499,10 +513,11 @@ class Agent:
         attempts = doc["attempts"] + 1
         self._set_doc(doc["id"], attempts=attempts)
         by = self._endpoint("read", bool(doc["mentions_living"]))
+        lessons = corrections.lessons(self.db, guess(doc["title"]))
         try:
             with self.actions.run("Deposition", f"{doc['title']}{pages}", artifact_id=doc["id"]) as action:
                 reading = self._consult(by, item, lambda: read(self.model, self.library, doc, first, last,
-                                                               problem=doc["error"], endpoint_id=by))
+                                                               problem=doc["error"], endpoint_id=by, lessons=lessons))
                 action.detail = f"{len(reading.people)} people named"
         except (Later, NotAvailable) as exc:
             self._set_doc(doc["id"], attempts=doc["attempts"])

@@ -144,7 +144,7 @@ def test_an_answer_that_does_not_fit_is_asked_for_one_page_at_a_time(world: Worl
         conn.execute("UPDATE artifact SET pages = 3 WHERE id = ?", (doc,))
     seen = []
 
-    def read(model, library, d, first, last, *, endpoint_id="", problem=""):
+    def read(model, library, d, first, last, *, endpoint_id="", problem="", lessons=""):
         seen.append((first, last))
         if last > first:
             raise ModelError("ran out of room", too_long=True)

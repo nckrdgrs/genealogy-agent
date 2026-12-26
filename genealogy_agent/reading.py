@@ -293,10 +293,11 @@ def save(conn: sqlite3.Connection, artifact_id: int, reading: Reading, reader: s
 
 
 def read(model: Model, library: Library, doc: Any, first: int, last: int, *, endpoint_id: str = "",
-         problem: str = "") -> Reading:
+         problem: str = "", lessons: str = "") -> Reading:
     """Ask the model to read some pages. Tree facts are never included, so it cannot echo them.
 
-    ``problem`` says what was wrong with its last try, so that it does not make the same mistake again.
+    ``problem`` says what was wrong with its last try, so that it does not make the same mistake again. ``lessons``
+    are the slips its earlier work was corrected for.
     """
     private = bool(doc["mentions_living"])
     if doc["mime"] == "text/plain":
@@ -307,6 +308,7 @@ def read(model: Model, library: Library, doc: Any, first: int, last: int, *, end
     else:
         prompt = instructions(guess(doc["title"]) or ("newspaper" if doc["kind"] == "newspaper" else ""))
         images = [library.page_image(doc, n) for n in range(first, last + 1)]
+        prompt += lessons  # they are about reading letters, so a typed text needs none
     if problem:
         prompt += f"\n\nAn earlier try at this record could not be used: {problem} Avoid that this time."
     data = model.ask("read", SYSTEM, prompt, images, private=private, endpoint_id=endpoint_id)
