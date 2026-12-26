@@ -59,6 +59,7 @@ The question of the parents is held to a stricter test, described next.
 | Deposed | A model reads each artifact and writes down what it says |
 | Interrogated | The agent questions the artifact against what is known: dates, places, relatives, and whether this could be someone else of the same name |
 | Testimony | What the artifact says about the parents, with the points for and against |
+| Review | When the searches run dry, a model looks at what was tried and suggests others |
 | Ruling | The judge finds the claim justified, not justified, or short of evidence, and writes the justification |
 | Next leads | The judge names up to three records that would settle the case, and the agent looks for those first |
 | Your decision | Approve, correct or deny. Your word is final, and it can be undone |
@@ -68,6 +69,10 @@ Two kinds of reasoning can justify a claim. **Deductive:** one record made at th
 **Appeals.** You can appeal a ruling from its case, with grounds if you have any. The judge hears the same testimony afresh and writes a new ruling, and the earlier one is kept in the case. Until then the earlier ruling stands. Your own approvals and denials stand whatever the judge rules. After an update that changes what the judge is asked, the Cases screen offers to appeal the older rulings on open cases together. Each appeal is one more request to your judge model. An appeal waits while no judge can hear it, such as when the spending limit is reached.
 
 When a person's own records do not name the parents, the agent also looks for the records of brothers and sisters, taken from the tree or from a record that lists the children together. A sibling's record can make a claim probable but never justified by itself, because half-siblings share only one parent. The agent does not add siblings to the tree by itself. You can, from the artifact that names them.
+
+**When a case runs dry,** the interrogation model reads what is known and every search already made, and suggests up to six more, such as another spelling of the surname or a kind of record nobody looked for. A suggestion must fit the name already known and only aims searches. It is never evidence. The case shows what the last review said. This takes one request per case, and another only when something new is known about the person.
+
+**What the agent does first.** It opens the leads that look most like the person before the rest, and leaves the other results of a search once three in a row were about strangers, until its fresh searches are done. A large pile of records waiting to be deposed does not hold up the searches.
 
 **Women are searched for under their married name first,** then under their maiden name. The married name comes from the husband in the tree, the latest one if there were several. Censuses of children at home and Dutch, Belgian and Italian registers list women by their maiden name, so only that is used there. For a search you run yourself, the maiden name is prepared once you report that the married name found nothing.
 
@@ -314,7 +319,7 @@ cp .env.example .env
 | `WITHHOLD_LIVING` | Keep people who may be living from hosted models | true |
 | `TZ`, `WORK_FROM`, `WORK_TO` | Time zone and working hours | UTC, 0, 24 |
 | `GENERATIONS` | Generations of ancestors to find | 4 |
-| `RECHECK_DAYS` | Days before an old search is repeated | 30 |
+| `RECHECK_DAYS` | Days before an old search is repeated. One that keeps finding nothing new waits twice as long each time, up to a year | 30 |
 | `OPEN_REQUESTS` | Most prepared searches waiting for you | 5 |
 | `SOURCES_ON`, `SOURCES_OFF` | Source ids, separated by commas | see `.env.example` |
 | `SOURCES_OVERRIDE` | Source ids whose usage rules are set aside | none |
@@ -332,6 +337,9 @@ The app answers only on this computer. To open it from elsewhere, put it behind 
 - **"The app cannot write to…"**: set `PUID` and `PGID` to the numbers from `id -u` and `id -g`, then run `docker compose up -d`.
 - **Forgot the password**: `docker compose exec app python -m genealogy_agent reset-password`
 - **The model cannot be reached**: inside Docker, `localhost` means the container. Use `host.docker.internal`.
+- **An endpoint refuses its key, is out of credit or does not know the model**: Home says so, and nothing is lost. The work waits and carries on once the endpoint answers. Work given to your other endpoints goes on meanwhile.
+- **One record or search keeps failing**: it is set aside and the rest carries on. The research trail says which. A search or lead is given up only if its source answers others in the meantime.
+- **Records were interrogated or judged by the rules alone**, because no model was set or the spending limit was reached: open claims are put to the model once it is available.
 - **Anything else**: `docker compose logs app`
 
 ## Work on the code

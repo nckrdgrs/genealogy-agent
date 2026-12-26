@@ -31,7 +31,7 @@ def only(world: World) -> conflicts.Conflict:
 
 
 def asked(world: World) -> list[str]:
-    return [p for _, p, _ in world.model.prompts if p.startswith("The question")]
+    return [p for job, p, _ in world.model.prompts if job == "judge" and p.startswith("The question")]
 
 
 # Advice ---------------------------------------------------------------------------------

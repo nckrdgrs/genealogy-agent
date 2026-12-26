@@ -25,6 +25,7 @@ WHO = ("person", "father", "mother")
 MOST_LEADS = 3
 # Raise this when a change to the judge's instructions makes older rulings worth hearing again.
 EDITION = 1
+BY_RULES = "The rules of evidence"  # signs a ruling no judge made
 
 
 @dataclass(frozen=True)
@@ -39,11 +40,13 @@ class Wanted:
     high: int | None
     place: str
     why: str
+    spelling: str = ""  # a surname other than the usual one, when that is the point of the search
 
     @property
     def key(self) -> str:
         """Whose record it is, by first name only, because a later ruling may know the name more fully."""
-        return f"{self.record}|{self.who} {fold(self.given).split()[0]}|{self.low or ''}-{self.high or ''}"
+        name = f"{fold(self.given).split()[0]} {self.spelling}".strip()
+        return f"{self.record}|{self.who} {name}|{self.low or ''}-{self.high or ''}"
 
     @property
     def title(self) -> str:

@@ -232,6 +232,22 @@ CREATE TABLE answer_ruling (
 """
 
 
+_CASE_REVIEWS = """
+-- How many times in a row a repeated search turned up nothing new. It is then repeated less often.
+ALTER TABLE search ADD COLUMN barren INTEGER NOT NULL DEFAULT 0;
+
+-- The latest review of a case that had run dry. ``basis`` fingerprints what was known at the time.
+CREATE TABLE case_review (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, person_id INTEGER NOT NULL UNIQUE REFERENCES person(id) ON DELETE CASCADE,
+  basis TEXT NOT NULL, assessment TEXT NOT NULL, searches TEXT NOT NULL DEFAULT '[]', reviewer TEXT NOT NULL,
+  created_at TEXT NOT NULL);
+
+-- Earlier versions blamed the artifact when an endpoint refused its key or did not know the model.
+UPDATE artifact SET status = 'new', attempts = 0, error = '' WHERE status = 'failed'
+  AND (error LIKE '%refused the key.%' OR error LIKE '%does not know the model%');
+"""
+
+
 def _statements(script: str) -> list[str]:
     """Split a script, because executescript would commit the transaction half way."""
     result, current = [], ""
@@ -329,6 +345,12 @@ def _questions(conn: sqlite3.Connection) -> None:
         conn.execute(sql)
 
 
+def _case_reviews(conn: sqlite3.Connection) -> None:
+    for sql in _statements(_CASE_REVIEWS):
+        conn.execute(sql)
+
+
 MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (2, _court), (3, _follow), (4, _siblings), (5, _appeals), (6, _living), (7, _kin),
-    (8, _ocr), (9, _review), (10, _advice), (11, _questions)]
+    (8, _ocr), (9, _review), (10, _advice), (11, _questions),
+    (12, _case_reviews)]

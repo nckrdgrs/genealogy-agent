@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from genealogy_agent import advice, questions
+from genealogy_agent import advice, questions, strategy
 from genealogy_agent.agent import Agent
 from genealogy_agent.artifacts import Library
 from genealogy_agent.connectors import Registry
@@ -27,6 +27,7 @@ class FakeModel:
                                        "justification": "The record states the parents and fits what was known."}
         self.advice: dict[str, Any] = {"choice": "unsure", "justification": "Nothing favors either.", "leads": []}
         self.answers: dict[str, Any] = {"answers": [], "justification": "It is not clear.", "leads": []}
+        self.review: dict[str, Any] = {"assessment": "Nothing stands out.", "searches": []}
         self.prompts: list[tuple[str, str, bool]] = []
         self.error: Exception | None = None
 
@@ -45,6 +46,8 @@ class FakeModel:
             return self.advice
         if system == questions.SYSTEM:
             return self.answers
+        if system == strategy.SYSTEM:
+            return self.review
         return self.readings.pop(0) if purpose == "read" else self.ruling if purpose == "judge" else self.verdict
 
 

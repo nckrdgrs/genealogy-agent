@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
@@ -15,6 +16,7 @@ from ..tree import Known
 
 USER_AGENT = user_agent()  # sent to every site; .env can replace it
 MAX_BYTES = 12 * 1024 * 1024
+MAX_SECONDS = 300  # for one whole item, because a site that sends a trickle never times out
 
 
 class SourceError(Exception):
@@ -101,11 +103,13 @@ class Http:
                     wait = float(after) if after.isdigit() else (3600.0 if r.status_code == 429 else None)
                     raise SourceError(f"{self.name} answered with error {r.status_code}.", retry_after=wait,
                                       status=r.status_code)
-                body = bytearray()
+                body, started = bytearray(), time.monotonic()
                 for chunk in r.iter_bytes():
                     body += chunk
                     if len(body) > MAX_BYTES:
                         raise SourceError(f"An item from {self.name} is too large.", permanent=True)
+                    if time.monotonic() - started > MAX_SECONDS:
+                        raise SourceError(f"{self.name} is answering too slowly.")
                 return bytes(body)
         except httpx.HTTPError as exc:
             raise SourceError(f"{self.name} could not be reached ({type(exc).__name__}).") from exc

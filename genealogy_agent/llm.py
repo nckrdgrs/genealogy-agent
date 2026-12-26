@@ -18,11 +18,16 @@ from .settings import Chosen, Endpoint, Secrets, SettingsFile
 
 
 class ModelError(Exception):
-    """A model call failed. ``temporary`` means trying again later may work."""
+    """A model call failed.
 
-    def __init__(self, message: str, *, temporary: bool = False) -> None:
+    ``temporary`` means the endpoint is the trouble, not what it was asked, so the same request may work later.
+    ``too_long`` means the answer did not fit.
+    """
+
+    def __init__(self, message: str, *, temporary: bool = False, too_long: bool = False) -> None:
         super().__init__(message)
         self.temporary = temporary
+        self.too_long = too_long
 
 
 class NotAvailable(ModelError):
@@ -39,10 +44,15 @@ class Reply:
 
 def _explain(status: int, body: str, endpoint: Chosen) -> ModelError:
     detail = " ".join(re.sub(r"<[^>]+>", " ", body).split())[:300]
+    if status == 403 and re.search(r"moderation|flagged", detail, re.I):
+        return ModelError(f"{endpoint.name} declined to answer this request.")
     if status in (401, 403):
-        return ModelError(f"{endpoint.name} refused the key.")
+        return ModelError(f"{endpoint.name} refused the key.", temporary=True)
     if status == 404:
-        return ModelError(f"{endpoint.name} does not know the model {endpoint.model!r}, or the address is wrong.")
+        return ModelError(f"{endpoint.name} does not know the model {endpoint.model!r}, or the address is wrong.",
+                          temporary=True)
+    if status == 402 or (status == 400 and re.search(r"credit balance|billing", detail, re.I)):
+        return ModelError(f"{endpoint.name} says the account has run out of credit.", temporary=True)
     return ModelError(f"{endpoint.name} answered with error {status}: {detail}",
                       temporary=status in (408, 409, 429) or status >= 500)
 
@@ -207,7 +217,8 @@ class ModelClient:
             "" if purpose == "read" else s.reasoning_endpoint)
         endpoint = s.chosen(chosen) if chosen else None
         if endpoint is None:
-            job = {"read": "taking depositions", "judge": "judging"}.get(purpose, "interrogation")
+            job = {"read": "taking depositions", "judge": "judging", "plan": "reviewing cases"}.get(
+                purpose, "interrogation")
             raise NotAvailable(f"No model is set for {job}. Choose one in Settings.")
         if endpoint.hosted:
             if private and s.withhold_living:
@@ -252,7 +263,7 @@ class ModelClient:
             reply = self._send(endpoint, purpose, system, prompt, images or [])
             if reply.truncated:
                 raise ModelError(f"{endpoint.name} ran out of room before finishing. "
-                                 "Raise its longest-answer setting.")
+                                 "Raise its longest-answer setting.", too_long=True)
             try:
                 return parse_json(reply.text)
             except ValueError:
