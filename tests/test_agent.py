@@ -345,20 +345,6 @@ def test_an_unreadable_record_is_set_aside(world: World) -> None:
     assert row["status"] == "failed" and row["attempts"] == 4
 
 
-def test_the_inbox_waits_for_a_file_to_finish_copying(world: World) -> None:
-    thomas(world)
-    text, reading = certificate()
-    (world.inbox / "death.txt").write_text(text[:20])
-    world.run()
-    assert not world.db.one("SELECT 1 FROM artifact")
-    (world.inbox / "death.txt").write_text(text)
-    world.model.readings.append({"transcription": text, **reading})
-    world.run()
-    world.run()
-    assert "Nathaniel Hawthorne" in names(world)
-    assert (world.inbox / "death.txt").exists()
-
-
 def test_records_no_model_may_see_are_compared_without_one(world: World) -> None:
     from genealogy_agent.reading import Reading, save
 

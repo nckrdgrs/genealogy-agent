@@ -21,7 +21,7 @@ Open <http://localhost:8080>, choose a password, then:
 2. **Add an endpoint** in Settings and choose a model from its list. It must accept images.
 3. **Press "Test reading".** It shows the model two made-up records and scores 12 details. Look for 10 or more.
 4. **Press "Test judging"** on the model that will judge. It rules on ten made-up cases, some of them strangers with the right name. Do not let a model judge if it justifies one of those.
-5. **Add records** you already have. Certificates, family Bible pages and obituaries are the best start.
+5. **Add records** you already have, in the browser or by dropping files into the `inbox` folder. Certificates, family Bible pages and obituaries are the best start.
 
 The agent then works by itself. The action log has its own page. It shows every step and request as it happens, marked running, success or failed. Above them, a Queued section lists the searches and leads still waiting, soonest first. You can filter the page by step, person or words.
 
@@ -207,7 +207,7 @@ To add a source, see [docs/CONNECTORS.md](docs/CONNECTORS.md).
 |---|---|
 | `data` | Trees, people, artifacts, settings and [daily backups](#backups). Keep it on a local disk, not a network share. |
 | `secrets` | The key that unlocks your saved API keys. Back it up apart from `data`. |
-| `inbox` | Drop scans here and the agent picks them up. It never changes them. |
+| `inbox` | Drop scans, PDFs and text files here, in subfolders if you like. See [The inbox](#the-inbox). |
 
 OCR models are kept in a Docker volume called `models`. They can be downloaded again, so they are not backed up.
 
@@ -217,6 +217,16 @@ Artifacts are filed by `assetId`, with the original untouched and previews kept 
 data/library/originals/ab/cd/<assetId>.jpg
 data/library/thumbs/ab/cd/<assetId>_thumbnail.jpg
 ```
+
+### The inbox
+
+A file dropped into `inbox` is copied into `data/library` within about 10 seconds, even while the agent is paused, and then waits to be deposed like any upload. The app never changes, moves or deletes what is in the folder, so you can clear it out once the files are listed as added.
+
+- The Artifacts page shows what became of each file, and why any could not be added.
+- It takes JPEG, PNG, TIFF, WebP, GIF, PDF and plain text, up to 60 MB each. Hidden and half-downloaded files are skipped.
+- The same file twice is kept once. A file you change is added again as a new artifact.
+- A page printed to PDF from FamilySearch is read without a model, because FamilySearch bars AI use of its records. A scan or photo does not say where it came from, so upload those from FamilySearch in the browser and tick **Keep it from every model**.
+- For a record that names someone who may be living, upload it in the browser too, where you can keep it from hosted models.
 
 ### Backups
 

@@ -1,0 +1,224 @@
+"""Bringing in the files dropped into the inbox folder.
+
+It runs beside the research, so a file is stored within seconds even while the agent is paused, resting or busy with
+a slow model. The folder itself is only ever read.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import sqlite3
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from .actions import ActionLog
+from .artifacts import MAX_BYTES, ArtifactError, Library, sniff
+from .connectors import Registry
+from .db import Database
+from .pasted import ARK, Draft, PasteError, read_page
+from .printed import Printed, read_print
+from .reading import save
+
+EVERY = 5.0  # seconds between looks. Folders shared into Docker do not reliably announce new files.
+RETRY = 60.0  # seconds before trying a file again that could not be opened or stored
+LITTER = {"thumbs.db", "desktop.ini"}
+UNFINISHED = (".part", ".partial", ".crdownload", ".download", ".tmp")
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class Dropped:
+    """A file in the inbox and what became of it."""
+
+    name: str
+    state: str  # waiting, added or problem
+    problem: str = ""
+    artifact_id: int | None = None
+
+
+def _reason(exc: Exception) -> str:
+    if isinstance(exc, PermissionError):
+        return "The app is not allowed to open it. Make it readable for everyone, and the app will try again."
+    if isinstance(exc, OSError):
+        return f"It could not be opened or stored ({exc.strerror or type(exc).__name__}). The app will try again."
+    if isinstance(exc, sqlite3.Error):
+        return "The database could not store it. The app will try again."
+    if isinstance(exc, ArtifactError):
+        return str(exc)
+    return f"It could not be read ({type(exc).__name__})."
+
+
+class Inbox:
+    def __init__(self, db: Database, library: Library, registry: Registry, actions: ActionLog, folder: Path | None,
+                 added: Callable[[], None] = lambda: None) -> None:
+        self.db, self.library, self.registry, self.actions = db, library, registry, actions
+        self.folder, self.added = folder, added
+        self.files: list[Dropped] = []  # as of the last look
+        self._sizes: dict[str, tuple[int, int]] = {}
+        self._again: dict[str, float] = {}  # when to try a file again
+        self._closing = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._run, name="inbox", daemon=True)
+        self._thread.start()
+
+    def stop(self, timeout: float = 8) -> None:
+        self._closing.set()
+        if self._thread:
+            self._thread.join(timeout)
+
+    def _run(self) -> None:
+        while not self._closing.is_set():
+            try:
+                self.look()
+            except Exception:  # the next look may go better
+                log.exception("Could not look through the inbox")
+            self._closing.wait(EVERY)
+
+    def look(self) -> int:
+        """Go through the folder once. Returns how many files were brought in."""
+        found, new = [], 0
+        for path, trouble in self._walk():
+            if self._closing.is_set():
+                return new
+            # Names that are not valid text are legal on Linux, but cannot be stored or shown.
+            name = str(path.relative_to(self.folder)).encode(errors="replace").decode()  # type: ignore[arg-type]
+            if trouble:
+                found.append(self._trouble(name, trouble))
+                continue
+            file, fresh = self._file(path, name)
+            found.append(file)
+            new += fresh
+        self.files = found
+        if new:
+            self.added()
+        return new
+
+    def _walk(self) -> list[tuple[Path, OSError | None]]:
+        """Every file worth a look, and every folder that cannot be opened."""
+        if not self.folder or not self.folder.is_dir():
+            return []
+        found: list[tuple[Path, OSError | None]] = []
+
+        def closed(exc: OSError) -> None:
+            found.append((Path(exc.filename), exc))
+
+        for top, folders, names in os.walk(self.folder, onerror=closed):
+            folders[:] = [x for x in folders if not x.startswith(".")]
+            found += [(Path(top) / x, None) for x in names if not x.startswith((".", "~$"))
+                      and x.lower() not in LITTER and not x.lower().endswith(UNFINISHED)]
+        return sorted(found, key=lambda x: x[0])
+
+    def _file(self, path: Path, name: str) -> tuple[Dropped, bool]:
+        """What became of a file, and whether it was brought in just now."""
+        if path.is_symlink():
+            return Dropped(name, "problem", "It is a link to another place. Put the file itself here."), False
+        try:
+            stat = path.stat()
+        except FileNotFoundError:
+            return Dropped(name, "waiting"), False
+        except OSError as exc:
+            return self._trouble(name, exc), False
+        stamp = (stat.st_size, stat.st_mtime_ns)
+        seen = self.db.get(f"inbox:{name}")
+        if isinstance(seen, list):  # noted by version 3.12 or earlier, which gave up after any failure
+            seen = {"stamp": seen, "artifact": None, "problem": self._failed_before(path.name)}
+            seen["again"] = bool(seen["problem"])
+        if seen and seen["stamp"] == list(stamp):
+            if not seen["again"] or time.monotonic() < self._again.get(name, 0):
+                return self._told(name, seen), False
+        elif self._sizes.get(name) != stamp:  # still being copied; look again next time round
+            self._sizes[name] = stamp
+            return Dropped(name, "waiting"), False
+        now = self._bring_in(path, name, seen["problem"] if seen else "")
+        self.db.set(f"inbox:{name}", {"stamp": stamp, **now})
+        return self._told(name, now), now["artifact"] is not None
+
+    def _bring_in(self, path: Path, name: str, before: str) -> dict[str, Any]:
+        try:
+            with path.open("rb") as file:
+                data = file.read(MAX_BYTES + 1)
+            with self.actions.run("Inbox", f"Adding {name}") as action:
+                doc_id, action.detail = self._store(path, name, data)
+            return {"artifact": doc_id, "problem": "", "again": False}
+        except Exception as exc:  # one bad file must not hold up the others
+            again = isinstance(exc, (OSError, sqlite3.Error))
+            if not isinstance(exc, (ArtifactError, OSError)):
+                log.exception("Could not add a file from the inbox")
+            if again:
+                self._again[name] = time.monotonic() + RETRY
+            problem = _reason(exc)
+            if problem != before:
+                self.db.log("app", "error", f"{name} in the inbox could not be added: {problem}")
+            return {"artifact": None, "problem": problem, "again": again}
+
+    def _store(self, path: Path, name: str, data: bytes) -> tuple[int, str]:
+        url, draft, barred = self._page(data)
+        with self.db.change("app", "artifact", f"Added {name} from the inbox", source="Inbox") as c:
+            doc_id, fresh = self.library.add(
+                c, data, draft.title if draft else path.stem, source=draft.source if draft else "Inbox", url=url,
+                ai_allowed=not barred, original_name=path.name)
+            c.conn.execute("UPDATE event SET artifact_id = ?, message = ? WHERE id = ?", (
+                doc_id, f"Added {name} from the inbox" if fresh else f"{name} in the inbox was already here",
+                c.event_id))
+            if fresh and draft:
+                pages = c.conn.execute("SELECT pages FROM artifact WHERE id = ?", (doc_id,)).fetchone()[0]
+                save(c.conn, doc_id, draft.reading, "the app", pages=(1, pages))
+                c.conn.execute("UPDATE artifact SET status = 'read', pages_read = pages WHERE id = ?", (doc_id,))
+        if not fresh:
+            return doc_id, "It was already here"
+        if draft:
+            return doc_id, "Stored and deposed without a model, as its source requires"
+        return doc_id, "Stored. Its source bars models, so type in what it says" if barred \
+            else "Stored, waiting to be deposed"
+
+    def _page(self, data: bytes) -> tuple[str, Draft | None, bool]:
+        """The address a printed or copied web page came from, and whether its source bars models.
+
+        The page of a source that bars them, such as FamilySearch, is read by plain code, as when it is pasted.
+        """
+        if len(data) > MAX_BYTES:
+            return "", None, False
+        mime = sniff(data)
+        try:
+            if mime == "application/pdf":
+                page = read_print(data)
+            elif mime == "text/plain":
+                page = Printed(data.decode(), "", "")
+            else:
+                return "", None, False
+        except PasteError:
+            return "", None, False
+        cited = ARK.search(page.text)
+        url = page.url or (cited[0] if cited else "")
+        if not url or self.registry.page_ai_allowed(url):
+            return url, None, False
+        try:
+            draft = read_page(page.text, url, page.title)
+        except PasteError:
+            return url, None, True
+        return url, draft if draft.details >= 3 else None, True
+
+    def _trouble(self, name: str, exc: OSError) -> Dropped:
+        """A folder or file that cannot even be looked at. It is noted in the trail once."""
+        name = "The inbox folder" if name == "." else name
+        problem = _reason(exc)
+        if not any(x.name == name and x.problem == problem for x in self.files):
+            self.db.log("app", "error", f"{name} could not be opened in the inbox: {problem}")
+        return Dropped(name, "problem", problem)
+
+    def _failed_before(self, file_name: str) -> str:
+        start = f"{file_name} in the inbox could not be added: "
+        message = self.db.value("SELECT message FROM event WHERE kind = 'error' AND substr(message, 1, ?) = ? "
+                                "ORDER BY id DESC", len(start), start)
+        return message.removeprefix(start) if message else ""
+
+    @staticmethod
+    def _told(name: str, seen: dict[str, Any]) -> Dropped:
+        return Dropped(name, "problem" if seen["problem"] else "added", seen["problem"], seen["artifact"])

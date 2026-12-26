@@ -56,6 +56,8 @@ def sniff(data: bytes) -> str:
         text = "\0"
     if "\0" in text or not text.strip():
         raise ArtifactError("This file type is not supported. Use JPEG, PNG, TIFF, WebP, PDF or plain text.")
+    if re.match(r"\ufeff?\s*0 HEAD\b", text):
+        raise ArtifactError("This is a GEDCOM family tree, not a record. Import it on the Trees page.")
     return "text/plain"
 
 

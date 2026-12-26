@@ -38,6 +38,7 @@ from .connectors.census import page_1940
 from .connectors.pages import open_page
 from .dates import DateParseError, parse_date, years
 from .db import UNDOABLE, Database, UndoError, now
+from .inbox import Inbox
 from .judgetest import JudgeTest
 from .llm import ModelClient, ModelError, list_models
 from .names import full, same_name, split_full
@@ -77,13 +78,15 @@ class Services:
         self.registry = Registry(self.settings, self.secrets, data / "connectors")
         self.model = ModelClient(self.db, self.settings, self.secrets, self.actions)
         self.judge_test = JudgeTest(self.db, self.model, self.actions)
-        self.agent = Agent(self.db, self.settings, self.library, self.registry, self.model, inbox,
-                           self.actions, self.backups)
+        self.agent = Agent(self.db, self.settings, self.library, self.registry, self.model, self.actions,
+                           self.backups)
+        self.inbox = Inbox(self.db, self.library, self.registry, self.actions, inbox, self.agent.wake)
         self.ocr = SecondReader(self.db, self.settings, self.library, self.model, self.actions, models,
                                 self.agent.resting)
 
     def close(self) -> None:
         self.ocr.stop()
+        self.inbox.stop()
         self.agent.stop()
         self._lock.close()
 
@@ -318,6 +321,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         if run_agent:
             s.agent.start()
             s.ocr.start()
+            s.inbox.start()
         yield
         s.close()
 
@@ -464,6 +468,9 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                             "to a local disk.")
         if problem := db.get("backup_problem", ""):
             warnings.append(problem)
+        if stuck := sum(x.state == "problem" for x in s.inbox.files):
+            warnings.append(f"{stuck} {'item' if stuck == 1 else 'items'} in the inbox could not be added. "
+                            "The Artifacts page says why.")
         if not config.reading_endpoint:
             warnings.append("No model takes depositions, so artifacts cannot be deposed. Choose one in Settings.")
         return {
@@ -1073,6 +1080,13 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             f"WHERE r.artifact_id = d.id) AS people, (SELECT count(*) FROM reading r WHERE r.artifact_id = d.id "
             f"AND r.checked = 0) AS unchecked, (SELECT count(DISTINCT person_id) FROM artifact_person x "
             f"WHERE x.artifact_id = d.id) AS linked FROM artifact d WHERE {where} ORDER BY d.id DESC LIMIT 500")]
+
+    @app.get("/api/inbox", dependencies=private)
+    def inbox_files() -> list[dict[str, Any]]:
+        """What became of each file now in the inbox folder. An artifact deleted since then is marked so."""
+        kept = {r["id"]: r["status"] for r in db.all("SELECT id, status FROM artifact")}
+        return [{"name": x.name, "state": x.state, "problem": x.problem, "artifact_id": x.artifact_id,
+                 "status": kept.get(x.artifact_id, "deleted") if x.artifact_id else ""} for x in s.inbox.files]
 
     @app.post("/api/artifacts", dependencies=private)
     def upload(files: Annotated[list[UploadFile], File()], source: Annotated[str, Form()] = "Uploaded by you",

@@ -9,7 +9,6 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 from urllib.parse import quote, quote_plus
 from zoneinfo import ZoneInfo
@@ -108,10 +107,10 @@ name agrees. Leave "against" empty if nothing in the record counts against the c
 
 class Agent:
     def __init__(self, db: Database, settings: SettingsFile, library: Library, registry: Registry, model: Model,
-                 inbox: Path | None = None, actions: ActionLog | None = None, backups: Backups | None = None,
+                 actions: ActionLog | None = None, backups: Backups | None = None,
                  clock: Callable[[], datetime] = lambda: datetime.now(UTC)) -> None:
         self.db, self.settings, self.library = db, settings, library
-        self.registry, self.model, self.inbox, self.clock = registry, model, inbox, clock
+        self.registry, self.model, self.clock = registry, model, clock
         self.actions = actions or ActionLog(db)
         self.backups = backups or Backups(db, library)
         self.activity: dict[str, Any] = {"text": "Starting", "person_id": None, "since": now()}
@@ -125,7 +124,6 @@ class Agent:
         self._thread: threading.Thread | None = None
         self._model_after = datetime.min.replace(tzinfo=UTC)
         self._model_failures = 0
-        self._inbox_seen: dict[str, tuple[int, int]] = {}
         self._stumbles: Counter[tuple[int, str, str]] = Counter()  # failed tries of each search
         self._working: tuple[int, tuple[str, str, str]] | None = None  # the person and job under way
 
@@ -208,41 +206,13 @@ class Agent:
 
     def step(self) -> bool:
         """Do one small piece of work. False means there is nothing to do right now."""
-        if self._import_inbox() or self._read_one() or self._compare_one() or self._rule_one() \
+        if self._read_one() or self._compare_one() or self._rule_one() \
                 or self._advise_one() or self._research_one():
             return True
         if not slots(self.db, 1):
             self._doing("Waiting for an active tree with a starting person")
         else:
             self._doing("Watching for new evidence. Every lead available now has been followed.")
-        return False
-
-    def _import_inbox(self) -> bool:
-        if not self.inbox or not self.inbox.is_dir():
-            return False
-        for path in sorted(self.inbox.rglob("*")):
-            if path.name.startswith(".") or not path.is_file() or path.is_symlink():
-                continue
-            stat = path.stat()
-            stamp = (stat.st_size, stat.st_mtime_ns)
-            name = str(path.relative_to(self.inbox))
-            seen = self.db.get(f"inbox:{name}")
-            if seen == list(stamp):
-                continue
-            if self._inbox_seen.get(name) != stamp:  # still being copied; look again next time round
-                self._inbox_seen[name] = stamp
-                continue
-            self._doing(f"Adding {path.name} from the inbox")
-            try:
-                with self.db.change("app", "artifact", f"Added {path.name} from the inbox") as c:
-                    doc_id, fresh = self.library.add(c, path.read_bytes(), path.stem, source="Inbox")
-                    c.conn.execute("UPDATE event SET artifact_id = ?, message = ? WHERE id = ?", (
-                        doc_id, f"Added {path.name} from the inbox" if fresh
-                        else f"{path.name} in the inbox was already here", c.event_id))
-            except (ArtifactError, OSError) as exc:
-                self.db.log("app", "error", f"{path.name} in the inbox could not be added: {exc}")
-            self.db.set(f"inbox:{name}", list(stamp))
-            return True
         return False
 
     # Reading ------------------------------------------------------------------------

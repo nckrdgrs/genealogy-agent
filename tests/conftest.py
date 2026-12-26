@@ -11,6 +11,7 @@ from genealogy_agent.agent import Agent
 from genealogy_agent.artifacts import Library
 from genealogy_agent.connectors import Registry
 from genealogy_agent.db import Database, now
+from genealogy_agent.inbox import Inbox
 from genealogy_agent.settings import Secrets, SettingsFile
 from genealogy_agent.tree import create, link_parent
 
@@ -59,8 +60,9 @@ class World:
         self.model = FakeModel()
         self.inbox = folder / "inbox"
         self.inbox.mkdir()
-        self.agent = Agent(self.db, self.settings, self.library, self.registry, self.model, self.inbox,
+        self.agent = Agent(self.db, self.settings, self.library, self.registry, self.model,
                            clock=lambda: self.time)
+        self.intake = Inbox(self.db, self.library, self.registry, self.agent.actions, self.inbox)
 
     def person(self, given: str, surname: str, sex: str = "", birth: str = "", place: str = "", death: str = "",
                root: bool = False) -> int:
