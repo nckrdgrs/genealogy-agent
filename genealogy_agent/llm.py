@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+from calendar import monthrange
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol
@@ -194,6 +195,8 @@ class Model(Protocol):
 
     def name(self, purpose: str) -> str: ...
 
+    def share_spent(self, endpoint_id: str) -> str: ...
+
     def ask(self, purpose: str, system: str, prompt: str, images: list[bytes] | None = None,
             *, private: bool = False, endpoint_id: str = "") -> dict[str, Any]: ...
 
@@ -209,6 +212,24 @@ class ModelClient:
     def spent(self) -> float:
         month = datetime.now(UTC).strftime("%Y-%m")
         return float(self.db.value("SELECT coalesce(sum(cost), 0) FROM usage WHERE at LIKE ?", month + "%"))
+
+    def share_spent(self, endpoint_id: str) -> str:
+        """Why a hosted model should rest until tomorrow, or empty. Each day gets an equal share of what is left.
+
+        Only the agent's own work keeps to this. What the user starts, such as a test, needs only the monthly limit.
+        """
+        s = self.settings.get()
+        endpoint = s.chosen(endpoint_id) if endpoint_id else None
+        if not (endpoint and endpoint.hosted and s.monthly_limit and s.spread_budget):
+            return ""
+        at = datetime.now(UTC)
+        today = float(self.db.value("SELECT coalesce(sum(cost), 0) FROM usage WHERE at LIKE ?", f"{at:%Y-%m-%d}%"))
+        left = s.monthly_limit - (self.spent() - today)
+        share = left / (monthrange(at.year, at.month)[1] - at.day + 1)
+        if left <= 0 or today < share:  # with nothing left for the month, the monthly limit gives the reason
+            return ""
+        return (f"Today’s share of the monthly limit, ${share:.2f}, is spent, so hosted models rest until midnight "
+                "UTC. Searches go on.")
 
     def check(self, purpose: str, *, private: bool = False, endpoint_id: str = "") -> Chosen:
         """The model that would be used, or NotAvailable with the reason."""

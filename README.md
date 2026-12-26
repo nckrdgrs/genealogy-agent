@@ -127,7 +127,7 @@ For Ollama outside Docker, set `OLLAMA_CONTEXT_LENGTH=16384`. The usual default 
 
 **Choose models** beside an endpoint lists what that endpoint offers. Tick a model to enable it, and it can then be given a job: taking depositions, interrogating or judging. If an endpoint does not list its models, type the name instead. Prices and the longest answer are set for each model.
 
-One model can take depositions, another can interrogate, and a third can judge. A judge that differs from the interrogator gives a more independent ruling. Run "Test judging" again after you change the judge. Hosted models have a monthly spending limit, which you set in Settings along with each model's prices. OpenRouter's prices are filled in when you enable a model.
+One model can take depositions, another can interrogate, and a third can judge. A judge that differs from the interrogator gives a more independent ruling. Run "Test judging" again after you change the judge. Hosted models have a monthly spending limit, which you set in Settings along with each model's prices. It is shared out over the days of the month, so that a busy first week does not use it all: once a day's share is spent, hosted models rest until midnight UTC while the searches go on, and what a day leaves over goes to the later ones. Tests you start yourself need only the monthly limit. You can turn the sharing out off. OpenRouter's prices are filled in when you enable a model.
 
 ## OCR
 
@@ -316,6 +316,7 @@ cp .env.example .env
 | `MODEL_MAX_TOKENS`, `MODEL_TIMEOUT` | Longest answer, and seconds to wait | 16000, 600 |
 | `OCR`, `OCR_MODEL` | Turn OCR on, and the model to download: `lightonocr-2`, `glm-ocr`, `chandra-ocr-2` or `churro-3b`. Naming one accepts its license. | false, none |
 | `MONTHLY_LIMIT` | US dollars a month for hosted models | 10 |
+| `SPREAD_BUDGET` | Give each day an equal share of what is left of the monthly limit | true |
 | `WITHHOLD_LIVING` | Keep people who may be living from hosted models | true |
 | `TZ`, `WORK_FROM`, `WORK_TO` | Time zone and working hours | UTC, 0, 24 |
 | `GENERATIONS` | Generations of ancestors to find | 4 |

@@ -232,6 +232,9 @@ class _Counted:
         self.calls += 1
         return self._model.ask(*args, **more)
 
+    def share_spent(self, endpoint_id: str) -> str:
+        return ""  # you asked for this now
+
     def __getattr__(self, name: str) -> Any:
         return getattr(self._model, name)
 

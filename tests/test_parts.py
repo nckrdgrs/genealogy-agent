@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import sqlite3
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -192,6 +193,37 @@ def test_privacy_and_spending_rules(world: World) -> None:
         client.check("read")
     use(hosted=False)
     client.check("read", private=True)
+
+
+def test_the_monthly_limit_is_shared_out_over_the_days(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    from genealogy_agent import llm
+
+    class Clock(datetime):
+        day_now = 21  # ten days left in a month of thirty
+
+        @classmethod
+        def now(cls, tz: object = None) -> datetime:
+            return datetime(2026, 6, cls.day_now, 12, tzinfo=UTC)
+
+    def spend(day: int, cost: float) -> None:
+        with world.db.tx() as conn:
+            conn.execute("INSERT INTO usage (at, endpoint, model, purpose, tokens_in, tokens_out, cost) "
+                         "VALUES (?, 'm', 'big', 'read', 1, 1, ?)", (f"2026-06-{day:02d}T10:00:00+00:00", cost))
+
+    monkeypatch.setattr(llm, "datetime", Clock)
+    client = ModelClient(world.db, world.settings, world.secrets)
+    world.settings.save(Settings(endpoints=[endpoint()], reading_endpoint="m", monthly_limit=5))
+    spend(1, 3)
+    spend(21, 0.19)
+    assert not client.share_spent("m/big")
+    spend(21, 0.01)  # a tenth of the two dollars that were left this morning
+    assert "$0.20, is spent" in client.share_spent("m/big")
+    client.check("read")  # what the user starts still may
+    Clock.day_now = 22
+    assert not client.share_spent("m/big")
+    world.settings.update({"spread_budget": False})
+    Clock.day_now = 21
+    assert not client.share_spent("m/big")
 
 
 def test_openai_style_and_anthropic_calls(world: World, monkeypatch: pytest.MonkeyPatch) -> None:

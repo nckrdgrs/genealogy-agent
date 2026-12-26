@@ -461,3 +461,20 @@ def test_work_that_keeps_failing_is_reported_once_there_is_much_of_it(world: Wor
     assert "5 pieces of work keep failing" in world.agent.alarms()[0]
     world.agent.retry_model()
     assert not world.agent.alarms()
+
+
+# Budget -----------------------------------------------------------------------------------
+
+
+def test_once_the_days_share_is_spent_claims_wait_for_tomorrow(world: World) -> None:
+    thomas(world)
+    world.record(*certificate())
+    world.model.share_spent = lambda endpoint: "Today’s share is spent."  # type: ignore[method-assign]
+    world.run()
+    assert not world.model.prompts and world.agent.blockers == {"budget": "Today’s share is spent."}
+    world.time += timedelta(days=2)
+    assert not world.agent.alarms()
+    del world.model.share_spent
+    world.run()
+    [claim] = world.proposals()
+    assert claim["strength"] == "proven" and not world.agent.blockers

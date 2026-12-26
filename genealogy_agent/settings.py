@@ -129,6 +129,7 @@ class Settings(BaseModel):
     ocr: bool = False
     ocr_model: str = ""  # one the app downloads, or "endpoint/model"
     monthly_limit: float = Field(10.0, ge=0, description="US dollars; 0 means no limit")
+    spread_budget: bool = True  # share the monthly limit out over the days, so it lasts the month
     withhold_living: bool = True
     timezone: str = "UTC"
     work_from: int = Field(0, ge=0, le=23)
@@ -192,7 +193,8 @@ class Settings(BaseModel):
         return endpoint.choose(model) if endpoint and model else None
 
 
-ENV_SETTINGS = {"MONTHLY_LIMIT": "monthly_limit", "WITHHOLD_LIVING": "withhold_living", "TZ": "timezone",
+ENV_SETTINGS = {"MONTHLY_LIMIT": "monthly_limit", "SPREAD_BUDGET": "spread_budget",
+                "WITHHOLD_LIVING": "withhold_living", "TZ": "timezone",
                 "WORK_FROM": "work_from", "WORK_TO": "work_to", "GENERATIONS": "generations",
                 "RECHECK_DAYS": "recheck_days", "OPEN_REQUESTS": "open_requests",
                 "OCR": "ocr", "OCR_MODEL": "ocr_model",

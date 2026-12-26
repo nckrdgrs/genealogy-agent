@@ -37,6 +37,9 @@ class FakeModel:
     def name(self, purpose: str) -> str:
         return "fake-judge"
 
+    def share_spent(self, endpoint_id: str) -> str:
+        return ""
+
     def ask(self, purpose: str, system: str, prompt: str, images: list[bytes] | None = None, *,
             private: bool = False, endpoint_id: str = "") -> dict[str, Any]:
         self.prompts.append((purpose, prompt, private))

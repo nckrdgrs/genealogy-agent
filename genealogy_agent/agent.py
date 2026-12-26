@@ -299,7 +299,7 @@ class Agent:
                     error = self.db.value("SELECT error FROM source_state WHERE source = ?", source.id)
                     found.append(f"{source.name} has not answered for {length}. {error} Turn it off in Sources if it "
                                  "no longer works.")
-            elif waited > HELD_UP and key in self.blockers:
+            elif waited > HELD_UP and key in self.blockers and key != "budget":
                 found.append(f"Work has been held up for {length}. {self.blockers[key]}")
         if (count := self.health.stubborn()) >= MANY:
             found.append(f"{count} pieces of work keep failing and are left alone for now. The Action log shows why.")
@@ -314,7 +314,12 @@ class Agent:
             purpose, s.reasoning_endpoint)
 
     def _model_ready(self, purpose: str) -> bool:
-        return self.health.ready(self._endpoint(purpose))
+        endpoint = self._endpoint(purpose)
+        if spent := self.model.share_spent(endpoint):
+            self.blockers["budget"] = spent
+            return False
+        self.blockers.pop("budget", None)
+        return self.health.ready(endpoint)
 
     def _consult[T](self, purpose: str, item: Hashable, work: Callable[[], T]) -> T:
         """Have a model do some work. Raises Later when its endpoint is the trouble, which then rests."""

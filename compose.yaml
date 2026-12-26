@@ -31,6 +31,7 @@ services:
       OCR: ${OCR:-}
       OCR_MODEL: ${OCR_MODEL:-}
       MONTHLY_LIMIT: ${MONTHLY_LIMIT:-}
+      SPREAD_BUDGET: ${SPREAD_BUDGET:-}
       WITHHOLD_LIVING: ${WITHHOLD_LIVING:-}
       WORK_FROM: ${WORK_FROM:-}
       WORK_TO: ${WORK_TO:-}
