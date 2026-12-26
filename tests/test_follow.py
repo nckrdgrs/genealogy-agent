@@ -87,7 +87,7 @@ def test_a_record_that_was_found_is_not_looked_for_elsewhere(world: World) -> No
     with world.db.tx() as conn:
         conn.execute("UPDATE request SET status = 'done'")
     world.run()
-    assert world.db.value("SELECT count(*) FROM request WHERE title LIKE 'Obituary%'") == 1
+    assert world.db.value("SELECT count(*) FROM request WHERE title LIKE 'Obituary of Nathaniel%'") == 1
 
 
 def test_parents_who_may_be_living_are_not_looked_for(world: World) -> None:

@@ -27,7 +27,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import __version__, advice, conflicts, deductions, gedcom, modeltest, proposals, relatives, tree
+from . import __version__, advice, conflicts, deductions, gedcom, modeltest, proposals, questions, relatives, tree
 from .actions import ActionLog
 from .agent import Agent
 from .artifacts import MAX_BYTES, ArtifactError, Library, passages
@@ -41,7 +41,7 @@ from .db import UNDOABLE, Database, UndoError, now
 from .inbox import Inbox
 from .judgetest import JudgeTest
 from .llm import ModelClient, ModelError, list_models
-from .names import full, same_name, split_full
+from .names import full, same_name, same_surname, split_full
 from .ocr import OcrError, SecondReader
 from .ocr import notes as ocr_notes
 from .ocrmodels import MODELS as OCR_MODELS
@@ -238,6 +238,16 @@ class DeductionIn(BaseModel):
     type: str = Field(max_length=40)
     b: int
     accept: bool
+
+
+class CasesOpen(BaseModel):
+    open: bool
+
+
+class QuestionIn(BaseModel):
+    action: Literal["accept", "reject", "close", "reopen"]
+    answer: int = 0
+    note: str = Field("", max_length=1000)
 
 
 class FactUse(BaseModel):
@@ -500,6 +510,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             "waiting": {
                 "claims": sum(r["child_id"] in here for r in db.all(
                     "SELECT child_id FROM proposal WHERE status = 'pending'")),
+                "answers": sum(q.status == "decide" for asked in s.agent.questions().values() for q in asked),
                 "readings": db.value("SELECT count(*) FROM reading r JOIN artifact d ON d.id = r.artifact_id "
                                      "WHERE r.checked = 0 AND d.kind = 'record'"),
                 "requests": sum(r["person_id"] in here for r in db.all(
@@ -1002,6 +1013,82 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     @app.delete("/api/appeals", dependencies=private)
     def withdraw_appeals(trees: Literal["active", "all"] = "active") -> dict[str, int]:
         return {"withdrawn": proposals.withdraw_appeals(db, on_appeal(trees))}
+
+    # Other questions ----------------------------------------------------------------------
+
+    @app.get("/api/questions", dependencies=private)
+    def get_questions(trees: Literal["active", "all"] = "active") -> list[dict[str, Any]]:
+        """The cases about births, deaths, homes, brothers and sisters, and marriages, by person."""
+        asked = dict(s.agent.questions())
+        for t in db.all("SELECT root_id FROM tree WHERE active = 0") if trees == "all" else []:
+            for x in questions.people(db, s.settings.get().generations, t["root_id"]):
+                if x not in asked:
+                    asked[x] = questions.of(db, x)
+        return [{"person_id": x, "name": person_name(x), "life": life(x), "off_limits": tree.off_limits(db, x),
+                 "questions": [{"kind": q.kind, "title": q.title, "status": q.status, "known": q.known,
+                                "answers": [a.text for a in q.answers], "ruling": q.answers[0].verdict
+                                if len(q.answers) == 1 else ""} for q in found]} for x, found in asked.items()]
+
+    @app.get("/api/questions/{pid}", dependencies=private)
+    def person_questions(pid: int) -> dict[str, Any]:
+        """Every question about one person. Outside their tree's direct line, nobody works on them until asked to."""
+        p = row("SELECT * FROM person WHERE id = ?", pid)
+        found, working = questions.of(db, pid), pid in s.agent.questions()
+        named = relatives.alike(db, {a.id for q in found if q.kind not in questions.FACTS for a in q.answers})
+
+        def named_as(q: questions.Question, a: questions.Answer) -> dict[str, Any] | None:
+            """The person an answer names, as they would go into the tree."""
+            if q.kind in questions.FACTS:
+                return None
+            rp = dict(row("SELECT given, surname, sex, birth_date, birth_place, death_date, death_place FROM "
+                          "record_person WHERE id = ?", a.id))
+            rp["given"], rp["surname"] = a.findings[0].name
+            if q.kind == "marriage" and rp["sex"] == "F" and same_surname(rp["surname"], p["surname"]):
+                rp["surname"] = ""  # her married name, which is kept as the one recorded
+            return rp
+
+        def told_of(q: questions.Question, a: questions.Answer) -> dict[str, Any]:
+            first = a.findings[0]
+            return {"id": a.id, "text": a.text, "strength": a.strength, "verdict": a.verdict, "differs": a.differs,
+                    "relation": first.relation, "artifact_id": first.artifact_id, "alike": who(named.get(a.id, [])),
+                    "person": named_as(q, a),
+                    "findings": [{k: getattr(f, k) for k in ("artifact_id", "title", "made", "text", "quote", "note",
+                                                             "stated", "supports", "against", "hearsay")}
+                                 for f in a.findings]}
+
+        return {"person_id": pid, "personId": p["uid"], "name": full(p["given"], p["surname"]), "life": life(pid),
+                "off_limits": tree.off_limits(db, pid), "working": working,
+                "chosen": bool(db.one("SELECT 1 FROM question WHERE person_id = ? AND kind = 'all'", pid)),
+                "questions": [{
+                    "kind": q.kind, "title": q.title, "status": q.status, "known": q.known, "claimed": q.claimed,
+                    "answers": [told_of(q, a) for a in q.answers],
+                    "ruling": {k: q.ruling[k] for k in ("justification", "judge", "created_at")} if q.ruling else None,
+                    "why_not": "" if q.ruling else q.barred or s.agent.unheard.get((pid, q.kind), ""),
+                    "looking": [{"title": w.title, "why": w.why, "years": "–".join(dict.fromkeys(
+                        str(y) for y in (w.low, w.high) if y))} for w in q.looking],
+                    "closed": {k: q.closed[k] for k in ("note", "created_at")} if q.closed else None} for q in found]}
+
+    @app.post("/api/questions/{pid}", dependencies=private)
+    def open_cases(pid: int, body: CasesOpen) -> dict[str, bool]:
+        """Research someone who is not a direct ancestor, or stop."""
+        row("SELECT 1 FROM person WHERE id = ?", pid)
+        if body.open and pid not in (tree_people() or set()):
+            raise HTTPException(422, "They are not in the active tree, so the agent cannot work on them.")
+        questions.follow(db, pid, body.open)
+        s.agent.wake()
+        return {"ok": True}
+
+    @app.post("/api/questions/{pid}/{kind}", dependencies=private)
+    def decide_question(pid: int, kind: str, body: QuestionIn) -> dict[str, bool]:
+        row("SELECT 1 FROM person WHERE id = ?", pid)
+        if body.action == "close":
+            questions.close(db, pid, kind, body.note)
+        elif body.action == "reopen":
+            questions.reopen(db, pid, kind)
+        else:
+            (questions.accept if body.action == "accept" else questions.reject)(db, pid, kind, body.answer)
+        recheck(pid)
+        return {"ok": True}
 
     # Conflicts and deductions -------------------------------------------------------------
 

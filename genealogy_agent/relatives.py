@@ -154,6 +154,13 @@ def _kin(db: Database, a: int, kind: str, b: int) -> bool:
                        "(?4 AND a_id = ?3 AND b_id = ?1))", a, kind, b, kind in SYMMETRIC))
 
 
+def alike(db: Database, rp_ids: Iterable[int]) -> dict[int, list[int]]:
+    """People already here who may be the ones named, for each name in a record."""
+    registry = _Registry(db)
+    return {i: registry.alike(rp, rp["record_date"]) for i in rp_ids if (rp := db.one(
+        "SELECT rp.*, r.record_date FROM record_person rp JOIN reading r ON r.id = rp.reading_id WHERE rp.id = ?", i))}
+
+
 # Adding them -------------------------------------------------------------------------------
 
 
@@ -254,4 +261,4 @@ def relatives(db: Database, person_id: int) -> list[dict[str, Any]]:
     return found
 
 
-__all__ = ["flip", "identified", "identify", "keep_name", "named", "relate", "relatives", "share_parent"]
+__all__ = ["alike", "flip", "identified", "identify", "keep_name", "named", "relate", "relatives", "share_parent"]

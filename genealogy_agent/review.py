@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from . import conflicts, deductions, estimates, tree
+from . import conflicts, deductions, estimates, questions, tree
 from .db import Database
 
 
@@ -16,9 +16,9 @@ class Review:
         self.db = db
         self._answers: dict[str, tuple[Any, Any]] = {}  # each answer, and the state of the tree it was made from
 
-    def _get(self, question: str, work: Callable[[], Any]) -> Any:
+    def _get(self, question: str, work: Callable[[], Any], *more: Any) -> Any:
         # The state is read first, so a change made meanwhile is noticed the next time.
-        state = self.db.value("SELECT max(id) FROM change"), tree.root_id(self.db)
+        state = self.db.value("SELECT max(id) FROM change"), tree.root_id(self.db), *more
         held = self._answers.get(question)
         if held is None or held[0] != state:
             held = self._answers[question] = (state, work())
@@ -45,3 +45,10 @@ class Review:
     def estimates(self) -> dict[int, list[estimates.Estimate]]:
         """Estimates for everyone who has any, whichever tree they are in."""
         return self._get("estimates", lambda: estimates.find(self.db, self.family()))
+
+    def questions(self, generations: int) -> dict[int, list[questions.Question]]:
+        """The questions about the active tree's ancestors and those the user added, by person."""
+        # Readings, rulings and interrogations matter here too. Each leaves a sighting or an event.
+        seen = self.db.value("SELECT max(id) FROM sighting"), self.db.value("SELECT max(id) FROM event")
+        return self._get("questions", lambda: {x: questions.of(self.db, x) for x in questions.people(
+            self.db, generations, tree.root_id(self.db))}, generations, *seen)

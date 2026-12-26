@@ -51,7 +51,7 @@ def test_a_sisters_certificate_names_the_mother_but_justifies_nothing(world: Wor
     facts = {f["date"] for f in world.db.all("SELECT * FROM fact WHERE person_id = ?", child)}
     assert not facts & {"1846", "9 June 1921"}  # her dates are not his
     assert world.db.value("SELECT count(*) FROM person WHERE given = 'Abigail'") == 0
-    judged = [x for purpose, x, _ in world.model.prompts if purpose == "judge"][-1]
+    judged = [x for purpose, x, _ in world.model.prompts if purpose == "judge" and x.startswith("The matter")][-1]
     assert "This is about Abigail Hawthorne, a sibling of Thomas Hawthorne." in judged
     checked = [x for purpose, x, _ in world.model.prompts if purpose == "check"][-1]
     assert "Name: Abigail Hawthorne" in checked and "Sibling: Thomas Hawthorne, born 1842" in checked

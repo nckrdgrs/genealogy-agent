@@ -13,7 +13,7 @@ from typing import Any
 from urllib.parse import quote, quote_plus
 from zoneinfo import ZoneInfo
 
-from . import advice, court, proposals, siblings
+from . import advice, court, proposals, questions, siblings
 from .actions import ActionLog
 from .artifacts import PAGES_PER_READ, ArtifactError, Library
 from .backup import Backups
@@ -117,7 +117,8 @@ class Agent:
         self.blockers: dict[str, str] = {}
         self.review = Review(db)
         self.unadvised: dict[str, str] = {}  # conflicts no judge may weigh now, and why
-        self._errand_first = True  # conflicts and parents take turns to be researched
+        self.unheard: dict[tuple[int, str], str] = {}  # questions no judge may rule on now, and why
+        self._errand_first = True  # conflicts and other questions take turns with parents
         self._heard: list[str] = []  # the conflicts that were open at the last look
         self._stop = threading.Event()
         self._wake = threading.Event()
@@ -207,7 +208,7 @@ class Agent:
     def step(self) -> bool:
         """Do one small piece of work. False means there is nothing to do right now."""
         if self._read_one() or self._compare_one() or self._rule_one() \
-                or self._advise_one() or self._research_one():
+                or self._advise_one() or self._answer_one() or self._research_one():
             return True
         if not slots(self.db, 1):
             self._doing("Waiting for an active tree with a starting person")
@@ -292,11 +293,13 @@ class Agent:
         s = self.settings.get()
         seen: set[int] = set()
         result = []
+        chosen = questions.followed(self.db, self.review.everyone())
         for slot in slots(self.db, s.generations - 1):
             if slot.person_id and slot.unconfirmed <= 1 and slot.person_id not in seen:
                 seen.add(slot.person_id)
                 result.append(slot)
-        return result
+        # Those the user opened cases for come after the ancestors.
+        return result + [Slot(2 ** s.generations, x, "unproven", 0) for x in chosen if x not in seen]
 
     def _compare_one(self) -> bool:
         for slot in self.targets():
@@ -568,6 +571,62 @@ class Agent:
         self.unadvised = unadvised
         return False
 
+    # Answering ----------------------------------------------------------------------
+
+    def questions(self) -> dict[int, list[questions.Question]]:
+        return self.review.questions(self.settings.get().generations)
+
+    def _answer_one(self) -> bool:
+        """Find what records say to the open questions, and have the judge rule on the answers."""
+        if questions.look(self.db, self.questions()):
+            return True
+        unheard: dict[tuple[int, str], str] = {}
+        for person_id, asked in self.questions().items():
+            for q in asked:
+                if q.status != "decide" or q.ruling:
+                    continue
+                if q.barred:
+                    unheard[person_id, q.kind] = q.barred
+                    continue
+                private = questions.private(self.db, q)
+                try:
+                    self.model.check("judge", private=private)
+                except NotAvailable as exc:
+                    unheard[person_id, q.kind] = str(exc)
+                    continue
+                if not self._model_ready():
+                    return False
+                self._doing(f"Weighing the answers: {q.title}", person_id)
+                try:
+                    judge = self.model.name("judge")
+                    with self.actions.run("Ruling", q.title, person_id) as action:
+                        ruling = questions.parse(self.model.ask("judge", questions.SYSTEM, questions.prompt(
+                            self.db, q), private=private), q)
+                        action.detail = "; ".join(f"{a.text}: {ruling['verdicts'][str(a.id)]}" for a in q.answers)[:400]
+                    self._model_failures = 0
+                    self.blockers.pop("model", None)
+                except NotAvailable as exc:
+                    unheard[person_id, q.kind] = str(exc)
+                    continue
+                except ModelError as exc:
+                    if exc.temporary:
+                        self._model_failed(exc)
+                        return False
+                    ruling = questions.parse({"justification": f"The judge could not rule. {exc}"}, q)
+                questions.rule(self.db, q, ruling, judge)
+                return True
+        self.unheard = unheard
+        return False
+
+    def _asked(self) -> dict[int, list[Wanted]]:
+        """The records that would answer the open questions, by whose they are."""
+        found = {x: questions.wanted(asked) for x, asked in self.questions().items()}
+        return {x: records for x, records in found.items() if records}
+
+    def _side_work(self, lines: list[int]) -> list[int]:
+        """People whose parents are not being sought, but who have a conflict to settle or a question to answer."""
+        return [x for x in dict.fromkeys([*self._errands(), *self._asked()]) if x not in lines]
+
     def _errands(self, about: int | None = None) -> dict[int, list[Wanted]]:
         """The records that would settle the open conflicts, by whose they are. Only one person's if asked."""
         found: dict[int, list[Wanted]] = {}
@@ -586,7 +645,7 @@ class Agent:
             self._state(person_id, "settled" if approved else "review",
                         "" if approved else "Both parents are justified and wait for your approval.")
         def errands() -> bool:
-            return any(self._run_errand(x, s) for x in self._errands() if x not in waiting)
+            return any(self._run_errand(x, s) for x in self._side_work(waiting))
 
         def lines() -> bool:
             return any(self._research(x, s) for x in waiting)
@@ -679,7 +738,8 @@ class Agent:
             self._working = None
 
     def _run_errand(self, person_id: int, s: Any) -> bool:
-        """Look for a record that would settle a conflict about someone whose parents are not being researched."""
+        """Look for a record that would settle a conflict or answer a question about someone whose parents are not being
+        researched."""
         if off_limits(self.db, person_id):
             return False
         person = known(self.db, person_id)
@@ -710,7 +770,17 @@ class Agent:
         wanted = self._wanted(person)
         for c in sources:
             yield from fresh(c, [q for w in wanted for q in c.follow(person, w)])
+        # What would answer the other questions comes after the parents, whose records often answer those as well.
+        others = [w for w in self._asked().get(person.id, []) if not any(same_record(w.key, x.key) for x in wanted)]
+
+        def answers() -> Iterator[Job]:
+            for c in sources:
+                yield from fresh(c, [replace(q, description=q.description.replace(
+                    "the judge asked for this", "to answer an open question"))
+                    for w in others for q in c.follow(person, w)])
+
         if errand:
+            yield from answers()
             return
         # Every source under a woman's married name, then every source under her maiden name.
         for n in range(len(person.by_surname())):
@@ -719,6 +789,7 @@ class Agent:
         for sibling in siblings.find(self.db, person)[:MOST_SIBLINGS]:
             for c in [] if sibling.off_limits else sources:
                 yield from fresh(c, self._sibling_queries(c, person, sibling), sibling)
+        yield from answers()
 
     def queue(self) -> list[dict[str, Any]]:
         """The searches and leads waiting their turn, soonest first, as things stand now.
@@ -731,7 +802,7 @@ class Agent:
                    if r["next_at"] and datetime.fromisoformat(r["next_at"]) > self.clock() + PACING}
         turns = []
         lines = self._lines()[0]
-        errands = [x for x in self._errands() if x not in lines]
+        errands = self._side_work(lines)
         for order, person_id in enumerate([*errands, *lines]):
             if off_limits(self.db, person_id):
                 continue
@@ -921,7 +992,7 @@ class Agent:
                 return Ask(connector, _subject(person, w), w.title,
                            w.why or "The judge asked for this record.", w.key, span, True)
         if errand:
-            return None
+            return self._ask_about(person, asked)
         choices = [(connector, names[n]) for n in range(len(person.by_surname()))
                    for connector in self.registry.ready("assisted") if n < len(names := _named(connector, person))]
         for connector, subject in choices:
@@ -951,11 +1022,27 @@ class Agent:
                            f"Parents of {sibling.known.name}, sibling of {person.name}",
                            f"{sibling.because} A death or marriage record of a sibling often names the same parents.",
                            key)
+        return None if living else self._ask_about(person, asked)
+
+    def _ask_about(self, person: Known, asked: dict[tuple[str, str], str]) -> Ask | None:
+        """A search for a record that would answer one of the other questions, in at most two sources."""
+        # A general search for the person in a source has covered this record there too.
+        general = {source for source, key in asked if not key or key.startswith("name|")}
+        for w in self._asked().get(person.id, []):
+            tried = {source: status for (source, key), status in asked.items() if key and same_record(key, w.key)}
+            if len(tried) > 1 or any(status != "nothing" for status in tried.values()):
+                continue
+            subject = _subject(person, w)
+            connector = next((c for c in self.registry.ready("assisted") if w.record in c.records
+                              and c.id not in {*tried, *general} and c.covers(subject)), None)
+            if connector:
+                span = "" if not w.low else str(w.low) if w.low == w.high else f"{w.low}–{w.high}"
+                return Ask(connector, subject, w.title, w.why, w.key, span)
         return None
 
     def _ask_for_records(self, person: Known, living: bool, limit: int, *, errand: bool = False) -> bool:
         """Prepare a search only the user can run. Few at a time, most useful first."""
-        here = {t.person_id for t in self.targets()} | set(self._errands())
+        here = {t.person_id for t in self.targets()} | set(self._errands()) | set(self._asked())
         if self.db.value("SELECT count(*) FROM request WHERE status = 'open' AND person_id IN "
                          f"({','.join(map(str, here))})") >= limit:
             return False

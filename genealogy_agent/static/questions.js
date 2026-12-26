@@ -1,0 +1,88 @@
+// The cases beside who someone's parents were: birth, death, homes, brothers and sisters, and marriage.
+import { act, api, field, form, h, heading, KIN, meta, strength, tabs, toast, values, when } from "./core.js";
+
+const redraw = () => window.dispatchEvent(new Event("redraw"));
+const TAB = { birth: "Birth", death: "Death", residence: "Homes", siblings: "Brothers and sisters", marriage: "Marriage" };
+const STATUS = { decide: ["Waiting for your decision", "warn"], open: ["Open", ""], answered: ["Answered", "good"], closed: ["Closed by you", ""] };
+const VERDICT = { justified: ["Justified", "good"], insufficient: ["Insufficient evidence", "warn"], "not justified": ["Not justified", "bad"] };
+const tag = (pair) => pair && h("span", { class: `tag ${pair[1]}` }, pair[0]);
+
+// What a case list says beneath a question.
+export const gist = (q) => q.status === "decide" ? q.answers.slice(0, 3).join("; ") + (q.answers.length > 3 ? `, and ${q.answers.length - 3} more` : "") : q.known.length ? (q.status === "open" ? "So far: " : "") + q.known.slice(0, 4).join("; ") : "";
+export const state = (q) => tag(VERDICT[q.ruling]) || tag(STATUS[q.status]);
+
+// The questions about one person, side by side. The parents have a page of their own.
+export const caseTabs = (id, here, list) => tabs("Cases about this person", [[`#/case/${id}`, "Parents", here === "parents"], ...list.map((q) => [`#/case/${id}/${q.kind}`, TAB[q.kind] + (q.status === "decide" ? ` (${q.answers.length})` : ""), here === q.kind])]);
+
+export async function question(id, kind) {
+  const p = await api("questions/" + id);
+  const q = p.questions.find((x) => x.kind === kind);
+  if (!q) return [heading("This question is not open", { back: ["#/cases", "Cases"] }), h("p", { class: "soft" }, "It is not asked about someone who may be living."), h("a", { href: `#/case/${id}` }, `Cases about ${p.name}`)];
+  const decide = async (json, done) => {
+    await api(`questions/${id}/${kind}`, { method: "POST", json });
+    toast(done);
+    redraw();
+  };
+  return [heading(q.title, { back: ["#/cases", "Cases"], actions: h("a", { class: "button", href: `#/person/${p.personId}` }, "Open the person"), about: meta([p.life, STATUS[q.status][0], p.off_limits && "May be living, so not searched for online"], { class: "soft" }) }),
+    caseTabs(id, kind, p.questions),
+    p.working ? null : h("p", { class: "note" }, "The agent is not working on this. ", follow(p)),
+    q.closed && h("div", { class: "note row between" }, h("span", {}, `You closed this case ${when(q.closed.created_at)}.`, q.closed.note && ` ${q.closed.note}`), act("Reopen", () => decide({ action: "reopen" }, "Reopened."))),
+    h("section", { class: "block" }, h("h2", {}, "Known so far"), q.known.length ? h("ul", {}, q.known.map((x) => h("li", {}, x))) : h("p", { class: "soft" }, "Nothing yet."),
+      q.claimed.length ? h("p", { class: "note" }, `A claim about the parents would add: ${q.claimed.join("; ")}. `, h("a", { href: `#/case/${id}` }, "Decide it there")) : null),
+    q.answers.length ? h("section", { class: "block" }, h("h2", {}, "What records suggest"), ruling(q), q.answers.map((a) => answer(p, q, a, decide))) : null,
+    q.looking.length && !q.closed ? h("section", { class: "block" }, h("h2", {}, "Records to look for"), h("ul", {}, q.looking.map((x) => h("li", {}, [x.title, x.years].filter(Boolean).join(", "), `. ${x.why}`))),
+      h("p", { class: "soft small" }, p.off_limits ? "Nothing is searched for while they may be living. Records you add are still examined." : ["The agent searches the sources that hold these. Those only you can open are prepared under ", h("a", { href: "#/leads" }, "Leads"), "."])) : null,
+    q.closed ? null : h("details", { class: "block" }, h("summary", {}, "Close this case"), form({ class: "stack gap" }, (el) => decide({ action: "close", ...values(el) }, "Closed. You can reopen it here."),
+      h("p", { class: "soft" }, "The agent stops looking for an answer. Use this when there is nothing to find, such as an only child."), field("Note, if you want one", "note", { maxLength: 1000 }), h("button", { type: "submit" }, "Close the case")))];
+}
+
+const ruling = (q) => h("div", { class: "ruling" }, q.ruling ? [h("p", { class: "justification" }, q.ruling.justification), h("p", { class: "soft small" }, `${q.ruling.judge}, ${when(q.ruling.created_at)}`)]
+  : h("p", { class: "soft" }, q.why_not ? `No judge has ruled on this. ${q.why_not}` : "The judge has not ruled yet."));
+
+function answer(p, q, a, decide) {
+  const label = { "aria-label": `Reject: ${a.text}`, class: "danger" };
+  return h("article", { class: "sheet" }, h("div", { class: "row between" }, h("h3", { class: "question" }, a.text), tag(VERDICT[a.verdict]) || strength(a.strength)),
+    a.differs.length ? h("p", { class: "note" }, `The tree has something else: ${a.differs.join("; ")}. If you accept this, choose between them under `, h("a", { href: "#/conflicts" }, "Conflicts"), ".") : null,
+    h("ul", { class: "list" }, a.findings.map((f) => h("li", {}, h("a", { href: `#/artifacts/item/${f.artifact_id}` }, f.title), " ", f.hearsay && h("span", { class: "tag warn" }, "Hearsay"),
+      h("div", { class: "soft small" }, meta([f.made, f.text !== a.text && f.text, f.quote && `“${f.quote}”`])), f.note && h("div", { class: "small" }, f.note), !f.stated && !f.note && h("div", { class: "small" }, "Inferred, not stated."),
+      f.supports.length || f.against.length ? h("details", {}, h("summary", {}, `Why this is thought to be ${p.name}`), h("ul", {}, f.supports.map((x) => h("li", {}, x)), f.against.map((x) => h("li", { class: "warn-text" }, `Against: ${x}`)))) : null))),
+    a.relation === "spouse_of" && !a.person.surname && h("p", { class: "soft small gap" }, "The record gives her married name, so her surname at birth is left empty."),
+    h("div", { class: "row gap" }, a.person ? adding(p, a) : act("Accept", () => decide({ action: "accept", answer: a.id }, "Accepted. Undo is in the research trail."), { class: "main", "aria-label": `Accept: ${a.text}` }),
+      act("Reject", () => decide({ action: "reject", answer: a.id }, "Rejected. Undo is in the research trail."), label)));
+}
+
+// A relative goes into the tree through the artifact that names them, as someone new or someone already here.
+function adding(p, a) {
+  const send = (type, who) => async () => {
+    const made = await api(`artifact/${a.artifact_id}/people/${a.id}`, { method: "POST", json: { ...who, relations: [{ type, person_id: p.person_id }] } });
+    toast(`${made.name} is in the tree. Undo is in the research trail.`);
+    redraw();
+  };
+  const person = { ...a.person, living: a.person.death_date ? "no" : "unknown" };
+  const others = a.alike.filter((x) => x.id !== p.person_id);
+  const half = a.relation === "sibling_of" && act("Add as half-brother or half-sister", send("half_sibling_of", { person }));
+  return [others.map((x) => act(`This is ${x.name} ${x.life}, already here`.replace(" ,", ","), send(a.relation, { person_id: x.id }), { class: "main" })),
+    act(others.length ? "Add as someone new" : a.relation === "spouse_of" ? "Add to the tree as married" : `Add as ${KIN[a.relation].toLowerCase()}`, send(a.relation, { person }), { class: others.length ? "" : "main" }), half,
+    h("a", { class: "button", href: `#/artifacts/item/${a.artifact_id}` }, "Check the details first")];
+}
+
+const follow = (p) => act(p.chosen ? "Stop researching them" : "Open cases for them", async () => {
+  await api("questions/" + p.person_id, { method: "POST", json: { open: !p.chosen } });
+  toast(p.chosen ? "The agent leaves them out from now on." : "The agent now looks for answers about them, their parents included.");
+  redraw();
+});
+
+// The questions as they stand, for a person's own page.
+export async function questionsOf(id) {
+  const p = await api("questions/" + id);
+  return h("section", {}, h("div", { class: "row between" }, h("h2", {}, "Cases"), p.chosen || !p.working ? follow(p) : null),
+    p.working ? null : h("p", { class: "soft" }, "Cases open by themselves for the starting person and direct ancestors you have confirmed. For anyone else in the active tree, you can open them."),
+    h("ul", { class: "list" }, caseLine(`#/case/${id}`, `Who were the parents of ${p.name}?`),
+      p.questions.map((q) => questionLine(id, { ...q, ruling: "", answers: q.answers.map((a) => a.text) }))));
+}
+
+// One case in a list, headed by its question.
+export const caseLine = (href, title, about, ...side) => h("li", { class: "line" }, h("div", { class: "line-main" }, h("a", { class: "line-title question", href }, title), about && h("div", { class: "soft small" }, about)), h("div", { class: "line-side" }, side));
+export const questionLine = (id, q) => caseLine(`#/case/${id}/${q.kind}`, q.title, gist(q), state(q));
+
+export const waitingFor = (list) => list.flatMap((p) => p.questions.filter((q) => q.status === "decide").map((q) => ({ ...q, person_id: p.person_id })));
