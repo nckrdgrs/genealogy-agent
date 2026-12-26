@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from . import households
 from .dates import years
 from .db import Database
 from .matching import agrees, birth_years, place_words
@@ -41,6 +42,7 @@ class Mention:
     mother: Name = ("", "")
     spouses: list[Name] = field(default_factory=list)
     children: list[Name] = field(default_factory=list)
+    household: households.Household | None = None  # those listed with them, in a census
 
     @property
     def words(self) -> set[str]:
@@ -114,6 +116,7 @@ def _mentions(db: Database, person: Known) -> list[Mention]:
                     m.mother = name
                 elif x["sex"] == "M":
                     m.father = name
+            m.household = households.of(db, r["id"])
             found.append(m)
     return found
 
@@ -151,6 +154,7 @@ def _likeness(a: Mention, b: Mention) -> int | None:
             return None
         points += 3 if said else 0
     points += 3 * (_shares(a.spouses, b.spouses) + _shares(a.children, b.children))
+    points += 3 if households.fits(a.household, b.household) else 0
     here, there = a.words, b.words
     if a.record_type == b.record_type == "census" and a.made == b.made and a.made[0] and here and there:
         if not _local(here, a) & _local(there, b):

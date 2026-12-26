@@ -25,6 +25,7 @@ from . import (
     court,
     coverage,
     digest,
+    households,
     leads,
     look,
     proposals,
@@ -632,7 +633,7 @@ class Agent:
         """Compare one reading with one person. True if anything worth a step happened."""
         item = self._here.item = "compare", person.id, reading["id"]
         done = proposals.evidence_for(self.db, person.id, reading["id"])
-        outcome, sibling = compare(self.db, reading, person), None
+        outcome, sibling = households.weigh(self.db, reading, person, compare(self.db, reading, person)), None
         if not done and outcome.kind in ("silent", "unnamed"):
             outcome, sibling = self._about_a_sibling(person, reading) or (outcome, None)
         doc = self.db.one("SELECT * FROM artifact WHERE id = ?", reading["artifact_id"])
@@ -680,6 +681,8 @@ class Agent:
                             person_id=person.id, artifact_id=doc["id"], source=doc["source"])
             else:
                 self._note_comparison(conn, reading["id"], person.id, "match", "")
+                if verdict == "yes" and not sibling and reading["record_type"] == "census":
+                    households.look_again(conn, person.id)
         return True
 
     def _interrogate_one(self) -> bool:

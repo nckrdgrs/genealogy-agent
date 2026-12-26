@@ -111,7 +111,7 @@ None that stop the work. The user is needed to run the benchmark with a real mod
 - [x] **5.4 (item 12)** Circular evidence: `copies.py` (new). Copies of one record count once. Verify: an index entry and its certificate are one.
 - [x] **5.5 (item 9)** Rival candidates: `candidates.py` (new). Each record of the name goes to one candidate; shown to the judge and on the case page. Verify: two men, five records.
 - [x] **5.6 (item 10)** Second opinion: `second_judge_endpoint`, `ruling.second` in migration 22. Asked when a ruling is thin, disputed or shaky by 1.3. The lower verdict stands. Verify: disagreement lowers, never raises.
-- [ ] **5.7 (item 8)** Households across censuses: `households.py` (new). Matches families by names and ages. Verify: a family ten years apart fits, a neighbor's does not.
+- [x] **5.7 (item 8)** Households across censuses: `households.py` (new). Matches families by names and ages. Verify: a family ten years apart fits, a neighbor's does not.
 - [ ] **5.8 (item 7)** The people around them: `circle.py` (new). Needs 5.3. Those who recur support a match and are searched. Verify: one witness in two records.
 - [ ] **5.9 (item 13)** Reopen old conclusions: `reopen.py` (new), migration 23, table `doubt`. Asks the user; never changes an approval alone. Verify: keep and reopen.
 
