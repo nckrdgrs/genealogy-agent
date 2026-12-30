@@ -20,7 +20,7 @@ from .deductions import key as relationship
 from .matching import place_words
 from .names import fold, same_surname
 from .places import explain
-from .proposals import DecisionError, named, remove_link
+from .proposals import DecisionError, moot, named, remove_link
 
 ONCE = ("birth", "baptism", "death", "burial")  # these happen once, so two different ones cannot both be right
 WHILE_ALIVE = ("residence", "immigration", "naturalization", "military")
@@ -286,13 +286,15 @@ class _Search:
         """Claims that name different parents. Those are weighed in the case, where the testimony is."""
         claims: dict[int, list[Any]] = defaultdict(list)
         for p in self.db.all("SELECT * FROM proposal WHERE status = 'pending' AND conflicts != '[]' ORDER BY id"):
-            if p["child_id"] in self.scope:
+            if p["child_id"] in self.scope and not moot(self.db, p):
                 claims[p["child_id"]].append(p)
         for child, rows in claims.items():
             against = [x for x in dict.fromkeys(x for p in rows for x in json.loads(p["conflicts"]))
                        if len(rows) == 1 or x.startswith("The tree")]
+            told = "A record names other parents than the tree." if any(x.startswith("The tree") for x in against) \
+                else "The evidence names different parents."
             self.add("claims", f"Who were the parents of {self.family.name(child)}?",
-                     " ".join(["The evidence names different parents.", *against]), [child],
+                     " ".join([told, *against]), [child],
                      [{"kind": "claim", "id": p["id"], "text": f"Suggested: {named(p)}", "claimed": True}
                       for p in rows],
                      pick="", case=child)

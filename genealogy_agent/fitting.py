@@ -13,11 +13,11 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from . import siblings
-from .court import RECORDS, Wanted
+from .court import RECORDS, Wanted, same_record
 from .db import Database
 from .names import fold, same_name
 from .places import states
-from .tree import LIVING_SPAN, Known, known, off_limits, parents
+from .tree import LIVING_SPAN, Known, known, off_limits, parents, sought
 
 if TYPE_CHECKING:
     from .connectors import Registry
@@ -182,6 +182,61 @@ def _useless(db: Database, source: Connector, r: Any) -> str:
                 conn.execute("UPDATE request SET why = ? WHERE id = ?", (reason, r["id"]))
         return ""
     return "they are living" if person.living == "yes" and not fits(source, under) else cannot
+
+
+def _answered(asked: Iterable[Any], key: str, wanted: Iterable[Wanted]) -> bool:
+    """Whether the record of a prepared search would answer none of the questions still open about someone."""
+    from .questions import DIRECT
+
+    record, _, rest = key.partition("|")
+    if any(same_record(key, w.key) for w in wanted):
+        return False
+    if not rest.startswith("person"):
+        return True  # a record of a parent, to find or prove them
+    still = [q for q in asked if not q.answered and not q.closed]
+    return not any(record in DIRECT[q.kind] or q.ruling or any(same_record(key, w.key) for w in q.looking)
+                   for q in still)
+
+
+def tidy_settled(db: Database, registry: Registry, questions: dict[int, list[Any]], errands: dict[int, list[Wanted]],
+                 check: bool = False) -> None:
+    """Take away what waits to find or prove parents who are settled, and what would only repeat a known fact.
+
+    ``questions`` has what is asked about each person the agent works on, and ``errands`` what would settle a conflict.
+    """
+    def name(source: str) -> str:
+        return registry.connectors[source].name if source in registry.connectors else source
+
+    for r in db.all("SELECT * FROM request WHERE status = 'open' ORDER BY id"):
+        person_id, key = r["person_id"], r["key"]
+        if sought(db, person_id, check):
+            continue
+        if key.partition("|")[0] in RECORDS and (
+                person_id not in questions or not _answered(questions[person_id], key, errands.get(person_id, []))):
+            continue
+        why = "their parents are already in your tree" if key.partition("|")[0] not in RECORDS or \
+            not key.partition("|")[2].startswith("person") else "what it would tell is already in your tree"
+        title, source = f"{r['title'][:1].lower()}{r['title'][1:]}", name(r["source"])
+        with db.change("agent", "request", f"Removed the prepared search on {source}: {title}, because {why}",
+                       person_id=person_id, source=source) as c:
+            c.conn.execute("DELETE FROM request WHERE id = ?", (r["id"],))
+    for r in db.all("SELECT person_id, source, sibling != '' AS sibling, count(*) AS n FROM lead WHERE status IN "
+                    "('new', 'open') GROUP BY person_id, source, sibling != ''"):
+        person_id = r["person_id"]
+        if sought(db, person_id, check) or person_id in errands or not r["sibling"] and (
+                person_id not in questions or any(not q.answered and not q.closed for q in questions[person_id])):
+            continue
+        what = "a result" if r["n"] == 1 else f"{r['n']} results"
+        those = "person_id = ? AND source = ? AND (sibling != '') = ? AND status IN ('new', 'open')"
+        which = person_id, r["source"], r["sibling"]
+        from_ = [x[0] for x in db.all(f"SELECT DISTINCT search_id FROM lead WHERE {those}", *which) if x[0]]
+        with db.change("agent", "lead", f"Removed {what} from {name(r['source'])}, because "
+                       + ("the parents are already in your tree" if r["sibling"] else "nothing about them is open"),
+                       person_id=person_id, source=name(r["source"])) as c:
+            c.conn.execute(f"DELETE FROM lead WHERE {those}", which)
+            for x in from_:  # so that it is run again if the parents are ever sought again
+                c.conn.execute("DELETE FROM search WHERE id = ? AND NOT EXISTS "
+                               "(SELECT 1 FROM lead l WHERE l.search_id = search.id)", (x,))
 
 
 def tidy(db: Database, registry: Registry) -> None:

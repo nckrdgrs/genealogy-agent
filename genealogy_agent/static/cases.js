@@ -1,5 +1,5 @@
 // Questions: every one that is open about the family, then one page for who someone's parents were. Your tree beside the records, the agent's answer, your decision.
-import { act, api, check, everyTree, field, form, h, heading, highlighted, listing, mark, meta, outside, plural, scan, someone, strength, toast, values, VERDICTS, when } from "./core.js";
+import { act, api, check, everyTree, field, form, h, heading, highlighted, listing, mark, meta, outside, plural, scan, someone, standing, strength, toast, values, VERDICTS, when } from "./core.js";
 import { caseTabs, gist, question, TAB, waitingFor } from "./questions.js";
 import { namedPeople } from "./relatives.js";
 
@@ -20,14 +20,14 @@ export async function cases(which = "active") {
   const yours = [...list.filter((c) => c.pending || c.doubted).map((c) => ({ href: `#/case/${c.person_id}`, title: asks(c), cells: [someone(c.name, c.life), verdict(c)] })),
     ...waitingFor(asked).map((q) => ({ href: `#/case/${q.person_id}/${q.kind}`, title: q.title, about: gist(q), cells: [someone(lives.get(q.person_id).name, lives.get(q.person_id).life), mark(VERDICTS[q.ruling]) || h("span", { class: "tag" }, q.answers.length > 1 ? `${q.answers.length} possible answers` : "No answer yet")] }))];
   // The rest take one row for each person, with the questions they are about side by side.
-  const settled = (c) => c.decided || c.state === "settled";
+  const settled = (c) => c.settled;
   const group = (parents, others, look) => [...lives.keys()].flatMap((id) => {
     const p = lives.get(id), c = list.find((x) => x.person_id === id && !x.pending && !x.doubted && parents(x));
     const kinds = [c && ["", "Parents"], ...(asked.find((x) => x.person_id === id)?.questions || []).filter(others).map((q) => [q.kind, TAB[q.kind]])].filter(Boolean);
     return kinds.length ? [{ href: `#/case/${id}${kinds[0][0] && "/" + kinds[0][0]}`, title: p.name, about: p.life, cells: [h("div", { class: "row above" }, kinds.map(([kind, name]) => h("a", { href: `#/case/${id}${kind && "/" + kind}` }, name))), look(c)] }] : [];
   });
   const open = group((c) => !settled(c), (q) => q.status === "open", (c) => [c ? mark(STATES[c.state]) || h("span", { class: "tag" }, "Waiting its turn") : h("span", { class: "tag" }, "Being researched"), c?.reason && h("div", { class: "soft small" }, c.reason)]);
-  const done = group(settled, (q) => q.status === "answered" || q.status === "closed", (c) => c?.decided ? h("span", { class: "tag good" }, "Parents approved") : h("span", { class: "tag good" }, "Answered"));
+  const done = group(settled, (q) => q.status === "answered" || q.status === "closed", (c) => c?.decided ? h("span", { class: "tag good" }, "Parents approved") : h("span", { class: "tag good" }, c ? "Parents in your tree" : "Answered"));
   return [heading("Questions", { about: h("p", {}, "The agent found an answer and needs your yes or no.") }),
     yours.length ? listing(["Question", "Person", "Agent’s answer"], yours, { label: "Waiting for you" }) : h("p", { class: "nothing" }, lives.size ? "Nothing needs your answer. The agent adds more as it finds records." : "No questions yet. They open once the active tree has a starting person."),
     rehear(appeals, trees),
@@ -57,14 +57,22 @@ export async function oneCase(id, kind = "") {
   if (kind) return question(id, kind);
   const [c, asked] = await Promise.all([api("case/" + id), api("questions/" + id)]);
   const known = await api("person/" + c.personId);
-  const [only] = c.claims;
-  const title = c.claims.length === 1 && only.status === "pending" ? asks({ claim: only.names, name: c.name }) : `Who were the parents of ${c.name}?`;
+  const [only, second] = c.claims.filter((p) => !p.moot);
+  const title = only && !second && only.status === "pending" ? asks({ claim: only.names, name: c.name }) : `Who were the parents of ${c.name}?`;
   return [heading(title, { back: ["#/cases", "Back to Questions"], actions: h("a", { class: "button", href: `#/person/${c.personId}` }, "Open the person"),
     about: meta([title.includes(c.name) ? c.life : c.name, c.off_limits ? "May be living, so not searched for online" : c.maybe_living && "May be living. You allowed research"]) }),
     caseTabs(id, "parents", asked.questions),
-    c.research?.reason && c.research.state !== "review" && !c.claims.some((p) => p.status === "pending") && h("p", { class: "note" }, c.research.reason),
-    c.claims.length ? c.claims.map((p) => claim(p, known, c.claims.length > 1 || p.status !== "pending")) : h("p", { class: "nothing" }, "No record has named the parents yet. The agent goes on looking."),
+    c.parents.some((k) => k.status !== "provisional") && inTree(c),
+    c.sought.length > 0 && c.research?.reason && c.research.state !== "review" && !c.claims.some((p) => p.status === "pending") && h("p", { class: "note" }, c.research.reason),
+    c.claims.length ? c.claims.filter((p) => !p.moot).map((p) => claim(p, known, c.claims.length > 1 || p.status !== "pending")) : c.sought.length ? h("p", { class: "nothing" }, `No record has named ${c.sought.length === 2 ? "the parents" : `the ${c.sought[0]}`} yet. The agent goes on looking.`) : null,
+    c.claims.some((p) => p.moot) ? h("details", { class: "block big after" }, h("summary", {}, `Records that need no decision (${c.claims.filter((p) => p.moot).length})`), h("div", { class: "gap" }, c.claims.filter((p) => p.moot).map((p) => claim(p, known, true)))) : null,
     research(c, id)];
+}
+
+// The parents who are known, and whether anything is still looked for.
+function inTree(c) {
+  return h("section", { class: "block" }, h("h2", {}, "In your tree"), h("ul", { class: "cards" }, c.parents.filter((k) => k.status !== "provisional").map((k) => h("li", {}, h("a", { href: `#/person/${k.personId}` }, k.name), h("div", { class: "soft small" }, cap(k.role)), standing({ ...k, settled: !c.sought.includes(k.role) })))),
+    h("p", { class: "soft gap" }, c.sought.length ? `The agent is looking for ${c.sought.length === 2 ? "records that prove them" : `the ${c.sought[0]}`}.` : "The agent does not search for them. What records say of the family besides, such as brothers and sisters, is still put to you."));
 }
 
 // What the agent did to get here. Folded, because the decision seldom needs it.
@@ -151,8 +159,8 @@ function claim(p, known, titled) {
   const current = ruling && (ruling.standing || p.status !== "pending");
   const pending = p.status === "pending";
   return h("article", { class: `claim-card ${p.status}` },
-    titled && h("div", { class: "row between block" }, h("h2", { class: "question" }, p.names), pending ? h("span", { class: "tag" }, p.placed ? "In the tree as suggested" : "Not in the tree") : mark(p.status === "approved" ? ["Approved by you", "good"] : ["Rejected by you", "bad"])),
-    doubt(p), p.note && h("p", { class: "note" }, p.note), p.conflicts.map((c) => h("p", { class: "note" }, c)),
+    titled && h("div", { class: "row between block" }, h("h2", { class: "question" }, p.names), p.moot ? h("span", { class: "tag" }, "Nothing to decide") : pending ? h("span", { class: "tag" }, p.placed ? "In the tree as suggested" : "Not in the tree") : mark(p.status === "approved" ? ["Approved by you", "good"] : ["Rejected by you", "bad"])),
+    p.moot && h("p", { class: "note" }, p.moot), doubt(p), p.note && h("p", { class: "note" }, p.note), !p.moot && p.conflicts.map((c) => h("p", { class: "note" }, c)),
     p.shared.length ? h("p", { class: "note" }, `This couple is already known as the parents of ${p.shared.join(", ")}, so they were linked rather than added again.`) : null,
     h("div", { class: "review" },
       h("div", { class: "stack-wide" }, compare(p, known),
@@ -161,9 +169,9 @@ function claim(p, known, titled) {
       h("aside", { class: "panel" },
         h("section", {}, h("h3", {}, "The agent’s answer"),
           current ? [h("p", {}, mark(VERDICTS[ruling.verdict])), h("p", {}, ruling.justification), ruling.missing && h("p", {}, h("strong", {}, "What would settle it: "), ruling.missing)]
-            : [strength(p.strength) && h("p", {}, strength(p.strength)), h("p", {}, p.argument), pending && h("p", { class: "soft" }, ruling ? "The records have changed, so the agent will answer again." : "The agent has not weighed this yet.")],
+            : [strength(p.strength) && h("p", {}, strength(p.strength)), h("p", {}, p.argument), pending && !p.moot && h("p", { class: "soft" }, ruling ? "The records have changed, so the agent will answer again." : "The agent has not weighed this yet.")],
           h("a", { href: `#/log/${p.child_id}` }, "See how the agent got this")),
-        pending ? decide(p) : h("section", {}, h("h3", {}, "Your decision"), h("p", {}, `${cap(p.status === "denied" ? "rejected" : p.status)}${p.decided_at ? ` ${when(p.decided_at)}` : ""}. You can undo this in `, h("a", { href: "#/trail" }, "History"), ".")),
+        p.moot ? h("details", {}, h("summary", {}, "Decide it anyway"), decide(p)) : pending ? decide(p) : h("section", {}, h("h3", {}, "Your decision"), h("p", {}, `${cap(p.status === "denied" ? "rejected" : p.status)}${p.decided_at ? ` ${when(p.decided_at)}` : ""}. You can undo this in `, h("a", { href: "#/trail" }, "History"), ".")),
         h("section", {}, h("details", {}, h("summary", {}, "The reasoning"), current ? reasons(ruling.deductive, ruling.inductive) : reasons(p.reasoning.filter((s) => s.kind === "deductive"), p.reasoning.filter((s) => s.kind === "inductive")),
           current && h("p", { class: "soft small" }, signed(ruling))),
         current && ruling.leads.length ? h("details", {}, h("summary", {}, "Records to look for next"), h("ul", {}, ruling.leads.map((x) => h("li", {}, wanted(x, p))))) : null,
@@ -244,7 +252,7 @@ function decide(p) {
     toast("Approved. Undo is in History.");
     redraw();
   }, h("h3", {}, "Your decision"),
-  h("p", { class: "soft" }, secondhand ? "This rests only on secondhand sources. If you approve, the parents join the tree marked as not proven yet, and the agent keeps looking."
+  h("p", { class: "soft" }, secondhand ? "This rests only on secondhand sources. If you approve, the parents join the tree and the agent stops looking for others."
     : verdict === "justified" ? "If you approve, they become part of your tree and the agent goes on to their parents." : verdict ? "The agent does not find this proven. You can still approve it." : "You can decide without waiting for the agent."),
   p.replaces && check("Replace the parent already in the tree", "replace", false),
   h("button", { type: "submit", class: "main" }, "Approve"),

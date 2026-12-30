@@ -58,7 +58,19 @@ from .reading import Reading, guess, in_text, save
 from .review import Review
 from .settings import SecretError, SettingsFile
 from .siblings import Sibling
-from .tree import GENERATION, LIVING_SPAN, Known, Slot, known, maybe_living, off_limits, parents, slots
+from .tree import (
+    GENERATION,
+    LIVING_SPAN,
+    Known,
+    Slot,
+    is_settled,
+    known,
+    maybe_living,
+    off_limits,
+    parents,
+    slots,
+    sought,
+)
 
 log = logging.getLogger(__name__)
 
@@ -271,7 +283,7 @@ class Agent:
         self.db.set("last_backup", self.clock().isoformat())
 
     def _weekly_summary(self) -> None:
-        if digest.make(self.db, self.clock(), self.settings.get().timezone):
+        if digest.make(self.db, self.clock(), (s := self.settings.get()).timezone, s.check_known):
             self.db.log("agent", "summary", "Summed up last week. The summary is on the Results page.")
 
     def _doing(self, text: str, person_id: int | None = None, *, idle: bool = False) -> None:
@@ -666,7 +678,7 @@ class Agent:
                 seen.add(slot.person_id)
                 result.append(slot)
         # Those the user opened cases for come after the ancestors.
-        return result + [Slot(2 ** s.generations, x, "unproven", 0) for x in chosen if x not in seen]
+        return result + [Slot(2 ** s.generations, x, "open", 0) for x in chosen if x not in seen]
 
     def _compare_one(self) -> bool:
         for slot in self.targets():
@@ -856,13 +868,14 @@ class Agent:
     # Ruling -------------------------------------------------------------------------
 
     def _rule_one(self) -> bool:
+        check = self.settings.get().check_known
         for slot in self.targets():
-            for claim in proposals.awaiting_judge(self.db, slot.person_id):  # type: ignore[arg-type]
+            for claim in proposals.awaiting_judge(self.db, slot.person_id, check):  # type: ignore[arg-type]
                 if self._rule(claim):
                     return True
         if self._model_ready("judge"):
             for slot in self.targets():
-                for claim in proposals.heard_by_rules(self.db, slot.person_id):  # type: ignore[arg-type]
+                for claim in proposals.heard_by_rules(self.db, slot.person_id, check):  # type: ignore[arg-type]
                     if self._rule(claim, again=True):
                         return True
         self.blockers.pop("appeals", None)
@@ -1112,7 +1125,7 @@ class Agent:
 
     def _research_one(self) -> bool:
         s = self.settings.get()
-        fitting.tidy(self.db, self.registry)
+        self.tidy()
         waiting, justified = self._lines()
         for person_id, approved in justified.items():
             self._state(person_id, "settled" if approved else "review",
@@ -1140,18 +1153,25 @@ class Agent:
         first, second = (errands, lines) if self._errand_first else (lines, errands)
         return first() or second()
 
-    def _lines(self) -> tuple[list[int], dict[int, bool]]:
-        """Whose parents are still sought, in the order they are worked on, and whose are justified.
+    def tidy(self) -> None:
+        """Take away prepared searches and unopened finds that no longer have anything to tell."""
+        fitting.tidy(self.db, self.registry)
+        fitting.tidy_settled(self.db, self.registry, self.questions(), self._errands(),
+                             self.settings.get().check_known)
 
-        The second part tells whether the user has approved both parents.
+    def _lines(self) -> tuple[list[int], dict[int, bool]]:
+        """Whose parents are still sought, in the order they are worked on, and whose are settled.
+
+        The second part tells whether both parents are in the tree for good, or proven and waiting for approval.
         """
+        check = self.settings.get().check_known
         worked = {r["person_id"]: r["worked_at"] for r in self.db.all("SELECT * FROM research")}
         waiting, justified = [], {}
         for slot in self.targets():
             person_id: int = slot.person_id  # type: ignore[assignment]
             links = self.db.all("SELECT * FROM parent_link WHERE child_id = ?", person_id)
-            if len(links) == 2 and all(k["strength"] == "proven" for k in links):
-                justified[person_id] = all(k["status"] == "confirmed" for k in links)
+            if len(links) == 2 and all(is_settled(k, check) or k["strength"] == "proven" for k in links):
+                justified[person_id] = all(is_settled(k, check) for k in links)
                 continue
             waiting.append((worked.get(person_id, ""), len(links) == 2, slot.generation, person_id))
         # Least recently worked first, so one stubborn line never starves the others.
@@ -1220,9 +1240,16 @@ class Agent:
         before = self.db.value("SELECT state FROM research WHERE person_id = ?", person_id)
         self._state(person_id, state, reason)
         if state == "unresolved" and before != "unresolved":
-            self.db.log("agent", "unresolved", f"The parents of {person.name} are unresolved for now. {reason}",
+            missing = self._missing(person_id).lower()
+            verb = "are" if missing == "parents" else "is"
+            self.db.log("agent", "unresolved", f"The {missing} of {person.name} {verb} unresolved for now. {reason}",
                         person_id=person_id)
         return False
+
+    def _missing(self, person_id: int) -> str:
+        """What is looked for: both parents, or the one the tree lacks."""
+        roles = sought(self.db, person_id, self.settings.get().check_known)
+        return roles[0].capitalize() if len(roles) == 1 else "Parents"
 
     def _review_case(self, person: Known) -> bool:
         """Once the usual searches are spent, have a model look at what was tried and suggest others."""
@@ -1274,7 +1301,7 @@ class Agent:
         researched."""
         if off_limits(self.db, person_id):
             return False
-        person = known(self.db, person_id)
+        person = replace(known(self.db, person_id), seeking=False)
         for job in self._jobs(person, s, errand=True):
             if self._source_ready(job.connector):
                 self._work(person, job)
@@ -1340,6 +1367,11 @@ class Agent:
 
         if errand:
             yield from answers()
+            if person.id in self._asked():  # the usual searches may tell more of them, though not to find their parents
+                for n in range(len(person.by_surname())):
+                    for c in sources:
+                        yield from fresh(c, [replace(q, description=f"{q.description}, to learn more about them")
+                                             for p in _named(c, person)[n:n + 1] for q in _plan(c, p)])
             yield from pages()
             yield from follow(doubtful)
             return
@@ -1381,10 +1413,12 @@ class Agent:
         for order, person_id in enumerate([*errands, *lines]):
             if off_limits(self.db, person_id):
                 continue
-            person = known(self.db, person_id)
-            person.hints = self._hints(person_id)
+            errand = person_id in errands
+            person = replace(known(self.db, person_id), seeking=not errand)
+            if not errand:
+                person.hints = self._hints(person_id)
             turn: Counter[bool] = Counter()
-            for job in self._jobs(person, s, errand=person_id in errands):
+            for job in self._jobs(person, s, errand=errand):
                 if self._working == (person_id, job.key):
                     continue
                 rest = resting.get(job.connector.id)
@@ -1557,7 +1591,7 @@ class Agent:
 
     def _wanted(self, person: Known) -> list[Wanted]:
         """What the judge asked for."""
-        found = self._cleared(person, proposals.wanted(self.db, person))
+        found = self._cleared(person, proposals.wanted(self.db, person, self.settings.get().check_known))
         for w in self._errands(person.id).get(person.id, []):  # what would settle a conflict about them
             if not any(same_record(w.key, other.key) for other in found):
                 found.append(w)
@@ -1603,6 +1637,7 @@ class Agent:
             return found
         if errand:
             return self._ask_about(person, asked)
+        missing = self._missing(person.id)
         assisted = self.payoff.order(self.registry.ready("assisted"), person)
         choices = [(connector, names[n]) for n in range(len(person.by_surname())) for connector in assisted
                    if n < len(names := _named(connector, person))]
@@ -1621,7 +1656,7 @@ class Agent:
             why = fitting.fits(connector, subject) and connector.applies(subject)
             if why:
                 searched = f", searched as {subject.name}" if key else ""
-                return Ask(connector, subject, f"Parents of {person.name}{searched}", why, key)
+                return Ask(connector, subject, f"{missing} of {person.name}{searched}", why, key)
         for sibling in [] if living else siblings.find(self.db, person)[:MOST_SIBLINGS]:
             key = f"sibling|{sibling.key}"
             if sibling.off_limits or any(status != "nothing" for (_, k), status in asked.items() if k == key):
@@ -1632,7 +1667,7 @@ class Agent:
             if connector:
                 what = "marriage record" if sibling.known.living == "yes" else "death or marriage record"
                 return Ask(connector, _named(connector, sibling.known)[0],
-                           f"Parents of {sibling.known.name}, sibling of {person.name}",
+                           f"{missing} of {sibling.known.name}, sibling of {person.name}",
                            f"{sibling.because} A {what} of a sibling often names the same parents.",
                            key)
         if living:

@@ -12,7 +12,7 @@ from .db import Change, Database, now
 from .matching import Match, agrees, birth_years, parent_name
 from .names import fold, full, words
 from .reading import FACTS
-from .tree import Known, find_couple, find_partner, is_ancestor, known, link_parent, parents
+from .tree import Known, find_couple, find_partner, is_ancestor, is_settled, known, link_parent, parents, sought
 
 ROLES = ("father", "mother")
 
@@ -173,23 +173,64 @@ def other_claims(db: Database, p: Any, rows: list[Any]) -> list[Any]:
     return found
 
 
-def _conflicts(db: Database, p: Any, rows: list[Any]) -> list[str]:
-    found = []
-    links = parents(db, p["child_id"])
+def _beside_tree(db: Database, p: Any) -> dict[str, tuple[Any, bool | None, tuple[str, str]]]:
+    """Each parent in the tree, with whether the claim agrees and what the parent is called."""
+    found = {}
     ours = names(p)
-    for role in ROLES:
-        link = links.get(role)
-        if link and link["proposal_id"] != p["id"]:
-            q = db.one("SELECT given, surname FROM person WHERE id = ?", link["parent_id"])
-            theirs = (q["given"], q["surname"])
-            if role == "mother":
-                father = ours["father"][1]
-                verdict = agrees(parent_name(father, *ours[role]), parent_name(father, *theirs))
-            else:
-                verdict = agrees(ours[role], theirs)
-            if verdict is False:
-                found.append(f"The tree already has {full(*theirs)} as the {role}.")
+    for role, link in parents(db, p["child_id"]).items():
+        q = db.one("SELECT given, surname FROM person WHERE id = ?", link["parent_id"])
+        theirs, named_ = (q["given"], q["surname"]), ours[role]
+        if role == "mother":
+            named_, theirs = (parent_name(ours["father"][1], *x) for x in (named_, theirs))
+        found[role] = link, agrees(named_, theirs), (q["given"], q["surname"])
+    return found
+
+
+def _conflicts(db: Database, p: Any, rows: list[Any]) -> list[str]:
+    found = [f"The tree already has {full(*theirs)} as the {role}."
+             for role, (link, verdict, theirs) in _beside_tree(db, p).items()
+             if verdict is False and link["proposal_id"] != p["id"]]
     return found + [f"Other evidence names different parents: {named(x)}." for x in other_claims(db, p, rows)]
+
+
+def moot(db: Database, p: Any, check: bool = False) -> str:
+    """Why an open claim needs no answer, because the parents are settled, or empty if it does need one.
+
+    A claim that agrees with the tree asks nothing, unless it names a parent or a maiden name the tree lacks. One that
+    disagrees is put to the user only if a record of the person's own says so and the judge does not turn it down.
+    """
+    if p["status"] != "pending" or check:
+        return ""
+    ours, beside = names(p), _beside_tree(db, p)
+    said = [role for role in ROLES if ours[role][0]]
+    if any(not is_settled(beside[role][0] if role in beside else None) for role in said):
+        return ""
+    if any(beside[role][1] is False for role in said):
+        rows = claim_rows(db, p["id"])
+        if not own_record(rows):
+            return "The parents are already in your tree. Only secondhand sources or a sibling’s record say otherwise."
+        ruling = standing_ruling(db, p, rows)
+        return "The parents are already in your tree, and the agent found this not supported." \
+            if ruling and ruling["verdict"] == "not justified" else ""
+    return "" if any(_maiden(role, ours, beside[role][2]) for role in said) else \
+        "This agrees with the parents already in your tree, so there is nothing to decide."
+
+
+def _maiden(role: str, ours: dict[str, tuple[str, str]], theirs: tuple[str, str]) -> str:
+    """The surname a claim gives for a parent whose surname the tree lacks."""
+    return "" if theirs[1] else parent_name(ours["father"][1], *ours[role])[1] if role == "mother" else ours[role][1]
+
+
+def open_claims(db: Database, child_id: int, check: bool = False) -> list[Any]:
+    """The claims about someone's parents that still need an answer."""
+    return [p for p in db.all("SELECT * FROM proposal WHERE child_id = ? AND status = 'pending' ORDER BY id", child_id)
+            if not moot(db, p, check)]
+
+
+def undecided(db: Database, people: set[int], check: bool = False) -> list[Any]:
+    """The same for all of these people."""
+    return [p for p in db.all("SELECT * FROM proposal WHERE status = 'pending' ORDER BY id")
+            if p["child_id"] in people and not moot(db, p, check)]
 
 
 def refresh(db: Database, c: Change, proposal_id: int) -> None:
@@ -238,15 +279,14 @@ def standing_ruling(db: Database, p: Any, rows: list[Any] | None = None) -> Any:
     return ruling if ruling and ruling["docket"] == _docket(db, p, rows) else None
 
 
-def awaiting_judge(db: Database, child_id: int) -> list[Any]:
-    return [p for p in db.all("SELECT * FROM proposal WHERE child_id = ? AND status = 'pending' ORDER BY id", child_id)
-            if standing_ruling(db, p) is None]
+def awaiting_judge(db: Database, child_id: int, check: bool = False) -> list[Any]:
+    return [p for p in open_claims(db, child_id, check) if standing_ruling(db, p) is None]
 
 
-def heard_by_rules(db: Database, child_id: int) -> list[Any]:
+def heard_by_rules(db: Database, child_id: int, check: bool = False) -> list[Any]:
     """Open claims the rules of evidence decided alone, although a judge could hear them."""
     found = []
-    for p in db.all("SELECT * FROM proposal WHERE child_id = ? AND status = 'pending' ORDER BY id", child_id):
+    for p in open_claims(db, child_id, check):
         rows = claim_rows(db, p["id"])
         ruling = standing_ruling(db, p, rows)
         if ruling and ruling["judge"] == court.BY_RULES and court.records(rows) and all(r["ai_allowed"] for r in rows):
@@ -380,18 +420,18 @@ def appeal(db: Database, proposal_id: int, grounds: str = "") -> None:
             c.insert("appeal", proposal_id=proposal_id, grounds=grounds, created_at=now())
 
 
-def older(db: Database, people: set[int] | None = None) -> list[Any]:
+def older(db: Database, people: set[int] | None = None, check: bool = False) -> list[Any]:
     """Unsettled claims last ruled on under earlier instructions, which a judge could hear again."""
     return [p for p in db.all(
         "SELECT p.* FROM proposal p JOIN ruling r ON r.id = (SELECT max(id) FROM ruling WHERE proposal_id = p.id) "
         "WHERE r.edition < ? AND p.status IN ('pending', 'approved') AND p.strength != 'proven' AND NOT EXISTS "
         "(SELECT 1 FROM appeal a WHERE a.proposal_id = p.id AND a.status = 'open') ORDER BY p.id", court.EDITION)
-        if (people is None or p["child_id"] in people) and not cannot_appeal(db, p)]
+        if (people is None or p["child_id"] in people) and not cannot_appeal(db, p) and not moot(db, p, check)]
 
 
-def appeal_older(db: Database, people: set[int] | None = None) -> int:
+def appeal_older(db: Database, people: set[int] | None = None, check: bool = False) -> int:
     with db.tx():
-        claims = older(db, people)
+        claims = older(db, people, check)
         if claims:
             count = "1 older answer" if len(claims) == 1 else f"{len(claims)} older answers"
             with db.change("you", "appeal", f"Asked for a second look at {count}") as c:
@@ -422,15 +462,20 @@ def dismiss(db: Database, p: Any, appeal: Any, why: str) -> None:
             c.update("appeal", appeal["id"], status="dismissed", outcome=why, closed_at=now())
 
 
-def wanted(db: Database, person: Known) -> list[Wanted]:
+def wanted(db: Database, person: Known, check: bool = False) -> list[Wanted]:
     """The records that would settle this person's open claims, named so a source can look them up."""
     found: list[Wanted] = []
+    missing = sought(db, person.id, check)
+    if not missing:
+        return []
     for p in db.all("SELECT * FROM proposal WHERE child_id = ? AND status IN ('pending', 'approved') "
                     "AND strength != 'proven' ORDER BY id", person.id):
         ruling = db.one("SELECT * FROM ruling WHERE proposal_id = ? ORDER BY id DESC LIMIT 1", p["id"])
         if ruling is None:
             continue
         for x in json.loads(ruling["leads"]):
+            if x["who"] in ROLES and x["who"] not in missing:
+                continue
             if ruling["verdict"] == "not justified" and x["who"] != "person":
                 continue  # nobody should spend searches on parents the judge has turned away
             given, surname = filed_under(person, p, x["who"], x["record"])
@@ -623,6 +668,9 @@ def approve(db: Database, proposal_id: int, corrections: dict[str, str] | None =
                 continue
             current = db.one("SELECT * FROM person WHERE id = ?", link["parent_id"])
             theirs = (current["given"], current["surname"])
+            if (surname := _maiden(role, ours, theirs)) and agrees((ours[role][0], ""), (theirs[0], "")) is not False:
+                c.update("person", current["id"], surname=surname)  # the one thing missing from a parent you entered
+                theirs = theirs[0], surname
             if link["proposal_id"] == proposal_id:
                 # Someone other lines rely on keeps their name unless you typed a new one.
                 renamed = current["status"] == "provisional" or any(k.startswith(role) for k in changed)

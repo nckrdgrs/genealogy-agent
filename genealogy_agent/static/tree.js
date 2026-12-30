@@ -70,8 +70,8 @@ export async function drawTree(tid, personId) {
   function card(id, key) {
     const p = g.people.get(id), link = typeof key === "number" ? g.slot(key).link : null, tie = drawn.ties.get(id);
     const claim = link ? link.status === "provisional" : p.status === "provisional";
-    const look = id === g.data.base ? "root" : claim ? "claim" : link?.status === "confirmed" && link.strength === "proven" ? "justified" : "";
-    const says = [shown(p), maiden(p), p.life, claim && "suggested, waiting for you", look === "justified" && "well supported", tie].filter(Boolean).join(", ");
+    const look = id === g.data.base ? "root" : claim ? "claim" : link?.settled ? "justified" : "";
+    const says = [shown(p), maiden(p), p.life, claim && "suggested, waiting for you", link && !claim && !link.settled && "still looking for proof", tie].filter(Boolean).join(", ");
     return h("div", { class: `node ${look} ${typeof key === "string" ? "relative" : ""} ${chosen === id ? "chosen" : ""}` },
       h("button", { type: "button", class: "node-main", title: says, "aria-label": says, onclick: () => choose(id) }, h("span", { class: "face" }, icon("person")),
         h("span", { class: "node-words" }, h("span", { class: "node-name" }, shown(p)), maiden(p) && h("span", { class: "node-maiden" }, maiden(p)), h("span", { class: "node-life" }, [p.life, claim ? "Suggested" : tie].filter(Boolean).join(", ")))));
@@ -235,7 +235,7 @@ export async function drawTree(tid, personId) {
     tool("home", `Go to the starting person${g.data.root ? `, ${g.data.root.name}` : ""}`, home),
     tool("find", "Find a person in this tree", () => { chosen = null; paint(); fill(finding({ g, show, close })); panel.querySelector("input").focus(); }),
     h("hr", {}), tool("in", "Zoom in", () => zoom(1.25)), tool("out", "Zoom out", () => zoom(1 / 1.25)), tool("fit", "Fit the whole tree", () => fit()), h("hr", {}),
-    menu(["key", "What the colors mean"], h("div", { class: "key" }, [["justified", "Well supported"], ["", "Not proven yet"], ["claim", "Suggested, waiting for you"], ["missing", "Unknown"], ["relative", "Other relatives"]]
+    menu(["key", "What the colors mean"], h("div", { class: "key" }, [["justified", "Known"], ...(g.data.links.some((l) => !l.settled && l.status !== "provisional") ? [["", "Still looking for proof"]] : []), ["claim", "Suggested, waiting for you"], ["missing", "Unknown"], ["relative", "Other relatives"]]
       .map(([c, t]) => h("span", {}, h("i", { class: c }), t)))));
 
   paint();

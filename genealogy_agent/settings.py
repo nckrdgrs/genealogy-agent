@@ -145,6 +145,7 @@ class Settings(BaseModel):
     generations: int = Field(4, ge=1, le=6)
     recheck_days: int = Field(30, ge=1, le=365)
     open_requests: int = Field(5, ge=1, le=50)
+    check_known: bool = False  # look for proof of parents the user entered, imported or approved as well
     web_provider: Literal["searxng", "brave"] = "searxng"
     web_address: str = Field("", description="Where SearXNG answers")
     sources: dict[str, SourceConfig] = {}
@@ -205,6 +206,7 @@ ENV_SETTINGS = {"MONTHLY_LIMIT": "monthly_limit", "SPREAD_BUDGET": "spread_budge
                 "WITHHOLD_LIVING": "withhold_living", "TZ": "timezone",
                 "WORK_FROM": "work_from", "WORK_TO": "work_to", "GENERATIONS": "generations",
                 "RECHECK_DAYS": "recheck_days", "OPEN_REQUESTS": "open_requests",
+                "CHECK_KNOWN": "check_known",
                 "OCR": "ocr", "OCR_MODEL": "ocr_model",
                 "WEB_SEARCH_PROVIDER": "web_provider", "SEARXNG_URL": "web_address"}
 ENV_SECRETS = {"endpoint:env": "MODEL_API_KEY", "source:nara-catalog:api_key": "NARA_API_KEY",

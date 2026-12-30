@@ -1,7 +1,7 @@
 import { artifacts } from "./artifacts.js";
 import { bring } from "./paste.js";
 import { asks, cases, oneCase } from "./cases.js";
-import { act, api, check, chooser, field, form, h, heading, KIN, linked, listing, menu, meta, personFields, plural, strength, toast, values, when } from "./core.js";
+import { act, api, check, chooser, field, form, h, heading, KIN, linked, listing, menu, meta, personFields, plural, standing, toast, values, when } from "./core.js";
 import { icon } from "./icons.js";
 import { agentStatus, log } from "./log.js";
 import { leads, settings, sources, trail } from "./manage.js";
@@ -130,8 +130,8 @@ function pedigree(chart) {
   for (const x of chart) (rows[Math.floor(Math.log2(x.number))] ||= []).push(x);
   return h("div", { class: "pedigree", role: "group", "aria-label": "Ancestors by generation" }, rows.reverse().map((row) => h("div", { class: "pedigree-row" }, row.map((x) => {
     const role = x.number === 1 ? "" : x.number % 2 ? "Mother" : "Father";
-    const look = x.number === 1 ? "root" : x.state === "missing" ? "missing" : x.claimed ? "claim" : x.state === "proven" ? "justified" : "unproven";
-    const says = [x.name || `${role} not known yet`, { claim: "suggested", justified: "well supported", unproven: "not proven yet" }[look]].filter(Boolean).join(", ");
+    const look = x.number === 1 ? "root" : x.state === "missing" ? "missing" : x.claimed ? "claim" : x.state === "settled" ? "justified" : "unproven";
+    const says = [x.name || `${role} not known yet`, { claim: "suggested", unproven: "still looking for proof" }[look]].filter(Boolean).join(", ");
     const href = x.personId ? `#/person/${x.personId}` : x.child_id ? `#/case/${x.child_id}` : null;
     const text = row.length <= 4 && x.name ? h("span", {}, x.number === 1 ? x.name : x.name.split(" ")[0]) : null;
     return href ? h("a", { class: `place ${look}`, href, title: says, "aria-label": says }, text) : h("span", { class: `place ${look}` });
@@ -173,7 +173,7 @@ async function home() {
           h("tr", {}, h("td", { class: "soft keep" }, when(e.at)), h("td", {}, e.message), h("td", {}, e.person ? h("a", { href: `#/person/${e.personId}` }, e.person) : null))))))
           : h("p", { class: "soft" }, "Research starts within a few seconds of choosing a starting person."));
       foot.replaceChildren(d.chart.length ? h("section", {}, h("h2", {}, "Ancestors so far"), pedigree(d.chart),
-        h("p", { class: "soft small gap" }, `Of ${d.total} places, ${d.slots.proven} well supported, ${d.slots.unproven} not proven yet and ${d.slots.missing} unknown.`)) : "",
+        h("p", { class: "soft small gap" }, `Of ${d.total} places, ${d.slots.settled} known, ${d.slots.open} still to be settled and ${d.slots.missing} unknown.`)) : "",
       h("section", {}, h("h2", {}, "Last 7 days"), h("dl", { class: "tally" }, [["Searches", d.week.searches], ["Records found", d.week.records], ["Records read", d.week.readings], ["Wrong matches turned away", d.week.ruled_out],
         ["Answers given", d.week.rulings], ["Approved by you", d.week.approved]].map(([name, n]) => h("div", {}, h("dt", {}, name), h("dd", {}, n)))),
       d.digest ? h("p", { class: "gap" }, d.digest.proven_count ? `Last week the parents of ${plural(d.digest.proven_count, "person", "people")} became well supported. ` : "", h("a", { href: "#/results" }, "Read the weekly summary")) : null,
@@ -242,7 +242,7 @@ async function start(step, tid) {
       state.people ? h("section", { class: "sheet" }, h("h2", {}, "Start with someone already here"), chooser((p) => create({ person_id: p.id }))) : null,
       h("section", { class: "sheet" }, h("h2", {}, "Import a family file"),
         h("p", { class: "soft" }, "Export a GEDCOM (.ged) file from Ancestry, FamilySearch, MyHeritage or your family tree program. " +
-          "Everything in it starts out as not proven yet."),
+          "What it says is taken as known. The agent looks for what is missing."),
         form({ class: "stack" }, async (el) => {
           const data = new FormData();
           data.append("file", el.elements.file.files[0]);
@@ -286,7 +286,7 @@ async function trees() {
     about: h("p", {}, "The agent researches the active tree. The others keep everything they have and wait.") }),
     all.map((t) => h("section", { class: "sheet" },
       h("div", { class: "row between" }, h("h2", {}, h("a", { href: "#/tree/" + t.id }, t.name)), t.active ? h("span", { class: "tag good" }, "Active") : act("Make active", () => change(t, { active: true }))),
-      h("p", { class: "soft" }, t.root ? `Starts with ${t.root}. ${plural(t.people, "person", "people")}. ${t.slots.proven} ancestors well supported, ${t.slots.unproven} not proven yet, ${t.slots.missing} unknown.` : "No starting person yet."),
+      h("p", { class: "soft" }, t.root ? `Starts with ${t.root}. ${plural(t.people, "person", "people")}. ${t.slots.settled} ancestors known, ${t.slots.open} still to be settled, ${t.slots.missing} unknown.` : "No starting person yet."),
       h("div", { class: "row" }, h("a", { class: "button", href: t.root ? "#/tree/" + t.id : `#/start/root/${t.id}` }, t.root ? "View" : "Choose the starting person"),
         menu("More", t.root && h("a", { class: "button", href: `#/start/root/${t.id}` }, "Change the starting person"), act("Rename", async () => { const name = prompt("Name of the tree", t.name); if (name?.trim()) await change(t, { name }); }),
         act("Delete", async () => {
@@ -333,7 +333,7 @@ const FACTS = ["birth", "baptism", "death", "burial", "residence", "occupation",
 
 async function person(key) {
   const p = await api("person/" + encodeURIComponent(key));
-  const id = p.id, asked = await questionsOf(id);
+  const id = p.id, asked = await questionsOf(id, p.parents);
   // A link from before personIds were used in addresses still opens, and the address is put right.
   if (key !== p.personId && location.hash === "#/person/" + key) history.replaceState(null, "", "#/person/" + p.personId);
   const cap = (s) => s[0].toUpperCase() + s.slice(1);
@@ -341,7 +341,7 @@ async function person(key) {
     const k = p.parents.find((x) => x.role === role);
     if (k) {
       return h("li", { class: "row between" }, h("span", {}, h("span", { class: "soft small block" }, cap(role)), h("a", { href: `#/person/${k.personId}` }, k.name),
-        h("span", { class: "block" }, k.status === "provisional" ? h("span", { class: "tag warn" }, "Suggested") : strength(k.strength) || h("span", { class: "tag" }, "Not proven yet"))),
+        h("span", { class: "block" }, standing(k))),
       k.status === "provisional" ? h("a", { href: `#/case/${id}` }, "Review") : act("Remove", async () => {
         if (!confirm(`Remove ${k.name} as the ${role}? You can undo this in History.`)) return;
         await api("link/" + k.id, { method: "DELETE" });

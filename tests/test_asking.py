@@ -31,4 +31,4 @@ def test_the_question_that_unlocks_a_line_comes_first(world: World) -> None:
         c.update("fact", world.db.value("SELECT id FROM fact WHERE person_id = ? AND type = 'birth'", son),
                  date="1990")
     third = ask()
-    assert third and (third.person_id, third.kind) == (son, "died")
+    assert third and (third.person_id, third.kind) == (father, "died")  # the son's parents are known already
