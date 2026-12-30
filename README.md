@@ -266,12 +266,14 @@ To add a source, see [docs/CONNECTORS.md](docs/CONNECTORS.md).
 
 ## What it will and will not do
 
+- It looks only for what can exist. Nobody living is looked for on Find a Grave or in death records, obituaries or wills. Records must be from years the person lived in, someone who died as a child has no marriage to find, and no census after 1950 is open. A source is used only if it covers their years and, for some sources, their country.
+- Prepared searches that no longer fit are removed when you change what is known, such as marking someone as living. History says which and why. They come back if they fit again.
 - Each link is marked possible, probable or well supported, with the record, what it says and the agent's answer.
 - A suggested ancestor appears in the tree, marked as suggested, once the agent has given its answer. The agent looks one generation past it and then waits for you.
 - Clues never place anyone in the tree unless you approve them.
 - Rejected links are remembered. Approvals and rejections can be undone under History.
 - It does not search online for people who may be living, siblings included, and it keeps them from hosted models unless you change that.
-- You can allow research on one such person from their page. The agent then searches for them as widely as for someone who has died, web search included. The records it finds stay away from hosted models while that privacy setting is on, so they wait for a local model.
+- You can allow research on one such person from their page. The agent then searches for them as widely as for someone who has died, web search included. If you also set Living to Yes, graves, death records, obituaries and wills are left out. The records it finds stay away from hosted models while that privacy setting is on, so they wait for a local model.
 - Hosted models do receive the records and family details they are asked about. That includes published pages, such as the 1950 census, which can name strangers who are still living. Local models keep them on your network.
 
 ## Your files

@@ -42,6 +42,13 @@ Set `ai_allowed = False` if the site bars AI use. You then type in what its reco
 
 Write `covers(self, person)` if the site only holds some places or people, and return `False` for the rest.
 
+The agent leaves a source out when it can hold nothing on a person, so tell it what the source has:
+
+- `records`: a site with only `("death", "burial")` is never used for someone living. `person.living` is `"yes"`, `"no"` or `"unknown"`.
+- `years = (1890, 1950)`: the first and last year its records are from.
+- `american = True`: it is only about the United States, so it is skipped for people who lived and died elsewhere.
+- `shows_living = False`: it hides everyone who is living.
+
 Set `cost` to `"open"`, `"free"` (needs an account or key) or `"paid"`. Paid sources come after all others.
 
 If the site's terms keep the agent out, say so in `rules`, say in `unlocks` what changes when they are set aside, and list the site's names in `sites`, such as `sites = ("ancestry",)`. The user then gets a switch to override the rules, and web search leaves the site's pages alone until they do. While it is on, `self.overridden` is true and the agent opens `link` by itself.

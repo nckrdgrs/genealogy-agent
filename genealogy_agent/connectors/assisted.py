@@ -88,6 +88,8 @@ class OwnPapers(Assisted):
         born = person.birth_year or person.birth_guess
         if born and born < 1860:
             return ""
+        if person.living == "yes":
+            return "A birth or marriage certificate or a family Bible page would name the parents."
         return "A birth, marriage or death certificate, obituary or family Bible page would name the parents."
 
 
@@ -117,7 +119,10 @@ class FamilySearch(Assisted):
     def applies(self, person: Known) -> str:
         if not (person.given and person.surname):
             return ""
-        return "Look first for a death or marriage record, which usually names both parents, then a census as a child."
+        first = "birth or marriage" if person.living == "yes" else "death or marriage"
+        born = person.birth_year or person.birth_guess
+        then = ", then a census as a child" if born is None or born <= 1950 else ""
+        return f"Look first for a {first} record, which usually names both parents{then}."
 
 
 class FindAGrave(Assisted):
@@ -202,19 +207,18 @@ class Abroad(Assisted):
     """A free site for one country, prepared only for people with a place there."""
 
     places: tuple[str, ...] = ()
-    years: tuple[int, int] = (1500, 2100)
+    years = (1500, 2100)
+    born: tuple[int, int] | None = None  # when those it helps with were born, if not in ``years``
     why = "Birth, marriage and church records there usually name both parents."
 
     def applies(self, person: Known) -> str:
-        from .world import countries
-
-        born = person.birth_year or person.birth_guess
-        fits = born is None or self.years[0] <= born <= self.years[1]
-        named = person.given and person.surname and set(self.places) & set(countries(person.places))
-        return self.why if named and fits else ""
+        born, (first, last) = person.birth_year or person.birth_guess, self.born or self.years
+        return self.why if self.covers(person) and (born is None or first <= born <= last) else ""
 
     def covers(self, person: Known) -> bool:
-        return bool(self.applies(person))
+        from .world import countries
+
+        return bool(person.given and person.surname and set(self.places) & set(countries(person.places)))
 
 
 class IrishGenealogy(Abroad):
@@ -233,7 +237,8 @@ class IrishCensus(Abroad):
     about = "Free household forms from the National Archives of Ireland, which list children with their parents."
     website = "https://nationalarchives.ie/collections/search-the-census/"
     places = ("ireland",)
-    years = (1882, 1911)
+    years = (1901, 1911)
+    born = (1882, 1911)
     why = "They were probably a child at home in 1901 or 1911."
     order = 22
     birth_name = True
@@ -329,10 +334,18 @@ class PassengerLists(Abroad):
     website = "https://heritage.statueofliberty.org/passenger"
     places = ("ireland", "england", "wales", "scotland", "italy", "germany", "austria", "poland", "norway",
               "netherlands", "belgium")
-    years = (1840, 1945)
+    years = (1820, 1957)
+    born = (1840, 1945)
     why = "If they came through New York from 1907 on, the list may name a parent left behind."
     order = 36
     records = ("immigration",)
+
+    def applies(self, person: Known) -> str:
+        from ..fitting import stayed_abroad
+
+        # The lists name a parent only from 1907, and nobody arrived who lived and died at home.
+        early = person.death_year and person.death_year < 1907
+        return "" if early or stayed_abroad(person) else super().applies(person)
 
 
 class OldFulton(Assisted):

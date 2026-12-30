@@ -39,6 +39,7 @@ from . import (
     deductions,
     digest,
     extraction,
+    fitting,
     gedcom,
     modeltest,
     proposals,
@@ -632,6 +633,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     def recheck(person_id: int) -> None:
         with db.tx() as conn:
             conn.execute("DELETE FROM comparison WHERE person_id = ?", (person_id,))
+        fitting.tidy(db, s.registry)  # at once, also while the agent is paused
         s.agent.wake()
 
     @app.get("/api/trees", dependencies=private)

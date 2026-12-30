@@ -93,7 +93,8 @@ def test_a_record_that_was_found_is_not_looked_for_elsewhere(world: World) -> No
 
 
 def test_parents_who_may_be_living_are_not_looked_for(world: World) -> None:
-    child = thin_case(world, [OBITUARY, {**OBITUARY, "who": "person"}], born="1950", died="1980")
+    child = thin_case(world, [OBITUARY, {**OBITUARY, "who": "person", "from": 1980, "to": 1981}], born="1950",
+                      died="1980")
     assert proposals.wanted(world.db, known(world.db, child)) == []
     world.run()
     assert {w.who for w in proposals.wanted(world.db, known(world.db, child))} == {"father", "person"}

@@ -6,7 +6,7 @@ import json
 import re
 from typing import Any
 
-from . import court
+from . import court, fitting
 from .court import ORDER, Wanted, assess, same_record
 from .db import Change, Database, now
 from .matching import Match, agrees, birth_years, parent_name
@@ -750,7 +750,8 @@ def details(db: Database, proposal_id: int) -> dict[str, Any]:
     heard = {a["ruling_id"]: a["grounds"] for a in appeals if a["status"] == "heard"}
     rulings = [{**dict(x), "on_appeal": x["id"] in heard, "grounds": heard.get(x["id"], ""),
                 "deductive": json.loads(x["deductive"]), "inductive": json.loads(x["inductive"]),
-                "leads": json.loads(x["leads"]), "second": json.loads(x["second"] or "null"),
+                "leads": fitting.named(db, known(db, p["child_id"]), json.loads(x["leads"]), names(p)),
+                "second": json.loads(x["second"] or "null"),
                 "standing": bool(standing and standing["id"] == x["id"])}
                for x in db.all("SELECT * FROM ruling WHERE proposal_id = ? ORDER BY id DESC", proposal_id)]
     shared = [full(x["given"], x["surname"]) for x in db.all(

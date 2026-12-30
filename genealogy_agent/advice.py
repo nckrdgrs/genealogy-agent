@@ -10,6 +10,7 @@ import json
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from . import fitting
 from .conflicts import Conflict, facts_differ, find, span
 from .court import RECORDS, Wanted, read_leads
 from .db import Database, now
@@ -275,7 +276,7 @@ def wanted(db: Database, x: Conflict, *, no_judge: bool = False) -> dict[int, li
     for lead in json.loads(advice["leads"]) if advice else by_rules(x):
         person = known(db, x.people[int(lead["who"][1:]) - 1])
         given, surname = filed_under(person, None, "person", lead["record"])
-        if given and surname:
+        if given and surname and fitting.span(lead["record"], person, lead["from"], lead["to"], lead["place"]):
             found.setdefault(person.id, []).append(Wanted(
                 lead["record"], "person", given, surname, lead["from"], lead["to"], lead["place"], lead["why"]))
     return found

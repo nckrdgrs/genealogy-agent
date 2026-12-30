@@ -28,6 +28,8 @@ ABBREVIATIONS = {
 
 def _child_in(person: Known, year: int) -> bool:
     """Whether they were probably a child at home in a census year."""
+    if person.death[1] and person.death[1] < year:
+        return False
     if person.birth_year:
         return year - 20 <= person.birth_year <= year
     guess = person.birth_guess
@@ -61,6 +63,7 @@ class Census1950(Connector):
     website = "https://1950census.archives.gov/search/"
     order = 30
     birth_name = True
+    american = True
     interval = 5.0
     same_for_everyone = True
     complete = "It covers everyone counted, but a computer read the names, so some families are missed"
@@ -119,6 +122,7 @@ class Census1940(Assisted):
     website = "https://www.archives.gov/research/census/1940"
     order = 32
     birth_name = True
+    american = True
 
     def link(self, person: Known) -> str:
         q: dict[str, object] = {"q.givenName": person.given, "q.surname": person.surname}
