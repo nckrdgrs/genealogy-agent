@@ -12,7 +12,7 @@ const UNDO = "Undo is in History.";
 
 // The kinds of fact with a date and place, and what their detail is called.
 const EVENTS = [["birth", "Birth"], ["baptism", "Baptism"], ["residence", "Residence"], ["occupation", "Occupation", "Occupation"], ["education", "Education", "School or degree"], ["religion", "Religion", "Religion or church"],
-  ["military", "Military service", "Unit, rank or war"], ["immigration", "Moving to another country", "Ship or port"], ["naturalization", "Citizenship", "Detail"], ["death", "Death", "Cause"], ["burial", "Burial", "Cemetery or plot"], ["probate", "Will or estate", "Detail"], ["other", "Something else", "What it was"]];
+  ["military", "Military service", "Unit, rank or war"], ["immigration", "Moving to another country", "Ship or port"], ["naturalization", "Citizenship", "Detail"], ["divorce", "Divorce", "From whom"], ["death", "Death", "Cause"], ["burial", "Burial", "Cemetery or plot"], ["probate", "Will or estate", "Detail"], ["other", "Something else", "What it was"]];
 const event = (type) => EVENTS.find(([id]) => id === type) || [type, cap(type)];
 const LAST = { death: 9997, burial: 9998, probate: 9999 };
 const yearOf = (date) => Number(/\b(1[0-9]|20)\d\d\b/.exec(date || "")?.[0]) || 0;
@@ -71,23 +71,27 @@ const more = (p) => menu("More", h("a", { class: "button", href: `#/leads/person
 
 // Facts ------------------------------------------------------------------------------------
 
+const SINGLE = ["never married", "partner, never married"];
+const told = (p, topic) => p.stated.find((t) => t.id === topic).held;
+const inWords = (p, topic) => p.stated.find((t) => t.id === topic).choices.find((c) => c.type === told(p, topic))?.text;
+
 function facts(p) {
-  const never = new Set(p.never.map((x) => x.type)), single = p.never.find((x) => x.type === "never married").held;
-  const used = p.facts.filter((f) => !f.set_aside && !never.has(f.type)), aside = p.facts.filter((f) => f.set_aside);
+  const choice = new Map(p.stated.flatMap((t) => t.choices.map((c) => [c.type, c]))), single = SINGLE.includes(told(p, "marriage"));
+  const used = p.facts.filter((f) => !f.set_aside && !choice.has(f.type)), aside = p.facts.filter((f) => f.set_aside);
   const born = yearOf(used.find((f) => f.type === "birth" && f.status !== "provisional")?.date);
   const weddings = p.spouses.filter((s) => s.date || s.place || !(single || p.children.some((c) => c.with.includes(s.id))));
   const rows = [...used.map((f) => ({ f, year: yearOf(f.date), order: LAST[f.type] || (f.type === "birth" ? -2 : f.type === "baptism" ? -1 : 9000) })), ...weddings.map((s) => ({ s, year: yearOf(s.date), order: 8000 }))]
     .sort((a, b) => (a.f?.type === "birth" ? -1 : 0) - (b.f?.type === "birth" ? -1 : 0) || (a.year || a.order) - (b.year || b.order) || a.order - b.order);
-  const denied = p.facts.filter((f) => !f.set_aside && never.has(f.type));
+  const general = p.facts.filter((f) => !f.set_aside && choice.has(f.type));
   return h("div", { class: "profile" },
     h("section", {}, h("div", { class: "row between column-head" }, h("h2", {}, "Facts"), act("Add a fact", () => addFact(p))),
       rows.length ? h("ol", { class: "timeline" }, rows.map((r) => entry(p, r, born))) : h("p", { class: "nothing" }, "No facts yet. Add what you know, and the agent starts from there."),
-      h("h3", { class: "gap" }, "What never happened"), denied.length ? h("ul", { class: "list boxed" }, denied.map((f) => {
-        const x = p.never.find((n) => n.type === f.type);
-        return h("li", { class: "row between nowrap" }, h("div", {}, h("strong", {}, x.label), h("div", { class: "soft small" }, x.effect)), act("Remove", () => change(() => api("fact/" + f.id, { method: "DELETE" }), "Removed."), { class: "link quiet", "aria-label": `Remove: ${x.label}` }));
-      })) : h("p", { class: "soft" }, "If you know they never married, had no children or never served, say so under Edit facts. The agent then stops looking for it."),
+      h("div", { class: "row between gap" }, h("h3", {}, "Their life in general"), act("Change", () => editFacts(p, true), { class: "link", "aria-label": "Change what you know of their life in general" })), general.length ? h("ul", { class: "list boxed" }, general.map((f) => {
+        const x = choice.get(f.type);
+        return h("li", { class: "row between nowrap" }, h("div", {}, h("strong", {}, x.text), h("div", { class: "soft small" }, x.effect)), act("Remove", () => change(() => api("fact/" + f.id, { method: "DELETE" }), "Removed."), { class: "link quiet", "aria-label": `Remove: ${x.text}` }));
+      })) : h("p", { class: "soft" }, "Say what you know, such as that they never married, married again or left a will. The agent looks for what fits and skips what does not."),
       aside.length ? h("details", { class: "gap" }, h("summary", {}, `Set aside (${aside.length})`), h("p", { class: "soft small gap-small" }, "Kept with their source, but nothing goes by them."), h("ul", { class: "list" }, aside.map((f) => h("li", { class: "row between" },
-        h("div", { class: "soft" }, h("strong", {}, p.never.find((x) => x.type === f.type)?.label || event(f.type)[1]), " ", said(f.date, f.value, f.place), h("div", { class: "small" }, from(f))),
+        h("div", { class: "soft" }, h("strong", {}, choice.get(f.type)?.text || event(f.type)[1]), " ", said(f.date, f.value, f.place), h("div", { class: "small" }, from(f))),
         h("div", { class: "row" }, act("Use again", () => change(() => api("fact/" + f.id, { method: "PATCH", json: { set_aside: false } }), "Used again."), { class: "link" }), act("Remove", () => change(() => api("fact/" + f.id, { method: "DELETE" }), "Removed."), { class: "link quiet" })))))) : null),
     h("section", {}, h("div", { class: "row column-head" }, h("h2", {}, "Sources")), sources(used)),
     family(p, single));
@@ -126,7 +130,6 @@ function sources(used) {
 // Family -----------------------------------------------------------------------------------
 
 function family(p, single) {
-  const none = (type) => p.never.find((x) => x.type === type);
   const one = (what, who, ...extra) => h("li", { class: "kin" }, h("span", { class: "face" }, icon("person")), h("div", {}, what && h("div", { class: "soft small" }, what), h("a", { href: `#/person/${who.personId}` }, who.name || "No name"), who.life && h("div", { class: "soft small" }, who.life), extra));
   const parent = (role) => {
     const k = p.parents.find((x) => x.role === role);
@@ -146,9 +149,9 @@ function family(p, single) {
   const list = (items) => h("ul", { class: "list" }, items);
   return h("section", { class: "family" }, h("div", { class: "row between column-head" }, h("h2", {}, "Family"), p.trees.length ? h("a", { class: "button", href: `#/tree/${p.trees[0].id}/${p.id}` }, "Add in the tree") : null),
     h("h3", {}, "Parents"), list([parent("father"), parent("mother")]),
-    h("h3", {}, "Brothers and sisters"), siblings.length ? list(siblings.map(kinOf)) : h("p", { class: "soft" }, none("no brothers or sisters").held ? "None" : "None known"),
-    h("h3", {}, "Marriage and children"), single && h("p", {}, "Never married"), p.spouses.map((s) => list([one(!(s.date || s.place) && (single || theirs(s).length) ? "Partner" : "Married", s), theirs(s).map(child)])), rest.length ? list(rest.map(child)) : null,
-    none("no children").held ? h("p", {}, "No children") : !p.spouses.length && !p.children.length && !single ? h("p", { class: "soft" }, "None known") : null,
+    h("h3", {}, "Brothers and sisters"), siblings.length ? list(siblings.map(kinOf)) : h("p", { class: "soft" }, told(p, "siblings") === "no brothers or sisters" ? "None" : "None known"),
+    h("h3", {}, "Marriage and children"), told(p, "marriage") && h("p", {}, inWords(p, "marriage")), p.spouses.map((s) => list([one(!(s.date || s.place) && (single || theirs(s).length) ? "Partner" : "Married", s), theirs(s).map(child)])), rest.length ? list(rest.map(child)) : null,
+    told(p, "children") === "no children" ? h("p", {}, "No children") : !p.spouses.length && !p.children.length && !told(p, "marriage") ? h("p", { class: "soft" }, "None known") : null,
     others.length ? [h("h3", {}, "Other relatives"), list(others.map(kinOf))] : null);
 }
 
@@ -183,39 +186,44 @@ const living = (p) => h("section", { class: "sheet" }, h("h2", {}, "Research on 
 const DATE = { placeholder: "12 Mar 1842, or abt 1842" }, PLACE = { placeholder: "Town, county, state" };
 
 // Everything the research starts from, in one form. Only what was changed is sent.
-function editFacts(p) {
+function editFacts(p, general = false) {
   const vital = (type) => p.facts.filter((f) => f.type === type && !f.set_aside).sort((a, b) => ["confirmed", "imported", "provisional"].indexOf(a.status) - ["confirmed", "imported", "provisional"].indexOf(b.status) || a.id - b.id)[0];
   const pair = (type, on, at) => {
     const f = vital(type);
     if (f?.status === "provisional") return h("p", { class: "soft small wide" }, `${on} ${said(f.date, f.place)}, suggested by ${f.source || "a record"}. `, h("a", { href: `#/case/${p.id}` }, "Review it"));
     return [field(on, `${type}_date`, { ...DATE, value: f?.date || "" }), field(at, `${type}_place`, { ...PLACE, value: f?.place || "" })];
   };
-  const gone = ["no grave", "no obituary", "no will or estate"];
-  const never = p.never.filter((x) => x.held || p.living !== "yes" || !gone.includes(x.type)).map((x) => {
+  const menus = p.stated.filter((t) => t.held || !(t.after_death && p.living === "yes")).map((t) => {
     const hint = h("div", { class: "small gap-small" });
-    const show = (on) => hint.replaceChildren(on ? h("span", { class: x.have ? "warn-text" : "soft" }, x.have ? `Your tree has ${x.have}. Both are kept, as a conflict for you to settle.` : x.effect) : "");
-    const box = field(x.topic, `never:${x.type}`, { value: x.held ? "never" : "", options: [["", x.have ? `Known: ${x.have.length > 48 ? x.have.slice(0, 46) + "…" : x.have}` : "Not known"], ["never", x.label]], onchange: (e) => show(e.target.value === "never") });
-    show(x.held);
-    return h("div", {}, box, hint);
+    const show = (type) => {
+      const c = t.choices.find((x) => x.type === type);
+      hint.replaceChildren(!c ? "" : h("span", { class: c.against ? "warn-text" : "soft" }, c.against ? `Your tree has ${c.against}. Both are kept, as a conflict for you to settle.` : c.effect));
+    };
+    const box = field(t.label, `stated:${t.id}`, { value: t.held, options: [["", "Not known"], ...t.choices.map((c) => [c.type, c.label])], onchange: (e) => show(e.target.value) });
+    show(t.held);
+    return h("div", {}, box, t.have && h("div", { class: "soft small gap-small" }, `In your tree: ${t.have}`), hint);
   });
   let before;
   const el = form({ class: "stack-form" }, async (el) => {
-    const json = {}, said = {};
+    const json = {}, chosen = {};
     for (const [name, value] of Object.entries(values(el))) {
       if (value === before[name]) continue;
-      if (name.startsWith("never:")) said[name.slice(6)] = value === "never"; else json[name] = value;
+      if (!name.startsWith("stated:")) json[name] = value;
+      else if (value) chosen[value] = true; // it takes the place of the one before
+      else chosen[before[name]] = false;
     }
-    if (Object.keys(said).length) json.never = said;
+    if (Object.keys(chosen).length) json.stated = chosen;
     if (!Object.keys(json).length) return box.close();
     await change(() => api("person/" + p.id, { method: "PATCH", json }), "Saved. The agent goes by this from now on.", box);
   }, h("fieldset", {}, h("legend", {}, "Name"), h("div", { class: "fields" }, field("First and middle names", "given", { value: p.given }), field("Surname at birth", "surname", { value: p.surname }),
     field("Sex", "sex", { value: p.sex, options: [["", "Not given"], ["M", "Male"], ["F", "Female"]] })), otherNames(p, () => box)),
   h("fieldset", {}, h("legend", {}, "Birth and death"), h("div", { class: "fields two" }, pair("birth", "Born", "Born at"), field("Living", "living", { value: p.living, wide: true, options: [["unknown", "Not sure"], ["yes", "Yes"], ["no", "No, has died"]] }), pair("death", "Died", "Died at"))),
-  h("fieldset", {}, h("legend", {}, "Marriage, family and life"), h("p", { class: "soft small" }, "Choose what you know never happened, and the agent stops looking for it. To enter something that did happen, use Add a fact."), h("div", { class: "fields two" }, never)),
+  h("fieldset", {}, h("legend", {}, "Marriage, family and life"), h("p", { class: "soft small" }, "What you choose decides what the agent looks for. To give a date, a place or a name, use Add a fact."), h("div", { class: "fields two" }, menus)),
   h("fieldset", {}, h("legend", {}, "Notes"), field("For yourself. The agent does not read these.", "notes", { type: "textarea", value: p.notes })),
   buttons("Save", () => box));
   before = values(el);
   const box = dialog(`Edit facts: ${p.name}`, el);
+  if (general) el.querySelector("[name^='stated:']").closest("fieldset").scrollIntoView();
 }
 
 const NAMES = [["married", "Married name"], ["nickname", "Nickname"], ["other", "Another spelling or name"]];
@@ -226,10 +234,11 @@ const eventFields = (type, f = {}) => h("div", { class: "fields two" }, field("D
   event(type)[2] || f.value ? field(event(type)[2] || "Detail", "value", { wide: true, value: f.value || "" }) : null, field("Where you know it from", "source", { wide: true, value: f.source === "Entered by you" ? "" : f.source || "", placeholder: "Family Bible, a letter, told by an aunt" }));
 
 function addFact(p) {
-  const never = p.never.filter((x) => !x.held), part = h("div", { class: "stack" });
+  const part = h("div", { class: "stack" });
+  const choices = new Map(p.stated.flatMap((t) => t.choices.map((c) => [c.type, c])));
   let spouse = null; // someone already here, chosen from the list
   const group = (label, items) => h("optgroup", { label }, items.map(([value, text]) => h("option", { value }, text)));
-  const pick = h("select", { name: "type", onchange: () => show(pick.value) }, h("option", { value: "" }, "Choose a fact"), group("It happened", [...EVENTS.slice(0, 9), ["marriage", "Marriage"], ...EVENTS.slice(9, 12), ["name", "Another name they went by"], EVENTS[12]]), never.length ? group("It never happened", never.map((x) => [x.type, x.label])) : null);
+  const pick = h("select", { name: "type", onchange: () => show(pick.value) }, h("option", { value: "" }, "Choose a fact"), group("It happened", [...EVENTS.slice(0, 9), ["marriage", "Marriage"], ...EVENTS.slice(9, 13), ["name", "Another name they went by"], EVENTS[13]]), p.stated.filter((t) => !(t.after_death && p.living === "yes")).map((t) => group(t.label, t.choices.filter((c) => c.type !== t.held).map((c) => [c.type, c.label]))));
   const marriage = () => {
     const who = h("div", {}), whom = field("Whom they married", "spouse", { options: [...p.spouses.map((s) => [s.id, s.name]), ["new", "Someone new"], ["here", "Someone already here"]], onchange: (e) => next(e.target.value) });
     const next = (v) => {
@@ -241,16 +250,16 @@ function addFact(p) {
     return [whom, who, h("div", { class: "fields two" }, field("Date", "date", DATE), field("Place", "place", PLACE))];
   };
   const show = (type) => {
-    const none = never.find((x) => x.type === type);
+    const none = choices.get(type);
     save.disabled = !type;
-    part.replaceChildren(...[!type ? null : none ? [h("p", {}, none.effect), none.have && h("p", { class: "note" }, `Your tree has ${none.have}. Both are kept, as a conflict for you to settle.`)] : type === "marriage" ? marriage()
+    part.replaceChildren(...[!type ? null : none ? [h("p", {}, none.effect), none.against && h("p", { class: "note" }, `Your tree has ${none.against}. Both are kept, as a conflict for you to settle.`)] : type === "marriage" ? marriage()
       : type === "name" ? h("div", { class: "fields" }, field("First and middle names", "given", { value: p.given }), field("Surname", "surname", { value: p.surname }), field("Kind", "kind", { value: "married", options: NAMES })) : eventFields(type)].flat(3).filter(Boolean));
   };
   const foot = buttons("Save", () => box), save = foot.querySelector("[type=submit]");
   const el = form({ class: "stack" }, async (el) => {
     const { type, spouse: whom, given, surname, sex, living, q, ...rest } = values(el), post = (path, json) => () => api(`person/${p.id}/${path}`, { method: "POST", json });
     const saved = (work) => change(work, "Saved. The agent goes by this from now on.", box);
-    if (never.some((x) => x.type === type)) return saved(() => api("person/" + p.id, { method: "PATCH", json: { never: { [type]: true } } }));
+    if (choices.has(type)) return saved(() => api("person/" + p.id, { method: "PATCH", json: { stated: { [type]: true } } }));
     if (type === "name") return saved(post("names", { given, surname, kind: rest.kind }));
     if (type !== "marriage") return saved(post("facts", { type, ...rest }));
     if (whom === "here" && !spouse) throw new Error("Choose who they married.");

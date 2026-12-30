@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from typing import Any
 
+from . import stated
 from .dates import years
 from .db import Database
 from .names import fold, full, same_given, same_name, same_surname
@@ -136,19 +137,28 @@ def _judge(reading: Any, person: Known, rp: Any, people: dict[int, Any], relatio
                 m.supports.append(f"It also names a {label} in the tree, {full(other['given'], other['surname'])}.")
                 break
 
-    if "never married" in person.never and any(x["given"] for x in related["spouse"]) and not _known(
+    if stated.UNMARRIED & person.stated and any(x["given"] for x in related["spouse"]) and not _known(
             related["spouse"], person.spouses):
         m.against.append(f"It gives {who} a husband or wife, but you entered that they never married.")
-    if "no children" in person.never and any(x["given"] for x in related["child"]) and not _known(
+    if "no children" in person.stated and any(x["given"] for x in related["child"]) and not _known(
             related["child"], person.children):
         m.against.append(f"It gives {who} a child, but you entered that they had none.")
+    if stated.COMPLETE["children"] in person.stated and (more := _others(related["child"], person.children)):
+        m.against.append(f"It gives {who} a child, {more}, but you entered that all their children are in the tree.")
     theirs_too = {r["a_id"] for r in relations if r["type"] == "parent_of" and r["b_id"] == rp["id"]}
-    if "no brothers or sisters" in person.never and any(
+    if "no brothers or sisters" in person.stated and any(
             (r["type"] == "parent_of" and r["a_id"] in theirs_too and r["b_id"] != rp["id"])
             or (r["type"] == "sibling_of" and rp["id"] in (r["a_id"], r["b_id"])) for r in relations):
         m.against.append(f"It gives {who} a brother or sister, but you entered that they had none.")
+    if stated.COMPLETE["siblings"] in person.stated:
+        beside = {x for r in relations for x in (r["a_id"], r["b_id"]) if x != rp["id"] and (
+            (r["type"] == "parent_of" and r["a_id"] in theirs_too and x == r["b_id"])
+            or (r["type"] == "sibling_of" and rp["id"] in (r["a_id"], r["b_id"])))}
+        if more := _others([people[x] for x in beside], person.siblings):
+            m.against.append(f"It gives {who} a brother or sister, {more}, but you entered that all of them are in "
+                             "the tree.")
 
-    stated = []
+    outright = []
     for parent, relation in related["parent"]:
         if not parent["given"]:
             continue
@@ -161,13 +171,13 @@ def _judge(reading: Any, person: Known, rp: Any, people: dict[int, Any], relatio
             m.mother = parent
         else:
             continue
-        stated.append(bool(relation["stated"]))
+        outright.append(bool(relation["stated"]))
     if m.father and m.mother and fold(m.father["given"]) == fold(m.mother["given"]):
         m.mother = None  # "Mrs. John Smith" is not a mother's name
     if not (m.father or m.mother):
         return Outcome("unnamed", f"{who} appears here, but no parent is named.", weighed=m) if m.supports \
             else Outcome("silent")
-    m.stated = all(stated)
+    m.stated = all(outright)
 
     child_born = person.birth_year or (high if low else None)
     for parent, label, oldest in ((m.father, "father", 85), (m.mother, "mother", 56)):
@@ -187,6 +197,13 @@ def _judge(reading: Any, person: Known, rp: Any, people: dict[int, Any], relatio
 def _known(named: list[Any], ours: list[tuple[str, str]]) -> bool:
     """Whether someone a record names is already in the tree in that place."""
     return any(o[0] and x["given"] and same_name((x["given"], x["surname"]), o) for x in named for o in ours)
+
+
+def _others(named: list[Any], ours: list[tuple[str, str]]) -> str:
+    """Someone a record names who is not in the tree in that place, by first name."""
+    # By first name alone, because a daughter may appear under her husband's surname.
+    return next((x["given"] for x in named if x["given"] and not any(
+        o[0] and same_given(x["given"], o[0]) for o in ours)), "")
 
 
 def parent_name(father_surname: str, given: str, surname: str) -> tuple[str, str]:

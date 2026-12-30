@@ -108,7 +108,7 @@ def basis(db: Database, person: Known) -> str:
     """A fingerprint of what is known. A case is reviewed again only once this changes."""
     alive = ["living"] if person.living == "yes" else []
     known = [person.names, person.birth, person.death, person.places, person.spouses, person.children, *alive,
-             *sorted(person.never)]
+             *sorted(person.stated)]
     evidence = [r[0] for r in db.all("SELECT e.id FROM evidence e JOIN proposal p ON p.id = e.proposal_id WHERE "
                                      "p.child_id = ? AND p.status != 'withdrawn' ORDER BY e.id", person.id)]
     more = _details(db, person.id)[0]  # left out when there are none, as in cases reviewed before there were details

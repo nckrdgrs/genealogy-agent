@@ -76,7 +76,8 @@ SEXES = {"m", "f", "male", "female", "unknown"}
 
 # The kind of record, from the words of its event type or collection. The first that fits wins.
 KINDS = [("obituar", "obituary"), ("census", "census"), ("burial", "burial"), ("cemeter", "burial"),
-         ("find a grave", "burial"), ("death", "death"), ("marriage", "marriage"), ("banns", "marriage"),
+         ("find a grave", "burial"), ("death", "death"), ("divorce", "divorce"),
+         ("marriage", "marriage"), ("banns", "marriage"),
          ("baptis", "baptism"), ("christening", "baptism"), ("birth", "birth"), ("probate", "probate"),
          ("will", "probate"), ("draft", "military"), ("military", "military"), ("pension", "military"),
          ("immigration", "immigration"), ("passenger", "immigration"), ("naturalization", "immigration"),

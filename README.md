@@ -134,11 +134,25 @@ Each person has a profile with three tabs. **Facts** has their life in order of 
 
 What you save here decides what the agent looks for:
 
-- **Edit facts** changes the name, sex, birth, death and notes in one form, and takes what you know never happened: never married, no children, no brothers or sisters, never served, never moved to another country, never baptized, no grave, no obituary, no will or estate. The agent drops the searches and questions this rules out, and a found record that says otherwise counts as a sign of someone else.
+- **Edit facts** changes the name, sex, birth, death and notes, and has a menu for each of these:
+
+  | Menu | Choices besides "Not known" |
+  |---|---|
+  | Marriage | Never married; had a partner, never married; married; divorced; widowed; remarried; divorced and remarried; widowed and remarried |
+  | Children | No children; had children; had more than your tree shows; all are in your tree |
+  | Brothers and sisters | None, an only child; had some; had more than your tree shows; all are in your tree |
+  | Military service | Never served; registered for the draft only; served; served and drew a pension; died in service |
+  | Moving to another country | Never moved; moved; moved and became a citizen; moved, never became a citizen; moved away and came back |
+  | Baptism | Never baptized; baptized as a baby; baptized when older |
+  | Grave | No grave; cremated, no grave; lost at sea or never found; cremated, ashes buried; buried; buried without a gravestone |
+  | Obituary | No obituary; had an obituary; you already have it |
+  | Will or estate | No will or estate; left a will; left no will, but an estate was settled; you already have the papers |
+
+  A choice that something never happened drops the searches and questions it rules out, and a found record that says otherwise counts as a sign of someone else. A choice that it did happen opens a question under Research and searches for the record that answers it, such as the divorce record, the pension file or a second marriage.
 - **Add a fact** enters something that did happen, such as a home, a job, a marriage or another name. Its dates and places narrow the searches.
 - Changing a fact that came from a record sets the record's version aside and enters yours.
 
-Setting something back to "Not known" lets the agent look for it again. If you save "Never married" for someone the tree has married, both are kept and the contradiction is listed under Conflicts. Only you or a file you import can say that something never happened, never the agent.
+Setting something back to "Not known" lets the agent look for it again. If you save "Never married" for someone the tree has married, both are kept and the contradiction is listed under Conflicts. Only you or a file you import can make these choices, never the agent.
 
 ## Conflicts and relationships
 

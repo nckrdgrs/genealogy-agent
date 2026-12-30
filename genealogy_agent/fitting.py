@@ -12,7 +12,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from . import never, siblings
+from . import siblings, stated
 from .court import RECORDS, Wanted, same_record
 from .db import Database
 from .names import fold, same_name
@@ -68,7 +68,7 @@ def span(record: str, person: Known, low: int | None = None, high: int | None = 
     begin, end = lifetime(person)
     begin -= SLACK
     end += SLACK
-    if record in ("marriage", "military"):
+    if record in ("marriage", "divorce", "military"):
         if end - 2 * SLACK < begin + GROWN:
             return None  # they died as a child
         begin += GROWN
@@ -93,6 +93,8 @@ def fits(source: Connector, person: Known, records: Iterable[str] = (), low: int
     if person.living == "yes" and not source.shows_living:
         return False
     if source.american and stayed_abroad(person):
+        return False
+    if source.stones and "unmarked grave" in person.stated:
         return False
     held = [r for r in records or source.records if r in source.records or not source.records]
     if not held:
@@ -152,11 +154,12 @@ def _useless(db: Database, source: Connector, r: Any) -> str:
         return "nobody who may be living is searched for"
     cannot = "it can hold nothing on them, going by what is known now"
     if key.startswith("sibling|"):
-        if "no brothers or sisters" in person.never:
+        if "no brothers or sisters" in person.stated:
             return "they had no brothers or sisters"
         sibling = next((s for s in siblings.find(db, person) if f"sibling|{s.key}" == key), None)
         if sibling is None:
-            return ""
+            return "all their brothers and sisters are already in your tree" \
+                if stated.COMPLETE["siblings"] in person.stated else ""
         if sibling.off_limits:
             return f"{sibling.known.name} may be living"
         return "" if fits(source, sibling.known, OF_SIBLINGS) else cannot
@@ -178,8 +181,10 @@ def _useless(db: Database, source: Connector, r: Any) -> str:
         if fits(source, about, (record,), low, high):
             return ""
         if record in about.ruled_out:
-            said = next(x.label for x in never.ALL if x.type in about.never and record in x.records)
+            said = next(x.text for x in stated.ALL if x.type in about.stated and record in x.rules_out)
             return f"you entered “{said}”"
+        if source.stones and "unmarked grave" in about.stated:
+            return "their grave has no stone"
         return f"{about.name if who != 'person' else 'they'} {'is' if who != 'person' else 'are'} living" \
             if about.living == "yes" else cannot
     under = next((p for p in person.by_surname() if key == f"name|{fold(p.surname)}"), person)
@@ -197,6 +202,8 @@ def _answered(asked: Iterable[Any], key: str, wanted: Iterable[Wanted]) -> bool:
 
     record, _, rest = key.partition("|")
     if any(same_record(key, w.key) for w in wanted):
+        return False
+    if any(same_record(key, w.key) for q in asked for w in q.looking):
         return False
     if not rest.startswith("person"):
         return True  # a record of a parent, to find or prove them

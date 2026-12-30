@@ -24,7 +24,7 @@ ORDER = {"possible": 0, "probable": 1, "proven": 2}
 PLAIN = {"justified": "well supported", "insufficient": "not enough proof yet", "not justified": "not supported"}
 CAP = {"justified": "proven", "insufficient": "probable", "not justified": "possible"}
 RECORDS = ("birth", "baptism", "marriage", "death", "burial", "obituary", "census", "probate", "military",
-           "immigration", "bible")
+           "immigration", "bible", "divorce", "naturalization")
 WHO = ("person", "father", "mother")
 MOST_LEADS = 3
 # Raise this when a change to the judge's instructions makes older rulings worth hearing again.

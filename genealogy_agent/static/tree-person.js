@@ -19,7 +19,7 @@ export async function profile(ctx) {
       h("button", { type: "button", onclick: () => ctx.to("add") }, "Add relative"), h("button", { type: "button", onclick: () => ctx.to("edit", p) }, "Edit"),
       h("a", { class: "button", href: `#/case/${claim ? claim.b : p.id}` }, claim ? "Review the suggestion" : "Questions"),
       p.id !== g.data.base && h("a", { class: "button", href: `#/tree/${tid}/${p.id}` }, "View their tree")),
-    p.facts.some((f) => !f.set_aside) ? h("ul", { class: "list small gap" }, p.facts.filter((f) => !f.set_aside).slice(0, 5).map((f) => h("li", {}, h("strong", {}, (p.never.find((x) => x.type === f.type)?.label || cap(f.type)) + " "), [f.date, f.value, f.place].filter(Boolean).join(", ")))) : null,
+    p.facts.some((f) => !f.set_aside) ? h("ul", { class: "list small gap" }, p.facts.filter((f) => !f.set_aside).slice(0, 5).map((f) => h("li", {}, h("strong", {}, (p.stated.flatMap((t) => t.choices).find((x) => x.type === f.type)?.text || cap(f.type)) + " "), [f.date, f.value, f.place].filter(Boolean).join(", ")))) : null,
     family.length ? h("section", { class: "gap" }, h("h3", {}, "Family"), h("ul", { class: "list small" }, family.map(([what, id, name]) =>
       h("li", {}, h("span", { class: "soft" }, what + ": "), h("button", { type: "button", class: "link", onclick: () => ctx.show(id) }, name))))) : null,
     h("section", { class: "gap" }, h("h3", {}, "Records"), p.artifacts.length ? h("div", { class: "thumbs" }, p.artifacts.slice(0, 6).map(thumb)) : h("p", { class: "soft small" }, "None yet."))];

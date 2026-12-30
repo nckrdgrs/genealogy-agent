@@ -13,7 +13,7 @@ from datetime import date
 from itertools import combinations
 from typing import Any
 
-from . import never
+from . import stated
 from .dates import parse_date, years
 from .db import Change, Database, now
 from .deductions import Family, decisions, enter, link_side
@@ -24,7 +24,7 @@ from .places import explain
 from .proposals import DecisionError, moot, named, remove_link
 
 ONCE = ("birth", "baptism", "death", "burial")  # these happen once, so two different ones cannot both be right
-WHILE_ALIVE = ("residence", "immigration", "naturalization", "military")
+WHILE_ALIVE = ("residence", "immigration", "naturalization", "military", "divorce")
 WORDS = {"birth": "Born", "baptism": "Baptized", "death": "Died", "burial": "Buried"}
 YOUNGEST, OLDEST, LONGEST = 13, {"father": 85, "mother": 56}, 115
 STATES = dict(x.split("=") for x in """al=alabama|ak=alaska|az=arizona|ar=arkansas|ca=california|co=colorado|
@@ -115,8 +115,8 @@ def facts_differ(a: Any, b: Any) -> bool:
 def _fact_side(f: Any, name: str = "") -> dict[str, Any]:
     said = ", ".join(x for x in (f["date"], f["value"], f["place"]) if x) or "no details"
     word = WORDS.get(f["type"], f["type"].capitalize() + ":")
-    if f["type"] in never.KINDS:
-        said, word = "", never.spoken(f["type"])
+    if f["type"] in stated.KINDS:
+        said, word = "", stated.spoken(f["type"])
     return {"kind": "fact", "id": f["id"], "person": f["person_id"], "type": f["type"], "date": f["date"],
             "place": f["place"], "text": f"{name + ': ' if name else ''}{word} {said}".strip(),
             "source": f["source"], "artifact_id": f["artifact_id"], "quote": f["quote"] or "",
@@ -140,7 +140,7 @@ class _Search:
         for person in sorted(self.scope):
             self._facts(person)
             self._life(person)
-            self._never(person)
+            self._stated(person)
             for link in self.family.parents.get(person, {}).values():
                 self._parent(person, link)
         self._recorded()
@@ -155,6 +155,11 @@ class _Search:
         """The dated fact the tree goes by, as everywhere else in the app."""
         return next((f for kind in kinds for f in self.facts.get(person, []) if f["type"] == kind
                      and span(f["date"]) != (None, None)), None)
+
+    def _born(self, person: int) -> Any:
+        """The birth, or else a baptism as a baby, which comes soon after."""
+        late = any(f["type"] == "baptized when older" for f in self.facts.get(person, []))
+        return self._best(person, "birth") if late else self._best(person, "birth", "baptism")
 
     def _facts(self, person: int) -> None:
         for kind in ONCE:
@@ -177,7 +182,7 @@ class _Search:
     def _life(self, person: int) -> None:
         name = self.family.name(person)
         birth, death = self._best(person, "birth"), self._best(person, "death")
-        born = birth or self._best(person, "baptism")
+        born = self._born(person)
         ended = death or self._best(person, "burial")
 
         def clash(first: Any, second: Any, detail: str) -> None:
@@ -210,18 +215,19 @@ class _Search:
             self.add("living", f"Is {name} living?", "They are marked as living, but a death is recorded.", [person],
                      [{"kind": "living", "id": person, "text": "Marked as living"}, _fact_side(gone)])
 
-    def _never(self, person: int) -> None:
-        """What you said never happened, against what the tree has."""
+    def _stated(self, person: int) -> None:
+        """What you said of their life in general, against what the tree has."""
         family, name = self.family, self.family.name(person)
         for f in self.facts.get(person, []):
-            if f["type"] not in never.KINDS:
+            if f["type"] not in stated.KINDS:
                 continue
-            kind, people, against = never.KINDS[f["type"]], [person], []
-            if f["type"] == "never married":
+            kind, people, against = stated.KINDS[f["type"]], [person], []
+            if f["type"] in stated.UNMARRIED:
                 for other, tie in family.spouses_of(person).items():
                     pair = next(c for c in family.couples[person] if other in (c["a_id"], c["b_id"]))
                     # Two people can have a child without a marriage. Then only a wedding speaks against it.
-                    if pair["date"] or pair["place"] or not family.children_together(person, other):
+                    if pair["date"] or pair["place"] or (f["type"] == "never married"
+                                                        and not family.children_together(person, other)):
                         people.append(other)
                         against += tie.sides
             elif f["type"] == "no children":
@@ -230,11 +236,11 @@ class _Search:
             elif f["type"] == "no brothers or sisters":
                 people += family.siblings_of(person)
                 against = [s for tie in family.siblings_of(person).values() for s in tie.sides]
-            against += [_fact_side(x) for x in self.facts[person] if x["type"] in kind.facts
+            against += [_fact_side(x) for x in self.facts[person] if x["type"] in kind.denies
                         and x["status"] != "provisional"]
             if against:
                 sides = {(s["kind"], s["id"]): s for s in [_fact_side(f), *against]}
-                self.add("never", f"{kind.label}: is that right for {name}?", "The tree says otherwise.", people,
+                self.add("never", f"{kind.text}: is that right for {name}?", "The tree says otherwise.", people,
                          list(sides.values()))
 
     def _parent(self, child: int, link: Any) -> None:
@@ -247,8 +253,8 @@ class _Search:
             self.add("role", f"Is {mum_or_dad} the {role} of {name}?",
                      f"They are the {role} here but marked as {word}.", [child, parent],
                      [{"kind": "sex", "id": parent, "text": f"{mum_or_dad} is {word}"}, tie])
-        born = self._best(child, "birth", "baptism")
-        theirs, ended = self._best(parent, "birth", "baptism"), self._best(parent, "death", "burial")
+        born = self._born(child)
+        theirs, ended = self._born(parent), self._best(parent, "death", "burial")
         if not born:
             return
         first, last = span(born["date"])

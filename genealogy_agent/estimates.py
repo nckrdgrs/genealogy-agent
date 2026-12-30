@@ -76,6 +76,8 @@ def find(db: Database, family: Family) -> dict[int, list[Estimate]]:
                     "ORDER BY status = 'imported', id"):
         if (span := years(f["date"])) != (None, None):
             dated[f["person_id"]][f["type"]].append(span)
+    for f in db.all("SELECT person_id FROM fact WHERE set_aside = 0 AND type = 'baptized when older'"):
+        dated[f["person_id"]].pop("baptism", None)  # says nothing of when they were born
 
     def first(person: int, *kinds: str) -> Span:
         return next((dated[person][k][0] for k in kinds if person in dated and dated[person][k]), (None, None))

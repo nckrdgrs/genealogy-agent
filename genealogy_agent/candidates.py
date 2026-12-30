@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import households
+from . import households, stated
 from .dates import years
 from .db import Database
 from .matching import agrees, birth_years, place_words
@@ -42,7 +42,7 @@ class Mention:
     mother: Name = ("", "")
     spouses: list[Name] = field(default_factory=list)
     children: list[Name] = field(default_factory=list)
-    never: frozenset[str] = frozenset()  # what is known never to have happened to them
+    stated: frozenset[str] = frozenset()  # what the user knows of their life, from stated.KINDS
     household: households.Household | None = None  # those listed with them, in a census
 
     @property
@@ -149,9 +149,9 @@ def _likeness(a: Mention, b: Mention) -> int | None:
     for one, other in ((a, b), (b, a)):
         if one.death[1] and other.made[0] and other.record_type in WHILE_ALIVE and other.made[0] > one.death[1]:
             return None  # dead by then
-        if "never married" in one.never and other.spouses and not _shares(one.spouses, other.spouses):
+        if stated.UNMARRIED & one.stated and other.spouses and not _shares(one.spouses, other.spouses):
             return None
-        if "no children" in one.never and other.children and not _shares(one.children, other.children):
+        if "no children" in one.stated and other.children and not _shares(one.children, other.children):
             return None
     for role in ("father", "mother"):
         said = agrees(getattr(a, role), getattr(b, role))
@@ -184,7 +184,7 @@ def _fits(m: Mention, c: Candidate) -> int | None:
 def find(db: Database, person: Known) -> list[Candidate]:
     """Everyone of this name in the records, the one being researched first. Parents in the tree are not used."""
     seed = Mention(0, 0, 0, "", "", True, (None, None), person.birth, person.birth_exact, person.death,
-                   person.places, spouses=person.spouses, children=person.children, never=person.never)
+                   person.places, spouses=person.spouses, children=person.children, stated=person.stated)
     found = [Candidate([], True, seed)]
     for m in sorted(_mentions(db, person), key=lambda m: (-m.details, m.record_person_id)):
         scores = [(s, -n) for n, c in enumerate(found) if (s := _fits(m, c)) is not None and s >= ENOUGH]

@@ -8,7 +8,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from . import __version__, never
+from . import __version__, stated
 from .dates import DateParseError, parse_date
 from .db import Change, Database
 from .names import fold, split_full
@@ -136,9 +136,9 @@ def import_file(db: Database, c: Change, data: bytes) -> dict[str, object]:
                 if date or place or value:
                     c.insert("fact", person_id=pid, type=EVENTS[node.tag], date=date, place=place, value=value,
                              source=source(node), status="imported")
-            elif node.tag == "EVEN" and node.get("TYPE").strip().lower() in never.KINDS:
-                c.insert("fact", person_id=pid, type=node.get("TYPE").strip().lower(), source=source(node),
-                         status="imported")
+            elif node.tag == "EVEN" and (kind := node.get("TYPE").strip().lower()) in (*stated.KINDS, "divorce"):
+                c.insert("fact", person_id=pid, type=kind, date=node.get("DATE").strip(),
+                         place=node.get("PLAC").strip(), source=source(node), status="imported")
             elif node.tag not in {"NAME", "SEX", "NOTE", "SNOTE", "SOUR"} | _QUIET:
                 skipped[node.tag] += 1
 
@@ -150,6 +150,10 @@ def import_file(db: Database, c: Change, data: bytes) -> dict[str, object]:
         ):
             marr = next(iter(r.every("MARR")), Node(1, "", "MARR", ""))
             c.insert("couple", a_id=husb, b_id=wife, date=marr.get("DATE"), place=marr.get("PLAC"))
+            for div in r.every("DIV")[:1]:
+                for pid in (husb, wife):
+                    c.insert("fact", person_id=pid, type="divorce", date=div.get("DATE").strip(),
+                             place=div.get("PLAC").strip(), source=source(div), status="imported")
         for child in r.every("CHIL"):
             cid = ids.get(child.value)
             for role, parent in (("father", husb), ("mother", wife)):

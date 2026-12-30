@@ -37,6 +37,7 @@ from . import (
     siblings,
     skim,
     spellings,
+    stated,
     strategy,
     track,
 )
@@ -819,7 +820,7 @@ class Agent:
         facts += [f"Also known as: {full(g, s)}" for g, s in person.names[1:4]]
         facts += questions.told_facts(self.db, person.id)
         facts += ["Still living"] if person.living == "yes" else []
-        spouse = "Partner" if "never married" in person.never else "Spouse"
+        spouse = "Partner" if stated.UNMARRIED & person.stated else "Spouse"
         facts += [f"{spouse}: {full(*n)}" for n in person.spouses[:3]]
         facts += [f"Child: {full(*n)}" for n in person.children[:8]]
         return facts
@@ -1680,13 +1681,16 @@ class Agent:
         """A search for a record that would answer one of the other questions, in at most two sources."""
         # A general search for the person in a source has covered this record there too.
         general = {source for source, key in asked if not key or key.startswith("name|")}
+        # What you said there is to find is worth a search of its own.
+        told = {w.key for q in self.questions().get(person.id, []) if q.told for w in q.looking}
         for w in self._asked().get(person.id, []):
             tried = {source: status for (source, key), status in asked.items() if key and same_record(key, w.key)}
             if len(tried) > 1 or any(status != "nothing" for status in tried.values()):
                 continue
             subject = _subject(person, w)
             connector = next((c for c in self.registry.ready("assisted") if w.record in c.records
-                              and c.id not in {*tried, *general} and self._holds(c, person, w)), None)
+                              and c.id not in tried and (c.id not in general or w.key in told)
+                              and self._holds(c, person, w)), None)
             if connector:
                 span = "" if not w.low else str(w.low) if w.low == w.high else f"{w.low}–{w.high}"
                 return Ask(connector, subject, w.title, w.why, w.key, span)
@@ -1719,7 +1723,7 @@ class Agent:
             terms.append(f"Died: {subject.death_year}")
         if subject.places:
             terms.append(f"Places: {'; '.join(subject.places[:3])}")
-        spouse = "Partner" if "never married" in subject.never else "Spouse"
+        spouse = "Partner" if stated.UNMARRIED & subject.stated else "Spouse"
         terms += [f"{spouse}: {full(*n)}" for n in subject.spouses[:2]]
         if chosen.key and not chosen.key.startswith("name|") and subject.children:
             terms.append(f"Child: {', '.join(full(*n) for n in subject.children[:3])}")

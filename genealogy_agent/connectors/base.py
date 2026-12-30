@@ -150,6 +150,7 @@ class Connector:
     # woman is searched for under her married name first.
     birth_name: bool = False
     records: tuple[str, ...] = ()  # kinds of record it is known to hold, from court.RECORDS
+    stones: bool = False  # it holds only what is on gravestones
     years: tuple[int, int] = (0, 9999)  # the first and last year its records are from
     american: bool = False  # True when it is only about the United States
     shows_living: bool = True  # False when it hides everyone who is living
