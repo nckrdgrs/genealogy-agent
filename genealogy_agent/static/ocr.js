@@ -14,8 +14,8 @@ export function ocrSection(s, first) {
     return {
       off: "", choose: "Choose a model below. Nothing is downloaded until you do.", starting: "Starting…",
       downloading: `Downloading ${m?.name}: ${gigabytes(now.done)} of ${gigabytes(now.total)}. You can leave this page.`,
-      reading: `Reading ${now.reading}. ${plural(now.waiting, "deposition")} waiting.`,
-      ready: now.waiting ? `Ready. ${plural(now.waiting, "deposition")} waiting.` : "Ready. Every image that has a deposition and is not checked has been read.",
+      reading: `Reading ${now.reading}. ${plural(now.waiting, "record")} waiting.`,
+      ready: now.waiting ? `Ready. ${plural(now.waiting, "record")} waiting.` : "Ready. Every image the agent has read and you have not checked is done.",
       error: now.error,
     }[now.state];
   };
@@ -62,7 +62,7 @@ export function ocrSection(s, first) {
         options: [["", "Choose a model"], ...now.models.map((m) => [m.id, `${m.name}, ${m.downloaded ? "downloaded" : `${gigabytes(m.size)} download`}`]), ...own],
         onchange: (event) => { picked = event.target.value; details.replaceChildren(...choice().filter(Boolean)); } })),
       now.on && details, status,
-      spare.length && h("ul", { class: "list gap" }, spare.map((m) => h("li", { class: "row between" }, h("span", {}, `${m.name} is on disk but not in use`),
+      spare.length > 0 && h("ul", { class: "list gap" }, spare.map((m) => h("li", { class: "row between" }, h("span", {}, `${m.name} is on disk but not in use`),
         act("Delete its files", async () => { now = await api("ocr/" + m.id, { method: "DELETE" }); draw(); })))),
     ].filter(Boolean));
     report();
@@ -70,7 +70,7 @@ export function ocrSection(s, first) {
   };
   draw();
   return h("section", {}, h("h2", {}, "OCR"),
-    h("p", {}, "A second reader for scans and photos. An OCR model copies the text by itself, and the app points out where it differs from the deposition."),
+    h("p", {}, "A second reader for scans and photos. An OCR model copies the text by itself, and the app points out where it differs from what the agent read."),
     h("p", { class: "soft" }, "Without a graphics card a census page can take a quarter of an hour or more. Research carries on meanwhile. A model on your own endpoint, such as Ollama, can use your graphics card."), body);
 }
 

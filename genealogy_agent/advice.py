@@ -223,7 +223,7 @@ def parse(answer: dict[str, Any], x: Conflict) -> dict[str, Any]:
     side = next((s for n, s in enumerate(x.sides, 1) if choice == f"S{n}"), None)
     why = str(answer.get("justification") or "").strip()[:2000]
     if not why:
-        side, why = None, "The judge gave no reasons."
+        side, why = None, "The model gave no reasons."
     return {"side": side, "justification": why,
             "leads": read_leads(answer.get("leads"), tuple(f"p{n}" for n in range(1, len(x.people) + 1)))}
 

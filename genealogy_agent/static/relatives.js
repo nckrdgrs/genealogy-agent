@@ -11,8 +11,8 @@ export function namedPeople(id, open = false) {
     const people = await api(`artifact/${id}/people`);
     const missing = people.filter((p) => !p.person_id).length;
     body.replaceChildren(
-      h("p", { class: "soft" }, people.length ? missing ? `${plural(missing, "person", "people")} not yet matched to someone in the tree. Add anyone you recognise. If a relationship or name was read wrongly, correct it in the deposition and save that first.`
-        : "Everyone named here is in the tree." : "No one is named in this artifact."),
+      h("p", { class: "soft" }, people.length ? missing ? `${plural(missing, "person", "people")} not yet matched to someone in the tree. Add anyone you recognise. If a relationship or name was read wrongly, correct it above and save that first.`
+        : "Everyone named here is in the tree." : "No one is named in this record."),
       h("ul", { class: "list" }, people.map((p) => entry(p, id, load))));
   };
   let loaded = false;
@@ -36,7 +36,7 @@ function entry(p, artifact, reload) {
 
 function adding(p, artifact, reload) {
   const rows = h("div", {});
-  const none = h("p", { class: "soft" }, "The artifact does not tie them to anyone in the tree. Choose a relationship below, or they will not appear in any tree.");
+  const none = h("p", { class: "soft" }, "The record does not tie them to anyone in the tree. Choose a relationship below, or they will not appear in any tree.");
   const add = (r) => {
     none.remove();
     rows.append(h("div", { class: "relation row", "data-person": r.person_id },
@@ -50,7 +50,7 @@ function adding(p, artifact, reload) {
     .map((x) => ({ type: x.querySelector("select").value, person_id: Number(x.dataset.person) }));
   const send = async (who) => {
     const made = await api(`artifact/${artifact}/people/${p.id}`, { method: "POST", json: { ...who, relations: relations() } });
-    toast(`${made.name} is in the tree. Undo is in the research trail.`);
+    toast(`${made.name} is in the tree. Undo is in History.`);
     await reload();
   };
   const other = h("details", { class: "gap", onkeydown: (e) => { if (e.key === "Enter" && e.target.type === "search") e.preventDefault(); } }, h("summary", {}, "Add another relationship"));

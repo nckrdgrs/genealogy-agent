@@ -20,6 +20,8 @@ from .names import fold, full
 
 VERDICTS = ("justified", "insufficient", "not justified")
 ORDER = {"possible": 0, "probable": 1, "proven": 2}
+# How each verdict reads to the user.
+PLAIN = {"justified": "well supported", "insufficient": "not enough proof yet", "not justified": "not supported"}
 CAP = {"justified": "proven", "insufficient": "probable", "not justified": "possible"}
 RECORDS = ("birth", "baptism", "marriage", "death", "burial", "obituary", "census", "probate", "military",
            "immigration", "bible")
@@ -203,7 +205,7 @@ def reasoning(rows: list[Any], conflicts: list[str], claim: str, child: str) -> 
              "One record can be mistaken, so a second is needed.", False)
     if not records(rows):
         step("inductive", ["Every source here is a family tree or a book."],
-             "This is hearsay. It is a lead to investigate, not proof.", False)
+             "This is secondhand. It shows where to look, and proves nothing.", False)
     if conflicts:
         step("deductive", ["A person has one birth father and one birth mother.", *conflicts],
              "The claims cannot all be true, so at least one is wrong.", False)
@@ -301,9 +303,9 @@ def parse(answer: dict[str, Any], heard: int) -> dict[str, Any]:
     cited = {str(x).strip().upper() for x in cited} if isinstance(cited, list) else set()
     if verdict == "justified" and (not cited & known or not justification):
         verdict = "insufficient"
-        justification = (justification + " The judge pointed to no testimony, so the claim is held as "
-                                         "insufficient.").strip()
-    return {"verdict": verdict, "justification": justification or "The judge gave no reasons.",
+        justification = (justification + " The model pointed to no record, so the answer is held as "
+                                         "not proven.").strip()
+    return {"verdict": verdict, "justification": justification or "The model gave no reasons.",
             "deductive": _arguments(answer.get("deductive")), "inductive": _arguments(answer.get("inductive")),
             "missing": str(answer.get("missing") or "").strip()[:600],
             "leads": read_leads(answer.get("leads"))}

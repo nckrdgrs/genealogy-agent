@@ -526,9 +526,9 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             warnings.append(problem)
         if stuck := sum(x.state in ("problem", "stuck") for x in s.inbox.files):
             warnings.append(f"{stuck} {'item' if stuck == 1 else 'items'} in the inbox could not be moved into the "
-                            "app. The Artifacts page says why.")
+                            "app. The Records page says why.")
         if not config.reading_endpoint:
-            warnings.append("No model takes depositions, so artifacts cannot be deposed. Choose one in Settings.")
+            warnings.append("No model is set to read records, so new ones wait. Choose one in Settings.")
         return {
             "tree": dict(current) if (current := tree.active(db)) else None,
             "activity": {**s.agent.activity, "person": person_name(s.agent.activity["person_id"])},
@@ -587,6 +587,14 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     @app.get("/api/actions/choices", dependencies=private)
     def action_choices() -> dict[str, Any]:
         return s.actions.choices()
+
+    @app.get("/api/action/{aid}/exchange", dependencies=private)
+    def exchange(aid: int) -> dict[str, Any]:
+        """What one request sent to a model, and the answer, word for word."""
+        found = s.actions.exchange(aid)
+        if found is None:
+            raise HTTPException(404, "The text of this request is no longer kept.")
+        return found
 
     @app.get("/api/queue", dependencies=private)
     def queue(person_id: int = 0, q: str = Query("", max_length=200),
@@ -700,7 +708,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     def delete_tree(tid: int) -> dict[str, bool]:
         """Remove a tree. Its people and artifacts stay in the registry for other trees to use."""
         t = row("SELECT * FROM tree WHERE id = ?", tid)
-        with db.change("you", "tree", f"Deleted the tree “{t['name']}”. Its people and artifacts were kept") as c:
+        with db.change("you", "tree", f"Deleted the tree “{t['name']}”. Its people and records were kept") as c:
             c.conn.execute("DELETE FROM tree WHERE id = ?", (tid,))
             rest = db.one("SELECT id FROM tree ORDER BY id DESC LIMIT 1")
             if t["active"] and rest:
@@ -840,7 +848,8 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         if t := db.one("SELECT name FROM tree WHERE root_id = ?", pid):
             raise HTTPException(422, f"They are the starting person of “{t['name']}”. Change that first.")
         if db.one("SELECT 1 FROM parent_link WHERE parent_id = ? AND status = 'provisional'", pid):
-            raise HTTPException(422, "They are here because of an open claim. Deny it on their child's case instead.")
+            raise HTTPException(422, "They are here because a record suggests them as a parent. "
+                                     "Reject that on their child’s question instead.")
         with db.change("you", "edit", f"Deleted {person_name(pid)}") as c:
             c.delete_person(pid)
         return {"ok": True}
@@ -1406,14 +1415,14 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                   or bool(link and not s.registry.page_ai_allowed(link)))
         living = body.person_id is not None and tree.maybe_living(db, body.person_id)
         title = body.title.strip() or d["title"]
-        with db.change("you", "check", f"Checked the deposition of {title}" if r else f"Chose {title} from the inbox",
+        with db.change("you", "check", f"Checked the reading of {title}" if r else f"Chose {title} from the inbox",
                        artifact_id=did) as c:
             status = "manual" if barred and d["status"] == "new" else d["status"]
             if r:
                 put_in_words(r)
                 have = [x["id"] for x in c.conn.execute("SELECT id FROM reading WHERE artifact_id = ?", (did,))]
                 if len(have) > 1:
-                    raise HTTPException(409, "This was deposed in several parts meanwhile. Check them on its own page.")
+                    raise HTTPException(409, "This was read in several parts meanwhile. Check them on its own page.")
                 if have:
                     proposals.withdraw_reading(db, c, have[0])
                     corrections.note(c.conn, have[0], r)
@@ -1669,7 +1678,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     @app.delete("/api/artifact/{did}/person/{pid}", dependencies=private)
     def unlink_artifact(did: int, pid: int) -> dict[str, bool]:
         row("SELECT 1 FROM artifact_link WHERE artifact_id = ? AND person_id = ?", did, pid)
-        with db.change("you", "artifact", f"Unlinked {person_name(pid)} from an artifact", person_id=pid,
+        with db.change("you", "artifact", f"Unlinked {person_name(pid)} from a record", person_id=pid,
                        artifact_id=did) as c:
             c.conn.execute("DELETE FROM artifact_link WHERE artifact_id = ? AND person_id = ?", (did, pid))
         return {"ok": True}
@@ -1685,7 +1694,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         d = row("SELECT * FROM artifact WHERE id = ?", did)
         if not d["ai_allowed"]:
             raise HTTPException(422, "This record is kept away from models. Type in what it says instead.")
-        with db.change("you", "artifact", f"Asked for {d['title']} to be deposed again", artifact_id=did) as c:
+        with db.change("you", "artifact", f"Asked for {d['title']} to be read again", artifact_id=did) as c:
             for r in db.all("SELECT id FROM reading WHERE artifact_id = ?", did):
                 proposals.withdraw_reading(db, c, r["id"])
                 c.conn.execute("DELETE FROM reading WHERE id = ?", (r["id"],))
@@ -1705,6 +1714,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     @app.delete("/api/artifact/{did}", dependencies=private)
     def delete_artifact(did: int) -> dict[str, bool]:
         d = row("SELECT * FROM artifact WHERE id = ?", did)
+        s.actions.forget(did)
         with db.change("you", "artifact", f"Deleted {d['title']}") as c:
             for r in db.all("SELECT id FROM reading WHERE artifact_id = ?", did):
                 proposals.withdraw_reading(db, c, r["id"])
@@ -1718,7 +1728,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         d = row("SELECT * FROM artifact WHERE id = ?", did)
         if rid:
             row("SELECT 1 FROM reading WHERE id = ? AND artifact_id = ?", rid, did)
-        with db.change("you", "check", f"Checked the deposition of {d['title']}", artifact_id=did) as c:
+        with db.change("you", "check", f"Checked the reading of {d['title']}", artifact_id=did) as c:
             if rid:
                 proposals.withdraw_reading(db, c, rid)
                 corrections.note(c.conn, rid, body)

@@ -34,7 +34,7 @@ class WebSearch(Connector):
     id = "web-search"
     name = "Web search"
     about = ("Searches the open web for family pages, county histories, transcribed records and obituaries. "
-             "What it finds is a lead, never proof.")
+             "What it finds shows where to look, and is never proof.")
     limits = "Off until you turn it on in Settings. Sends names, years and places to the search engine"
     kind = "clue"
     order = 66
@@ -90,7 +90,7 @@ class WebSearch(Connector):
         year = str(wanted.low) if wanted.low and wanted.low == wanted.high else ""
         place = wanted.place or (person.places[0] if person.places else "")
         text = " ".join(f'"{forms[0]}" {wanted.record} record {year} {place}'.split())
-        return [Query(fold(text), f"{text} (the judge asked for this)",
+        return [Query(fold(text), f"{text} (to settle a question)",
                       {"q": text, "names": [[wanted.given, wanted.surname], *map(list, person.names)]})]
 
     def _results(self, q: str) -> list[dict[str, Any]]:

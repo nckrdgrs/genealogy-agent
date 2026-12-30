@@ -84,7 +84,7 @@ def test_a_denied_claim_is_not_heard_until_the_denial_is_undone(world: World) ->
     world.run()
     assert len(asked(world)) == 2 and rulings(world, claim)[0]["on_appeal"]
     proposals.deny(world.db, claim)
-    with pytest.raises(DecisionError, match="closed"):
+    with pytest.raises(DecisionError, match="already decided"):
         proposals.appeal(world.db, claim)
 
 
@@ -141,7 +141,7 @@ def test_what_cannot_be_appealed(world: World) -> None:
     world.record(text, reading, kind="clue")
     world.run()
     [p] = [p for p in world.proposals() if p["father_given"] == "Amos"]
-    with pytest.raises(DecisionError, match="hearsay"):
+    with pytest.raises(DecisionError, match="secondhand"):
         proposals.appeal(world.db, p["id"])
 
 

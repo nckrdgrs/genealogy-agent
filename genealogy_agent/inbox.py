@@ -165,7 +165,7 @@ class Inbox:
         """Remove a file that was added, if the library holds the very same bytes."""
         doc = self.db.one("SELECT sha256, file FROM artifact WHERE id = ?", artifact)
         if not doc:
-            return Dropped(name, "deleted", "You deleted its artifact, so it is not added again. Delete this file too, "
+            return Dropped(name, "deleted", "You deleted its record, so it is not added again. Delete this file too, "
                                             "or rename it to add it once more.", artifact)
         before = next((x for x in self.files if x.name == name and x.state == "stuck"), None)
         if before and time.monotonic() < self._again.get(name, 0):
@@ -252,9 +252,9 @@ class Inbox:
         if not fresh:
             return doc_id, "It was already here"
         if draft:
-            return doc_id, "Stored and deposed without a model, as its source requires"
+            return doc_id, "Stored and read without a model, as its source requires"
         return doc_id, "Stored. Its source bars models, so type in what it says" if barred \
-            else "Stored, waiting to be deposed"
+            else "Stored, waiting to be read"
 
     def _page(self, data: bytes) -> tuple[str, Draft | None, bool]:
         """The address a printed or copied web page came from, and whether its source bars models.

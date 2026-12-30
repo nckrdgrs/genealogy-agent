@@ -292,8 +292,8 @@ def _strangers(db: Database, papers: tuple[Paper, ...]) -> list[dict[str, Any]]:
         outcome = "not met" if doc is None else "let in" if any(p["placed"] for p in claims) else \
             "held back" if claims else "turned away"
         why = {"turned away": turned_away[0]["detail"] if turned_away else "Nobody it names was taken for the family.",
-               "held back": "It was heard, but no claim that rests on it entered the tree.",
-               "let in": "A claim that rests on it entered the tree.",
+               "held back": "It was weighed, but nothing that rests on it entered the tree.",
+               "let in": "Parents that rest on it entered the tree.",
                "not met": "The agent never came across it."}[outcome]
         result.append({"title": paper.title, "stranger": paper.stranger, "outcome": outcome, "why": why})
     return result

@@ -115,7 +115,7 @@ def test_the_judge_cannot_justify_hearsay(world: World) -> None:
     q = ask(world, person, "death")
     assert q.status == "decide" and q.ruling is None and q.answers[0].strength == "possible"
     assert not any("When and where did" in prompt for _, prompt, _ in world.model.prompts)
-    assert world.agent.unheard[person, "death"].startswith("This rests only on hearsay")
+    assert world.agent.unheard[person, "death"].startswith("This rests only on secondhand")
     assert q.looking  # so a better record is still wanted
 
 
@@ -174,7 +174,7 @@ class Register(Connector):
     id, name, interval = "register", "Register", 1.0
 
     def follow(self, person: Any, wanted: Any) -> list[Query]:
-        return [Query(wanted.key, f"{wanted.title} (the judge asked for this)", {})]
+        return [Query(wanted.key, f"{wanted.title} (to settle a question)", {})]
 
     def search(self, query: Query) -> list[Lead]:
         return []

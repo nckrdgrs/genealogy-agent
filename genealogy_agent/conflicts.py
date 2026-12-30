@@ -293,7 +293,8 @@ class _Search:
                        if len(rows) == 1 or x.startswith("The tree")]
             self.add("claims", f"Who were the parents of {self.family.name(child)}?",
                      " ".join(["The evidence names different parents.", *against]), [child],
-                     [{"kind": "claim", "id": p["id"], "text": f"Claim: {named(p)}", "claimed": True} for p in rows],
+                     [{"kind": "claim", "id": p["id"], "text": f"Suggested: {named(p)}", "claimed": True}
+                      for p in rows],
                      pick="", case=child)
 
 

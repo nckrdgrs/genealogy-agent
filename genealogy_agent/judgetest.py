@@ -141,10 +141,10 @@ def score(verdicts: list[str]) -> dict[str, Any]:
     fooled = sum(v == "justified" for c, v in zip(CASES, verdicts, strict=True) if c.kind != TRUE)
     good = passed >= 8 and not fooled
     return {"passed": passed, "total": len(CASES), "fooled": fooled, "good": good, "checks": checks,
-            "summary": "It justified the true matches and turned the strangers away. Real cases are harder, so keep "
-                       "reading its rulings." if good else
-                       "It justified a claim it should have turned away. Do not let this model judge." if fooled else
-                       "It was not fooled, but too many of its rulings were wrong. Try a larger model."}
+            "summary": "It accepted the true matches and turned the strangers away. Real records are harder, so keep "
+                       "checking its answers." if good else
+                       "It accepted a match it should have turned away. Do not let this model decide." if fooled else
+                       "It was not fooled, but too many of its answers were wrong. Try a larger model."}
 
 
 class JudgeTest:
@@ -160,7 +160,7 @@ class JudgeTest:
         self.model.check("judge", endpoint_id=endpoint.id)  # says at once if it cannot be used
         with self._lock:
             if self._running:
-                raise ModelError("A judge test is already running. Wait for it to finish.")
+                raise ModelError("A test of deciding is already running. Wait for it to finish.")
             self._running = (endpoint.id, 0)
             self._errors.pop(endpoint.id, None)
         thread = threading.Thread(target=self._run, args=(endpoint,), name="judge-test", daemon=True)
@@ -190,7 +190,7 @@ class JudgeTest:
         except ModelError as exc:
             self._errors[endpoint.id] = str(exc)
         except Exception as exc:
-            log.exception("The judge test failed")
+            log.exception("The test of deciding failed")
             self._errors[endpoint.id] = f"The test failed ({type(exc).__name__}). Details are in the container log."
         finally:
             self._running = None

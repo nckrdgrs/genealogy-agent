@@ -238,8 +238,8 @@ class ModelClient:
             "" if purpose == "read" else s.reasoning_endpoint)
         endpoint = s.chosen(chosen) if chosen else None
         if endpoint is None:
-            job = {"read": "taking depositions", "judge": "judging", "plan": "reviewing cases"}.get(
-                purpose, "interrogation")
+            job = {"read": "reading records", "judge": "deciding on the evidence", "plan": "planning the search"}.get(
+                purpose, "double-checking matches")
             raise NotAvailable(f"No model is set for {job}. Choose one in Settings.")
         if endpoint.hosted:
             if private and s.withhold_living:
@@ -263,7 +263,9 @@ class ModelClient:
         call = _anthropic if endpoint.provider == "anthropic" else _openai
         address = endpoint.base_url or "https://api.anthropic.com"
         with self.actions.run("Request", f"POST {address} · {endpoint.model}") as action:
+            self.actions.sent(action, purpose, endpoint.model, system, prompt, len(images))
             reply = call(endpoint, key, system, prompt, images, as_json=as_json)
+            self.actions.answered(action, reply.text, reply.tokens_in, reply.tokens_out)
             action.detail = f"{reply.tokens_in:,} tokens in, {reply.tokens_out:,} out"
         cost = (reply.tokens_in * endpoint.price_in + reply.tokens_out * endpoint.price_out) / 1e6
         with self.db.tx() as conn:

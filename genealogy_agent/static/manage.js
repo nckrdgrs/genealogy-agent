@@ -1,21 +1,21 @@
 import { searching } from "./paste.js";
-import { act, api, check, field, form, h, heading, line, menu, meta, outside, plural, tabs, toast, values, when } from "./core.js";
+import { act, api, check, everyTree, field, form, h, heading, listing, menu, meta, outside, plural, tabs, toast, values, when } from "./core.js";
 import { endpointScreen, modelSection } from "./models.js";
 import { ocrSection } from "./ocr.js";
 
 const redraw = () => window.dispatchEvent(new Event("redraw"));
 
-// Research trail ------------------------------------------------------------------------------
+// History -------------------------------------------------------------------------------------
 
-const KINDS = [["", "Everything"], ["search", "Searches"], ["artifact", "Artifacts"], ["reading", "Depositions"], ["proposal", "New claims"],
-  ["evidence", "More testimony"], ["ruling", "Rulings"], ["appeal", "Appeals"], ["different", "Ruled out"], ["weak", "Too vague"], ["unnamed", "No parent named"], ["unresolved", "Cold cases"],
-  ["approve", "Approved"], ["deny", "Denied"], ["answer", "Answers accepted or rejected"], ["question", "Cases closed or opened"], ["conflict", "Conflicts settled"], ["advice", "Advice on conflicts"], ["deduction", "Deductions"], ["edit", "Your edits"], ["error", "Problems"]];
+const KINDS = [["", "Everything"], ["search", "Searches"], ["artifact", "Records"], ["reading", "Records read"], ["proposal", "Parents suggested"],
+  ["evidence", "More records for a suggestion"], ["ruling", "The agent’s answers"], ["appeal", "Second looks"], ["different", "Ruled out"], ["weak", "Too vague"], ["unnamed", "No parent named"], ["unresolved", "Stuck for now"],
+  ["approve", "Approved"], ["deny", "Rejected"], ["answer", "Answers accepted or rejected"], ["question", "Questions closed or opened"], ["conflict", "Conflicts settled"], ["advice", "Advice on conflicts"], ["deduction", "Relationships"], ["edit", "Your edits"], ["error", "Problems"]];
 
 export async function trail(person = "0", kind = "", source = "") {
   const query = (before = 0) => `trail?person_id=${Number(person) || 0}&kind=${encodeURIComponent(kind === "-" ? "" : kind)}&source=${encodeURIComponent(source)}&before=${before}`;
   const data = await api(query());
   const move = (p, k, s) => { location.hash = `#/trail/${p || 0}/${encodeURIComponent(k || "-")}/${encodeURIComponent(s || "")}`; };
-  const list = h("ul", { class: "list" });
+  const list = h("ul", { class: "list boxed" });
   const more = act("Show older", async () => {
     const next = await api(query(more.dataset.before));
     show(next);
@@ -23,8 +23,8 @@ export async function trail(person = "0", kind = "", source = "") {
   const show = (d) => {
     list.append(...d.events.map((e) => h("li", { class: "row between" }, h("div", {}, e.message, " ",
       e.undone ? h("span", { class: "tag" }, "Undone") : null,
-      h("div", { class: "soft small" }, meta([when(e.at), { agent: "Agent", you: "You", app: "App" }[e.actor], e.source, e.artifact_id && h("a", { href: `#/artifacts/item/${e.artifact_id}` }, "Artifact"),
-        e.proposal_id && h("a", { href: `#/case/${e.person_id}` }, "Case"), e.person && h("a", { href: `#/person/${e.personId}` }, e.person)]))),
+      h("div", { class: "soft small" }, meta([when(e.at), { agent: "Agent", you: "You", app: "App" }[e.actor], e.source, e.artifact_id && h("a", { href: `#/artifacts/item/${e.artifact_id}` }, "Record"),
+        e.proposal_id && h("a", { href: `#/case/${e.person_id}` }, "Question"), e.person && h("a", { href: `#/person/${e.personId}` }, e.person)]))),
     e.can_undo ? act("Undo", async () => {
       await api("undo/" + e.id, { method: "POST" });
       toast("Undone.");
@@ -34,29 +34,27 @@ export async function trail(person = "0", kind = "", source = "") {
     more.classList.toggle("hide", !d.more);
   };
   show(data);
-  return [heading("Research trail", { about: h("p", {}, "Everything that was found, ruled and changed. Your decisions can be undone here.") }), h("div", { class: "fields filters" },
+  return [heading("History", { about: h("p", {}, "Everything that was found, answered and changed. Your decisions can be undone here.") }), h("div", { class: "fields filters" },
     field("Person", "person", { value: person, options: [["0", "Everyone"], ...data.people.map((p) => [p.id, p.name])], onchange: (e) => move(e.target.value, kind, source) }),
     field("Kind", "kind", { value: kind === "-" ? "" : kind, options: KINDS, onchange: (e) => move(person, e.target.value, source) }),
     field("Source", "source", { value: source, options: [["", "Every source"], ...data.sources.map((s) => [s, s])], onchange: (e) => move(person, kind, e.target.value) })),
   data.events.length ? list : h("p", { class: "soft" }, "Nothing here yet."), more];
 }
 
-// Leads ---------------------------------------------------------------------------------------
+// To look up ---------------------------------------------------------------------------------------
 
 export async function leads(which = "active", id = "") {
   if (which === "person") return personLeads(id);
   const people = await api("leads?trees=" + (which === "all" ? "all" : "active"));
   const yours = people.filter((p) => p.prepared || p.open);
   const rest = people.filter((p) => !p.prepared && !p.open);
-  const group = (title, about, list) => list.length ? h("section", { class: "block" }, h("h2", {}, title), h("p", { class: "soft" }, about),
-    h("ul", { class: "list" }, list.map((p) => line(`#/leads/person/${p.person_id}`, p.name || "No name", meta([p.life, p.waiting && `${p.waiting} to investigate`, p.followed && `${p.followed} followed`, p.failed && plural(p.failed, "dead end"),
-      p.dismissed && `${p.dismissed} dismissed`, p.finished && plural(p.finished, "finished search", "finished searches")]),
-    p.prepared ? h("span", { class: "tag warn" }, plural(p.prepared, "search", "searches") + " for you") : null, p.open ? h("span", { class: "tag warn" }, `${p.open} to open`) : null)))) : null;
-  return [heading("Leads", { about: h("p", {}, "Places where a record may be. The agent follows those it can, and leaves you the rest.") }),
-    tabs("Trees", [["#/leads/active", "Active tree", which !== "all"], ["#/leads/all", "Every tree", which === "all"]]),
-    group("Waiting for you", "Some sources do not let programs search them, or hold items the agent may not copy. Choose a person to see what to look up for them.", yours),
-    group("With the agent", "Nothing for you to do. Choose a person to see what was found for them.", rest),
-    people.length ? null : h("p", { class: "soft" }, "No leads yet. They appear as the agent searches.")];
+  const now = (p) => meta([p.waiting && `${p.waiting} to open`, p.followed && `${p.followed} opened`, p.failed && `${p.failed} could not be opened`, p.dismissed && `${p.dismissed} dismissed`, p.finished && plural(p.finished, "finished search", "finished searches")]);
+  const row = (p) => ({ href: `#/leads/person/${p.person_id}`, title: p.name || "No name", about: p.life });
+  return [heading("To look up", { about: h("p", {}, "Records on sites the agent cannot search, or may not copy. Look them up yourself.") }),
+    yours.length ? listing(["Person", "For you", "With the agent"], yours.map((p) => ({ ...row(p), cells: [[p.prepared ? h("div", {}, h("span", { class: "tag warn" }, plural(p.prepared, "search", "searches") + " to run")) : null, p.open ? h("div", {}, h("span", { class: "tag warn" }, plural(p.open, "page") + " to open")) : null], h("span", { class: "soft small" }, now(p))] })), { label: "For you to look up" })
+      : h("p", { class: "nothing" }, people.length ? "Nothing for you to look up." : "Nothing yet. Searches appear here as the agent works."),
+    rest.length ? h("details", { class: "block big after" }, h("summary", {}, `With the agent (${rest.length})`), h("p", { class: "soft gap" }, "Nothing for you to do. Open a person to see what was found for them."), listing(["Person", "What was found"], rest.map((p) => ({ ...row(p), cells: [h("span", { class: "soft small" }, now(p))] })), { label: "With the agent" })) : null,
+    everyTree("leads", which === "all")];
 }
 
 async function personLeads(id) {
@@ -75,7 +73,7 @@ async function personLeads(id) {
   const group = (status, title, about, shut) => {
     const found = p.leads.filter((x) => x.status === status);
     if (!found.length) return null;
-    const body = [about && h("p", { class: "soft" }, about), h("ul", { class: "list" }, found.map(lead))];
+    const body = [about && h("p", { class: "soft" }, about), h("ul", { class: "list boxed" }, found.map(lead))];
     return shut ? h("details", { class: "block" }, h("summary", {}, `${title} (${found.length})`), body) : h("section", { class: "block" }, h("h2", {}, `${title} (${found.length})`), body);
   };
   // One search to run by hand: what to look for, where, and what came of it.
@@ -87,19 +85,19 @@ async function personLeads(id) {
       h("div", { class: "row" }, outside(r.url, "Open the search", { class: "button main", onclick: () => searching(r.id) }), h("a", { class: r.url ? "button" : "button main", href: `#/artifacts/paste/search/${r.id}` }, "Paste what I found"),
         act("Found nothing", close(r, "nothing", "Noted. This search will not be asked for again.")), menu("More", add, act("I have added it", close(r, "done", "Thanks. The next search will be prepared.")))));
   };
-  return [heading(`Leads for ${p.name || "No name"}`, { back: ["#/leads", "Leads"], about: p.life && h("p", { class: "soft" }, p.life),
-    actions: [h("a", { class: "button", href: `#/case/${id}` }, "Open the case"), menu("More", h("a", { class: "button", href: `#/person/${p.personId}` }, "Open the person"), h("a", { class: "button", href: `#/artifacts/paste/person/${id}` }, "Paste a link or record"))] }),
+  return [heading(`To look up for ${p.name || "someone without a name"}`, { back: ["#/leads", "Back to To look up"], about: p.life && h("p", { class: "soft" }, p.life),
+    actions: [h("a", { class: "button", href: `#/case/${id}` }, "Questions about them"), menu("More", h("a", { class: "button", href: `#/person/${p.personId}` }, "Open the person"), h("a", { class: "button", href: `#/artifacts/paste/person/${id}` }, "Paste a link or record"))] }),
     open.length ? h("section", { class: "block" }, h("h2", {}, "For you to search"),
       h("p", { class: "soft" }, "Open the search, then paste the record’s link or the copied page. Saving it finishes the search."), open.map(request)) : null,
     group("open", "For you to open", "The agent found these but may not copy them, or could not open them."),
-    group("new", "To investigate", "The agent opens these in turn."),
-    group("fetched", "Followed"),
-    group("failed", "Dead ends", "", true),
+    group("new", "To open next", "The agent opens these in turn."),
+    group("fetched", "Opened by the agent"),
+    group("failed", "Could not be opened", "", true),
     group("dismissed", "Dismissed", "", true),
     closed.length ? h("details", { class: "block" }, h("summary", {}, `Finished searches (${closed.length})`), h("ul", { class: "list gap" }, closed.map((r) =>
       h("li", { class: "row between" }, h("div", {}, r.title, h("div", { class: "soft small" }, meta([r.source_name, r.status === "done" ? "Added" : "Nothing found"]))),
         act("Reopen", close(r, "open", "Reopened.")))))) : null,
-    p.requests.length || p.leads.length ? null : h("p", { class: "soft" }, "No leads for this person yet.")];
+    p.requests.length || p.leads.length ? null : h("p", { class: "soft" }, "Nothing to look up for this person yet.")];
 }
 
 // Sources -------------------------------------------------------------------------------------
@@ -116,7 +114,7 @@ export async function sources() {
     };
     const set = (json) => api("source/" + s.id, { method: "POST", json });
     const state = !s.enabled ? null : s.missing.length ? ["Needs a key", "warn"] : s.error ? ["Having trouble", "bad"] : null;
-    const facts = meta([{ open: "Free and open", free: "Free with an account or key", paid: "Paid" }[s.cost], s.kind === "clue" && "Hearsay only", !s.ai_allowed && "Kept away from models",
+    const facts = meta([{ open: "Free and open", free: "Free with an account or key", paid: "Paid" }[s.cost], s.kind === "clue" && "Secondhand only", !s.ai_allowed && "Kept away from models",
       (s.mode === "automatic" || s.overridden) && s.calls && `${plural(s.calls, "request")} this month`]);
     const el = h("li", { class: `source ${s.enabled ? "" : "off"}` },
       h("input", { type: "checkbox", role: "switch", class: "switch", checked: s.enabled, disabled: Boolean(s.fixed), "aria-label": s.name, title: s.fixed ? `${s.fixed} in .env decides this.` : "", onchange: async (e) => {
@@ -150,11 +148,11 @@ export async function sources() {
         try { await set({ override: on }); } catch (error) { toast(error.message); }
         await refresh("[name=override]").catch((error) => toast(error.message));
       }));
-  const group = (mode) => h("ul", { class: "list sources" }, all.filter((s) => s.mode === mode).map(row));
+  const group = (mode) => h("ul", { class: "list boxed sources" }, all.filter((s) => s.mode === mode).map(row));
   return [heading("Sources", { about: h("p", {}, "Switch a source on or off, or select its name for keys, usage rules and details. The most useful come first.") }),
     h("section", { class: "block" }, h("h2", {}, "Searched by the agent"), group("automatic")),
     h("section", { class: "block" }, h("h2", {}, "Searched by you, prepared by the agent"),
-      h("p", { class: "soft" }, "These sites do not permit programs or offer no connection for them. Turn one on and the agent prepares searches for it under ", h("a", { href: "#/leads" }, "Leads"), ". Sites for one country are only used for people with a place there."),
+      h("p", { class: "soft" }, "These sites do not permit programs or offer no connection for them. Turn one on and the agent prepares searches for it under ", h("a", { href: "#/leads" }, "To look up"), ". Sites for one country are only used for people with a place there."),
       group("assisted"))];
 }
 
@@ -244,5 +242,5 @@ function webSearch(s, web, setting, save) {
       toast((await api("source/web-search/test", { method: "POST" })).message);
     }, { busy: "Testing…" })));
   return h("section", {}, h("h2", {}, "Web search"),
-    h("p", {}, "Lets the agent search the open web and read the pages it finds. A web page is a lead, never proof. Names, years and places go to the search engine."), el);
+    h("p", {}, "Lets the agent search the open web and read the pages it finds. A web page shows where to look, and is never proof. Names, years and places go to the search engine."), el);
 }

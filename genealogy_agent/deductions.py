@@ -293,7 +293,7 @@ def take_back(db: Database, deduction_id: int) -> None:
         if d is None:
             raise DecisionError("This decision no longer exists.")
         if d["status"] == "accepted" and d["type"] in FILLS:
-            raise DecisionError("Accepting this changed the tree. Undo it in the research trail instead.")
+            raise DecisionError("Accepting this changed the tree. Undo it in History instead.")
         with db.change("you", "deduction", f"Took back the decision on: {d['text']}", person_id=d["b_id"]) as c:
             c.delete("deduction", deduction_id)
 

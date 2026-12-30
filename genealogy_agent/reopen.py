@@ -44,8 +44,8 @@ def reasons(db: Database, p: Any) -> tuple[list[str], str]:
         # The tree itself counts against a rival, so its strength is taken from its records and the judge alone.
         if ruling and own_record(theirs) and court.capped(claim_strength(theirs), ruling["verdict"]) != "possible":
             titles = " and ".join(dict.fromkeys(r["title"] for r in theirs if not r["sibling"]))
-            found.append(f"{titles} names {named(rival)} as the parents. The judge ruled that claim "
-                         f"“{ruling['verdict']}”.")
+            found.append(f"{titles} names {named(rival)} as the parents. The agent’s answer on them is "
+                         f"“{court.PLAIN[ruling['verdict']]}”.")
             mark.append(["rival", rival["id"], [r["id"] for r in theirs]])
     approved = _before(db, "proposal", p["id"], "status", "approved")
     if approved and approved["after"]["strength"] != "possible" and claim_strength(rows) == "possible":
@@ -56,7 +56,7 @@ def reasons(db: Database, p: Any) -> tuple[list[str], str]:
     made = db.value("SELECT event_id FROM change WHERE tbl = 'ruling' AND row_id = ? AND before IS NULL",
                     ruling["id"]) if ruling else None
     if ruling and approved and made and ruling["verdict"] == "not justified" and made > approved["event"]:
-        found.append(f"On appeal the judge ruled it not justified: {ruling['justification'][:400]}")
+        found.append(f"On a second look the agent found it not supported: {ruling['justification'][:400]}")
         mark.append(["ruling", ruling["id"]])
     return found, json.dumps(mark)
 
@@ -97,7 +97,7 @@ def waiting(db: Database) -> list[int]:
 
 def _asked(db: Database, proposal_id: int) -> tuple[Any, str]:
     if standing(db, proposal_id) is None:
-        raise DecisionError("Nothing new speaks against this claim any more. Open this page again.")
+        raise DecisionError("Nothing new speaks against this any more. Open this page again.")
     p = db.one("SELECT * FROM proposal WHERE id = ?", proposal_id)
     child = db.one("SELECT given, surname FROM person WHERE id = ?", p["child_id"])
     return p, f"{named(p)} as the parents of {full(child['given'], child['surname'])}"
@@ -121,7 +121,7 @@ def reopen(db: Database, proposal_id: int) -> None:
     """Take back an approval, so that the judge hears the claim again and you decide anew. Nobody is removed."""
     with db.tx():
         p, what = _asked(db, proposal_id)
-        with db.change("you", "reopen", f"Opened the case again on {what}", person_id=p["child_id"],
+        with db.change("you", "reopen", f"Opened the question again on {what}", person_id=p["child_id"],
                        proposal_id=proposal_id) as c:
             for link in db.all("SELECT * FROM parent_link WHERE proposal_id = ? AND status = 'confirmed'", proposal_id):
                 was = _before(db, "parent_link", link["id"], "status", "confirmed")

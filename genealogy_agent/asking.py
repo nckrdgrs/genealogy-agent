@@ -48,7 +48,7 @@ def _of(db: Database, slot: Slot) -> Iterable[Asking]:
                      len(missing) + near)
     if person.sex == "F" and not row["surname"]:
         yield Asking(pid, MAIDEN, f"What was the maiden name of {name}?",
-                     "Her parents had this name, so it is the best lead to them.", 2.5 + near)
+                     "Her parents had this name, so it is the best way to find them.", 2.5 + near)
 
 
 def choose(db: Database, slots: Iterable[Slot]) -> Asking | None:
