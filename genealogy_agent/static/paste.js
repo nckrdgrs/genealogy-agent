@@ -51,13 +51,13 @@ function review(d, { person, request, file, stored }) {
   if (stored && !d.reading) { // too much for the form, or nothing in it that plain code can read
     const waiting = d.status === "new";
     return [h("section", {}, h("h2", {}, d.title), original,
-      h("p", {}, waiting ? "The app cannot fill in the form from this file by itself. The agent will depose it, and you can check what it read afterwards."
-        : "This has been deposed in several parts. You can check each on the artifact's own page."),
+      h("p", {}, waiting ? "The app cannot fill in the form from this file by itself. The agent will read it, and you can check what it read afterwards."
+        : "This has been read in several parts. You can check each on the record's own page."),
       person || mine.length ? form({ class: "stack" }, async (el) => {
         const saved = await api(`artifact/${stored}/found`, { method: "POST", json: whose({ search: el.elements.search?.value }) });
-        finish(saved.id, waiting ? "Saved. The agent will depose it." : "Saved.");
+        finish(saved.id, waiting ? "Saved. The agent will read it." : "Saved.");
       }, which, h("div", { class: "row" }, h("button", { type: "submit", class: "main" }, person ? `Use it for ${person.name}` : "Use it for this search")))
-        : h("p", {}, h("a", { href: `#/artifacts/item/${stored}` }, "Open the artifact")))];
+        : h("p", {}, h("a", { href: `#/artifacts/item/${stored}` }, "Open the record")))];
   }
   const by = !stored || d.reader === "the app" ? "Check this against the record before you save it. No model was used."
     : !d.reader ? "The app cannot read this file by itself, and a model may not or could not. Type in what it says."
@@ -152,7 +152,7 @@ export async function paste(kind = "", id = "") {
     const result = await api("artifacts/link", { method: "POST", json: { url: text, person_id: person?.person_id ?? null, request_id: request } });
     if (result.draft) return show(result.draft);
     if (result.id) {
-      toast("Added. The agent will depose it shortly.");
+      toast("Added. The agent will read it shortly.");
       location.hash = `#/artifacts/item/${result.id}`;
       return;
     }
@@ -174,7 +174,7 @@ export async function paste(kind = "", id = "") {
     take(e.dataTransfer.files[0]);
   });
   await inbox.refresh();
-  return [heading(person ? `Paste a record for ${person.name}` : "Paste a link or record", { back: person ? [`#/leads/person/${person.person_id}`, `Leads for ${person.name}`] : ["#/artifacts", "Artifacts"] }),
+  return [heading(person ? `Paste a record for ${person.name}` : "Paste a link or record", { back: person ? [`#/leads/person/${person.person_id}`, `To look up for ${person.name}`] : ["#/artifacts", "Records"] }),
     h("p", {}, "Paste a link to a record, paste the record's whole page, choose a file that came in through the inbox, or upload one. The app fills in the form for you to check. FamilySearch and other sites that need a sign-in work with the copied page, the PDF or the one-click button, not the link."),
     h("div", { class: "steps" }, el, inbox.el, out, setup())];
 }
@@ -194,5 +194,5 @@ export async function bring(sent = "") {
     if (error.status === 401) throw error;
     return [h("h1", {}, "No record on that page"), h("p", { class: "error" }, error.message), h("p", {}, h("a", { href: "#/artifacts/paste" }, "Paste it instead"))];
   }
-  return [heading("Check this record", { back: ["#/artifacts", "Artifacts"] }), h("div", { class: "steps" }, review(d, {}))];
+  return [heading("Check this record", { back: ["#/artifacts", "Records"] }), h("div", { class: "steps" }, review(d, {}))];
 }

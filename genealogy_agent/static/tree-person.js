@@ -14,15 +14,15 @@ export async function profile(ctx) {
   const family = [...p.parents.map((k) => [cap(k.role), k.parent_id, k.name]), ...p.spouses.map((s) => ["Partner", s.id, s.name]),
     ...p.children.map((c) => ["Child", c.id, c.name]), ...p.relatives.map((r) => [KIN[r.type], r.person_id, r.name])];
   return [head(shown(person), ctx.close), h("p", { class: "soft" }, meta([maiden(person), p.life || "Dates unknown", ctx.about])),
-    link && h("p", {}, link.status === "provisional" ? h("span", { class: "tag warn" }, "Claimed, waiting for you") : strength(link.strength) || h("span", { class: "tag" }, "Not yet justified")),
+    link && h("p", {}, link.status === "provisional" ? h("span", { class: "tag warn" }, "Suggested, waiting for you") : strength(link.strength) || h("span", { class: "tag" }, "Not proven yet")),
     h("div", { class: "stack-row" }, h("a", { class: "button main", href: `#/person/${p.personId}` }, "Profile"),
       h("button", { type: "button", onclick: () => ctx.to("add") }, "Add relative"), h("button", { type: "button", onclick: () => ctx.to("edit", p) }, "Edit"),
-      h("a", { class: "button", href: `#/case/${claim ? claim.b : p.id}` }, claim ? "Rule on the claim" : "Case"),
+      h("a", { class: "button", href: `#/case/${claim ? claim.b : p.id}` }, claim ? "Review the suggestion" : "Questions"),
       p.id !== g.data.base && h("a", { class: "button", href: `#/tree/${tid}/${p.id}` }, "View their tree")),
     p.facts.some((f) => !f.set_aside) ? h("ul", { class: "list small gap" }, p.facts.filter((f) => !f.set_aside).slice(0, 5).map((f) => h("li", {}, h("strong", {}, cap(f.type) + " "), [f.date, f.value, f.place].filter(Boolean).join(", ")))) : null,
     family.length ? h("section", { class: "gap" }, h("h3", {}, "Family"), h("ul", { class: "list small" }, family.map(([what, id, name]) =>
       h("li", {}, h("span", { class: "soft" }, what + ": "), h("button", { type: "button", class: "link", onclick: () => ctx.show(id) }, name))))) : null,
-    h("section", { class: "gap" }, h("h3", {}, "Artifacts"), p.artifacts.length ? h("div", { class: "thumbs" }, p.artifacts.slice(0, 6).map(thumb)) : h("p", { class: "soft small" }, "None yet."))];
+    h("section", { class: "gap" }, h("h3", {}, "Records"), p.artifacts.length ? h("div", { class: "thumbs" }, p.artifacts.slice(0, 6).map(thumb)) : h("p", { class: "soft small" }, "None yet."))];
 }
 
 const KINDS = [["father", "Father"], ["mother", "Mother"], ["spouse", "Spouse"], ["child", "Child"], ["sibling", "Brother or sister"], ["other", "Someone else"]];
@@ -51,7 +51,7 @@ export function adding(ctx, role) {
   };
   const send = async (who) => {
     const made = await api("people", { method: "POST", json: { ...who, relations: relations() } });
-    toast(`${made.name} is in the tree. Undo is in the research trail.`);
+    toast(`${made.name} is in the tree. Undo is in History.`);
     ctx.done(made.person_id);
   };
   const known = h("div", {});
@@ -79,7 +79,7 @@ export function editing(ctx, p) {
   };
   return [head("Edit", ctx.close), form({ class: "stack" }, async (el) => {
     await api("person/" + p.id, { method: "PATCH", json: values(el) });
-    toast("Saved. Undo is in the research trail.");
+    toast("Saved. Undo is in History.");
     ctx.done(p.id);
   }, h("div", { class: "fields" }, field("First and middle names", "given", { value: p.given }), field("Surname at birth", "surname", { value: p.surname }),
     field("Sex", "sex", { value: p.sex, options: [["", "Not given"], ["M", "Male"], ["F", "Female"]] }),

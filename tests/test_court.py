@@ -78,7 +78,7 @@ def test_hearsay_never_reaches_the_judge(world: World) -> None:
     world.run()
     [p] = world.proposals()
     assert not [x for x in world.model.prompts if x[0] == "judge"]
-    assert "hearsay" in proposals.details(world.db, p["id"])["rulings"][0]["justification"]
+    assert "secondhand" in proposals.details(world.db, p["id"])["rulings"][0]["justification"]
 
 
 def test_reasoning_is_marked_deductive_or_inductive(world: World) -> None:

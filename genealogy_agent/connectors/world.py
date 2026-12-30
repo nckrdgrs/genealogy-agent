@@ -243,7 +243,7 @@ class Trove(Connector):
                 [wanted.place, *person.places]):
             return []
         return [self._query(form, wanted.low, wanted.high + 1, [[wanted.given, wanted.surname]],
-                            "the judge asked for this") for form in search_forms(wanted.given, wanted.surname)[:2]]
+                            "to settle a question") for form in search_forms(wanted.given, wanted.surname)[:2]]
 
     def search(self, query: Query) -> list[Lead]:
         p = query.params
@@ -297,7 +297,7 @@ class UkArchives(Connector):
                 countries([wanted.place, *person.places])):
             return []
         return [Query(f"{fold(f)}|{wanted.low}-{wanted.high}|{wanted.record}",
-                      f"“{f}”, {wanted.record} {wanted.low}–{wanted.high} (the judge asked for this)",
+                      f"“{f}”, {wanted.record} {wanted.low}–{wanted.high} (to settle a question)",
                       {"q": f'"{f}" AND {words}', "from": wanted.low, "to": wanted.high, "surname": wanted.surname})
                 for f in search_forms(wanted.given, wanted.surname)[:1]]
 
@@ -353,7 +353,7 @@ class PublicLibrary(Connector):
         places = [wanted.place, *person.places]
         if not words or (countries(places) and not states(places)):
             return []
-        return [Query(f"{fold(f)}|{wanted.record}", f"“{f}”, {wanted.record} (the judge asked for this)",
+        return [Query(f"{fold(f)}|{wanted.record}", f"“{f}”, {wanted.record} (to settle a question)",
                       {"q": f'"{f}" AND {words}', "surname": wanted.surname})
                 for f in search_forms(wanted.given, wanted.surname)[:1]]
 

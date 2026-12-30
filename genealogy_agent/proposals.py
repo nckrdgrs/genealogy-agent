@@ -90,14 +90,14 @@ def add(db: Database, child: Any, reading: Any, doc: Any, m: Match, verdict: str
     who = full(child["given"], child["surname"])
     pair = " and ".join(full(*n) for n in wanted.values() if n[0])
     about = f", about their sibling {sibling}," if sibling else ""
-    message = f"{doc['title']}{about} {'also ' if proposal else ''}testified that the parents of {who} were {pair}"
+    message = f"{doc['title']}{about} {'also ' if proposal else ''}says the parents of {who} were {pair}"
     with db.change("agent", "evidence" if proposal else "proposal", message, person_id=child["id"],
                    artifact_id=doc["id"], source=doc["source"]) as c:
         if proposal is None:
             earlier = [p for p in db.all("SELECT * FROM proposal WHERE child_id = ? AND status = 'denied'",
                                          child["id"]) if _compatible(p, wanted) and True in _agreement(p, wanted)]
             pid = c.insert("proposal", child_id=child["id"], strength="possible", created_at=now(),
-                           note="You denied these parents before. This is new evidence." if earlier else "",
+                           note="You rejected these parents before. This is a new record." if earlier else "",
                            **{f"{r}_{k}": v for r, n in wanted.items()
                               for k, v in zip(("given", "surname"), n, strict=True)})
         else:
@@ -271,7 +271,7 @@ def interrogated(db: Database, evidence: Any, version: int, child_id: int, title
             return  # corrected or withdrawn while the model was thinking
         said = {"yes": "it holds up", "no": "it is about someone else"}.get(verdict, "it is not certain")
         with db.change("agent", "different" if verdict == "no" else "evidence",
-                       f"Interrogated {title}, which had been heard without it: {said}", person_id=child_id) as c:
+                       f"Double-checked {title}, which had been used without it: {said}", person_id=child_id) as c:
             if verdict == "no":
                 c.delete("evidence", evidence["id"])
                 conn.execute("INSERT OR REPLACE INTO comparison VALUES (?,?,'different',?)",
@@ -316,8 +316,9 @@ def rule(db: Database, proposal_id: int, heard: dict[str, Any], ruling: dict[str
             return False
         if appeal and not db.one("SELECT 1 FROM appeal WHERE id = ? AND status = 'open'", appeal["id"]):
             return False
-        again = " on appeal" if appeal else ""
-        message = f"Ruled “{ruling['verdict']}”{again} on {heard['claim']} as the parents of {heard['child']}"
+        again = " on a second look" if appeal else ""
+        message = (f"Answered “{court.PLAIN[ruling['verdict']]}”{again} on {heard['claim']} as the parents of "
+                   f"{heard['child']}")
         with db.change("agent", "ruling", message, person_id=p["child_id"], proposal_id=proposal_id) as c:
             made = c.insert(
                 "ruling", proposal_id=proposal_id, docket=heard["docket"], verdict=ruling["verdict"],
@@ -350,15 +351,15 @@ def cannot_appeal(db: Database, p: Any) -> str:
     """Why a claim's ruling cannot be appealed, or empty if it can."""
     rows = claim_rows(db, p["id"])
     if p["status"] not in ("pending", "approved"):
-        return "This claim is closed. Undo your decision in the research trail first."
+        return "You have already decided this. Undo your decision in History first."
     if not db.one("SELECT 1 FROM ruling WHERE proposal_id = ?", p["id"]):
-        return "There is no ruling to appeal yet."
+        return "There is no answer to look at again yet."
     if p["status"] == "pending" and standing_ruling(db, p, rows) is None:
-        return "The testimony has changed, so the judge will rule again without an appeal."
+        return "The records have changed, so the agent will answer again by itself."
     if not court.records(rows):
-        return "This rests only on hearsay, so no judge can hear it."
+        return "This rests only on secondhand sources, so no model is asked."
     if not all(r["ai_allowed"] for r in rows):
-        return "No model may see some of this evidence, so no judge can hear it."
+        return "No model may see some of these records, so none can be asked."
     return ""
 
 
@@ -367,13 +368,13 @@ def appeal(db: Database, proposal_id: int, grounds: str = "") -> None:
     with db.tx():
         p = db.one("SELECT * FROM proposal WHERE id = ?", proposal_id)
         if p is None:
-            raise DecisionError("This claim no longer exists.")
+            raise DecisionError("This suggestion no longer exists.")
         if open_appeal(db, proposal_id):
-            raise DecisionError("An appeal is already waiting to be heard.")
+            raise DecisionError("A second look is already waiting.")
         if why := cannot_appeal(db, p):
             raise DecisionError(why)
         child, grounds = db.one("SELECT given, surname FROM person WHERE id = ?", p["child_id"]), grounds.strip()
-        message = f"Appealed the ruling on {named(p)} as the parents of {full(child['given'], child['surname'])}"
+        message = f"Asked for a second look at {named(p)} as the parents of {full(child['given'], child['surname'])}"
         with db.change("you", "appeal", message + (f": {grounds}" if grounds else ""), person_id=p["child_id"],
                        proposal_id=proposal_id) as c:
             c.insert("appeal", proposal_id=proposal_id, grounds=grounds, created_at=now())
@@ -392,8 +393,8 @@ def appeal_older(db: Database, people: set[int] | None = None) -> int:
     with db.tx():
         claims = older(db, people)
         if claims:
-            count = "1 older ruling" if len(claims) == 1 else f"{len(claims)} older rulings"
-            with db.change("you", "appeal", f"Appealed {count}") as c:
+            count = "1 older answer" if len(claims) == 1 else f"{len(claims)} older answers"
+            with db.change("you", "appeal", f"Asked for a second look at {count}") as c:
                 for p in claims:
                     c.insert("appeal", proposal_id=p["id"], created_at=now())
     return len(claims)
@@ -405,7 +406,7 @@ def withdraw_appeals(db: Database, claims: list[Any]) -> int:
         waiting = [a for p in claims if (a := open_appeal(db, p["id"]))]
         if waiting:
             one = claims[0] if len(claims) == 1 else None
-            message = f"Withdrew the appeal on {named(one)}" if one else f"Withdrew {len(waiting)} appeals"
+            message = f"Called off {f'the second look at {named(one)}' if one else f'{len(waiting)} second looks'}"
             refs = {"person_id": one["child_id"], "proposal_id": one["id"]} if one else {}
             with db.change("you", "appeal", message, **refs) as c:
                 for a in waiting:
@@ -415,7 +416,7 @@ def withdraw_appeals(db: Database, claims: list[Any]) -> int:
 
 def dismiss(db: Database, p: Any, appeal: Any, why: str) -> None:
     """Close an appeal no judge could hear. The earlier ruling stands."""
-    with db.change("agent", "appeal", f"Dismissed the appeal on {named(p)}: {why}", person_id=p["child_id"],
+    with db.change("agent", "appeal", f"Did not take a second look at {named(p)}: {why}", person_id=p["child_id"],
                    proposal_id=p["id"]) as c:
         if db.one("SELECT 1 FROM appeal WHERE id = ? AND status = 'open'", appeal["id"]):
             c.update("appeal", appeal["id"], status="dismissed", outcome=why, closed_at=now())
@@ -459,7 +460,8 @@ def _argument(db: Database, p: Any, rows: list[Any], strength: str) -> str:
     records = [r for r in rows if r["kind"] != "clue"]
     lines = [f"The parents of {full(child['given'], child['surname'])} appear to be {named(p)}."]
     if not records:
-        lines.append("So far this rests only on hearsay from family trees or books, which is a lead and not proof.")
+        lines.append("So far this rests only on family trees or books, "
+                     "which are secondhand and prove nothing by themselves.")
     elif len(records) == 1:
         lines.append(f"This rests on one record, {records[0]['title']}.")
     else:
@@ -467,7 +469,7 @@ def _argument(db: Database, p: Any, rows: list[Any], strength: str) -> str:
     if any(not r["stated"] for r in records):
         lines.append("At least one relationship is inferred from the household, not stated.")
     if records and strength == "probable":
-        lines.append("A second independent record, or one made to state the parents, would justify it.")
+        lines.append("A second independent record, or one made to state the parents, would prove it.")
     return " ".join(lines)
 
 
@@ -633,7 +635,7 @@ def approve(db: Database, proposal_id: int, corrections: dict[str, str] | None =
             if ok is False:
                 if not replace:
                     raise DecisionError(f"The tree already has {full(*theirs)} as the {role}. "
-                                        "Approve with “replace” to change it, or deny this evidence.")
+                                        "Approve with “replace” to change it, or reject this.")
                 c.delete("parent_link", link["id"])
                 _prune(db, c, link["parent_id"])
         _place(db, c, proposal_id)
@@ -660,7 +662,7 @@ def approve(db: Database, proposal_id: int, corrections: dict[str, str] | None =
 def deny(db: Database, proposal_id: int, reason: str = "") -> None:
     p = _pending(db, proposal_id)
     child = db.one("SELECT given, surname FROM person WHERE id = ?", p["child_id"])
-    message = f"Denied {named(p)} as parents of {full(child['given'], child['surname'])}"
+    message = f"Rejected {named(p)} as parents of {full(child['given'], child['surname'])}"
     with db.change("you", "deny", message + (f": {reason.strip()}" if reason.strip() else ""),
                    person_id=p["child_id"], proposal_id=proposal_id) as c:
         _remove_from_tree(db, c, proposal_id)
@@ -672,7 +674,7 @@ def deny(db: Database, proposal_id: int, reason: str = "") -> None:
 def _pending(db: Database, proposal_id: int) -> Any:
     p = db.one("SELECT * FROM proposal WHERE id = ?", proposal_id)
     if p is None:
-        raise DecisionError("This claim no longer exists.")
+        raise DecisionError("This suggestion no longer exists.")
     if p["status"] != "pending":
         raise DecisionError(f"This was already {p['status']}.")
     return p
@@ -681,7 +683,7 @@ def _pending(db: Database, proposal_id: int) -> Any:
 def remove_link(db: Database, c: Change, link: Any) -> None:
     """Take a settled parent out of the tree. The claim it came from counts as denied once nothing of it is left."""
     if link["status"] == "provisional":
-        raise DecisionError("This link is only a claim. Deny it in the case instead.")
+        raise DecisionError("This parent is only suggested. Reject it on the question instead.")
     c.delete("parent_link", link["id"])
     if link["proposal_id"] and not db.one("SELECT 1 FROM parent_link WHERE proposal_id = ?", link["proposal_id"]):
         c.update("proposal", link["proposal_id"], status="denied", placed=0, decided_at=now())
@@ -704,7 +706,7 @@ def siblings_changed(db: Database, child_id: int, siblings: set[str]) -> None:
     if gone:
         who = db.one("SELECT given, surname FROM person WHERE id = ?", child_id)
         lost = " and ".join(dict.fromkeys(e["sibling"] for e in gone))
-        with db.change("agent", "evidence", f"Set aside testimony about {lost}, who is no longer known as a sibling of "
+        with db.change("agent", "evidence", f"Set aside a record about {lost}, who is no longer known as a sibling of "
                                             f"{full(who['given'], who['surname'])}", person_id=child_id) as c:
             for e in gone:
                 c.delete("evidence", e["id"])
@@ -719,7 +721,7 @@ def details(db: Database, proposal_id: int) -> dict[str, Any]:
     """Everything the Cases screen shows for one claim."""
     p = db.one("SELECT * FROM proposal WHERE id = ?", proposal_id)
     if p is None:
-        raise DecisionError("This claim no longer exists.")
+        raise DecisionError("This suggestion no longer exists.")
     child = db.one("SELECT * FROM person WHERE id = ?", p["child_id"])
     items = []
     for r in claim_rows(db, proposal_id):

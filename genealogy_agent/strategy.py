@@ -188,7 +188,8 @@ def enter(db: Database, person: Known, heard: str, review: dict[str, Any], revie
           private: bool = False) -> None:
     count = len(review["searches"])
     more = f"{count} more {'search' if count == 1 else 'searches'} to try" if count else "nothing more to try for now"
-    with db.change("agent", "review", f"Reviewed the case of {person.name}’s parents: {more}. {review['assessment']}",
+    with db.change("agent", "review", (f"Looked back over the search for {person.name}’s parents: {more}. "
+                                           f"{review['assessment']}"),
                    person_id=person.id) as c:
         c.conn.execute("INSERT OR REPLACE INTO case_review (person_id, basis, assessment, searches, reviewer, "
                        "created_at, theories, private) VALUES (?,?,?,?,?,?,?,?)",

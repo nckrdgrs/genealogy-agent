@@ -166,5 +166,5 @@ def read_print(data: bytes) -> Printed:
     text = "\n".join(lines)[:MAX_PASTE]
     if not text.strip():
         raise PasteError("This PDF holds a picture and no text. Print the record's page from your browser with "
-                         "“Save as PDF”, or upload this file under Add artifacts.")
+                         "“Save as PDF”, or upload this file under Add a record.")
     return Printed(text, title, url)

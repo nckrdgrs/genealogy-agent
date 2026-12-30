@@ -72,7 +72,7 @@ class Newspapers(Connector):
         low, high = wanted.low, min(wanted.high + 1, self.LAST_YEAR)  # notices can appear the year after
         state = (states([wanted.place]) or states(person.places) or [""])[0]
         return [Query(f"{fold(form)}|{low}-{high}|{state}",
-                      f"“{form}”, {low}–{high}{', ' + state.title() if state else ''} (the judge asked for this)",
+                      f"“{form}”, {low}–{high}{', ' + state.title() if state else ''} (to settle a question)",
                       {"q": form, "from": low, "to": high, "state": state, "names": [[wanted.given, wanted.surname]]})
                 for form in search_forms(wanted.given, wanted.surname)[:2]]
 
@@ -277,7 +277,7 @@ class InternetArchive(Connector):
             if len(parts) > 1 and state and not states(parts[:1]):
                 town = re.sub(r"\s+(county|co\.?)$", "", parts[0], flags=re.I)
                 return [Query(f"{fold(town)}|{state[0]}|{what}|{fold(full(wanted.given, wanted.surname))}",
-                              f"Printed {what} of {town}, {state[0].title()} (the judge asked for this)", {
+                              f"Printed {what} of {town}, {state[0].title()} (to settle a question)", {
                                   "q": f'title:("{what}") AND title:("{town}") AND mediatype:(texts)',
                                   "names": [[wanted.given, wanted.surname]]})]
         return []
@@ -336,7 +336,7 @@ class NationalArchives(Connector):
     def follow(self, person: Known, wanted: Wanted) -> list[Query]:
         words = {"military": "(pension OR military OR draft)", "immigration": "(naturalization OR passenger)",
                  "probate": "(probate OR estate)", "bible": "(pension AND bible)"}.get(wanted.record)
-        return [Query(f"name|{fold(f)}|{wanted.record}", f"“{f}”, {wanted.record} files (the judge asked for this)",
+        return [Query(f"name|{fold(f)}|{wanted.record}", f"“{f}”, {wanted.record} files (to settle a question)",
                       {"q": f'"{f}" AND {words}', "names": [wanted.given, wanted.surname]})
                 for f in search_forms(wanted.given, wanted.surname)[:2]] if words else []
 

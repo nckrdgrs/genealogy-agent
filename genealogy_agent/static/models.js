@@ -1,5 +1,5 @@
 // Model endpoints, the models enabled on each, and which model does which job.
-import { act, api, check, field, form, h, heading, toast, values } from "./core.js";
+import { act, api, check, field, form, h, heading, toast, values, VERDICTS } from "./core.js";
 import { icon } from "./icons.js";
 
 const PRESETS = {
@@ -8,11 +8,12 @@ const PRESETS = {
   anthropic: { name: "Anthropic", provider: "anthropic", base_url: "", hosted: true },
   other: { name: "My endpoint", provider: "openai", base_url: "http://", hosted: false },
 };
-const JOBS = [["reading_endpoint", "Takes depositions", "takes depositions"], ["reasoning_endpoint", "Interrogates", "interrogates"], ["judge_endpoint", "Judges", "judges"]];
+const JOBS = [["reading_endpoint", "Reads records", "reads records"], ["reasoning_endpoint", "Double-checks matches", "double-checks matches"], ["judge_endpoint", "Decides the answer", "decides the answer"]];
 // Models that step in when the one for a job is down, has spent its share, or may not see private records.
-const BACKUPS = [["reading_backup", "Takes depositions instead"], ["reasoning_backup", "Interrogates instead"], ["judge_backup", "Judges instead"]];
+const BACKUPS = [["reading_backup", "Reads records instead"], ["reasoning_backup", "Double-checks instead"], ["judge_backup", "Decides instead"]];
 const SMALL = [["small_endpoint", "Does the easy work"]];
 const SECOND = [["second_judge_endpoint", "Gives a second opinion"]];
+const said = (verdict) => (VERDICTS[verdict]?.[0] || verdict).toLowerCase();
 let openNext = ""; // the endpoint just added, whose list of models opens by itself
 
 export function modelSection(data, setting, save) {
@@ -34,14 +35,14 @@ export function modelSection(data, setting, save) {
     const t = await api(at(e, m, "judge-test"));
     const r = t.result;
     if (t.running) {
-      result.replaceChildren(h("p", { class: "soft" }, `${m.name} is judging made-up cases: ${t.done} of ${t.total} ruled. You can leave this page.`));
+      result.replaceChildren(h("p", { class: "soft" }, `${m.name} is deciding made-up questions: ${t.done} of ${t.total} done. You can leave this page.`));
       setTimeout(() => { if (result.isConnected) showJudging(e, m).catch((x) => toast(x.message)); }, 3000);
       return;
     }
     if (t.error) result.replaceChildren(h("p", { class: "error" }, t.error));
     else if (r) {
-      result.replaceChildren(h("div", { class: "sheet" }, h("h3", {}, `${m.name}: ${r.passed} of ${r.total} rulings were right`), h("p", { class: r.good ? "" : "note" }, r.summary),
-        h("ul", {}, r.checks.map((c) => h("li", {}, `${c.ok ? "Right" : "Wrong"}: ${c.label}. Ruled “${c.ruled}”${c.ok ? "" : `, should be “${c.expected}”`}.`)))));
+      result.replaceChildren(h("div", { class: "sheet" }, h("h3", {}, `${m.name}: ${r.passed} of ${r.total} answers were right`), h("p", { class: r.good ? "" : "note" }, r.summary),
+        h("ul", {}, r.checks.map((c) => h("li", {}, `${c.ok ? "Right" : "Wrong"}: ${c.label}. Answered “${said(c.ruled)}”${c.ok ? "" : `, should be “${c.expected.split(" or ").map(said).join(" or ")}”`}.`)))));
     }
     await refresh();
   };
@@ -53,8 +54,8 @@ export function modelSection(data, setting, save) {
         h("ul", {}, r.checks.map((c) => h("li", {}, `${c.ok ? "Passed" : "Failed"}: ${c.label}`)))));
     } catch (error) { result.replaceChildren(h("p", { class: "error" }, error.message)); }
   };
-  const judged = ({ running, result: r }) => running ? h("span", { class: "tag" }, "Judge test running")
-    : r && h("span", { class: `tag ${r.stale ? "" : r.good ? "good" : "bad"}` }, r.stale ? "Judge test out of date" : `Judging ${r.passed} of ${r.total}`);
+  const judged = ({ running, result: r }) => running ? h("span", { class: "tag" }, "Test of deciding running")
+    : r && h("span", { class: `tag ${r.stale ? "" : r.good ? "good" : "bad"}` }, r.stale ? "Test of deciding out of date" : `Deciding ${r.passed} of ${r.total}`);
 
   const models = (e) => e.models.length ? [h("ul", { class: "list" }, e.models.map((m) => {
     const ref = `${e.id}/${m.name}`, test = judging[ref];
@@ -66,8 +67,8 @@ export function modelSection(data, setting, save) {
     return h("li", {}, h("div", { class: "row between" }, h("div", {}, h("span", { class: "name" }, m.name), " ", judged(test), unpriced && h("span", { class: "tag warn" }, "Needs prices"),
       h("div", { class: "soft small" }, does.length ? does.join(", ").replace(/^./, (c) => c.toUpperCase()) : "No job yet")),
     h("span", { class: "row" }, act("Test reading", () => testReading(e, m), { busy: "Testing…" }),
-      act("Test judging", async () => { await api(at(e, m, "judge-test"), { method: "POST" }); await showJudging(e, m); }, { busy: "Starting…" }),
-      test.running || test.result || test.error ? act("Last judge test", () => showJudging(e, m)) : null,
+      act("Test deciding", async () => { await api(at(e, m, "judge-test"), { method: "POST" }); await showJudging(e, m); }, { busy: "Starting…" }),
+      test.running || test.result || test.error ? act("Last test of deciding", () => showJudging(e, m)) : null,
       e.id === "env" ? null : act("Turn off", () => change(e, { name: m.name, enabled: false })))),
     e.id === "env" ? null : h("details", { class: "small" }, h("summary", {}, "Prices and longest answer"),
       unpriced && h("p", { class: "note" }, "Hosted models need prices while there is a monthly limit, so this one cannot be used yet."),
@@ -108,7 +109,7 @@ export function modelSection(data, setting, save) {
       options.replaceChildren(...[
         problem && h("p", { class: "soft small" }, `${problem} You can still type a model’s name above.`),
         !offered && !problem && h("p", { class: "soft small" }, `Asking ${e.name} what it offers…`),
-        offered && !offered.length && h("p", { class: "soft small" }, `${e.name} says it has no models yet.`),
+        offered && !offered.length > 0 && h("p", { class: "soft small" }, `${e.name} says it has no models yet.`),
         ...shown.map((m) => option(m.name, m)),
         q && !known.some((m) => m.name === q) && act(`Enable “${q}”`, async () => { await change(e, { name: q }); find.value = ""; toast(`${q} is enabled. Give it a job below.`); list(); }, { class: "link" }),
       ].filter(Boolean));
@@ -131,7 +132,7 @@ export function modelSection(data, setting, save) {
   };
 
   const choose = (jobs, choices) => h("div", { class: "fields" }, jobs.map(([job, label]) => setting(label, job, {
-    value: s[job], options: [["", { judge_endpoint: "Same as interrogates", judge_backup: "Same as interrogates instead" }[job] || "None"], ...choices],
+    value: s[job], options: [["", { judge_endpoint: "Same as the one that double-checks", judge_backup: "Same as the one that double-checks instead" }[job] || "None"], ...choices],
     onchange: async (event) => {
       try { await save({ [job]: event.target.value }); } catch (error) { toast(error.message); }
       await refresh();
@@ -141,8 +142,8 @@ export function modelSection(data, setting, save) {
     if (!choices.length) return [];
     return [h("h3", { class: "gap" }, "Which model does what"), choose(JOBS, choices),
       ...choices.length > 1 ? [h("h3", { class: "gap" }, "When that model is not available"), h("p", { class: "soft" }, "A model that steps in when the first one is down, has spent its share, or may not be shown a private record. A local one keeps the work going once a hosted one has reached its limit."), choose(BACKUPS, choices),
-        h("h3", { class: "gap" }, "A small model for the easy work"), h("p", { class: "soft" }, "It interrogates evidence that already fits well. Anything it has the least doubt about is asked again of the model above, so a small, quick or cheap one will do."), choose(SMALL, choices),
-        h("h3", { class: "gap" }, "A second judge"), h("p", { class: "soft" }, "When the judge justifies a claim that rests on little, is disputed, or is of a kind you often overruled, this model hears it too, without being told the first ruling. The lower of the two verdicts stands. Choose another model than the judge."), choose(SECOND, choices)] : []];
+        h("h3", { class: "gap" }, "A small model for the easy work"), h("p", { class: "soft" }, "It double-checks records that already fit well. Anything it has the least doubt about is asked again of the model above, so a small, quick or cheap one will do."), choose(SMALL, choices),
+        h("h3", { class: "gap" }, "A second opinion"), h("p", { class: "soft" }, "When the agent accepts parents on little evidence, against other records, or of a kind you often rejected, this model weighs them too, without being told the first answer. The more careful of the two answers stands. Choose a different model from the one that decides."), choose(SECOND, choices)] : []];
   };
 
   const endpoints = s.endpoints.map((e) => h("div", { class: "endpoint" }, h("div", { class: "row between" },
@@ -151,8 +152,8 @@ export function modelSection(data, setting, save) {
   enabled[e.id] = h("div", {}, models(e))));
   jobs.append(...chooseJobs());
   return h("section", {}, h("h2", {}, "Models"),
-    h("p", { class: "soft" }, "Add an endpoint, enable the models you want from its list, then give each job a model. Depositions need one that accepts images. A judge that is a different model from the interrogator gives a more independent ruling."),
-    endpoints.length ? endpoints : h("p", { class: "note" }, "No endpoint yet. Artifacts cannot be deposed until you add one and enable a model."),
+    h("p", { class: "soft" }, "Add an endpoint, enable the models you want from its list, then give each job a model. Reading records needs one that accepts images. Deciding with a different model from the one that double-checks gives a more independent answer."),
+    endpoints.length ? endpoints : h("p", { class: "note" }, "No endpoint yet. Records cannot be read until you add one and enable a model."),
     result, jobs,
     h("div", { class: "row gap" }, "Add an endpoint: ", Object.entries({ ollama: "Ollama", openai: "OpenAI", anthropic: "Anthropic", other: "Another endpoint" }).map(([id, name]) =>
       h("a", { href: "#/settings/endpoint/new-" + id, class: "button" }, name))));

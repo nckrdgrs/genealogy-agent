@@ -16,7 +16,7 @@ from typing import Any
 
 from .conflicts import facts_differ
 from .copies import same
-from .court import CAP, ORDER, RECORDS, VERDICTS, Wanted, read_leads, same_record
+from .court import CAP, ORDER, PLAIN, RECORDS, VERDICTS, Wanted, read_leads, same_record
 from .dates import years
 from .db import Database, now
 from .matching import compare
@@ -140,7 +140,7 @@ class Question:
         """Why no judge can hear this, or empty."""
         found = [f for a in self.answers for f in a.findings]
         if found and all(f.hearsay for f in found):
-            return "This rests only on hearsay, which no judge can justify."
+            return "This rests only on secondhand sources, which prove nothing by themselves."
         return "" if all(f.ai_allowed for f in found) else "No model may see some of these records."
 
 
@@ -168,7 +168,7 @@ def follow(db: Database, person_id: int, on: bool) -> None:
     old = db.one("SELECT id FROM question WHERE person_id = ? AND kind = 'all'", person_id)
     if bool(old) == on:
         return
-    with db.change("you", "question", f"{'Opened' if on else 'Closed'} the cases of {_name(db, person_id)}",
+    with db.change("you", "question", f"{'Opened' if on else 'Closed'} the questions about {_name(db, person_id)}",
                    person_id=person_id) as c:
         if on:
             c.insert("question", person_id=person_id, kind="all", created_at=now())
@@ -475,13 +475,13 @@ def parse(answer: dict[str, Any], q: Question) -> dict[str, Any]:
         if verdict == "justified" and (not why or _strength(q.kind, a.findings, True) != "proven"):
             verdict = "insufficient"  # the judge can hold an answer back, but not lift it above what the records allow
         verdicts |= {str(f.record_person_id): verdict for f in a.findings}
-    return {"verdicts": verdicts, "justification": why or "The judge gave no reasons.",
+    return {"verdicts": verdicts, "justification": why or "The model gave no reasons.",
             "leads": read_leads(answer.get("leads"), ("person",))}
 
 
 def rule(db: Database, q: Question, ruling: dict[str, Any], judge: str) -> None:
-    said = "; ".join(f"{a.text}: {ruling['verdicts'][str(a.id)]}" for a in q.answers)
-    with db.change("agent", "ruling", f"Ruled on “{q.title}” {said}"[:600], person_id=q.person_id) as c:
+    said = "; ".join(f"{a.text}: {PLAIN[ruling['verdicts'][str(a.id)]]}" for a in q.answers)
+    with db.change("agent", "ruling", f"Answered “{q.title}” {said}"[:600], person_id=q.person_id) as c:
         c.conn.execute(
             "INSERT OR REPLACE INTO answer_ruling (person_id, kind, heard, verdicts, justification, leads, judge, "
             "created_at) VALUES (?,?,?,?,?,?,?,?)",
@@ -588,9 +588,9 @@ def close(db: Database, person_id: int, kind: str, note: str = "") -> None:
     with db.tx():
         q = _find(db, person_id, kind)
         if q.closed:
-            raise DecisionError("This case is already closed.")
+            raise DecisionError("This question is already closed.")
         note = note.strip()
-        with db.change("you", "question", f"Closed the case “{q.title}”" + (f" {note}" if note else ""),
+        with db.change("you", "question", f"Closed the question “{q.title}”" + (f" {note}" if note else ""),
                        person_id=person_id) as c:
             c.insert("question", person_id=person_id, kind=kind, note=note, created_at=now())
 
@@ -599,5 +599,5 @@ def reopen(db: Database, person_id: int, kind: str) -> None:
     with db.tx():
         q = _find(db, person_id, kind)
         if q.closed:
-            with db.change("you", "question", f"Reopened the case “{q.title}”", person_id=person_id) as c:
+            with db.change("you", "question", f"Reopened the question “{q.title}”", person_id=person_id) as c:
                 c.delete("question", q.closed["id"])

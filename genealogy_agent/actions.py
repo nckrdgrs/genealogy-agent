@@ -11,12 +11,15 @@ from typing import Any
 from .db import Database, insert, now
 
 KEEP = 10000
+EXCHANGES = 1000  # how many requests to models are kept word for word, because each can fill many pages
+LONGEST = 200_000  # characters kept of one prompt or answer
 
 
 class Action:
     """One line of the log. Work can set ``detail``, or call ``fail`` when it copes with a failure itself."""
 
-    def __init__(self) -> None:
+    def __init__(self, row: int = 0) -> None:
+        self.id = row
         self.detail = ""
         self.failed = False
 
@@ -41,7 +44,7 @@ class ActionLog:
             row = insert(conn, "action", parent_id=parent, phase=phase, label=label[:600], status="running",
                          person_id=person_id, started_at=now())
             conn.execute("DELETE FROM action WHERE id <= ?", (row - KEEP,))
-        action = Action()
+        action = Action(row)
         self._local.current = row
         self._local.about = person_id or about[0], artifact_id or about[1]
         try:
@@ -56,6 +59,34 @@ class ActionLog:
     def about(self) -> tuple[int | None, int | None]:
         """The person and the artifact that the work under way in this thread is about."""
         return getattr(self._local, "about", (None, None))
+
+    def sent(self, action: Action, purpose: str, model: str, system: str, prompt: str, images: int) -> None:
+        """Keep what a request sends to a model, before it is sent, so a running one can be read too."""
+        with self.db.tx() as conn:
+            conn.execute("INSERT INTO exchange (action_id, artifact_id, purpose, model, system, prompt, images) "
+                         "VALUES (?,?,?,?,?,?,?)", (action.id, self.about()[1], purpose, model, system[:LONGEST],
+                                                    prompt[:LONGEST], images))
+            conn.execute("DELETE FROM exchange WHERE action_id <= (SELECT action_id FROM exchange "
+                         "ORDER BY action_id DESC LIMIT 1 OFFSET ?)", (EXCHANGES,))
+
+    def answered(self, action: Action, reply: str, tokens_in: int, tokens_out: int) -> None:
+        with self.db.tx() as conn:
+            conn.execute("UPDATE exchange SET reply = ?, tokens_in = ?, tokens_out = ? WHERE action_id = ?",
+                         (reply[:LONGEST], tokens_in, tokens_out, action.id))
+
+    def exchange(self, action_id: int) -> dict[str, Any] | None:
+        """What one request sent to a model and what came back, word for word."""
+        found = self.db.one("SELECT * FROM exchange WHERE action_id = ?", action_id)
+        return dict(found) if found else None
+
+    def forget(self, artifact_id: int) -> None:
+        """Drop what was said about a deleted artifact, in requests about it or about anyone it is tied to."""
+        with self.db.tx() as conn:
+            conn.execute("DELETE FROM exchange WHERE artifact_id = ? OR action_id IN (SELECT r.id FROM action r "
+                         "JOIN action s ON s.id = r.parent_id WHERE s.person_id IS NOT NULL AND (s.person_id IN "
+                         "(SELECT person_id FROM artifact_person WHERE artifact_id = ?) OR s.person_id IN "
+                         "(SELECT c.person_id FROM comparison c JOIN reading d ON d.id = c.reading_id "
+                         "WHERE d.artifact_id = ?)))", (artifact_id,) * 3)
 
     def _finish(self, row: int, action: Action) -> None:
         try:
@@ -106,7 +137,9 @@ class ActionLog:
         steps = rows[:limit]
         beneath: dict[int, list[dict[str, Any]]] = {x["id"]: [] for x in steps}
         marks = ",".join("?" for _ in beneath)
-        for r in self.db.all(f"SELECT * FROM action WHERE parent_id IN ({marks}) ORDER BY id", *beneath):
+        for r in self.db.all(
+                "SELECT a.*, x.purpose, x.model, x.images, x.tokens_in, x.tokens_out FROM action a "
+                f"LEFT JOIN exchange x ON x.action_id = a.id WHERE a.parent_id IN ({marks}) ORDER BY a.id", *beneath):
             beneath[r["parent_id"]].append(dict(r))
         return {"steps": [{**x, "requests": beneath[x["id"]]} for x in steps], "more": len(rows) > limit,
                 "counts": counts}

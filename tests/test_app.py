@@ -216,7 +216,7 @@ def test_appeals_are_filed_and_withdrawn_from_the_cases_screen(inside: TestClien
     assert inside.get("/api/appeals").json() == {"older": 0, "waiting": 1}
     assert inside.get("/api/cases").json()[0]["on_appeal"]
     work(inside)  # no model is set, so it waits and says so
-    assert any("appeal is waiting" in b for b in inside.get("/api/home").json()["blockers"])
+    assert any("second look you asked for is waiting" in b for b in inside.get("/api/home").json()["blockers"])
     assert inside.delete("/api/appeals").json() == {"withdrawn": 1}
     url = f"/api/proposal/{claim['id']}/appeal"
     assert inside.post(url, json={"grounds": "x" * 1001}).status_code == 422

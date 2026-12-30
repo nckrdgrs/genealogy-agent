@@ -54,8 +54,8 @@ export function toast(message) {
   timer = setTimeout(() => box.classList.remove("show"), 6000);
 }
 
-// Turns the name of a screen in a message into a link to it, so "Undo is in the research trail" leads there.
-const PLACES = { "research trail": "#/trail", "Settings": "#/settings", "Artifacts page": "#/artifacts", "Conflicts": "#/conflicts", "Action log": "#/log", "Sources": "#/sources" };
+// Turns the name of a screen in a message into a link to it, so "Undo is in History" leads there.
+const PLACES = { "History": "#/trail", "Settings": "#/settings", "Records page": "#/artifacts", "Conflicts": "#/conflicts", "Sources": "#/sources" };
 export const linked = (message) => message.split(new RegExp(`\\b(${Object.keys(PLACES).join("|")})\\b`))
   .map((part) => (PLACES[part] ? h("a", { href: PLACES[part] }, part) : part));
 
@@ -70,9 +70,20 @@ export function heading(title, { back, about, actions } = {}) {
 
 export const tabs = (label, items) => h("nav", { class: "tabs", "aria-label": label }, items.map(([href, name, here]) => h("a", { href, "aria-current": here ? "page" : null }, name)));
 
+// Under a list: the way to the same list for every tree, and back.
+export const everyTree = (page, all) => h("p", { class: "after small" }, h("a", { href: `#/${page}/${all ? "active" : "all"}` }, all ? "Show only the active tree" : "Show every tree"));
+
 // One line of a list. The whole line opens it.
 export const line = (href, title, about, ...side) => h("li", { class: "line" }, h("div", { class: "line-main" }, h("a", { class: "line-title", href }, title), about && h("div", { class: "soft small" }, about)),
   h("div", { class: "line-side" }, side));
+
+// A table whose rows open a page. The whole row is the link, and the button shows it. A row is { href, title, about, cells, verb }.
+export const listing = (heads, rows, { label } = {}) => h("div", { class: "listing scroll" }, h("table", { "aria-label": label }, h("thead", {}, h("tr", {}, heads.map((t) => h("th", { scope: "col" }, t)), h("th", {}, h("span", { class: "unseen" }, "Open")))),
+  h("tbody", {}, rows.map((r) => h("tr", {}, h("td", {}, h("a", { class: "row-title", href: r.href }, r.title), r.about && h("div", { class: "soft small" }, r.about)), r.cells.map((c) => h("td", {}, c)),
+    h("td", { class: "row-open" }, h("span", { class: "button", "aria-hidden": "true" }, r.verb || "Open")))))));
+
+// Someone in a list: the name, with their years beneath.
+export const someone = (name, life) => [h("div", {}, name), life && h("div", { class: "soft small" }, life)];
 
 // A button that opens a short list of less common actions.
 export function menu(label, ...items) {
@@ -151,7 +162,11 @@ export function when(iso) {
   return date.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 }
 
-const STRENGTH = { proven: ["Justified", "good"], probable: ["Probable", "warn"], possible: ["Possible", ""] };
+// How the agent answers a question, in plain words.
+export const VERDICTS = { justified: ["Well supported", "good"], insufficient: ["Not enough proof yet", "warn"], "not justified": ["Not supported", "bad"] };
+export const mark = (pair) => pair && h("span", { class: `tag ${pair[1]}` }, pair[0]);
+
+const STRENGTH = { proven: ["Well supported", "good"], probable: ["Probable", "warn"], possible: ["Possible", ""] };
 export const strength = (word) => STRENGTH[word] && h("span", { class: `tag ${STRENGTH[word][1]}` }, STRENGTH[word][0]);
 
 // What one person is to another: "Ann <words> Bob".

@@ -571,7 +571,7 @@ def test_a_slow_model_does_not_hold_up_a_search(world: World, monkeypatch: pytes
             time.sleep(0.02)
     finally:
         world.agent.stop()
-    assert "Deposing A record" in busy[0]
+    assert "Reading A record" in busy[0]
     assert world.proposals() and not any(x.is_alive() for x in world.agent._threads.values())
 
 

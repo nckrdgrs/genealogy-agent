@@ -5,7 +5,7 @@ const redraw = () => window.dispatchEvent(new Event("redraw"));
 const OUTCOME = { right: ["Right", "good"], wrong: ["Wrong", "bad"], missed: ["Missed", "warn"] };
 const STRANGER = { "turned away": ["Turned away", "good"], "held back": ["Held back", "warn"], "let in": ["Let in", "bad"], "not met": ["Not met", ""] };
 const FAMILY = { "made-up": ["A made-up family", "Ten hidden parents in three generations, with the records that name them. It needs a model for every job, and hosted models charge for it as usual."],
-  own: ["Your own family", "The parents you approved are hidden in a copy of your tree, and sought again in the depositions already taken. Your tree is not touched."] };
+  own: ["Your own family", "The parents you approved are hidden in a copy of your tree, and sought again in the records already read. Your tree is not touched."] };
 
 export const table = (heads, rows) => h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, heads.map((t) => h("th", {}, t)))), h("tbody", {}, rows.map((row) => h("tr", {}, row.map((x) => h("td", {}, x)))))));
 
@@ -20,12 +20,12 @@ export async function results() {
     }, 3000);
   };
   show(data.benchmark);
-  return [heading("Results", { about: h("p", {}, "How often the agent is right, how your decisions compare with the judge’s, and what each proven link costs.") }),
+  return [heading("Results", { about: h("p", {}, "How often the agent is right, how often you agree with it, and what each proven link costs.") }),
     data.digests.length ? h("section", { class: "block" }, h("h2", {}, "Week by week"), weekly(data.digests[0]),
       data.digests.length > 1 ? h("details", {}, h("summary", {}, plural(data.digests.length - 1, "earlier week")), data.digests.slice(1).map(weekly)) : null) : null,
-    h("section", { class: "block" }, h("h2", {}, "Benchmark"), h("p", {}, "Hides parents that are already known and lets a separate agent look for them, from the first search to the last ruling. Run it again after changing a model to see whether the change helped."), benchmark),
-    h("section", { class: "block" }, h("h2", {}, "Your decisions and the judge’s"), judged(data.track)),
-    data.reader.corrections ? h("section", { class: "block" }, h("h2", {}, "What the reader learned from you"), h("p", {}, `You corrected ${plural(data.reader.corrections, "detail")} in depositions. Only the letters that were confused are kept, never a name.`),
+    h("section", { class: "block" }, h("h2", {}, "Benchmark"), h("p", {}, "Hides parents that are already known and lets a separate agent look for them, from the first search to the last answer. Run it again after changing a model to see whether the change helped."), benchmark),
+    h("section", { class: "block" }, h("h2", {}, "Your decisions and the agent’s"), judged(data.track)),
+    data.reader.corrections ? h("section", { class: "block" }, h("h2", {}, "What the reader learned from you"), h("p", {}, `You corrected ${plural(data.reader.corrections, "detail")} in what it read. Only the letters that were confused are kept, never a name.`),
       data.reader.lessons.length ? h("ul", {}, data.reader.lessons.map((x) => h("li", {}, x))) : h("p", { class: "soft" }, "No slip came up twice yet.")) : null,
     h("section", { class: "block" }, h("h2", {}, "Cost of a proven link"), spent(data.costs))];
 }
@@ -35,10 +35,10 @@ export function weekly(d) {
   const began = new Date(d.week + "T12:00"), day = (x) => x.toLocaleDateString(undefined, { day: "numeric", month: "long" });
   const people = (list, count, text) => h("ul", { class: "list" }, list.map((x) => h("li", {}, h("a", { href: `#/case/${x.person_id}` }, x.name), text(x))), count > list.length ? h("li", { class: "soft" }, `And ${count - list.length} more.`) : null);
   return h("section", { class: "sheet" }, h("h3", {}, `${day(began)} to ${day(new Date(began.getTime() + 6 * 864e5))}`),
-    h("p", {}, `${plural(d.done.searches, "search", "searches")}, ${plural(d.done.records, "artifact")} found, ${plural(d.done.readings, "deposition")}, ${plural(d.done.rulings, "ruling")} and ${plural(d.done.ruled_out, "wrong match", "wrong matches")} ruled out. ${plural(d.requests, "model request")}, $${d.dollars.toFixed(2)}.`),
-    d.proven_count ? [h("p", {}, h("strong", {}, `Parents justified for ${plural(d.proven_count, "person", "people")}`)), people(d.proven, d.proven_count, (x) => `: ${x.parents}`)] : h("p", { class: "soft" }, "No parents were justified."),
+    h("p", {}, `${plural(d.done.searches, "search", "searches")}, ${plural(d.done.records, "record")} found, ${plural(d.done.readings, "record")} read, ${plural(d.done.rulings, "answer")} and ${plural(d.done.ruled_out, "wrong match", "wrong matches")} ruled out. ${plural(d.requests, "model request")}, $${d.dollars.toFixed(2)}.`),
+    d.proven_count ? [h("p", {}, h("strong", {}, `Parents well supported for ${plural(d.proven_count, "person", "people")}`)), people(d.proven, d.proven_count, (x) => `: ${x.parents}`)] : h("p", { class: "soft" }, "No parents were well supported."),
     d.stuck_count ? h("details", {}, h("summary", {}, `${plural(d.stuck_count, "line")} stuck`), people(d.stuck, d.stuck_count, (x) => h("div", { class: "soft small" }, x.why))) : null,
-    d.waiting.claims || d.waiting.searches ? h("p", {}, `Waiting for you when this was written: ${plural(d.waiting.claims, "claim")} and ${plural(d.waiting.searches, "prepared search", "prepared searches")}.`) : null);
+    d.waiting.claims || d.waiting.searches ? h("p", {}, `Waiting for you when this was written: ${plural(d.waiting.claims, "question")} and ${plural(d.waiting.searches, "prepared search", "prepared searches")}.`) : null);
 }
 
 function oneBenchmark(family, b, status, show) {
@@ -46,22 +46,22 @@ function oneBenchmark(family, b, status, show) {
   return h("section", { class: "sheet" }, h("h3", {}, name), h("p", { class: "soft" }, about),
     b.error && h("p", { class: "error" }, b.error),
     b.running ? h("p", {}, `Running: ${plural(b.steps, "step")} so far. You can leave this page.`) : null,
-    last && [h("p", {}, h("strong", {}, `${last.right} of ${last.total} parents found`), `, ${last.proven} of them justified. ${last.wrong} wrong, ${last.missed} missed. ${plural(last.requests, "model request")}.`),
+    last && [h("p", {}, h("strong", {}, `${last.right} of ${last.total} parents found`), `, ${last.proven} of them well supported. ${last.wrong} wrong, ${last.missed} missed. ${plural(last.requests, "model request")}.`),
       strangers(last.strangers),
-      h("p", { class: "soft small" }, `Version ${last.version}, ${when(last.at)}. Read by ${last.models.read}, interrogated by ${last.models.check}, judged by ${last.models.judge}.`),
+      h("p", { class: "soft small" }, `Version ${last.version}, ${when(last.at)}. Read by ${last.models.read}, double-checked by ${last.models.check}, decided by ${last.models.judge}.`),
       h("details", {}, h("summary", {}, "Each parent"), table(["Child", "Parent sought", "Found", "Outcome"], last.links.map((x) => [x.child, `${x.wanted}, ${x.role}`, x.found || "No one",
         h("span", { class: `tag ${OUTCOME[x.outcome][1]}` }, OUTCOME[x.outcome][0])])))],
-    earlier.length ? h("details", {}, h("summary", {}, plural(earlier.length, "earlier run")), table(["When", "Version", "Judge", "Right", "Wrong", "Missed"], earlier.map((x) => [when(x.at), x.version, x.models.judge, x.right, x.wrong, x.missed]))) : null,
+    earlier.length ? h("details", {}, h("summary", {}, plural(earlier.length, "earlier run")), table(["When", "Version", "Model that decides", "Right", "Wrong", "Missed"], earlier.map((x) => [when(x.at), x.version, x.models.judge, x.right, x.wrong, x.missed]))) : null,
     h("div", { class: "row gap" }, b.running ? act("Stop", async () => { show(await api("benchmark", { method: "DELETE" })); redraw(); })
       : act("Run it", async () => show(await api("benchmark/" + family, { method: "POST" })), { disabled: busy, busy: "Starting…" })));
 }
 
 // Where you overruled the judge, by model and by kind of record.
 function judged({ judges, records }) {
-  if (!judges.length) return h("p", { class: "soft" }, "Nothing to compare yet. This fills in as you approve and deny claims the judge has ruled on.");
-  const rows = (list) => list.map((x) => [x.shaky ? [x.name, " ", h("span", { class: "tag bad" }, "Often overruled")] : x.name, x.decided, x.agreed, x.too_easy, x.too_strict, x.open]);
-  const heads = ["Decided", "Agreed", "You denied what it justified", "You approved what it rejected", "It took no side"];
-  return [table(["Judge", ...heads], rows(judges)), records.length ? h("div", { class: "gap" }, table(["Kind of record", ...heads], rows(records))) : null];
+  if (!judges.length) return h("p", { class: "soft" }, "Nothing to compare yet. This fills in as you approve and reject what the agent has answered.");
+  const rows = (list) => list.map((x) => [x.shaky ? [x.name, " ", h("span", { class: "tag bad" }, "You often disagree")] : x.name, x.decided, x.agreed, x.too_easy, x.too_strict, x.open]);
+  const heads = ["Decided", "Agreed", "You rejected what it supported", "You approved what it rejected", "It took no side"];
+  return [table(["Model", ...heads], rows(judges)), records.length ? h("div", { class: "gap" }, table(["Kind of record", ...heads], rows(records))) : null];
 }
 
 const money = (n) => `$${n.toFixed(n && n < 0.1 ? 4 : 2)}`;
@@ -73,7 +73,7 @@ function spent(c) {
     : `No link is proven yet. So far: ${plural(c.requests, "model request")}, ${plural(c.searches, "request")} to sources, ${money(c.dollars)}.`),
     c.people.length ? h("details", {}, h("summary", {}, "By person"), table(["Person", "Proven links", "Model requests", "Requests to sources", "Cost"], c.people.map((p) => [h("a", { href: `#/case/${p.person_id}` }, p.name), p.proven, p.requests, p.searches, money(p.dollars)])),
       c.more ? h("p", { class: "soft small" }, `And ${plural(c.more, "other")}.`) : null) : null,
-    c.sources.length ? h("details", {}, h("summary", {}, "By source"), table(["Source", "Links it helped prove", "Artifacts", "Requests", "Cost of deposing"], c.sources.map((s) => [s.name, s.links, s.artifacts, s.searches, money(s.dollars)]))) : null,
+    c.sources.length ? h("details", {}, h("summary", {}, "By source"), table(["Source", "Links it helped prove", "Records", "Requests", "Cost of reading"], c.sources.map((s) => [s.name, s.links, s.artifacts, s.searches, money(s.dollars)]))) : null,
     aside.length ? h("p", { class: "soft small" }, aside.join(" ")) : null];
 }
 

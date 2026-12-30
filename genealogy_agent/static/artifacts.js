@@ -1,4 +1,4 @@
-// Artifacts: every piece of evidence, its deposition, and the people it is linked to.
+// Records: every piece of evidence, what was read in it, and the people it is linked to.
 import { act, api, check, field, form, h, heading, highlighted, line, menu, meta, outside, plural, scan, tabs, toast, values, when } from "./core.js";
 import { readingForm } from "./reading.js";
 import { paste } from "./paste.js";
@@ -7,7 +7,7 @@ import { namedPeople } from "./relatives.js";
 
 const redraw = () => window.dispatchEvent(new Event("redraw"));
 
-const DOC = { new: ["Waiting to be deposed", ""], read: ["Deposed", "good"], failed: ["Could not be deposed", "bad"], manual: ["Needs typing in", "warn"] };
+const DOC = { new: ["Waiting to be read", ""], read: ["Read", "good"], failed: ["Could not be read", "bad"], manual: ["Needs typing in", "warn"] };
 
 export async function artifacts(view = "all", id, which) {
   if (view === "item") return artifact(id);
@@ -15,26 +15,26 @@ export async function artifacts(view = "all", id, which) {
   if (view === "paste") return paste(id, which);
   const show = ["check", "waiting", "failed"].includes(view) ? view : "all";
   const [docs, dropped, older] = await Promise.all([api("artifacts?show=" + show), api("inbox"), api("artifacts/older")]);
-  return [heading("Artifacts", { about: h("p", {}, "Every scan, page and typed record, with what each one says."),
-    actions: [h("a", { class: "button", href: "#/artifacts/paste" }, "Paste a link or record"), h("a", { class: "button main", href: "#/artifacts/add" }, "Add artifacts")] }),
-    tabs("Show", [["all", "All"], ["check", "To check"], ["waiting", "Waiting to be deposed"], ["failed", "Could not be deposed"]].map(([key, name]) => ["#/artifacts/" + key, name, key === show])),
+  return [heading("Records", { about: h("p", {}, "Every scan, page and typed record, with what each one says."),
+    actions: [h("a", { class: "button", href: "#/artifacts/paste" }, "Paste a link or record")] }),
+    tabs("Show", [["all", "All"], ["check", "To check"], ["waiting", "Waiting to be read"], ["failed", "Could not be read"]].map(([key, name]) => ["#/artifacts/" + key, name, key === show])),
     show === "all" && inbox(dropped),
     show === "all" && again(older),
-    docs.length ? h("ul", { class: "list" }, docs.map((d) => {
+    docs.length ? h("ul", { class: "list boxed" }, docs.map((d) => {
       const [text, tone] = DOC[d.status];
       const item = line(`#/artifacts/item/${d.id}`, d.title, meta([d.source, plural(d.people, "person", "people") + " named", `Linked to ${d.linked}`, when(d.created_at)]),
-        d.kind === "clue" && h("span", { class: "tag warn" }, "Hearsay"), h("span", { class: `tag ${tone}` }, text), d.unchecked && d.kind === "record" ? h("span", { class: "tag" }, "Not checked") : null);
+        d.kind === "clue" && h("span", { class: "tag warn" }, "Secondhand"), h("span", { class: `tag ${tone}` }, text), d.unchecked && d.kind === "record" ? h("span", { class: "tag" }, "Not checked") : null);
       item.prepend(d.mime === "text/plain" ? h("span", { class: "mini thumb-text" }, "Text") : h("img", { class: "mini", src: `/api/artifact/${d.id}/thumbnail`, alt: "", loading: "lazy" }));
       return item;
-    })) : h("p", { class: "soft" }, show === "all" ? "No artifacts yet. Certificates, Bible pages, letters and census pages are the best place to start." : "None.")];
+    })) : h("p", { class: "soft" }, show === "all" ? "No records yet. Certificates, Bible pages, letters and census pages are the best place to start." : "None.")];
 }
 
 // Records read by a version that did not ask for everything. Reading them again costs requests, so it waits for a word.
 function again(older) {
-  if (older.waiting) return h("p", { class: "soft" }, `${plural(older.waiting, "deposition")} waiting to be read again for what was left out.`);
+  if (older.waiting) return h("p", { class: "soft" }, `${plural(older.waiting, "record")} waiting to be read again for what was left out.`);
   if (!older.count) return null;
   const cost = older.dollars ? `, about $${older.dollars.toFixed(2)} at the average cost so far` : "";
-  return h("section", { class: "note" }, h("p", {}, `${plural(older.count, "deposition")} may lack details, because earlier versions took down only what concerned the family. Reading them again takes ${plural(older.requests, "model request")}${cost}, and up to twice that where lines are left over. What they hold now is kept, with your corrections.`),
+  return h("section", { class: "note" }, h("p", {}, `${plural(older.count, "record")} may lack details, because earlier versions took down only what concerned the family. Reading them again takes ${plural(older.requests, "model request")}${cost}, and up to twice that where lines are left over. What they hold now is kept, with your corrections.`),
     act("Read them again", async () => { await api("artifacts/older", { method: "POST" }); redraw(); }));
 }
 
@@ -53,17 +53,17 @@ async function artifact(id) {
   const d = await api("artifact/" + id);
   const after = (message) => { toast(message); redraw(); };
   const manual = !d.readings.length && d.status !== "new";
-  return [heading(d.title, { back: ["#/artifacts", "Artifacts"], about: meta([d.source, d.kind === "clue" ? "Hearsay, not proof" : "", d.pages > 1 ? `${d.pages} pages, ${d.pages_read} deposed` : "",
+  return [heading(d.title, { back: ["#/artifacts", "Records"], about: meta([d.source, d.kind === "clue" ? "Secondhand, not proof" : "", d.pages > 1 ? `${d.pages} pages, ${d.pages_read} read` : "",
     d.ai_allowed ? "" : "Kept away from models", outside(d.url, "Open the source")], { class: "soft" }),
   actions: [d.older ? act("Read again for what was left out", async () => {
     await api(`artifacts/older?did=${id}`, { method: "POST" });
     after("The agent will add what was left out. Nothing you have is changed.");
-  }) : null, d.ai_allowed ? act(d.readings.length ? "Depose it again" : "Depose it now", async () => {
-    if (d.readings.length && !confirm("This discards the current deposition, including your corrections. Continue?")) return;
+  }) : null, d.ai_allowed ? act(d.readings.length ? "Read it again from scratch" : "Read it now", async () => {
+    if (d.readings.length && !confirm("This discards what was read so far, including your corrections. Continue?")) return;
     await api(`artifact/${id}/read`, { method: "POST" });
-    after("The agent will depose it shortly.");
+    after("The agent will read it shortly.");
   }) : null, menu("More", act("Delete", async () => {
-    if (!confirm("Delete this artifact? Anything it alone supports is removed from the tree unless you approved it. This cannot be undone. Backups made before now still hold a copy.")) return;
+    if (!confirm("Delete this record? Anything it alone supports is removed from the tree unless you approved it. This cannot be undone. Backups made before now still hold a copy.")) return;
     await api("artifact/" + id, { method: "DELETE" });
     location.hash = "#/artifacts";
   }, { class: "danger" }))] }),
@@ -74,25 +74,25 @@ async function artifact(id) {
         after("Saved. The agent will compare it with the tree.");
       } }))) : null,
     d.readings.map((r) => h("section", { class: "block" },
-      h("div", { class: "row between" }, h("h2", {}, d.pages > 1 ? `Deposition, pages ${r.page_from}–${r.page_to}` : "Deposition"),
-        h("span", { class: `tag ${r.checked ? "good" : ""}` }, r.checked ? "Checked by you" : `Taken by ${r.reader}, not checked`)),
+      h("div", { class: "row between" }, h("h2", {}, d.pages > 1 ? `What it says, pages ${r.page_from}–${r.page_to}` : "What it says"),
+        h("span", { class: `tag ${r.checked ? "good" : ""}` }, r.checked ? "Checked by you" : `Read by ${r.reader}, not checked`)),
       h("div", { class: "compare" }, h("div", { class: "original" }, scan(d, r.page_from, r.page_to) || highlighted(r.transcription, [...r.people, ...r.details].map((x) => x.quote))),
         h("section", {}, h("p", { class: "soft" }, "Compare this with the record and fix anything that is wrong."),
           readingForm(r, { label: "This is right", use: async (x) => {
             const { name } = await api(`artifact/${id}/detail/${x.id}`, { method: "POST" });
-            after(`Added to ${name}’s page. Undo is in the research trail.`);
+            after(`Added to ${name}’s page. Undo is in History.`);
           }, submit: async (reading) => {
             await api(`artifact/${id}/reading/${r.id}`, { method: "PUT", json: reading });
             after("Saved. Matches built on this record are being worked out again.");
           } }))),
       ocrReading(d, r),
       r.compared.length ? h("details", { class: "gap" }, h("summary", {}, "Who it was compared with"),
-        h("ul", { class: "gap" }, r.compared.map((c) => h("li", {}, `${c.name}: `, c.outcome === "match" ? "testified" : c.detail)))) : null)),
-    d.status === "new" ? h("p", { class: "gap soft" }, "Waiting to be deposed.") : null,
+        h("ul", { class: "gap" }, r.compared.map((c) => h("li", {}, `${c.name}: `, c.outcome === "match" ? "a match" : c.detail)))) : null)),
+    d.status === "new" ? h("p", { class: "gap soft" }, "Waiting to be read.") : null,
     d.status === "new" && !d.readings.length ? (scan(d) || highlighted(d.text, [])) : null,
     d.readings.some((r) => r.people.length) ? namedPeople(d.id, true) : null,
     people(d),
-    h("p", { class: "soft small" }, meta([h("span", {}, "assetId ", h("code", {}, d.assetId)), d.original_name !== d.title && d.original_name]))];
+    h("p", { class: "soft small" }, meta([h("span", {}, "Record ID ", h("code", {}, d.assetId)), d.original_name !== d.title && d.original_name]))];
 }
 
 // The people an artifact is about. The agent links those it testified for; anyone else can be linked by hand.
@@ -109,7 +109,7 @@ function people(d) {
     h("a", { href: `#/person/${p.personId}` }, p.name), p.roles.includes("linked") ? act("Unlink", async () => {
       await api(`artifact/${d.id}/person/${p.id}`, { method: "DELETE" });
       redraw();
-    }, { class: "link" }) : h("span", { class: "soft small" }, "Linked by its testimony")))) : h("p", { class: "soft" }, "Not linked to anyone yet."),
+    }, { class: "link" }) : h("span", { class: "soft small" }, "Linked by what it says")))) : h("p", { class: "soft" }, "Not linked to anyone yet."),
   h("details", { class: "gap" }, h("summary", {}, "Link to someone"), field("Search by name", "q", { type: "search", oninput: (e) => search(e.target.value).catch((x) => toast(x.message)) }), found));
 }
 
@@ -128,7 +128,7 @@ function add(kind) {
     toast(message);
     if (location.hash.startsWith("#/artifacts/add")) location.hash = "#/artifacts"; // unless the user went elsewhere meanwhile
   };
-  return [heading("Add artifacts", { back: ["#/artifacts", "Artifacts"] }),
+  return [heading("Add a record", { back: ["#/artifacts", "Records"] }),
     h("div", { class: "steps" },
       kind === "1940" && census(done),
       kind !== "type" && h("section", { class: "sheet" }, h("h2", {}, "Upload photos, scans or PDFs"), form({ class: "stack" }, async (el) => {

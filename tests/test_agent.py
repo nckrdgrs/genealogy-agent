@@ -170,7 +170,7 @@ def test_denying_removes_everything_built_on_the_link_and_is_remembered(world: W
     world.record(*certificate(made="4 May 1911", kind="probate"))
     world.run()
     [again] = world.proposals()
-    assert "denied" in again["note"] and not again["placed"]
+    assert "rejected" in again["note"] and not again["placed"]
     event = world.db.value("SELECT id FROM event WHERE kind = 'deny'")
     world.db.undo(event)
     assert "Josiah Hawthorne" in names(world)

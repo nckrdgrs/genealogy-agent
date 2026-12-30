@@ -341,6 +341,18 @@ ALTER TABLE reading ADD COLUMN extent TEXT NOT NULL DEFAULT '';
 """
 
 
+_EXCHANGES = """
+-- What one request in the action log sent to a model, and what came back. "images" is how many pictures went along.
+CREATE TABLE exchange (
+  action_id INTEGER PRIMARY KEY REFERENCES action(id) ON DELETE CASCADE,
+  artifact_id INTEGER REFERENCES artifact(id) ON DELETE CASCADE,
+  purpose TEXT NOT NULL, model TEXT NOT NULL, system TEXT NOT NULL, prompt TEXT NOT NULL,
+  images INTEGER NOT NULL DEFAULT 0, reply TEXT NOT NULL DEFAULT '',
+  tokens_in INTEGER NOT NULL DEFAULT 0, tokens_out INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX idx_exchange_artifact ON exchange(artifact_id);
+"""
+
+
 def _statements(script: str) -> list[str]:
     """Split a script, because executescript would commit the transaction half way."""
     result, current = [], ""
@@ -464,4 +476,5 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (13, _runs(_COSTS)), (14, _runs(_SETBACKS)), (15, _runs(_DIGESTS)),
     (16, _runs(_PAGES)), (17, _runs(_SCREEN)), (18, _runs(_ORDER)), (19, _runs(_LOOKS)),
     (20, _runs(_CORRECTIONS)), (21, _runs(_THEORIES)), (22, _runs(_INFORMANTS)),
-    (23, _second), (24, _runs(_DOUBTS)), (25, _runs(_DETAILS))]
+    (23, _second), (24, _runs(_DOUBTS)), (25, _runs(_DETAILS)),
+    (26, _runs(_EXCHANGES))]
