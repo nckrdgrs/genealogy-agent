@@ -2,9 +2,9 @@
 import { act, check, field, form, h, RELATIONS, values } from "./core.js";
 
 export const TYPES = ["birth", "baptism", "marriage", "death", "burial", "obituary", "census", "probate", "military",
-  "immigration", "bible", "letter", "newspaper", "family tree", "other"];
+  "immigration", "bible", "divorce", "letter", "newspaper", "family tree", "other"];
 const MORE = [["death_date", "Died"], ["death_place", "Died at"], ["residence", "Lived at"], ["occupation", "Occupation"]];
-const KINDS = ["baptism", "burial", "residence", "occupation", "immigration", "naturalization", "military", "probate",
+const KINDS = ["baptism", "burial", "residence", "occupation", "immigration", "naturalization", "military", "probate", "divorce",
   "marriage", "religion", "education", "health", "appearance", "property", "membership", "event", "reference", "other"];
 const PARTS = ["informant", "witness", "sponsor", "bondsman", "executor", "neighbor", "official"];
 

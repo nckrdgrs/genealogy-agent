@@ -10,7 +10,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 
-from . import never
+from . import stated
 from .dates import years
 from .db import Change, Database, insert, now
 from .names import fold, full, same_name, same_surname
@@ -44,13 +44,14 @@ class Known:
     births: list[tuple[int | None, int | None]] = field(default_factory=list)
     deaths: list[tuple[int | None, int | None]] = field(default_factory=list)
     death_place: str = ""
-    never: frozenset[str] = frozenset()  # what the user knows never happened, from never.KINDS
+    stated: frozenset[str] = frozenset()  # what the user knows of their life in general, from stated.KINDS
+    siblings: list[tuple[str, str]] = field(default_factory=list)  # only filled in once all of them are known
     seeking: bool = True  # whether a search is to find their parents, rather than more about them
 
     @property
     def ruled_out(self) -> set[str]:
-        """Kinds of record that cannot exist, because what they record never happened."""
-        return never.ruled_out(self.never)
+        """Kinds of record that cannot exist or are not needed, by what the user knows."""
+        return stated.ruled_out(self.stated)
 
     def by_surname(self) -> list[Known]:
         """This person once for each surname to search under. A woman's married names come before her maiden name."""
@@ -150,13 +151,15 @@ def known(db: Database, person_id: int) -> Known:
     death: tuple[int | None, int | None] = (None, None)
     exact = False
     places: list[str] = []
-    births, deaths, death_place, denied = [], [], "", set()
-    for f in db.all(
+    births, deaths, death_place = [], [], ""
+    facts = db.all(
         "SELECT * FROM fact WHERE person_id = ? AND set_aside = 0 "
-        "ORDER BY CASE status WHEN 'confirmed' THEN 0 WHEN 'imported' THEN 1 ELSE 2 END, id", person_id
-    ):
-        if f["type"] in never.KINDS:
-            denied.add(f["type"])
+        "ORDER BY CASE status WHEN 'confirmed' THEN 0 WHEN 'imported' THEN 1 ELSE 2 END, id", person_id)
+    told = frozenset(f["type"] for f in facts if f["type"] in stated.KINDS)
+    for f in facts:
+        if f["type"] in stated.KINDS or f["type"] == "baptism" and "baptized when older" in told:
+            if f["place"] and f["place"] not in places:
+                places.append(f["place"])
             continue
         span = years(f["date"])
         if f["type"] in BIRTH_TYPES and birth == (None, None):
@@ -175,15 +178,21 @@ def known(db: Database, person_id: int) -> Known:
     spouses = [(r["given"], r["surname"]) for r in db.all(
         "SELECT p.given, p.surname FROM couple c JOIN person p ON p.id = "
         "CASE WHEN c.a_id = ?1 THEN c.b_id ELSE c.a_id END WHERE c.a_id = ?1 OR c.b_id = ?1", person_id)]
-    if p["sex"] == "F" and "never married" not in denied:  # married women appear under a husband's surname
+    if p["sex"] == "F" and not stated.UNMARRIED & told:  # married women appear under a husband's surname
         names += [(p["given"], s) for _, s in spouses if s and (p["given"], s) not in names]
     children = [(r["given"], r["surname"]) for r in db.all(
         "SELECT p.given, p.surname FROM parent_link l JOIN person p ON p.id = l.child_id "
         "WHERE l.parent_id = ?", person_id)]
     result = Known(person_id, p["given"], p["surname"], p["sex"], names, birth, exact, death, places,
-                   spouses, children, never=frozenset(denied),
-                   married=married_names(db, p) if p["sex"] == "F" and "never married" not in denied else [],
+                   spouses, children, stated=told,
+                   married=married_names(db, p) if p["sex"] == "F" and not stated.UNMARRIED & told else [],
                    living=p["living"], births=births, deaths=deaths, death_place=death_place)
+    if stated.COMPLETE["siblings"] in told:
+        result.siblings = [(r["given"], r["surname"]) for r in db.all(
+            "SELECT DISTINCT p.given, p.surname FROM person p WHERE p.id != ?1 AND (p.id IN (SELECT o.child_id FROM "
+            "parent_link l JOIN parent_link o ON o.parent_id = l.parent_id WHERE l.child_id = ?1) OR p.id IN "
+            "(SELECT CASE a_id WHEN ?1 THEN b_id ELSE a_id END FROM kin WHERE type IN ('sibling_of', "
+            "'half_sibling_of') AND (a_id = ?1 OR b_id = ?1)))", person_id)]
     if not result.surname and result.married:
         # Maiden name unknown, so records have to be searched under the married name.
         result.surname = result.married[0]

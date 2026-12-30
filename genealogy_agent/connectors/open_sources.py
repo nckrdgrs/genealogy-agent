@@ -30,7 +30,7 @@ class Newspapers(Connector):
     kind = "newspaper"
     order = 40
     interval = 4.0
-    records = ("marriage", "death", "burial", "obituary")
+    records = ("marriage", "divorce", "death", "burial", "obituary")
     american = True
     LAST_YEAR = 1963
     years = (1756, LAST_YEAR)
@@ -341,6 +341,7 @@ class NationalArchives(Connector):
 
     def follow(self, person: Known, wanted: Wanted) -> list[Query]:
         words = {"military": "(pension OR military OR draft)", "immigration": "(naturalization OR passenger)",
+                 "naturalization": "(naturalization OR citizenship)",
                  "probate": "(probate OR estate)", "bible": "(pension AND bible)"}.get(wanted.record)
         return [Query(f"name|{fold(f)}|{wanted.record}", f"“{f}”, {wanted.record} files (to settle a question)",
                       {"q": f'"{f}" AND {words}', "names": [wanted.given, wanted.surname]})

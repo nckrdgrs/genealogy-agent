@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from . import stated
 from .dates import years
 from .db import Database
 from .matching import birth_years
@@ -24,7 +25,7 @@ class Sibling:
 
 def find(db: Database, person: Known) -> list[Sibling]:
     """Siblings already in the tree, then those a record lists beside this person under the same parent."""
-    if "no brothers or sisters" in person.never:
+    if "no brothers or sisters" in person.stated:
         return []
     found: list[Sibling] = []
     for r in db.all("SELECT o.child_id, min(l.parent_id) AS parent_id FROM parent_link l "
@@ -40,6 +41,8 @@ def find(db: Database, person: Known) -> list[Sibling]:
         if all(s.key != f"p{r['other']}" for s in found):
             found.append(Sibling(f"p{r['other']}", known(db, r["other"]), maybe_living(db, r["other"]),
                                  off_limits(db, r["other"]), "You recorded them as brother or sister."))
+    if stated.COMPLETE["siblings"] in person.stated:
+        return found  # anyone else a record lists is not one
     for r in db.all(
         "SELECT DISTINCT rp.*, r.record_date, r.record_place, a.title FROM evidence e "
         "JOIN proposal p ON p.id = e.proposal_id AND p.status IN ('pending', 'approved') "

@@ -303,7 +303,8 @@ class UkArchives(Connector):
 
     def follow(self, person: Known, wanted: Wanted) -> list[Query]:
         words = {"probate": "(will OR probate OR administration)", "military": "(service OR regiment OR pension)",
-                 "immigration": "(naturalisation OR passenger)"}.get(wanted.record)
+                 "immigration": "(naturalisation OR passenger)", "naturalization": "naturalisation",
+                 "divorce": "divorce"}.get(wanted.record)
         if not words or not wanted.low or not wanted.high or not {"england", "wales", "scotland", "ireland"} & set(
                 countries([wanted.place, *person.places])):
             return []

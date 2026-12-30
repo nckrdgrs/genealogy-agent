@@ -15,9 +15,10 @@ from .names import fold, same_name, split_full, words
 
 MOST_PEOPLE, MOST_RELATIONS, MOST_DETAILS = 2000, 5000, 5000
 RECORD_TYPES = ("birth", "baptism", "marriage", "death", "burial", "obituary", "census", "probate", "military",
-                "immigration", "bible", "letter", "newspaper", "family tree", "other")
+                "immigration", "bible", "divorce", "letter", "newspaper", "family tree", "other")
 # What else a record may say. The first line are kinds of fact that can be added to someone's page.
-FACTS = ("baptism", "burial", "residence", "occupation", "immigration", "naturalization", "military", "probate")
+FACTS = ("baptism", "burial", "residence", "occupation", "immigration", "naturalization", "military", "probate",
+         "divorce")
 DETAILS = (*FACTS, "marriage", "religion", "education", "health", "appearance", "property", "membership", "event",
            "reference", "other")
 ROLES = ("informant", "witness", "sponsor", "bondsman", "executor", "neighbor", "official")
@@ -100,6 +101,9 @@ says so.
     "marriage": """- Keep the two families apart: say which parents belong to the groom and which to the bride.
 - A bride who was married before may appear under her late husband's surname. Copy what is written.
 - Witnesses and the person who performed the marriage are not family unless the record says so.""",
+    "divorce": """- The husband and wife are the subjects. Give the date of the decree as the record date.
+- The wife may be named under her husband's surname. Copy what is written, and \
+any earlier surname given back to her.""",
     "death": """- The person who died is the subject. "Maiden name of mother" is the mother's surname.
 - Keep apart the dates of birth, death, burial and filing. The informant is not a parent unless the record says so.
 - "Unknown" or "don't know" for a parent means there is no name: leave that parent out.""",
@@ -144,6 +148,7 @@ _SIGNS = {
     "obituary": r"obituar\w+|survived by|funeral notice|death notice",
     "probate": r"probate|last will|estate of|letters? (?:of )?(?:administration|testamentary)|testat\w+"
                r"|wills?(?= (?:of|book))",
+    "divorce": r"divorces?|decree of dissolution",
     "marriage": r"marriages?|marriage (?:license|bond|return)|weddings?|groom|bridegroom|huwelijk|trouw\w*",
     "baptism": r"bapti[sz]\w+|christening|dopen|doop\w*|taufe\w*",
     "burial": r"burials?|cemeter\w+|grave\w*|headstone|tombstone|find a grave|interment",

@@ -16,7 +16,8 @@ from ..tree import Known
 from .base import Connector, Found, Lead, Query, SourceError
 from .pages import open_page, public
 
-VITAL = ("birth", "baptism", "marriage", "death", "burial", "census", "probate", "military", "immigration")
+VITAL = ("birth", "baptism", "marriage", "divorce", "death", "burial", "census", "probate", "military", "immigration",
+         "naturalization")
 
 
 def _span(person: Known, width: int = 3) -> tuple[int, int] | None:
@@ -82,7 +83,7 @@ class OwnPapers(Assisted):
     about = "Certificates, Bibles, letters, funeral cards and photos. The best starting proof there is."
     order = 10
     birth_name = True
-    records = ("birth", "marriage", "death", "obituary", "bible")
+    records = ("birth", "marriage", "divorce", "death", "obituary", "probate", "military", "naturalization", "bible")
 
     def applies(self, person: Known) -> str:
         born = person.birth_year or person.birth_guess
@@ -140,6 +141,7 @@ class FindAGrave(Assisted):
     website = "https://www.findagrave.com/memorial/search"
     order = 35
     records = ("burial",)
+    stones = True
 
     def link(self, person: Known) -> str:
         q: dict[str, object] = {"firstname": (person.given.split() or [""])[0], "lastname": person.surname}
@@ -179,7 +181,7 @@ class NewspapersCom(Paid):
     rules = "It is under Ancestry's terms, which bar AI, bots and scrapers and allow accounts to be suspended or closed"
     website = "https://www.newspapers.com/search/"
     order = 80
-    records = ("marriage", "death", "burial", "obituary")
+    records = ("marriage", "divorce", "death", "burial", "obituary")
     ai_allowed = False
 
     def link(self, person: Known) -> str:
@@ -282,7 +284,7 @@ class LibraryCanada(Abroad):
     places = ("canada",)
     why = "Its censuses list children with their parents."
     order = 25
-    records = ("census", "military", "immigration")
+    records = ("census", "military", "immigration", "naturalization")
 
 
 class Antenati(Abroad):
@@ -359,7 +361,7 @@ class OldFulton(Assisted):
     about = "Millions of free newspaper pages, mostly from New York, including years after 1963."
     website = "https://www.fultonhistory.com/Fulton.html"
     order = 41
-    records = ("marriage", "death", "burial", "obituary")
+    records = ("marriage", "divorce", "death", "burial", "obituary")
 
     def applies(self, person: Known) -> str:
         died = person.death_year

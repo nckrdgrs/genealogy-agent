@@ -41,11 +41,11 @@ from . import (
     extraction,
     gedcom,
     modeltest,
-    never,
     proposals,
     questions,
     relatives,
     reopen,
+    stated,
     strategy,
     track,
     tree,
@@ -76,7 +76,7 @@ from .settings import JOBS, ROLES, Secrets, SettingsFile, looks_local
 HERE = Path(str(files("genealogy_agent")))
 SESSION_DAYS = 30
 FACT_TYPES = ("birth", "baptism", "death", "burial", "residence", "occupation", "immigration", "naturalization",
-              "military", "probate", "education", "religion", "other")
+              "military", "divorce", "probate", "education", "religion", "other")
 # Public record hosts the "add by address" box may download from. Anything else must be uploaded.
 RECORD_HOSTS = ("archives.gov", "loc.gov", "archive.org", "jfklibrary.org", "wikimedia.org",
                 "nara-1940-census.s3.us-east-2.amazonaws.com", "nara-1950-census.s3.us-east-2.amazonaws.com")
@@ -171,7 +171,7 @@ class PersonEdit(BaseModel):
     birth_place: str | None = Field(None, max_length=200)
     death_date: str | None = Field(None, max_length=80)
     death_place: str | None = Field(None, max_length=200)
-    never: dict[str, bool] = {}  # what never happened, by type, and whether the user says so
+    stated: dict[str, bool] = {}  # what they know of the life in general, from stated.KINDS, and whether it holds
 
 
 class SkipIn(BaseModel):
@@ -841,20 +841,40 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                     result.append({"id": p["id"], "name": full(p["given"], p["surname"]), "life": life(p["id"])})
         return result[:10]
 
-    def known_instead(pid: int, x: never.Never, facts: list[dict[str, Any]]) -> str:
-        """What the tree has that would contradict something never having happened. Empty when it has nothing."""
-        if x.type == "never married":
-            found = [person_name(r[0]) for r in db.all("SELECT CASE WHEN a_id = ?1 THEN b_id ELSE a_id END FROM couple "
-                                                       "WHERE a_id = ?1 OR b_id = ?1", pid)]
-        elif x.type == "no children":
-            found = [person_name(r[0]) for r in db.all("SELECT child_id FROM parent_link WHERE parent_id = ?", pid)]
-        elif x.type == "no brothers or sisters":
-            found = [person_name(r["person_id"]) for r in relatives.relatives(db, pid)
-                     if r["type"] in ("sibling_of", "half_sibling_of", "shares_parent")]
-        else:
-            found = [", ".join(v for v in (f["date"], f["value"], f["place"]) if v) or f["type"]
-                     for f in facts if f["type"] in x.facts and not f["set_aside"]]
-        return "; ".join(found[:3]) + (f" and {len(found) - 3} more" if len(found) > 3 else "")
+    def life_told(pid: int, facts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """What can be said of someone's life in general: each subject with its choices, and what the tree has on it."""
+        used = [f for f in facts if not f["set_aside"]]
+        couples = db.all("SELECT CASE WHEN a_id = ?1 THEN b_id ELSE a_id END AS o, date, place FROM couple "
+                         "WHERE a_id = ?1 OR b_id = ?1", pid)
+        have = {
+            "marriage": [person_name(k["o"]) for k in couples],
+            "children": [person_name(r[0]) for r in db.all(
+                "SELECT child_id FROM parent_link WHERE parent_id = ?", pid)],
+            "siblings": [person_name(r["person_id"]) for r in relatives.relatives(db, pid)
+                         if r["type"] in ("sibling_of", "half_sibling_of", "shares_parent")]}
+
+        def told(kinds: set[str] | tuple[str, ...]) -> list[str]:
+            return [", ".join(v for v in (f["date"], f["value"], f["place"]) if v) or f["type"] for f in used
+                    if f["type"] in kinds]
+
+        def short(found: list[str]) -> str:
+            return "; ".join(found[:3]) + (f" and {len(found) - 3} more" if len(found) > 3 else "")
+
+        def against(c: stated.Choice, topic: str) -> str:
+            """What the tree has that this would contradict."""
+            found = told(c.denies)
+            if c.type == "partner, never married":
+                found += [person_name(k["o"]) for k in couples if k["date"] or k["place"]]
+            elif c.type in stated.NONE.get(topic, ()):
+                found += have[topic]
+            return short(found)
+
+        return [{"id": t.id, "label": t.label, "after_death": t.after_death,
+                 "have": short(have[t.id] if t.id in have else told({"immigration", "naturalization"} if
+                                                                    t.id == "immigration" else {t.id})),
+                 "held": next((f["type"] for f in used if stated.TOPIC.get(f["type"]) is t), ""),
+                 "choices": [{"type": c.type, "label": c.label, "text": c.text, "effect": c.effect,
+                              "against": against(c, t.id)} for c in t.choices]} for t in stated.TOPICS]
 
     @app.get("/api/person/{key}", dependencies=private)
     def person(key: str) -> dict[str, Any]:
@@ -883,9 +903,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                 "parents": links, "is_root": db.one("SELECT 1 FROM tree WHERE root_id = ?", pid) is not None,
                 "maybe_living": tree.maybe_living(db, pid),
                 "off_limits": tree.off_limits(db, pid),
-                "never": [{"type": x.type, "topic": x.topic, "label": x.label, "effect": x.effect,
-                           "held": any(f["type"] == x.type and not f["set_aside"] for f in facts),
-                           "have": known_instead(pid, x, facts)} for x in never.ALL],
+                "stated": life_told(pid, facts),
                 "conflicts": [{"title": x.title, "key": x.key if x.pick else "", "case": x.case}
                               for x in review.conflicts("all") if pid in x.people],
                 "relatives": [{**x, "name": person_name(x["person_id"]), "personId": public_id(x["person_id"]),
@@ -919,19 +937,22 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     def edit_person(pid: int, body: PersonEdit) -> dict[str, bool]:
         row("SELECT 1 FROM person WHERE id = ?", pid)
         changes = {k: v.strip() if isinstance(v, str) else int(v)
-                   for k, v in body.model_dump(exclude_none=True, exclude={"never"}).items()}
-        if set(body.never) - set(never.KINDS):
-            raise HTTPException(422, "Choose something from the list.")
+                   for k, v in body.model_dump(exclude_none=True, exclude={"stated"}).items()}
+        chosen = [stated.TOPIC[k].id for k, on in body.stated.items() if on and k in stated.TOPIC]
+        if set(body.stated) - set(stated.KINDS) or len(chosen) != len(set(chosen)):
+            raise HTTPException(422, "Choose one from the list.")
         held = {f["type"]: f["id"] for f in db.all(
-            "SELECT id, type FROM fact WHERE person_id = ? AND set_aside = 0", pid) if f["type"] in never.KINDS}
-        denied = {kind: on for kind, on in body.never.items() if on != (kind in held)}
+            "SELECT id, type FROM fact WHERE person_id = ? AND set_aside = 0", pid) if f["type"] in stated.KINDS}
+        # A choice takes the place of the one before it on the same subject.
+        say = {k: False for k in held if stated.TOPIC[k].id in chosen} | body.stated
+        said = {kind: on for kind, on in say.items() if on != (kind in held)}
         vital = {kind: {k: changes.pop(f"{kind}_{k}") for k in ("date", "place") if f"{kind}_{k}" in changes}
                  for kind in ("birth", "death")}
-        if changes or denied or any(vital.values()):
+        if changes or said or any(vital.values()):
             message = f"Edited {person_name(pid)}"
-            if denied and not changes and not any(vital.values()):
+            if said and not changes and not any(vital.values()):
                 message = f"{person_name(pid)}: " + "; ".join(
-                    f"{'entered' if on else 'took back'} “{never.spoken(kind)}”" for kind, on in denied.items())
+                    f"{'entered' if on else 'took back'} “{stated.spoken(kind)}”" for kind, on in said.items())
             if set(changes) == {"research_living"}:
                 message = (f"Allowed research on {person_name(pid)}, who is not known to have died"
                            if body.research_living else f"Stopped research on {person_name(pid)}, who may be living")
@@ -939,7 +960,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                 for kind, given in vital.items():
                     if given:
                         set_vital(c, pid, kind, given)
-                for kind, on in denied.items():
+                for kind, on in said.items():
                     if on:
                         c.insert("fact", person_id=pid, type=kind, status="confirmed", source="Entered by you")
                     else:
@@ -1003,7 +1024,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     def delete_fact(fid: int) -> dict[str, bool]:
         f = row("SELECT * FROM fact WHERE id = ?", fid)
         with db.change("you", "edit", f"Removed a fact from {person_name(f['person_id'])}: "
-                                      f"{never.spoken(f['type']).lower()}",
+                                      f"{stated.spoken(f['type']).lower()}",
                        person_id=f["person_id"]) as c:
             c.delete("fact", fid)
         recheck(f["person_id"])
@@ -1015,7 +1036,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         f = row("SELECT * FROM fact WHERE id = ?", fid)
         new = {k: v.strip() for k, v in body.model_dump(exclude_none=True, exclude={"set_aside"}).items()}
         if new:
-            if f["type"] in never.KINDS:
+            if f["type"] in stated.KINDS:
                 raise HTTPException(422, "There is nothing to change about this. Remove it if it is not so.")
             if not any({k: new.get(k, f[k]) for k in ("date", "place", "value")}.values()):
                 raise HTTPException(422, "Give a date, a place or a detail. To take the fact away, choose Remove.")
@@ -1027,7 +1048,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             recheck(f["person_id"])
             return {"ok": True}
         if body.set_aside is not None and bool(f["set_aside"]) != body.set_aside:
-            what = f"“{never.spoken(f['type'])}” of {person_name(f['person_id'])} " \
+            what = f"“{stated.spoken(f['type'])}” of {person_name(f['person_id'])} " \
                    f"from {f['source'] or 'an unnamed source'}"
             with db.change("you", "edit", f"{'Set aside' if body.set_aside else 'Went back to using'} {what}",
                            person_id=f["person_id"]) as c:
