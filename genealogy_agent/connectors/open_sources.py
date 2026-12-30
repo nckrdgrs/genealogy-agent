@@ -31,7 +31,9 @@ class Newspapers(Connector):
     order = 40
     interval = 4.0
     records = ("marriage", "death", "burial", "obituary")
+    american = True
     LAST_YEAR = 1963
+    years = (1756, LAST_YEAR)
 
     def plan(self, person: Known) -> list[Query]:
         forms = search_forms(person.given, person.surname)
@@ -42,7 +44,9 @@ class Newspapers(Connector):
         if person.death_year:
             spans.append(("death", person.death_year, person.death_year + 1))
         if birth:
-            spans.append(("marriage years", birth + 18, birth + 40))
+            wed = min(birth + 40, person.death_year or birth + 40)
+            if wed >= birth + 14:  # not of someone who died as a child
+                spans.append(("marriage years", min(birth + 18, wed), wed))
             spans.append(("lifetime", birth, person.death_year or birth + 90))
         where: list[str] = states(person.places)[:2] or [""]
         result = []
@@ -159,6 +163,7 @@ class WikiTree(Connector):
     limits = "Public profiles only"
     website = "https://www.wikitree.com/"
     kind = "clue"
+    shows_living = False
     order = 50
     interval = 3.0
     same_for_everyone = True
@@ -324,6 +329,7 @@ class NationalArchives(Connector):
     rules = "Its terms ask programs not to store its content, so only links are kept"
     unlocks = "The agent downloads the scans of the files it finds and reads them"
     website = "https://catalog.archives.gov/"
+    american = True
     order = 45
     interval = 5.0
     credentials = (Credential("api_key", "API key (free)",

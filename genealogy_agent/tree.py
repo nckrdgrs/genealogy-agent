@@ -38,6 +38,11 @@ class Known:
     # Possible parents from clues: given name, surname, year of death. Used to aim searches only.
     hints: list[tuple[str, str, int | None]] = field(default_factory=list)
     married: list[str] = field(default_factory=list)  # a woman's surnames by marriage, latest first
+    living: str = "unknown"  # what the user said: yes, no or unknown
+    # Every date of birth and death on file, also where they disagree, for ruling records out.
+    births: list[tuple[int | None, int | None]] = field(default_factory=list)
+    deaths: list[tuple[int | None, int | None]] = field(default_factory=list)
+    death_place: str = ""
 
     def by_surname(self) -> list[Known]:
         """This person once for each surname to search under. A woman's married names come before her maiden name."""
@@ -112,6 +117,7 @@ def known(db: Database, person_id: int) -> Known:
     death: tuple[int | None, int | None] = (None, None)
     exact = False
     places: list[str] = []
+    births, deaths, death_place = [], [], ""
     for f in db.all(
         "SELECT * FROM fact WHERE person_id = ? AND set_aside = 0 "
         "ORDER BY CASE status WHEN 'confirmed' THEN 0 WHEN 'imported' THEN 1 ELSE 2 END, id", person_id
@@ -121,6 +127,10 @@ def known(db: Database, person_id: int) -> Known:
             birth, exact = span, span[0] is not None and span[0] == span[1]
         if f["type"] in ("death", "burial") and death == (None, None):
             death = span
+        if span != (None, None) and f["type"] in (*BIRTH_TYPES, "death", "burial"):
+            (births if f["type"] in BIRTH_TYPES else deaths).append(span)
+        if f["type"] in ("death", "burial"):
+            death_place = death_place or f["place"]
         if f["place"] and f["place"] not in places:
             places.append(f["place"])
     names = [(p["given"], p["surname"])]
@@ -135,7 +145,8 @@ def known(db: Database, person_id: int) -> Known:
         "SELECT p.given, p.surname FROM parent_link l JOIN person p ON p.id = l.child_id "
         "WHERE l.parent_id = ?", person_id)]
     result = Known(person_id, p["given"], p["surname"], p["sex"], names, birth, exact, death, places,
-                   spouses, children, married=married_names(db, p) if p["sex"] == "F" else [])
+                   spouses, children, married=married_names(db, p) if p["sex"] == "F" else [],
+                   living=p["living"], births=births, deaths=deaths, death_place=death_place)
     if not result.surname and result.married:
         # Maiden name unknown, so records have to be searched under the married name.
         result.surname = result.married[0]

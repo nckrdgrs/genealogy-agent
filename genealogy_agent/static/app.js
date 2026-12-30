@@ -378,7 +378,13 @@ async function person(key) {
       }, { class: "danger" }))] }),
   p.maybe_living && h("section", { class: "sheet" }, h("h2", {}, "Research on someone who may be living"),
     h("p", {}, p.off_limits ? "This person is not known to have died, so the agent leaves them out of every search."
-      : "You allowed this. The agent searches for them in every source that is on, as it does for someone who has died."),
+      : p.living === "yes" ? "You allowed this. The agent searches for them in the sources that can hold a record of someone living. Graves, death records, obituaries and wills are left out."
+        : "You allowed this. The agent searches for them as it does for someone who has died, graves and death records included, because you have not said whether they are living."),
+    !p.off_limits && p.living === "unknown" && h("div", { class: "row gap" }, act("They are living", async () => {
+      await api("person/" + id, { method: "PATCH", json: { living: "yes" } });
+      toast("Saved. Graves and death records are left out from now on.");
+      draw();
+    })),
     h("p", { class: "soft small" }, "Their name, years and places go to those sources. What is found is kept from hosted models unless you change that in Settings, so it waits for a local model."),
     check("Research this person anyway", "research_living", !p.off_limits, async (e) => {
       const on = e.target.checked;

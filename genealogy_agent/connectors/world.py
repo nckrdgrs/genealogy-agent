@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import re
+from datetime import UTC, datetime
 from typing import Any
 
 from ..artifacts import passages
@@ -51,6 +52,14 @@ def _many(value: Any) -> list[Any]:
     return value if isinstance(value, list) else [] if value is None else [value]
 
 
+def _public(person: Known) -> bool:
+    """Whether any Dutch record of theirs is open: births after 100 years, marriages after 75 and deaths after 50."""
+    now, born = datetime.now(UTC).year, person.birth_year or person.birth_guess
+    if born is None or born <= now - 75 - 18:
+        return True
+    return person.living != "yes" and (person.death_year is None or person.death_year <= now - 50)
+
+
 class OpenArchives(Connector):
     id = "open-archives"
     name = "Open Archives"
@@ -78,7 +87,7 @@ class OpenArchives(Connector):
 
     def plan(self, person: Known) -> list[Query]:
         span = _lived(person)
-        if not (person.given and person.surname and span) or not {"netherlands", "belgium"} & set(
+        if not (person.given and person.surname and span and _public(person)) or not {"netherlands", "belgium"} & set(
                 countries(person.places)):
             return []
         name = f"{person.given.split()[0]} {person.surname}"
@@ -234,7 +243,9 @@ class Trove(Connector):
         if person.death_year:
             spans.append((person.death_year, person.death_year + 1, "death"))
         if born := person.birth_year or person.birth_guess:
-            spans.append((born + 18, born + 40, "marriage years"))
+            wed = min(born + 40, person.death_year or born + 40)
+            if wed >= born + 14:  # not of someone who died as a child
+                spans.append((min(born + 18, wed), wed, "marriage years"))
         return [self._query(form, low, high, [], note) for low, high, note in spans
                 for form in search_forms(person.given, person.surname)[:2]]
 

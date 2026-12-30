@@ -150,6 +150,9 @@ class Connector:
     # woman is searched for under her married name first.
     birth_name: bool = False
     records: tuple[str, ...] = ()  # kinds of record it is known to hold, from court.RECORDS
+    years: tuple[int, int] = (0, 9999)  # the first and last year its records are from
+    american: bool = False  # True when it is only about the United States
+    shows_living: bool = True  # False when it hides everyone who is living
     # Set where finding nothing means something, because the source should list everyone: how far that can be trusted.
     complete: str = ""
     ai_allowed: bool = True  # False keeps this source's records away from every model

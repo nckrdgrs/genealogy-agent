@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from . import fitting
 from .conflicts import facts_differ
 from .copies import same
 from .court import CAP, ORDER, PLAIN, RECORDS, VERDICTS, Wanted, read_leads, same_record
@@ -445,6 +446,7 @@ def prompt(db: Database, q: Question) -> str:
     facts = [f"- {', '.join(x for x in (f['type'], f['date'], f['place']) if x)}" for f in db.all(
         "SELECT type, date, place FROM fact WHERE person_id = ? AND set_aside = 0 AND status != 'provisional' "
         "ORDER BY id LIMIT 12", q.person_id)]
+    facts += ["- still living"] if person.living == "yes" else []
     facts += [f"- spouse, {full(*n)}" for n in person.spouses[:3]] + [
         f"- child, {full(*n)}" for n in person.children[:8]]
     answers = []
@@ -524,7 +526,7 @@ def _looking(q: Question, person: Known) -> list[Wanted]:
         given, surname = filed_under(person, None, "person", record)
         if given and surname:
             found.append(Wanted(record, "person", given, surname, low, high, place, why))
-    return found
+    return [w for w in found if fitting.span(w.record, person, w.low, w.high, w.place)]
 
 
 def wanted(asked: Iterable[Question]) -> list[Wanted]:

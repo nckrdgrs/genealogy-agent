@@ -11,7 +11,7 @@ import json
 from dataclasses import replace
 from typing import Any
 
-from . import circle, coverage
+from . import circle, coverage, fitting
 from .court import RECORDS, Wanted, read_leads
 from .db import Database, now
 from .names import fold, full, same_name
@@ -77,7 +77,10 @@ A theory is only a guide for the search. It is never evidence.
 parent claimed above. "given" and "surname" are the name to search under. They must be the same name, another spelling \
 of it or a short form of it, never a different name. "from" and "to" are the years to look in and "place" is the \
 state, all worked out from the above. Leave them out if the above does not say. Leave "searches" empty if nothing \
-sensible is left to try.""".replace("RECORD_KINDS", ", ".join(RECORDS))
+sensible is left to try.
+
+Suggest only records that can exist. Someone living has no death record, grave, obituary or will, nobody married or \
+served as a small child, and no census after 1950 is open to the public.""".replace("RECORD_KINDS", ", ".join(RECORDS))
 
 
 def _details(db: Database, person_id: int) -> tuple[list[str], bool]:
@@ -103,7 +106,8 @@ def _claims(db: Database, person_id: int) -> list[Any]:
 
 def basis(db: Database, person: Known) -> str:
     """A fingerprint of what is known. A case is reviewed again only once this changes."""
-    known = [person.names, person.birth, person.death, person.places, person.spouses, person.children]
+    alive = ["living"] if person.living == "yes" else []
+    known = [person.names, person.birth, person.death, person.places, person.spouses, person.children, *alive]
     evidence = [r[0] for r in db.all("SELECT e.id FROM evidence e JOIN proposal p ON p.id = e.proposal_id WHERE "
                                      "p.child_id = ? AND p.status != 'withdrawn' ORDER BY e.id", person.id)]
     more = _details(db, person.id)[0]  # left out when there are none, as in cases reviewed before there were details
@@ -173,7 +177,7 @@ def parse(db: Database, person: Known, answer: dict[str, Any]) -> dict[str, Any]
             usual = filed_under(person, claim, lead["who"], lead["record"])
             name = asked[0] or usual[0], asked[1] or usual[1]
             entry = lead | {"given": name[0], "surname": name[1]}
-            if all(name) and entry not in found:
+            if all(name) and entry not in found and fitting.named(db, person, [entry], {lead["who"]: name}):
                 found.append(entry)
     theories = answer.get("theories")
     kept = [{k: str(x.get(k) or "").strip()[:300] for k in ("theory", "for", "against", "next")} | {

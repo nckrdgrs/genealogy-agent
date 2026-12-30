@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .db import Database
-from .tree import Slot, known, off_limits, parents
+from .tree import Slot, known, maybe_living, off_limits, parents
 
 DIED, BIRTH, MAIDEN = "died", "birth", "maiden"
 
@@ -40,6 +40,9 @@ def _of(db: Database, slot: Slot) -> Iterable[Asking]:
         return
     if row["living"] == "yes":
         return
+    if maybe_living(db, pid):
+        yield Asking(pid, DIED, f"Has {name} died?", "You allowed research on them. Until this is known, that includes "
+                     "graves, obituaries and death records, which nobody living has.", 3.5 + near)
     missing = [what for what, known_ in (("when", person.birth != (None, None)), ("where", bool(person.places)))
                if not known_]
     if missing:

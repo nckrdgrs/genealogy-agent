@@ -27,6 +27,7 @@ from . import (
     coverage,
     digest,
     extraction,
+    fitting,
     households,
     leads,
     look,
@@ -807,6 +808,7 @@ class Agent:
         for f in self.db.all("SELECT type, date, place FROM fact WHERE person_id = ? AND set_aside = 0 "
                              "AND status != 'provisional' LIMIT 12", person.id):
             facts.append(f"{f['type'].capitalize()}: {', '.join(x for x in (f['date'], f['place']) if x)}")
+        facts += ["Still living"] if person.living == "yes" else []
         facts += [f"Spouse: {full(*n)}" for n in person.spouses[:3]]
         facts += [f"Child: {full(*n)}" for n in person.children[:8]]
         return facts
@@ -1110,6 +1112,7 @@ class Agent:
 
     def _research_one(self) -> bool:
         s = self.settings.get()
+        fitting.tidy(self.db, self.registry)
         waiting, justified = self._lines()
         for person_id, approved in justified.items():
             self._state(person_id, "settled" if approved else "review",
@@ -1343,11 +1346,11 @@ class Agent:
         # Every source under a woman's married name, then every source under her maiden name.
         for n in range(len(person.by_surname())):
             for c in sources:
-                yield from fresh(c, [q for p in _named(c, person)[n:n + 1] for q in c.plan(p)])
+                yield from fresh(c, [q for p in _named(c, person)[n:n + 1] for q in _plan(c, p)])
         for other in spellings.learned(self.db, person):
             for c in sources:
                 yield from fresh(c, [replace(q, description=f"{q.description}, as a record of the family spells it")
-                                     for q in c.plan(other)[:SPELLING_SEARCHES]])
+                                     for q in _plan(c, other)[:SPELLING_SEARCHES]])
         for sibling in siblings.find(self.db, person)[:MOST_SIBLINGS]:
             for c in [] if sibling.off_limits else sources:
                 yield from fresh(c, self._sibling_queries(c, person, sibling), sibling)
@@ -1358,7 +1361,7 @@ class Agent:
         for other in strategy.spellings(person, suggested):
             for c in sources:
                 yield from fresh(c, [replace(q, description=f"{q.description}, a spelling suggested on looking back")
-                                     for q in c.plan(other)[:SPELLING_SEARCHES]])
+                                     for q in _plan(c, other)[:SPELLING_SEARCHES]])
         yield from answers()
         yield from pages()
         yield from follow(doubtful)
@@ -1396,7 +1399,7 @@ class Agent:
         # Leave out what the person's own searches cover, such as one for books about a shared surname.
         mine = {q.key for p in _named(connector, person) for q in connector.plan(p)}
         fresh = [q for p in _named(connector, sibling.known)
-                 for q in [q for q in connector.plan(p) if q.key not in mine][:SIBLING_SEARCHES]]
+                 for q in [q for q in _plan(connector, p) if q.key not in mine][:SIBLING_SEARCHES]]
         return [replace(q, key=f"sibling|{sibling.key}|{q.key}",
                            description=f"{q.description}, sibling of {person.name}") for q in fresh]
 
@@ -1569,9 +1572,14 @@ class Agent:
         born = person.birth_year or person.birth_guess
         old = born is not None and born <= self.clock().year - LIVING_SPAN + 15  # a parent is 15 years older or more
         links = parents(self.db, person.id)
-        cleared = [w for w in wanted if w.who == "person" or old
+        cleared = [w for w in fitting.only(self.db, person, wanted) if w.who == "person" or old
                    or (w.who in links and not off_limits(self.db, links[w.who]["parent_id"]))]
         return coverage.possible(cleared, person.places)
+
+    def _holds(self, connector: Connector, person: Known, w: Wanted) -> bool:
+        """Whether a source can have this record, by place, by year and by whether its subject is living."""
+        return connector.covers(_subject(person, w)) and (w.who == "associate" or fitting.fits(
+            connector, fitting.subject(self.db, person, w), (w.record,), w.low, w.high, w.place))
 
     def _ask_for(self, person: Known, wanted: list[Wanted], asked: dict[tuple[str, str], str], why: str,
                  for_judge: bool) -> Ask | None:
@@ -1581,7 +1589,7 @@ class Agent:
             if any(status != "nothing" for status in tried.values()):
                 continue  # already found, or still being looked for in one source
             connector = next((c for c in self.payoff.order(self.registry.ready("assisted"), person, w.record)
-                              if w.record in c.records and c.id not in tried and c.covers(_subject(person, w))), None)
+                              if w.record in c.records and c.id not in tried and self._holds(c, person, w)), None)
             if connector:
                 span = "" if not w.low else str(w.low) if w.low == w.high else f"{w.low}–{w.high}"
                 return Ask(connector, _subject(person, w), w.title, w.why or why, w.key, span, for_judge)
@@ -1610,7 +1618,7 @@ class Agent:
             if connector.overridden and self.db.one("SELECT 1 FROM search WHERE person_id = ? AND source = ? "
                                                     "AND results > 0", person.id, connector.id):
                 continue  # the agent opened this one itself
-            why = connector.applies(subject)
+            why = fitting.fits(connector, subject) and connector.applies(subject)
             if why:
                 searched = f", searched as {subject.name}" if key else ""
                 return Ask(connector, subject, f"Parents of {person.name}{searched}", why, key)
@@ -1619,11 +1627,13 @@ class Agent:
             if sibling.off_limits or any(status != "nothing" for (_, k), status in asked.items() if k == key):
                 continue
             connector = next((c for c in self.registry.ready("assisted") if c.id != "own-papers"
-                              and "death" in c.records and (c.id, key) not in asked and c.covers(sibling.known)), None)
+                              and "death" in c.records and (c.id, key) not in asked and c.covers(sibling.known)
+                              and fitting.fits(c, sibling.known, fitting.OF_SIBLINGS)), None)
             if connector:
+                what = "marriage record" if sibling.known.living == "yes" else "death or marriage record"
                 return Ask(connector, _named(connector, sibling.known)[0],
                            f"Parents of {sibling.known.name}, sibling of {person.name}",
-                           f"{sibling.because} A death or marriage record of a sibling often names the same parents.",
+                           f"{sibling.because} A {what} of a sibling often names the same parents.",
                            key)
         if living:
             return None
@@ -1642,7 +1652,7 @@ class Agent:
                 continue
             subject = _subject(person, w)
             connector = next((c for c in self.registry.ready("assisted") if w.record in c.records
-                              and c.id not in {*tried, *general} and c.covers(subject)), None)
+                              and c.id not in {*tried, *general} and self._holds(c, person, w)), None)
             if connector:
                 span = "" if not w.low else str(w.low) if w.low == w.high else f"{w.low}–{w.high}"
                 return Ask(connector, subject, w.title, w.why, w.key, span)
@@ -1688,6 +1698,11 @@ class Agent:
 def _because(query: Query, why: str) -> Query:
     """A search with its true reason, since ``follow`` speaks of the judge."""
     return replace(query, description=query.description.replace("to settle a question", why))
+
+
+def _plan(connector: Connector, person: Known) -> list[Query]:
+    """The searches of one source, or none when it can hold nothing on this person."""
+    return connector.plan(person) if fitting.fits(connector, person) else []
 
 
 def _named(connector: Connector, person: Known) -> list[Known]:
