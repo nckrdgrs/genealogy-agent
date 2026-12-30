@@ -43,7 +43,7 @@ Questions open by themselves for the starting person and every direct ancestor y
 
 | Question | Answered when the tree has |
 |---|---|
-| Who were their parents? | Both parents, well supported and approved |
+| Who were their parents? | Both parents, whether you entered, imported or approved them |
 | When and where were they born? | A birth with an exact year and a place |
 | When and where did they die? | The same for the death. Not asked about anyone who may be living |
 | Where did they live? | At least one residence |
@@ -54,6 +54,9 @@ Questions open by themselves for the starting person and every direct ancestor y
 - **How answers are found.** The agent checks every record it has read for what it says about the person, and searches for the kinds of record that would answer the question. Those searches come after the ones for the parents.
 - **A model decides on each answer** and may name the records to look for next. This takes one request per question, and another when a new record speaks to it. Secondhand sources alone are never put to it.
 - **You approve or reject.** Only approved answers enter the tree. A rejected one does not come back from the same record. Both can be undone under History.
+- **What you put in is taken as known.** If you enter a person's parents, the agent does not search for them, ask about them or prepare searches to prove them, and it removes any that were waiting. With one parent entered, it looks only for the other. The same goes for a birth, death, home, brother, sister or marriage you enter. To have it look for proof of parents you entered as well, turn that on under Settings, Research.
+- **It still looks for the rest.** A person whose parents are known is searched for only while another question about them is open, and whatever else the records say, such as a brother of their father, is put to you.
+- **A record that says something else** than you entered, such as other parents or another birth date, is put to you as a conflict. Nothing changes until you choose.
 - **An answered question stops the searching,** but a new home, brother, sister or marriage found in a later record is still put to you.
 - **Close a question** when there is nothing to find, such as an only child. You can reopen it.
 
@@ -267,7 +270,7 @@ To add a source, see [docs/CONNECTORS.md](docs/CONNECTORS.md).
 ## What it will and will not do
 
 - It looks only for what can exist. Nobody living is looked for on Find a Grave or in death records, obituaries or wills. Records must be from years the person lived in, someone who died as a child has no marriage to find, and no census after 1950 is open. A source is used only if it covers their years and, for some sources, their country.
-- Prepared searches that no longer fit are removed when you change what is known, such as marking someone as living. History says which and why. They come back if they fit again.
+- Prepared searches that no longer fit are removed when you change what is known, such as marking someone as living or adding their parents. History says which and why. They come back if they fit again.
 - Each link is marked possible, probable or well supported, with the record, what it says and the agent's answer.
 - A suggested ancestor appears in the tree, marked as suggested, once the agent has given its answer. The agent looks one generation past it and then waits for you.
 - Clues never place anyone in the tree unless you approve them.
@@ -367,6 +370,7 @@ cp .env.example .env
 | `WITHHOLD_LIVING` | Keep people who may be living from hosted models | true |
 | `TZ`, `WORK_FROM`, `WORK_TO` | Time zone and working hours | UTC, 0, 24 |
 | `GENERATIONS` | Generations of ancestors to find | 4 |
+| `CHECK_KNOWN` | Look for proof of parents you entered, imported or approved as well | false |
 | `RECHECK_DAYS` | Days before an old search is repeated. One that keeps finding nothing new waits twice as long each time, up to a year | 30 |
 | `OPEN_REQUESTS` | Most prepared searches waiting for you | 5 |
 | `SOURCES_ON`, `SOURCES_OFF` | Source ids, separated by commas | see `.env.example` |

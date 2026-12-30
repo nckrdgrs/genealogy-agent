@@ -56,7 +56,7 @@ export function branches(g, chosen) {
 
 // Missing parents get a place while the line is within the generations being researched.
 const asks = (g, n) => generation(n) < g.data.generations;
-const lookOf = (links) => links.some((l) => l.status === "provisional") ? "claim" : links.every((l) => l.status === "confirmed" && l.strength === "proven") ? "justified" : "";
+const lookOf = (links) => links.some((l) => l.status === "provisional") ? "claim" : links.every((l) => l.settled) ? "justified" : "";
 
 // Boxes are placed by the middle of their top edge. The person looked up from is always at 0, 0.
 const box = (key, level) => ({ boxes: [{ key, x: 0, level }], left: new Map([[level, -W / 2]]), right: new Map([[level, W / 2]]) });

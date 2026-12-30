@@ -1,6 +1,6 @@
 // The panel beside the tree: who is selected, and adding or changing people without leaving it.
 import { maiden, shown } from "./tree-graph.js";
-import { act, api, chooser, field, form, h, KIN, meta, personFields, plural, RELATIONS, strength, toast, values } from "./core.js";
+import { act, api, chooser, field, form, h, KIN, meta, personFields, plural, RELATIONS, standing, toast, values } from "./core.js";
 
 const cap = (s) => s && s[0].toUpperCase() + s.slice(1);
 const head = (title, close) => h("div", { class: "row between nowrap" }, h("h2", {}, title), h("button", { type: "button", class: "link", onclick: close }, "Close"));
@@ -14,7 +14,7 @@ export async function profile(ctx) {
   const family = [...p.parents.map((k) => [cap(k.role), k.parent_id, k.name]), ...p.spouses.map((s) => ["Partner", s.id, s.name]),
     ...p.children.map((c) => ["Child", c.id, c.name]), ...p.relatives.map((r) => [KIN[r.type], r.person_id, r.name])];
   return [head(shown(person), ctx.close), h("p", { class: "soft" }, meta([maiden(person), p.life || "Dates unknown", ctx.about])),
-    link && h("p", {}, link.status === "provisional" ? h("span", { class: "tag warn" }, "Suggested, waiting for you") : strength(link.strength) || h("span", { class: "tag" }, "Not proven yet")),
+    link && h("p", {}, standing(link)),
     h("div", { class: "stack-row" }, h("a", { class: "button main", href: `#/person/${p.personId}` }, "Profile"),
       h("button", { type: "button", onclick: () => ctx.to("add") }, "Add relative"), h("button", { type: "button", onclick: () => ctx.to("edit", p) }, "Edit"),
       h("a", { class: "button", href: `#/case/${claim ? claim.b : p.id}` }, claim ? "Review the suggestion" : "Questions"),

@@ -25,7 +25,7 @@ export function fan(g, chosen, choose, add) {
     const d = n === 1 ? `M${point(outer, 0)} A${outer} ${outer} 0 0 1 ${point(outer, Math.PI)} Z`
       : `M${point(inner, from)} L${point(outer, from)} A${outer} ${outer} 0 0 1 ${point(outer, to)} L${point(inner, to)} A${inner} ${inner} 0 0 0 ${point(inner, from)} Z`;
     const child = n > 1 && g.people.get(g.slot(Math.floor(n / 2)).id);
-    const look = !person ? "missing" : n === 1 ? "root" : link.status === "provisional" ? "claim" : link.status === "confirmed" && link.strength === "proven" ? "justified" : "";
+    const look = !person ? "missing" : n === 1 ? "root" : link.status === "provisional" ? "claim" : link.settled ? "justified" : "";
     const wedge = el("g", { class: `wedge ${look} ${chosen === n ? "chosen" : ""}` }, el("path", { d }));
     if (person || child) {
       const does = person ? () => choose(n) : () => add(child.id, n % 2 ? "mother" : "father");

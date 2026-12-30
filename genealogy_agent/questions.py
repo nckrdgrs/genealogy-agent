@@ -22,7 +22,7 @@ from .dates import years
 from .db import Database, now
 from .matching import compare
 from .names import full, same_name
-from .proposals import DecisionError, filed_under, record_facts
+from .proposals import DecisionError, filed_under, moot, record_facts
 from .relatives import relatives
 from .tree import LIVING_SPAN, Known, known, maybe_living, members, slots
 
@@ -327,8 +327,12 @@ def _strength(kind: str, found: list[Finding], judged: bool) -> str:
     return "proven" if direct or pair else "probable"
 
 
-def _title(kind: str, name: str, living: bool) -> str:
-    return {"birth": f"When and where was {name} born?", "death": f"When and where did {name} die?",
+def _title(kind: str, name: str, living: bool, held: Iterable[Any] = ()) -> str:
+    """The question, without the half of it the tree already answers."""
+    held = list(held)
+    when, where = any(_sureness(f["date"]) == 2 for f in held), any(f["place"] for f in held)
+    ask = "When and where" if when == where else "Where" if when else "When"
+    return {"birth": f"{ask} was {name} born?", "death": f"{ask} did {name} die?",
             "residence": f"Where {'has' if living else 'did'} {name} {'lived' if living else 'live'}?",
             "siblings": f"{'Does' if living else 'Did'} {name} have brothers or sisters?",
             "marriage": f"Who did {name} marry?"}[kind]
@@ -351,10 +355,20 @@ def _news(kind: str, f: Any, held: list[Any]) -> bool:
         f.place and not any(x["place"] for x in held))
 
 
+def _disputes(kind: str, f: Finding, held: list[Any]) -> bool:
+    """Whether a record that is surely about them plainly says something else than the tree."""
+    return kind != "residence" and bool(held) and f.sure and f.stated and not f.hearsay and all(
+        facts_differ(vars(f), x) for x in held)
+
+
 def of(db: Database, person_id: int) -> list[Question]:
     """Every question about one person, with what is known and what records suggest."""
     person, name, living = known(db, person_id), _name(db, person_id), maybe_living(db, person_id)
     facts = db.all("SELECT * FROM fact WHERE person_id = ? ORDER BY id", person_id)
+    # A claim about parents who are already in the tree is not waiting for you, so what it adds is asked about here.
+    idle = {p["id"] for p in db.all("SELECT * FROM proposal WHERE child_id = ? AND status = 'pending'", person_id)
+            if moot(db, p)}
+    facts = [f for f in facts if f["status"] != "provisional" or f["proposal_id"] not in idle]
     used = {(f["type"], f["record_person_id"]) for f in facts}  # including what was set aside or is only claimed
     turned_down = {(r["kind"], r["record_person_id"]) for r in db.all(
         "SELECT kind, record_person_id FROM refusal WHERE person_id = ?", person_id)}
@@ -371,15 +385,16 @@ def of(db: Database, person_id: int) -> list[Question]:
             told = [_said(kind, f["date"], f["place"]) for f in held]
             claimed = [_said(kind, f["date"], f["place"]) for f in facts if f["type"] == kind
                        and f["status"] == "provisional" and not f["set_aside"]]
-            found = [] if answered and kind != "residence" else [
-                f for f in _dates(kind, seen) if (kind, f.record_person_id) not in used and _news(kind, f, held)]
+            found = [f for f in _dates(kind, seen) if (kind, f.record_person_id) not in used and (
+                _disputes(kind, f, held) or (_news(kind, f, held) and (kind == "residence" or not answered)))]
             differs = [] if kind == "residence" else held
         else:
+            held = []
             theirs = _relatives(db, kind, person_id)
             told, claimed, answered = [_name(db, x) for x in theirs], [], bool(theirs)
             names = [n for x in theirs for n in known(db, x).names]
             found = [f for f in _people(db, kind, person, seen) if not any(same_name(f.name, n) for n in names)]
-        q = Question(person_id, kind, _title(kind, name, living), list(dict.fromkeys(told)),
+        q = Question(person_id, kind, _title(kind, name, living, held), list(dict.fromkeys(told)),
                      list(dict.fromkeys(claimed)), answered, [], closed=closed.get(kind))
         q.answers = _grouped(kind, [f for f in found if (kind, f.record_person_id) not in turned_down])
         for a in q.answers:
@@ -515,10 +530,12 @@ def _usual(kind: str, person: Known) -> list[tuple[str, int | None, int | None, 
 
 
 def _looking(q: Question, person: Known) -> list[Wanted]:
+    if q.answered:
+        return []  # what the tree already says is not looked for, though records may still add to it or dispute it
     if q.ruling:
         asked = [(x["record"], x["from"], x["to"], x["place"], x["why"]) for x in q.ruling["leads"]]
-    elif (q.answers and not q.barred) or (q.answered and not q.answers):
-        return []  # the judge is heard first, and an answered question needs nothing more
+    elif q.answers and not q.barred:
+        return []  # the judge is heard first
     else:
         asked = [(record, low, high, "", why) for record, low, high, why in _usual(q.kind, person)]
     found = []

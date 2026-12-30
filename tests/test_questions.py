@@ -48,7 +48,7 @@ def test_every_ancestor_has_a_case_for_each_unanswered_question(world: World) ->
     asked = world.agent.questions()
     assert {q.kind: q.status for q in asked[child]} == {
         "birth": "answered", "death": "open", "residence": "open", "siblings": "open", "marriage": "open"}
-    assert ask(world, child, "death").title == "When and where did Thomas Hawthorne die?"
+    assert ask(world, child, "death").title == "Where did Thomas Hawthorne die?"
     assert ask(world, child, "death").known == ["Died 1910"]  # the place is still missing
     assert all(w.record in RECORDS for found in asked.values() for q in found for w in q.looking)
     assert father in asked
@@ -96,7 +96,7 @@ def test_the_judge_is_asked_once_and_again_only_for_new_records(world: World) ->
     nathaniel(world)
 
     def asked() -> int:
-        return sum("When and where did" in prompt for _, prompt, _ in world.model.prompts)
+        return sum("The question: Where did" in prompt for _, prompt, _ in world.model.prompts)
 
     world.record(*death_notice())
     world.run()

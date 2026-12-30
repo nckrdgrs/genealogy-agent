@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from . import tree
+from . import proposals, tree
 from .db import Database, now
 from .names import full
 
@@ -21,7 +21,7 @@ def _week(clock: datetime, timezone: str) -> tuple[datetime, datetime]:
     return end - timedelta(days=7), end
 
 
-def make(db: Database, clock: datetime, timezone: str) -> bool:
+def make(db: Database, clock: datetime, timezone: str, check: bool = False) -> bool:
     """Write the summary of last week, once. A week in which nothing happened gets none."""
     start, end = _week(clock, timezone)
     week = f"{start:%Y-%m-%d}"
@@ -33,12 +33,12 @@ def make(db: Database, clock: datetime, timezone: str) -> bool:
     if done:
         with db.tx() as conn:
             conn.execute("INSERT OR REPLACE INTO digest VALUES (?,?,?)",
-                         (week, json.dumps(_facts(db, span, done), ensure_ascii=False), now()))
+                         (week, json.dumps(_facts(db, span, done, check), ensure_ascii=False), now()))
     db.set("digest_week", week)
     return bool(done)
 
 
-def _facts(db: Database, span: tuple[str, ...], done: dict[str, int]) -> dict[str, Any]:
+def _facts(db: Database, span: tuple[str, ...], done: dict[str, int], check: bool) -> dict[str, Any]:
     here = tree.members(db, tree.root_id(db))
     claims = db.all(
         "SELECT p.*, c.given, c.surname FROM proposal p JOIN person c ON c.id = p.child_id WHERE p.status IN "
@@ -53,7 +53,7 @@ def _facts(db: Database, span: tuple[str, ...], done: dict[str, int]) -> dict[st
         "WHERE r.state = 'unresolved' ORDER BY r.worked_at DESC") if r["person_id"] in here]
     spent = db.one("SELECT count(*) AS n, coalesce(sum(cost), 0) AS cost FROM usage WHERE at >= ? AND at < ?", *span)
     waiting = {
-        "claims": sum(r["child_id"] in here for r in db.all("SELECT child_id FROM proposal WHERE status = 'pending'")),
+        "claims": len(proposals.undecided(db, here, check)),
         "searches": sum(r["person_id"] in here for r in db.all(
             "SELECT person_id FROM request WHERE status = 'open'"))}
     return {"proven": proven[:MOST], "proven_count": len(proven), "stuck": stuck[:MOST], "stuck_count": len(stuck),

@@ -167,6 +167,10 @@ export const VERDICTS = { justified: ["Well supported", "good"], insufficient: [
 export const mark = (pair) => pair && h("span", { class: `tag ${pair[1]}` }, pair[0]);
 
 const STRENGTH = { proven: ["Well supported", "good"], probable: ["Probable", "warn"], possible: ["Possible", ""] };
+// Where a parent in the tree comes from, and whether anything is still looked for.
+const ORIGIN = { you: "Entered by you", file: "From your file", approved: "Approved by you" };
+export const standing = (link) => link.status === "provisional" ? h("span", { class: "tag warn" }, "Suggested, waiting for you")
+  : [h("span", { class: `tag ${link.settled ? "good" : ""}` }, ORIGIN[link.origin]), " ", link.strength === "proven" ? strength("proven") : !link.settled && h("span", { class: "tag" }, "Looking for proof")];
 export const strength = (word) => STRENGTH[word] && h("span", { class: `tag ${STRENGTH[word][1]}` }, STRENGTH[word][0]);
 
 // What one person is to another: "Ann <words> Bob".

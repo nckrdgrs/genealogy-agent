@@ -71,12 +71,13 @@ class WebSearch(Connector):
         married = next((full(*s) for s in person.spouses if all(s)), "")
         if not (born or person.death_year or place or married):
             return []  # a bare name finds only strangers
-        texts = [f"{name} {born or ''} {place} genealogy parents"]
+        texts = [f"{name} {born or ''} {place} genealogy{' parents' if person.seeking else ''}"]
         if person.death_year:
             texts.append(f"{short} obituary {person.death_year} {place}")
         if married:
             texts.append(f'{short} "{married}" family history')
-        texts.append(f"{short} {born or ''} {place} son OR daughter of")
+        if person.seeking:
+            texts.append(f"{short} {born or ''} {place} son OR daughter of")
         result: dict[str, Query] = {}
         for text in texts:
             text = " ".join(text.split())

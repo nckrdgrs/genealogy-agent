@@ -190,7 +190,7 @@ export async function settings(view = "models", id = "") {
       h("button", { type: "submit" }, "Save"))),
     research: () => h("section", {}, h("h2", {}, "Research"), form({ class: "stack" }, async (el) => {
       const v = values(el);
-      await save({ timezone: v.timezone, ...Object.fromEntries(["work_from", "work_to", "generations", "recheck_days", "open_requests"].map((k) => [k, Number(v[k])])) });
+      await save({ timezone: v.timezone, check_known: v.check_known ?? s.check_known, ...Object.fromEntries(["work_from", "work_to", "generations", "recheck_days", "open_requests"].map((k) => [k, Number(v[k])])) });
       redraw();
     }, h("div", { class: "fields" },
       setting("Work from", "work_from", { value: s.work_from, options: [...Array(24).keys()].map((n) => [n, `${String(n).padStart(2, "0")}:00`]) }),
@@ -199,6 +199,8 @@ export async function settings(view = "models", id = "") {
       setting("Generations to find", "generations", { value: s.generations, options: [1, 2, 3, 4, 5, 6].map((n) => [n, `${n} (${2 ** (n + 1) - 2} ancestors)`]) }),
       setting("Repeat old searches after, in days", "recheck_days", { type: "number", min: 1, max: 365, value: s.recheck_days }),
       setting("Most prepared searches open at once", "open_requests", { type: "number", min: 1, max: 50, value: s.open_requests })),
+    fixed.check_known ? h("p", { class: "soft" }, `Proof of parents already in the tree is ${s.check_known ? "" : "not "}looked for. Set by ${fixed.check_known} in .env.`)
+      : [check("Also look for proof of parents already in the tree", "check_known", s.check_known), h("p", { class: "soft" }, "Off, the agent takes the parents you entered, imported or approved as known and looks only for what is missing.")],
     h("button", { type: "submit" }, "Save"))),
     web: () => webSearch(s, web, setting, save),
     app: () => [h("section", { class: "block" }, h("h2", {}, "Appearance"), field("Theme", "theme", { value: document.documentElement.dataset.theme, options: [["dark", "Dark"], ["light", "Light"]], onchange: (e) => {

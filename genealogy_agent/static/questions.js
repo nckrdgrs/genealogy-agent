@@ -28,10 +28,10 @@ export async function question(id, kind) {
     h("div", { class: "review" }, h("div", { class: "stack-wide" },
       h("section", {}, h("h2", {}, "In your tree"), q.known.length ? h("ul", { class: "cards" }, q.known.map((x) => h("li", {}, x))) : h("p", { class: "nothing" }, "Nothing yet."),
         q.claimed.length ? h("p", { class: "note gap" }, `Approving the suggested parents would add: ${q.claimed.join("; ")}. `, h("a", { href: `#/case/${id}` }, "Decide it there")) : null),
-      h("section", {}, h("h2", {}, "In the records"), q.answers.length ? q.answers.map((a) => answer(p, q, a, decide)) : h("p", { class: "nothing" }, "No record answers this yet.")),
+      h("section", {}, h("h2", {}, "In the records"), q.answers.length ? q.answers.map((a) => answer(p, q, a, decide)) : h("p", { class: "nothing" }, q.status === "answered" ? "No record says anything else." : "No record answers this yet.")),
       q.looking.length > 0 && !q.closed ? h("section", {}, h("h2", {}, "Records to look for"), h("ul", {}, q.looking.map((x) => h("li", {}, [x.title, x.years].filter(Boolean).join(", "), `. ${x.why}`))),
         h("p", { class: "soft small" }, p.off_limits ? "Nothing is searched for while they may be living. Records you add are still examined." : ["The agent searches the sources that hold these. Those only you can open are prepared under ", h("a", { href: "#/leads" }, "To look up"), "."])) : null),
-    h("aside", { class: "panel" }, h("section", {}, h("h3", {}, "The agent’s answer"), q.answers.length ? ruling(q) : h("p", { class: "soft" }, q.closed ? "The question is closed." : "None yet. It goes on looking."), h("a", { href: `#/log/${id}` }, "See how the agent got this")),
+    h("aside", { class: "panel" }, h("section", {}, h("h3", {}, "The agent’s answer"), q.answers.length ? ruling(q) : h("p", { class: "soft" }, q.closed ? "The question is closed." : q.status === "answered" ? "Your tree already has this, so the agent is not looking for it." : "None yet. It goes on looking."), h("a", { href: `#/log/${id}` }, "See how the agent got this")),
       q.closed ? null : h("section", {}, h("details", {}, h("summary", {}, "Close this question"), form({ class: "stack gap" }, (el) => decide({ action: "close", ...values(el) }, "Closed. You can reopen it here."),
         h("p", { class: "soft" }, "The agent stops looking for an answer. Use this when there is nothing to find, such as an only child."), field("Note, if you want one", "note", { maxLength: 1000 }), h("button", { type: "submit" }, "Close the question"))))))];
 }
@@ -73,11 +73,12 @@ const follow = (p) => act(p.chosen ? "Stop researching them" : "Research them", 
 });
 
 // The questions as they stand, for a person's own page.
-export async function questionsOf(id) {
+export async function questionsOf(id, parents = []) {
+  const settled = ["father", "mother"].every((role) => parents.some((k) => k.role === role && k.settled));
   const p = await api("questions/" + id);
   return h("section", {}, h("div", { class: "row between" }, h("h2", {}, "Questions"), p.chosen || !p.working ? follow(p) : null),
     p.working ? null : h("p", { class: "soft" }, "By itself the agent researches the starting person and direct ancestors you have confirmed. For anyone else in the active tree, you can ask it to."),
-    h("ul", { class: "list boxed" }, caseLine(`#/case/${id}`, `Who were the parents of ${p.name}?`),
+    h("ul", { class: "list boxed" }, caseLine(`#/case/${id}`, `Who were the parents of ${p.name}?`, parents.filter((k) => k.status !== "provisional").map((k) => k.name).join("; "), settled && mark(STATUS.answered)),
       p.questions.map((q) => questionLine(id, { ...q, ruling: "", answers: q.answers.map((a) => a.text) }))));
 }
 

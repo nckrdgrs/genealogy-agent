@@ -39,7 +39,6 @@ from . import (
     deductions,
     digest,
     extraction,
-    fitting,
     gedcom,
     modeltest,
     proposals,
@@ -498,14 +497,15 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     def pedigree(generations: int) -> list[dict[str, Any]]:
         """Every place in the starting person's ancestry, for the chart on the home page."""
         known = {p["id"]: p for p in db.all("SELECT id, uid, given, surname FROM person")}
+        found = tree.slots(db, generations, check=s.settings.get().check_known)
         return [{"number": x.number, "state": x.state, "claimed": x.person_id is not None and x.unconfirmed > 0,
                  "name": full(p["given"], p["surname"]) if (p := known.get(x.person_id)) else "",
-                 "personId": p["uid"] if p else "", "child_id": x.child_id} for x in tree.slots(db, generations)]
+                 "personId": p["uid"] if p else "", "child_id": x.child_id} for x in found]
 
     @app.get("/api/home", dependencies=private)
     def home() -> dict[str, Any]:
         config = s.settings.get()
-        found = [x for x in tree.slots(db, config.generations) if x.number > 1]
+        found = [x for x in tree.slots(db, config.generations, check=config.check_known) if x.number > 1]
         week = (datetime.now(UTC) - timedelta(days=7)).isoformat(timespec="seconds")
         counts = {r["kind"]: r["n"] for r in db.all(
             "SELECT kind, count(*) AS n FROM event WHERE at > ? GROUP BY kind", week)}
@@ -535,13 +535,12 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             "activity": {**s.agent.activity, "person": person_name(s.agent.activity["person_id"])},
             "paused": db.get("paused", False), "blockers": list(s.agent.blockers.values()), "warnings": warnings,
             "alarms": s.agent.alarms(), "digest": next(iter(digest.recent(db, 1)), None),
-            "slots": {k: sum(x.state == k for x in found) for k in ("proven", "unproven", "missing")},
+            "slots": {k: sum(x.state == k for x in found) for k in ("settled", "open", "missing")},
             "total": len(found), "chart": pedigree(config.generations),
             "waiting": {
-                "claims": sum(r["child_id"] in here for r in db.all(
-                    "SELECT child_id FROM proposal WHERE status = 'pending'")),
-                "doubts": sum(x in here and not db.one(  # with a claim open, the case is counted above already
-                    "SELECT 1 FROM proposal WHERE child_id = ? AND status = 'pending'", x) for x in reopen.waiting(db)),
+                "claims": len(claims := proposals.undecided(db, here, config.check_known)),
+                # With a claim open, the case is counted above already.
+                "doubts": len({x for x in reopen.waiting(db) if x in here} - {p["child_id"] for p in claims}),
                 "answers": sum(q.status == "decide" for asked in s.agent.questions().values() for q in asked),
                 "readings": db.value("SELECT count(*) FROM reading r JOIN artifact d ON d.id = r.artifact_id "
                                      "WHERE r.checked = 0 AND d.kind = 'record'"),
@@ -633,16 +632,17 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     def recheck(person_id: int) -> None:
         with db.tx() as conn:
             conn.execute("DELETE FROM comparison WHERE person_id = ?", (person_id,))
-        fitting.tidy(db, s.registry)  # at once, also while the agent is paused
+        s.agent.tidy()  # at once, also while the agent is paused
         s.agent.wake()
 
     @app.get("/api/trees", dependencies=private)
     def trees() -> list[dict[str, Any]]:
         result = []
         for t in db.all("SELECT * FROM tree ORDER BY active DESC, name"):
-            found = tree.slots(db, s.settings.get().generations, t["root_id"])[1:] if t["root_id"] else []
+            config = s.settings.get()
+            found = tree.slots(db, config.generations, t["root_id"], config.check_known)[1:] if t["root_id"] else []
             result.append({**dict(t), "root": person_name(t["root_id"]), "people": len(tree.members(db, t["root_id"])),
-                           "slots": {k: sum(x.state == k for x in found) for k in ("proven", "unproven", "missing")}})
+                           "slots": {k: sum(x.state == k for x in found) for k in ("settled", "open", "missing")}})
         return result
 
     @app.post("/api/trees", dependencies=private)
@@ -738,7 +738,10 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             row("SELECT 1 FROM person WHERE id = ?", base)
         everyone = tree.members(db, base)
         states = {r["person_id"]: r["state"] for r in db.all("SELECT person_id, state FROM research")}
-        links = db.all("SELECT parent_id AS a, child_id AS b, role, status, strength FROM parent_link")
+        check = s.settings.get().check_known
+        links = [{"a": k["parent_id"], "b": k["child_id"], "role": k["role"], "status": k["status"],
+                  "strength": k["strength"], "settled": tree.is_settled(k, check), "origin": tree.origin(db, k)}
+                 for k in db.all("SELECT * FROM parent_link")]
         beyond = {r["b"] for r in links if r["b"] in everyone and r["a"] not in everyone}
 
         def ties(rows: list[Any]) -> list[dict[str, Any]]:
@@ -817,7 +820,9 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         facts = [dict(f) for f in db.all(
             "SELECT f.*, r.artifact_id, rp.quote FROM fact f LEFT JOIN record_person rp ON rp.id = f.record_person_id "
             "LEFT JOIN reading r ON r.id = rp.reading_id WHERE f.person_id = ? ORDER BY f.id", pid)]
-        links = [{**dict(k), "name": person_name(k["parent_id"]), "personId": public_id(k["parent_id"])}
+        check = s.settings.get().check_known
+        links = [{**dict(k), "settled": tree.is_settled(k, check), "origin": tree.origin(db, k),
+                  "name": person_name(k["parent_id"]), "personId": public_id(k["parent_id"])}
                  for k in db.all("SELECT * FROM parent_link WHERE child_id = ? ORDER BY role", pid)]
         research = db.one("SELECT * FROM research WHERE person_id = ?", pid)
         return {**dict(p), "personId": p["uid"], "name": full(p["given"], p["surname"]), "life": life(pid),
@@ -842,7 +847,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                             for r in db.all("SELECT date, place, CASE WHEN a_id = ?1 THEN b_id ELSE a_id END AS o "
                                             "FROM couple WHERE a_id = ?1 OR b_id = ?1", pid)],
                 "research": dict(research) if research else None,
-                "claims": db.value("SELECT count(*) FROM proposal WHERE child_id = ? AND status != 'withdrawn'", pid)}
+                "claims": len(proposals.open_claims(db, pid, check))}
 
     @app.delete("/api/person/{pid}", dependencies=private)
     def delete_person(pid: int) -> dict[str, bool]:
@@ -971,7 +976,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     @app.get("/api/cases", dependencies=private)
     def cases(trees: Literal["active", "all"] = "active") -> list[dict[str, Any]]:
         """One case for each person whose parents are, or were, in question."""
-        here, doubted = tree_people(trees), set(reopen.waiting(db))
+        here, doubted, check = tree_people(trees), set(reopen.waiting(db)), s.settings.get().check_known
         result = []
         for p in db.all("SELECT p.*, r.state, r.reason, r.worked_at FROM person p LEFT JOIN research r "
                         "ON r.person_id = p.id WHERE r.person_id NOT NULL OR EXISTS "
@@ -979,14 +984,14 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             if here is not None and p["id"] not in here:
                 continue
             claims = db.all("SELECT * FROM proposal WHERE child_id = ? AND status != 'withdrawn' ORDER BY id", p["id"])
-            shown = next((c for c in claims if c["status"] == "approved"), None) or next(
-                (c for c in claims if c["status"] == "pending"), None)
+            still = [c for c in claims if c["status"] == "pending" and not proposals.moot(db, c, check)]
+            shown = next((c for c in claims if c["status"] == "approved"), None) or next(iter(still), None)
             ruling = db.one("SELECT verdict FROM ruling WHERE proposal_id = ? ORDER BY id DESC LIMIT 1",
                             shown["id"]) if shown else None
             result.append({
                 "person_id": p["id"], "name": full(p["given"], p["surname"]), "life": life(p["id"]),
                 "state": p["state"] or "", "reason": p["reason"] or "", "worked_at": p["worked_at"] or "",
-                "pending": sum(c["status"] == "pending" for c in claims), "claims": len(claims),
+                "pending": len(still), "settled": not tree.sought(db, p["id"], check), "claims": len(claims),
                 "claim": proposals.named(shown) if shown else "", "strength": shown["strength"] if shown else "",
                 "decided": bool(shown and shown["status"] == "approved"), "doubted": p["id"] in doubted,
                 "ruling": ruling["verdict"] if ruling else "",
@@ -1003,6 +1008,9 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
 
         return {
             "person_id": pid, "personId": p["uid"], "name": full(p["given"], p["surname"]), "life": life(pid),
+            "sought": tree.sought(db, pid, s.settings.get().check_known), "parents": [
+                {"role": k["role"], "name": person_name(k["parent_id"]), "personId": public_id(k["parent_id"]),
+                 "status": k["status"], "origin": tree.origin(db, k)} for k in tree.parents(db, pid).values()],
             "research": dict(research) if research else None, "maybe_living": tree.maybe_living(db, pid),
                 "off_limits": tree.off_limits(db, pid),
             "searches": every("SELECT source, description, results, searched_at FROM search WHERE person_id = ? "
@@ -1015,8 +1023,9 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             "examined": every("SELECT a.id, a.title, c.outcome, c.detail FROM comparison c JOIN reading r "
                               "ON r.id = c.reading_id JOIN artifact a ON a.id = r.artifact_id WHERE c.person_id = ? "
                               "AND c.outcome != 'silent' ORDER BY a.id DESC LIMIT 200"),
-            "claims": [{**proposals.details(db, x["id"]), "doubt": reopen.standing(db, x["id"])} for x in db.all(
-                "SELECT id FROM proposal WHERE child_id = ? AND status != 'withdrawn' "
+            "claims": [{**proposals.details(db, x["id"]), "doubt": reopen.standing(db, x["id"]),
+                        "moot": proposals.moot(db, x, s.settings.get().check_known)} for x in db.all(
+                "SELECT * FROM proposal WHERE child_id = ? AND status != 'withdrawn' "
                 "ORDER BY status = 'denied', status = 'pending', id", pid)]}
 
     @app.get("/api/proposal/{pid}", dependencies=private)
@@ -1026,6 +1035,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     @app.post("/api/proposal/{pid}/approve", dependencies=private)
     def approve(pid: int, body: Approval) -> dict[str, bool]:
         proposals.approve(db, pid, body.corrections, replace=body.replace)
+        s.agent.tidy()
         s.agent.wake()
         return {"ok": True}
 
@@ -1066,11 +1076,12 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     @app.get("/api/appeals", dependencies=private)
     def appeals(trees: Literal["active", "all"] = "active") -> dict[str, int]:
         """How many older rulings could be appealed together, and how many appeals are waiting."""
-        return {"older": len(proposals.older(db, tree_people(trees))), "waiting": len(on_appeal(trees))}
+        check = s.settings.get().check_known
+        return {"older": len(proposals.older(db, tree_people(trees), check)), "waiting": len(on_appeal(trees))}
 
     @app.post("/api/appeals", dependencies=private)
     def appeal_older(trees: Literal["active", "all"] = "active") -> dict[str, int]:
-        filed = proposals.appeal_older(db, tree_people(trees))
+        filed = proposals.appeal_older(db, tree_people(trees), s.settings.get().check_known)
         s.agent.wake()
         return {"filed": filed}
 
@@ -2024,7 +2035,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     @app.get("/api/ask", dependencies=private)
     def ask() -> dict[str, Any]:
         """The question for the family that would help the research most."""
-        return {"question": asking.shown(asking.choose(db, s.agent.targets()))}
+        return {"question": asking.shown(asking.choose(db, s.agent.targets(), s.settings.get().check_known))}
 
     @app.post("/api/ask/skip", dependencies=private)
     def skip_question(body: SkipIn) -> dict[str, Any]:

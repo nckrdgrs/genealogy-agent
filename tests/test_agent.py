@@ -28,9 +28,9 @@ def test_a_certificate_adds_both_parents_as_provisional(world: World) -> None:
     assert p["strength"] == "proven" and p["placed"]
     assert names(world) == {"Thomas Hawthorne", "Nathaniel Hawthorne", "Hannah Pell"}
     assert {k["status"] for k in parents(world.db, child).values()} == {"provisional"}
-    assert [s.state for s in slots(world.db, 1)] == ["proven", "unproven", "unproven"]
+    assert [s.state for s in slots(world.db, 1)] == ["settled", "open", "open"]
     proposals.approve(world.db, p["id"])
-    assert [s.state for s in slots(world.db, 1)] == ["proven", "proven", "proven"]
+    assert [s.state for s in slots(world.db, 1)] == ["settled", "settled", "settled"]
 
 
 def test_the_model_is_never_told_the_parents_already_in_the_tree(world: World) -> None:

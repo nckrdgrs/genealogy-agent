@@ -43,6 +43,7 @@ class Known:
     births: list[tuple[int | None, int | None]] = field(default_factory=list)
     deaths: list[tuple[int | None, int | None]] = field(default_factory=list)
     death_place: str = ""
+    seeking: bool = True  # whether a search is to find their parents, rather than more about them
 
     def by_surname(self) -> list[Known]:
         """This person once for each surname to search under. A woman's married names come before her maiden name."""
@@ -107,6 +108,31 @@ def members(db: Database, root: int | None) -> set[int]:
 
 def parents(db: Database, person_id: int) -> dict[str, Any]:
     return {r["role"]: r for r in db.all("SELECT * FROM parent_link WHERE child_id = ?", person_id)}
+
+
+def is_settled(link: Any, check: bool = False) -> bool:
+    """Whether a parent is known, so that nothing is searched for or asked to find or prove them.
+
+    What the user entered, imported or approved is known. Only a parent the agent suggested is still open. With
+    ``check``, from the setting of that name, records must also have proven the parent.
+    """
+    if link is None or link["status"] == "provisional":
+        return False
+    return not check or (link["status"] == "confirmed" and link["strength"] == "proven")
+
+
+def sought(db: Database, person_id: int, check: bool = False) -> list[str]:
+    """The parents still to be found or proven. Empty once both are settled."""
+    links = parents(db, person_id)
+    return [role for role in ("father", "mother") if not is_settled(links.get(role), check)]
+
+
+def origin(db: Database, link: Any) -> str:
+    """Where a parent in the tree comes from: the agent, a file, or the user, by approval or by hand."""
+    if link["status"] != "confirmed":
+        return "file" if link["status"] == "imported" else "agent"
+    return "approved" if link["proposal_id"] and db.one(
+        "SELECT 1 FROM proposal WHERE id = ? AND status = 'approved'", link["proposal_id"]) else "you"
 
 
 def known(db: Database, person_id: int) -> Known:
@@ -216,7 +242,7 @@ def off_limits(db: Database, person_id: int) -> bool:
 class Slot:
     number: int  # 1 is the starting person, 2n the father of n, 2n+1 the mother
     person_id: int | None
-    state: str  # proven, unproven, missing
+    state: str  # settled, open, missing
     unconfirmed: int  # links between here and the starting person nobody has approved
     link_id: int | None = None
     child_id: int | None = None
@@ -226,12 +252,12 @@ class Slot:
         return self.number.bit_length() - 1
 
 
-def slots(db: Database, generations: int, root: int | None = None) -> list[Slot]:
+def slots(db: Database, generations: int, root: int | None = None, check: bool = False) -> list[Slot]:
     """A person and every ancestor place above them. Starts from the active tree unless told otherwise."""
     root = root or root_id(db)
     if root is None:
         return []
-    result = {1: Slot(1, root, "proven", 0)}
+    result = {1: Slot(1, root, "settled", 0)}
     for number in range(2, 2 ** (generations + 1)):
         child = result[number // 2]
         role = "mother" if number % 2 else "father"
@@ -239,10 +265,9 @@ def slots(db: Database, generations: int, root: int | None = None) -> list[Slot]
         if link is None:
             result[number] = Slot(number, None, "missing", child.unconfirmed, None, child.person_id)
             continue
-        proven = link["status"] == "confirmed" and link["strength"] == "proven"
         # A link resting on nothing better than a clue counts as unconfirmed even when placed.
         waiting = child.unconfirmed + (link["status"] == "provisional")
-        result[number] = Slot(number, link["parent_id"], "proven" if proven else "unproven",
+        result[number] = Slot(number, link["parent_id"], "settled" if is_settled(link, check) else "open",
                               waiting, link["id"], child.person_id)
     return [result[n] for n in sorted(result)]
 
