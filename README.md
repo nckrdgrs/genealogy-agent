@@ -33,7 +33,7 @@ Open <http://localhost:8080>, choose a password, then:
 | **Agent** | Activity, History, Results and Sources |
 | **Settings** | Models, research, privacy, spending and the rest |
 
-The agent then works by itself. **Agent, Activity** shows each job as it happens, with the ones still waiting above the finished ones. Select a job to see its steps. For each request to a model, the page shows **what was sent to the model** beside **the model's answer**, laid out for reading or as the exact text. The answer page of a question links to the job behind it. The app keeps this for the latest 1,000 requests, in your `data` folder. It never keeps API keys, and it says how many pictures went along without storing them again. Deleting a record also deletes what was sent about it.
+The agent then works by itself. **Agent, Activity** shows each job as it happens, with the ones still waiting above the finished ones. Click a heading in the list to fold that group away. Select a job to see its steps, and click a step to open it. For each request to a model, the page shows **what was sent to the model** beside **the model's answer**, laid out for reading or as the exact text. The answer page of a question links to the job behind it. The app keeps this for the latest 1,000 requests, in your `data` folder. It never keeps API keys, and it says how many pictures went along without storing them again. Deleting a record also deletes what was sent about it.
 
 A model that already knows the Kennedys can give right answers without reading anything. Use the sample to learn the app, and the two tests or your own records to judge a model.
 

@@ -358,8 +358,12 @@ main:has(.tree-stage) { padding: 0; min-height: 0; }
 .now .note { margin-top: .7rem; }
 .work { display: grid; grid-template-columns: 330px minmax(0, 1fr); gap: 1.6rem; align-items: start; }
 .jobs { position: sticky; top: calc(var(--bar) + 4rem); max-height: calc(100vh - var(--bar) - 5rem); overflow-y: auto; background: var(--card); border: 1px solid var(--rule); border-radius: 8px; }
-.jobs-head { margin: 0; padding: .6rem 1rem; background: var(--head); font-size: .92rem; border-block: 1px solid var(--rule); }
+.jobs-head { margin: 0; background: var(--head); font-size: .92rem; border-block: 1px solid var(--rule); }
 .jobs-list > :first-child:is(.jobs-head), .jobs-list > :first-child > .jobs-head { border-top: 0; }
+.jobs-head > button { width: 100%; justify-content: flex-start; gap: .5rem; padding: .6rem 1rem; border: 0; border-radius: 0; background: none; color: inherit; font: inherit; text-align: left; }
+.jobs-head > button:hover { background: color-mix(in srgb, var(--accent) 9%, var(--head)); }
+.jobs-head > button::before { content: "▾"; color: var(--soft); }
+.jobs-head > button[aria-expanded=false]::before { content: "▸"; }
 .jobs-none { margin: 0; padding: .8rem 1rem; }
 .jobs-more { padding: .6rem 1rem !important; }
 .jobs > button { width: calc(100% - 2rem); margin: .8rem 1rem; justify-content: center; }
