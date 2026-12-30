@@ -10,6 +10,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 
+from . import never
 from .dates import years
 from .db import Change, Database, insert, now
 from .names import fold, full, same_name, same_surname
@@ -43,7 +44,13 @@ class Known:
     births: list[tuple[int | None, int | None]] = field(default_factory=list)
     deaths: list[tuple[int | None, int | None]] = field(default_factory=list)
     death_place: str = ""
+    never: frozenset[str] = frozenset()  # what the user knows never happened, from never.KINDS
     seeking: bool = True  # whether a search is to find their parents, rather than more about them
+
+    @property
+    def ruled_out(self) -> set[str]:
+        """Kinds of record that cannot exist, because what they record never happened."""
+        return never.ruled_out(self.never)
 
     def by_surname(self) -> list[Known]:
         """This person once for each surname to search under. A woman's married names come before her maiden name."""
@@ -143,11 +150,14 @@ def known(db: Database, person_id: int) -> Known:
     death: tuple[int | None, int | None] = (None, None)
     exact = False
     places: list[str] = []
-    births, deaths, death_place = [], [], ""
+    births, deaths, death_place, denied = [], [], "", set()
     for f in db.all(
         "SELECT * FROM fact WHERE person_id = ? AND set_aside = 0 "
         "ORDER BY CASE status WHEN 'confirmed' THEN 0 WHEN 'imported' THEN 1 ELSE 2 END, id", person_id
     ):
+        if f["type"] in never.KINDS:
+            denied.add(f["type"])
+            continue
         span = years(f["date"])
         if f["type"] in BIRTH_TYPES and birth == (None, None):
             birth, exact = span, span[0] is not None and span[0] == span[1]
@@ -165,13 +175,14 @@ def known(db: Database, person_id: int) -> Known:
     spouses = [(r["given"], r["surname"]) for r in db.all(
         "SELECT p.given, p.surname FROM couple c JOIN person p ON p.id = "
         "CASE WHEN c.a_id = ?1 THEN c.b_id ELSE c.a_id END WHERE c.a_id = ?1 OR c.b_id = ?1", person_id)]
-    if p["sex"] == "F":  # married women appear under a husband's surname
+    if p["sex"] == "F" and "never married" not in denied:  # married women appear under a husband's surname
         names += [(p["given"], s) for _, s in spouses if s and (p["given"], s) not in names]
     children = [(r["given"], r["surname"]) for r in db.all(
         "SELECT p.given, p.surname FROM parent_link l JOIN person p ON p.id = l.child_id "
         "WHERE l.parent_id = ?", person_id)]
     result = Known(person_id, p["given"], p["surname"], p["sex"], names, birth, exact, death, places,
-                   spouses, children, married=married_names(db, p) if p["sex"] == "F" else [],
+                   spouses, children, never=frozenset(denied),
+                   married=married_names(db, p) if p["sex"] == "F" and "never married" not in denied else [],
                    living=p["living"], births=births, deaths=deaths, death_place=death_place)
     if not result.surname and result.married:
         # Maiden name unknown, so records have to be searched under the married name.

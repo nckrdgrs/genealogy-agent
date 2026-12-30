@@ -256,6 +256,9 @@ def test_birth_and_death_are_edited_from_the_tree(app: TestClient) -> None:
     page = ok(app.get(f"/api/person/{robert}"))
     assert [f["type"] for f in page["facts"]] == ["death"] and page["living"] == "no"
     walter = add(app, did, people(app, did)["Walter"])["person_id"]
-    refused = edit(walter, death_date="1999", given="Wally")
-    assert refused.status_code == 422 and "profile" in refused.json()["detail"]
+    # A date from a record gives way to the user's own, and stays on the profile, set aside.
+    ok(edit(walter, death_date="1999"))
+    deaths = [f for f in ok(app.get(f"/api/person/{walter}"))["facts"] if f["type"] == "death"]
+    assert ("1999", 0) in [(f["date"], f["set_aside"]) for f in deaths]
+    assert all(f["set_aside"] for f in deaths if f["date"] != "1999") and len(deaths) > 1
     assert ok(app.get(f"/api/person/{walter}"))["given"] == "Walter"

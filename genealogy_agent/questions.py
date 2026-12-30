@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from . import fitting
+from . import fitting, never
 from .conflicts import facts_differ
 from .copies import same
 from .court import CAP, ORDER, PLAIN, RECORDS, VERDICTS, Wanted, read_leads, same_record
@@ -183,7 +183,7 @@ def follow(db: Database, person_id: int, on: bool) -> None:
 def _outline(person: Known) -> str:
     """Everything a comparison depends on."""
     told = [person.names, person.sex, person.birth, person.birth_guess, person.death, person.places, person.spouses,
-            person.children]
+            person.children, *sorted(person.never)]
     return hashlib.sha256(json.dumps(told).encode()).hexdigest()[:16]
 
 
@@ -327,8 +327,10 @@ def _strength(kind: str, found: list[Finding], judged: bool) -> str:
     return "proven" if direct or pair else "probable"
 
 
-def _title(kind: str, name: str, living: bool, held: Iterable[Any] = ()) -> str:
-    """The question, without the half of it the tree already answers."""
+def _title(kind: str, name: str, living: bool, held: Iterable[Any] = (), none: bool = False) -> str:
+    """The question, without the half of it the tree already answers. ``none`` when the answer is that there is none."""
+    if none and kind == "marriage":
+        return f"{'Has' if living else 'Did'} {name} ever {'married' if living else 'marry'}?"
     held = list(held)
     when, where = any(_sureness(f["date"]) == 2 for f in held), any(f["place"] for f in held)
     ask = "When and where" if when == where else "Where" if when else "When"
@@ -380,6 +382,7 @@ def of(db: Database, person_id: int) -> list[Question]:
         if kind == "death" and living:
             continue
         differs: list[Any] = []
+        none = ""
         if kind in FACTS:
             held, answered = _known_facts(kind, facts)
             told = [_said(kind, f["date"], f["place"]) for f in held]
@@ -392,15 +395,20 @@ def of(db: Database, person_id: int) -> list[Question]:
             held = []
             theirs = _relatives(db, kind, person_id)
             told, claimed, answered = [_name(db, x) for x in theirs], [], bool(theirs)
+            none = next((x.label for x in never.ALL if x.question == kind and x.type in person.never), "")
+            if none:
+                told, answered = [none, *told], True
             names = [n for x in theirs for n in known(db, x).names]
-            found = [f for f in _people(db, kind, person, seen) if not any(same_name(f.name, n) for n in names)]
-        q = Question(person_id, kind, _title(kind, name, living, held), list(dict.fromkeys(told)),
+            found = [f for f in _people(db, kind, person, seen) if not any(same_name(f.name, n) for n in names)
+                     # What you know is disputed only by a record that is surely about them and says so outright.
+                     and (not none or (f.sure and f.stated and not f.hearsay))]
+        q = Question(person_id, kind, _title(kind, name, living, held, bool(none)), list(dict.fromkeys(told)),
                      list(dict.fromkeys(claimed)), answered, [], closed=closed.get(kind))
         q.answers = _grouped(kind, [f for f in found if (kind, f.record_person_id) not in turned_down])
         for a in q.answers:
             a.strength = _strength(kind, a.findings, False)
             a.differs = [_said(kind, x["date"], x["place"]) for x in differs if any(
-                facts_differ(vars(f), x) for f in a.findings)]
+                facts_differ(vars(f), x) for f in a.findings)] + ([none] if none else [])
         _apply(q, rulings.get(kind))
         if not q.closed:
             q.looking = _looking(q, person)
@@ -455,14 +463,21 @@ def private(db: Database, q: Question) -> bool:
     return born is None or born > datetime.now(UTC).year - LIVING_SPAN - 25
 
 
+def told_facts(db: Database, person_id: int, most: int = 20) -> list[str]:
+    """What the tree says of someone, as a model is told it. What you typed in comes first, in case there is much."""
+    return [f"{never.spoken(f['type'])}{': ' if said else ''}{said}" for f in db.all(
+        "SELECT * FROM fact WHERE person_id = ? AND set_aside = 0 AND status != 'provisional' ORDER BY "
+        "record_person_id IS NOT NULL, id LIMIT ?", person_id, most)
+        if (said := ", ".join(x for x in (f["value"], f["date"], f["place"]) if x)) or f["type"] in never.KINDS]
+
+
 def prompt(db: Database, q: Question) -> str:
     name = _name(db, q.person_id)
     person = known(db, q.person_id)
-    facts = [f"- {', '.join(x for x in (f['type'], f['date'], f['place']) if x)}" for f in db.all(
-        "SELECT type, date, place FROM fact WHERE person_id = ? AND set_aside = 0 AND status != 'provisional' "
-        "ORDER BY id LIMIT 12", q.person_id)]
+    facts = [f"- {x}" for x in told_facts(db, q.person_id)]
     facts += ["- still living"] if person.living == "yes" else []
-    facts += [f"- spouse, {full(*n)}" for n in person.spouses[:3]] + [
+    spouse = "partner" if "never married" in person.never else "spouse"
+    facts += [f"- {spouse}, {full(*n)}" for n in person.spouses[:3]] + [
         f"- child, {full(*n)}" for n in person.children[:8]]
     answers = []
     for n, a in enumerate(q.answers, 1):

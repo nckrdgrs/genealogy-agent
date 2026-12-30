@@ -41,11 +41,11 @@ class Newspapers(Connector):
             return []
         birth = person.birth_year or person.birth_guess
         spans: list[tuple[str, int, int]] = []
-        if person.death_year:
+        if person.death_year and "obituary" not in person.ruled_out:
             spans.append(("death", person.death_year, person.death_year + 1))
         if birth:
             wed = min(birth + 40, person.death_year or birth + 40)
-            if wed >= birth + 14:  # not of someone who died as a child
+            if wed >= birth + 14 and "marriage" not in person.ruled_out:  # nor of someone who died a child
                 spans.append(("marriage years", min(birth + 18, wed), wed))
             spans.append(("lifetime", birth, person.death_year or birth + 90))
         where: list[str] = states(person.places)[:2] or [""]

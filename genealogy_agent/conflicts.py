@@ -13,6 +13,7 @@ from datetime import date
 from itertools import combinations
 from typing import Any
 
+from . import never
 from .dates import parse_date, years
 from .db import Change, Database, now
 from .deductions import Family, decisions, enter, link_side
@@ -114,8 +115,10 @@ def facts_differ(a: Any, b: Any) -> bool:
 def _fact_side(f: Any, name: str = "") -> dict[str, Any]:
     said = ", ".join(x for x in (f["date"], f["value"], f["place"]) if x) or "no details"
     word = WORDS.get(f["type"], f["type"].capitalize() + ":")
+    if f["type"] in never.KINDS:
+        said, word = "", never.spoken(f["type"])
     return {"kind": "fact", "id": f["id"], "person": f["person_id"], "type": f["type"], "date": f["date"],
-            "place": f["place"], "text": f"{name + ': ' if name else ''}{word} {said}",
+            "place": f["place"], "text": f"{name + ': ' if name else ''}{word} {said}".strip(),
             "source": f["source"], "artifact_id": f["artifact_id"], "quote": f["quote"] or "",
             "claimed": f["status"] == "provisional"}
 
@@ -137,6 +140,7 @@ class _Search:
         for person in sorted(self.scope):
             self._facts(person)
             self._life(person)
+            self._never(person)
             for link in self.family.parents.get(person, {}).values():
                 self._parent(person, link)
         self._recorded()
@@ -205,6 +209,33 @@ class _Search:
         if gone and self.family.people[person]["living"] == "yes":
             self.add("living", f"Is {name} living?", "They are marked as living, but a death is recorded.", [person],
                      [{"kind": "living", "id": person, "text": "Marked as living"}, _fact_side(gone)])
+
+    def _never(self, person: int) -> None:
+        """What you said never happened, against what the tree has."""
+        family, name = self.family, self.family.name(person)
+        for f in self.facts.get(person, []):
+            if f["type"] not in never.KINDS:
+                continue
+            kind, people, against = never.KINDS[f["type"]], [person], []
+            if f["type"] == "never married":
+                for other, tie in family.spouses_of(person).items():
+                    pair = next(c for c in family.couples[person] if other in (c["a_id"], c["b_id"]))
+                    # Two people can have a child without a marriage. Then only a wedding speaks against it.
+                    if pair["date"] or pair["place"] or not family.children_together(person, other):
+                        people.append(other)
+                        against += tie.sides
+            elif f["type"] == "no children":
+                people += [k["child_id"] for k in family.children_of(person)]
+                against = [link_side(family, k) for k in family.children_of(person)]
+            elif f["type"] == "no brothers or sisters":
+                people += family.siblings_of(person)
+                against = [s for tie in family.siblings_of(person).values() for s in tie.sides]
+            against += [_fact_side(x) for x in self.facts[person] if x["type"] in kind.facts
+                        and x["status"] != "provisional"]
+            if against:
+                sides = {(s["kind"], s["id"]): s for s in [_fact_side(f), *against]}
+                self.add("never", f"{kind.label}: is that right for {name}?", "The tree says otherwise.", people,
+                         list(sides.values()))
 
     def _parent(self, child: int, link: Any) -> None:
         parent, role = link["parent_id"], link["role"]
@@ -367,11 +398,7 @@ def _drop(db: Database, c: Change, side: dict[str, Any]) -> str:
     elif kind == "kin":
         c.delete("kin", row_id)
     elif kind == "couple":
-        pair = db.one("SELECT * FROM couple WHERE id = ?", row_id)
-        if db.one("SELECT 1 FROM parent_link x JOIN parent_link y ON y.child_id = x.child_id "
-                  "WHERE x.parent_id = ? AND y.parent_id = ?", pair["a_id"], pair["b_id"]):
-            raise DecisionError("They have a child together in the tree. Remove a parent of that child instead.")
-        c.delete("couple", row_id)
+        part(db, c, db.one("SELECT * FROM couple WHERE id = ?", row_id))
     elif kind == "sex":
         sex = db.value("SELECT sex FROM person WHERE id = ?", row_id)
         c.update("person", row_id, sex="F" if sex == "M" else "M")
@@ -387,6 +414,17 @@ def _drop(db: Database, c: Change, side: dict[str, Any]) -> str:
         enter(db, c, conclusion, True)
         return "Accepted it after all"
     return f"Removed “{side['text']}”"
+
+
+def part(db: Database, c: Change, pair: Any) -> None:
+    """Take a marriage out of the tree. Two people with a child together stay a couple, without a wedding."""
+    if db.one("SELECT 1 FROM parent_link x JOIN parent_link y ON y.child_id = x.child_id "
+              "WHERE x.parent_id = ? AND y.parent_id = ?", pair["a_id"], pair["b_id"]):
+        if not (pair["date"] or pair["place"]):
+            raise DecisionError("They have a child together in the tree. Remove a parent of that child instead.")
+        c.update("couple", pair["id"], date="", place="")
+    else:
+        c.delete("couple", pair["id"])
 
 
 def reopen(db: Database, settled_id: int) -> None:

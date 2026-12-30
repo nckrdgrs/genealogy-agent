@@ -131,7 +131,7 @@ def _birth(family: Family, person: int, first, dated) -> Estimate | None:  # typ
         b.after(_plus(low, -LIFE), f"They died {_show(ended)}")
         b.before(high, f"They died {_show(ended)}")
     for kind, spans in dated.get(person, {}).items():
-        if kind not in ("death", "burial", "probate"):
+        if kind not in ("death", "burial", "probate", "other"):
             for span in spans:
                 b.before(span[1], f"There is a {kind} of theirs from {_show(span)}")
     found = b.estimate("birth")

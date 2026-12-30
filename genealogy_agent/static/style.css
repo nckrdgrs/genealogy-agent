@@ -311,6 +311,34 @@ main:has(.tree-stage) { padding: 0; min-height: 0; }
 .key .relative { border-color: var(--line); }
 .key .missing { border: 1.5px dotted var(--soft); background: none; }
 
+/* A profile: who they are across the top, then the facts by year, their sources and the family side by side. */
+.profile-top { display: flex; gap: 1.3rem; align-items: flex-start; }
+.profile-name { flex: 1; min-width: 0; }
+.portrait { display: grid; place-items: center; width: 104px; height: 104px; flex: none; margin-top: .3rem; border-radius: 50%; border: 1px solid var(--rule); background: var(--card); color: var(--soft); }
+.portrait .icon { width: 56px; height: 56px; }
+.profile { display: grid; grid-template-columns: minmax(0, 1fr) 250px 270px; gap: 2.2rem; align-items: start; }
+.column-head { min-height: 40px; margin-bottom: .9rem; }
+.column-head h2 { margin: 0; }
+.timeline { list-style: none; margin: 0 0 2rem; padding: 0; }
+.timeline > li { display: grid; grid-template-columns: 7rem minmax(0, 1fr); position: relative; padding-bottom: .8rem; }
+.timeline-when { padding: .85rem .8rem 0 0; text-align: right; font-variant-numeric: tabular-nums; line-height: 1.35; }
+.timeline-card { position: relative; margin-left: 1rem; background: var(--card); border: 1px solid var(--rule); border-radius: 8px; padding: .8rem 1.1rem; }
+.timeline-card::before { content: ""; position: absolute; left: calc(-1rem - 1px); top: 0; bottom: calc(-.8rem - 1px); border-left: 2px solid var(--rule); }
+.timeline-card::after { content: ""; position: absolute; left: calc(-1rem - 6px); top: 1.15rem; width: 12px; height: 12px; border-radius: 50%; background: var(--accent); border: 2px solid var(--bg); }
+.timeline-card h3 { margin: 0; }
+.timeline-card p { margin: .15rem 0 0; overflow-wrap: anywhere; }
+.family h3 { margin: 1.4rem 0 .2rem; padding-top: 1rem; border-top: 1px solid var(--rule); }
+.family .column-head + h3 { margin-top: 0; }
+.list > .kin { display: flex; gap: .75rem; align-items: center; border-top: 0; padding: .45rem 0; }
+.kin .face { width: 38px; height: 38px; }
+.dialog { width: min(680px, calc(100vw - 2rem)); max-height: calc(100vh - 3rem); padding: 1.4rem 1.6rem; color: var(--ink); background: var(--card); border: 1px solid var(--edge); border-radius: 10px; }
+.dialog::backdrop { background: rgb(0 0 0 / .6); }
+.dialog h2 { font-size: 1.3rem; margin: 0; overflow-wrap: anywhere; }
+.dialog > * + * { margin-top: 1.1rem; }
+.dialog fieldset { min-width: 0; margin: 0 0 1.4rem; padding: 0; border: 0; }
+.dialog legend { width: 100%; margin-bottom: .7rem; padding: 0 0 .35rem; font-weight: 600; border-bottom: 1px solid var(--rule); }
+.fields.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
 /* One thing to decide. What it rests on is on the left, and the answer and the decision stay beside it. */
 .review { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 2rem; align-items: start; }
 .panel { position: sticky; top: calc(var(--bar) + 4rem); max-height: calc(100vh - var(--bar) - 5rem); overflow-y: auto; background: var(--card); border: 1px solid var(--edge); border-radius: 8px; padding: 1.2rem 1.35rem; }
@@ -468,6 +496,9 @@ pre.terms { white-space: pre-wrap; font: inherit; background: var(--fill); borde
 .ocr-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .875rem; }
 
 @media (max-width: 1180px) {
+  .profile { grid-template-columns: minmax(0, 1fr) 270px; }
+  .profile > :first-child { grid-row: span 2; }
+  .profile { grid-template-rows: auto 1fr; }
   .bar-row { flex-wrap: wrap; gap: 0 1rem; padding: 0 1rem; }
   .brand { font-size: 0; }
   .nav { min-height: 56px; }
@@ -486,7 +517,9 @@ pre.terms { white-space: pre-wrap; font: inherit; background: var(--fill); borde
   .second { overflow-x: auto; padding: 0 1rem; }
   .second a { white-space: nowrap; }
   main { padding: 1.4rem 1rem 4rem; }
-  .boxes, .records.two, .panes, .with-side, .request, .compare { grid-template-columns: minmax(0, 1fr); }
+  .boxes, .records.two, .panes, .profile, .with-side, .request, .compare { grid-template-columns: minmax(0, 1fr); }
+  .profile > :first-child { grid-row: auto; }
+  .portrait { display: none; }
   .pane + .pane { border-left: 0; border-top: 1px solid var(--rule); }
   .compare > .original { position: static; }
   .menu-list, .dropdown-panel { right: auto; left: 0; }

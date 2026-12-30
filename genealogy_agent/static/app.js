@@ -1,15 +1,15 @@
 import { artifacts } from "./artifacts.js";
 import { bring } from "./paste.js";
 import { asks, cases, oneCase } from "./cases.js";
-import { act, api, check, chooser, field, form, h, heading, KIN, linked, listing, menu, meta, personFields, plural, standing, toast, values, when } from "./core.js";
+import { act, api, check, chooser, field, form, h, heading, linked, listing, menu, personFields, plural, toast, values, when } from "./core.js";
 import { icon } from "./icons.js";
 import { agentStatus, log } from "./log.js";
 import { leads, settings, sources, trail } from "./manage.js";
-import { questionsOf, waitingFor } from "./questions.js";
+import { person } from "./person.js";
+import { waitingFor } from "./questions.js";
 import { results } from "./results.js";
-import { conflicts, deductions, estimate } from "./review.js";
+import { conflicts, deductions } from "./review.js";
 import { drawTree } from "./tree.js";
-import { thumb } from "./tree-person.js";
 
 const app = document.getElementById("app");
 // The menu across the top. Review and Agent hold several pages, which show as a second row while one of them is open.
@@ -329,102 +329,9 @@ async function people() {
     h("div", { class: "find" }, field("Search by name", "q", { type: "search", oninput: (e) => search(e.target.value).catch((x) => toast(x.message)) })), list];
 }
 
-const FACTS = ["birth", "baptism", "death", "burial", "residence", "occupation", "immigration", "naturalization", "military", "probate"];
-
-async function person(key) {
-  const p = await api("person/" + encodeURIComponent(key));
-  const id = p.id, asked = await questionsOf(id, p.parents);
-  // A link from before personIds were used in addresses still opens, and the address is put right.
-  if (key !== p.personId && location.hash === "#/person/" + key) history.replaceState(null, "", "#/person/" + p.personId);
-  const cap = (s) => s[0].toUpperCase() + s.slice(1);
-  const parentRow = (role) => {
-    const k = p.parents.find((x) => x.role === role);
-    if (k) {
-      return h("li", { class: "row between" }, h("span", {}, h("span", { class: "soft small block" }, cap(role)), h("a", { href: `#/person/${k.personId}` }, k.name),
-        h("span", { class: "block" }, standing(k))),
-      k.status === "provisional" ? h("a", { href: `#/case/${id}` }, "Review") : act("Remove", async () => {
-        if (!confirm(`Remove ${k.name} as the ${role}? You can undo this in History.`)) return;
-        await api("link/" + k.id, { method: "DELETE" });
-        draw();
-      }, { class: "link quiet", "aria-label": `Remove the link to ${k.name}` }));
-    }
-    return h("li", {}, h("details", {}, h("summary", {}, `Add the ${role} yourself`),
-      form({ class: "stack gap" }, async (el) => {
-        await api(`person/${id}/parent`, { method: "POST", json: { ...values(el), role } });
-        draw();
-      }, personFields({}, "parent"), h("button", { type: "submit" }, `Add ${role}`))));
-  };
-  const details = h("details", {}, h("summary", {}, "Edit details"), form({ class: "stack gap" }, async (el) => {
-    await api("person/" + id, { method: "PATCH", json: values(el) });
-    toast("Saved.");
-    draw();
-  }, h("div", { class: "fields" }, field("First and middle names", "given", { value: p.given }), field("Surname at birth", "surname", { value: p.surname }),
-    field("Sex", "sex", { value: p.sex, options: [["", "Not given"], ["M", "Male"], ["F", "Female"]] }),
-    field("Living", "living", { value: p.living, options: [["unknown", "Not sure"], ["yes", "Yes"], ["no", "No, has died"]] }),
-    field("Notes", "notes", { type: "textarea", wide: true, value: p.notes })),
-  h("button", { type: "submit" }, "Save")));
-  const relation = (what, who, extra, remove) => h("li", { class: "row between" }, h("span", {}, h("span", { class: "soft small block" }, what), h("a", { href: `#/person/${who.personId}` }, who.name), extra), remove);
-  return [heading(p.name, { back: ["#/people", "People"], about: meta([p.life, p.is_root && "Starting person",
-    p.off_limits ? "May be living, so not searched for online" : p.maybe_living && "May be living. You allowed research"], { class: "soft" }),
-  actions: [h("a", { class: "button main", href: `#/case/${id}` }, p.claims ? "Review the suggested parents" : "Questions about them"),
-    p.trees.length ? h("a", { class: "button", href: `#/tree/${p.trees[0].id}/${id}` }, "See in the tree") : null,
-    menu("More", h("a", { class: "button", href: `#/leads/person/${id}` }, "To look up"), h("a", { class: "button", href: `#/artifacts/paste/person/${id}` }, "Paste a link or record"),
-      p.trees.slice(1).map((t) => h("a", { class: "button", href: `#/tree/${t.id}/${id}` }, `See in ${t.name}`)),
-      act("Start a tree from here", async () => { const t = await api("trees", { method: "POST", json: { person_id: p.id } }); pick(); go("tree/" + t.id); }),
-      act("Delete", async () => {
-        if (!confirm(`Delete ${p.name} from every tree? You can undo this in History.`)) return;
-        await api("person/" + id, { method: "DELETE" });
-        go("people");
-      }, { class: "danger" }))] }),
-  p.maybe_living && h("section", { class: "sheet" }, h("h2", {}, "Research on someone who may be living"),
-    h("p", {}, p.off_limits ? "This person is not known to have died, so the agent leaves them out of every search."
-      : p.living === "yes" ? "You allowed this. The agent searches for them in the sources that can hold a record of someone living. Graves, death records, obituaries and wills are left out."
-        : "You allowed this. The agent searches for them as it does for someone who has died, graves and death records included, because you have not said whether they are living."),
-    !p.off_limits && p.living === "unknown" && h("div", { class: "row gap" }, act("They are living", async () => {
-      await api("person/" + id, { method: "PATCH", json: { living: "yes" } });
-      toast("Saved. Graves and death records are left out from now on.");
-      draw();
-    })),
-    h("p", { class: "soft small" }, "Their name, years and places go to those sources. What is found is kept from hosted models unless you change that in Settings, so it waits for a local model."),
-    check("Research this person anyway", "research_living", !p.off_limits, async (e) => {
-      const on = e.target.checked;
-      try {
-        await api("person/" + id, { method: "PATCH", json: { research_living: on } });
-        toast(on ? "The agent may now research this person." : "Searches for this person have stopped.");
-      } catch (error) { toast(error.message); }
-      draw();
-    })),
-  p.research?.reason && h("p", { class: "note" }, p.research.reason),
-  h("div", { class: "with-side" }, h("div", { class: "stack-wide" },
-    h("section", {}, h("h2", {}, "Facts"),
-      p.facts.length ? h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ["Fact", "Date", "Place or detail", "Source", ""].map((t) => h("th", {}, t)))),
-        h("tbody", {}, p.facts.map((f) => h("tr", { class: f.set_aside ? "set-aside" : "" }, h("td", {}, h("strong", {}, cap(f.type)), " ", f.status === "provisional" && h("span", { class: "tag warn" }, "Suggested"), f.set_aside ? h("span", { class: "tag" }, "Set aside") : null),
-          h("td", {}, f.date), h("td", {}, [f.value, f.place].filter(Boolean).join(", ")),
-          h("td", {}, f.artifact_id ? h("a", { href: `#/artifacts/item/${f.artifact_id}` }, f.source || "Record") : f.source || h("span", { class: "soft" }, "No source given"),
-            f.quote && h("div", { class: "soft small" }, `“${f.quote}”`)),
-          h("td", {}, h("div", { class: "row end" }, f.set_aside ? act("Use again", async () => { await api("fact/" + f.id, { method: "PATCH", json: { set_aside: false } }); draw(); }, { class: "link", "aria-label": `Use this ${f.type} again` }) : null, act("Remove", async () => { await api("fact/" + f.id, { method: "DELETE" }); draw(); }, { class: "link quiet", "aria-label": `Remove ${f.type}` })))))))) : h("p", { class: "soft" }, "None yet."),
-      h("details", { class: "gap" }, h("summary", {}, "Add a fact"), form({ class: "stack gap" }, async (el) => {
-        await api(`person/${id}/facts`, { method: "POST", json: values(el) });
-        draw();
-      }, h("div", { class: "fields" }, field("Fact", "type", { options: FACTS.map((t) => [t, cap(t)]) }), field("Date", "date"), field("Place", "place"),
-        field("Detail", "value"), field("Source", "source", { wide: true })), h("button", { type: "submit" }, "Add fact")))),
-    asked,
-    p.estimates.length ? h("section", {}, h("h2", {}, "Estimated dates"), h("p", { class: "soft" }, "Worked out from their family. An estimate is not a fact and is never used as evidence."), p.estimates.map(estimate)) : null,
-    h("section", {}, h("h2", {}, "Records"), p.artifacts.length ? h("div", { class: "thumbs" }, p.artifacts.map(thumb)) : h("p", { class: "soft" }, "None linked yet. Open a record to link it to this person.")),
-    h("section", {}, h("h2", {}, "Details"), p.names.length ? h("p", {}, "Also: " + p.names.map((n) => `${n.given} ${n.surname} (${n.kind})`).join("; ")) : null, p.notes && h("p", { class: "words-plain" }, p.notes), details,
-      h("p", { class: "soft small gap" }, "Person ID ", h("code", {}, p.personId)))),
-  h("aside", {}, h("h2", {}, "Family"), h("ul", { class: "list" }, parentRow("father"), parentRow("mother"),
-    p.spouses.map((s) => relation("Married" + ([s.date, s.place].some(Boolean) ? " " + [s.date, s.place].filter(Boolean).join(", ") : ""), s)),
-    p.children.map((c) => relation("Child", c)),
-    p.relatives.map((r) => relation(KIN[r.type] + (r.deduced ? ", worked out from the tree" : ""), r, null, r.kin_id && act("Remove", async () => {
-      if (!confirm(`Remove this relationship with ${r.name}? You can undo this in History.`)) return;
-      await api("kin/" + r.kin_id, { method: "DELETE" });
-      draw();
-    }, { class: "link quiet", "aria-label": `Remove the relationship with ${r.name}` }))))))];
-}
-
 window.addEventListener("hashchange", () => { draw(); window.scrollTo(0, 0); });
 window.addEventListener("signed-out", () => { if (main) boot(); });
 window.addEventListener("redraw", draw);
+window.addEventListener("trees-changed", pick);
 boot().catch((error) => app.replaceChildren(h("div", { class: "gate" }, h("p", { class: "error" }, error.message),
   act("Try again", () => location.reload()))));
