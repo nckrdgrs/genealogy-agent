@@ -52,7 +52,7 @@ function laidOut(x) {
 function readable(reply) {
   try {
     const found = JSON.parse(reply.slice(reply.indexOf("{"), reply.lastIndexOf("}") + 1));
-    return laidOut(found);
+    return Object.values(found).every(empty) ? h("p", { class: "soft" }, "Nothing to report. Every part of the answer is empty.") : laidOut(found);
   } catch { return h("div", { class: "said" }, reply); }
 }
 
@@ -72,10 +72,10 @@ function exchange(x, a) {
 
 // The steps of a job ---------------------------------------------------------------------------
 
-const opened = new Map(); // step id: whether the user opened or closed it
+const opened = new Map(); // step id: whether the user opened it. Steps start folded
 const texts = new Map(); // request id: what was sent and answered, once finished
 
-function step(a, n, all) {
+function step(a) {
   const model = Boolean(a.purpose), body = h("div", { class: "step-body" });
   const show = async () => {
     if (!model) {
@@ -90,7 +90,7 @@ function step(a, n, all) {
       body.replaceChildren(exchange(x, a));
     } catch (error) { body.replaceChildren(h("p", { class: "soft" }, error.message)); }
   };
-  const box = h("details", { class: `step ${a.status}`, open: opened.get(a.id) ?? (model && (all.length < 4 || n === all.length - 1)), ontoggle: () => { if (box.open && !body.firstChild) show(); } },
+  const box = h("details", { class: `step ${a.status}`, open: opened.get(a.id) ?? false, ontoggle: () => { if (box.open && !body.firstChild) show(); } },
     h("summary", { onclick: () => opened.set(a.id, !box.open) }, h("span", { class: "step-name" }, h("strong", {}, model ? PURPOSE[a.purpose] || a.purpose : /openai|anthropic|\/v1 · /.test(a.label) ? "Ask a model" : "Ask a site"), h("span", { class: "soft small" }, model ? a.model : siteOf(a.label))),
       h("span", { class: "step-facts" }, model && a.tokens_in ? h("span", {}, `${a.tokens_in.toLocaleString()} in, ${a.tokens_out.toLocaleString()} out`) : null, time(a), status(a))), body);
   if (box.open) show();
@@ -110,13 +110,14 @@ function details(a) {
   return [h("header", { class: "job-top" }, h("div", {}, h("h2", {}, `${jobName(a.phase)}: ${plain(a.label)}`),
     h("p", { class: "soft" }, status(a), h("span", {}, `${new Date(a.started_at).toLocaleDateString([], { dateStyle: "medium" })}, ${clock(a.started_at)}`), h("span", {}, "Took ", time(a)), a.person && h("a", { href: `#/case/${a.person_id}` }, a.person))), steps.length ? toggle : null),
   a.detail && h("p", { class: a.status === "failed" ? "error" : "outcome" }, a.status !== "failed" && h("strong", {}, "Came to: "), VERDICTS[a.detail.toLowerCase()]?.[0] || a.detail),
-  steps.length ? [h("h3", {}, `${plural(steps.length, "step")}${failed ? `, ${failed} failed` : ""}`), steps.map((r, n) => step(r, n, steps))] : h("p", { class: "soft" }, "This job sent nothing to a model or a site.")];
+  steps.length ? [h("h3", {}, `${plural(steps.length, "step")}${failed ? `, ${failed} failed` : ""}`), steps.map(step)] : h("p", { class: "soft" }, "This job sent nothing to a model or a site.")];
 }
 
 // The page -------------------------------------------------------------------------------------
 
 const wanted = { status: "", phase: "", person_id: "0", q: "" }; // kept while the user looks at other screens
 const QUEUED = 3, MORE = 50;
+const folded = new Set(JSON.parse(localStorage.getItem("folded") || "[]")); // the groups of jobs the user folded away
 let chosen = 0; // the job the user opened; 0 follows the latest
 
 export async function log(person = "") {
@@ -134,12 +135,15 @@ export async function log(person = "") {
     older.disabled = true;
     const mine = asked;
     try {
-      const page = await ask({ before: Math.min(...jobs.keys()) });
-      if (mine === asked) {
+      // Jobs of a folded day stay out of sight, so carry on to a day that shows.
+      for (let n = 0, last; n < 20 && (!n || (more && folded.has(last))); n++) {
+        const page = await ask({ before: Math.min(...jobs.keys()) });
+        if (mine !== asked) break;
         for (const a of page.steps) jobs.set(a.id, a);
         more = page.more;
-        show();
+        last = dayOf(newest().at(-1).started_at);
       }
+      if (mine === asked) show();
     } catch (error) { toast(error.message); }
     older.disabled = false;
   } }, "Show older");
@@ -148,6 +152,16 @@ export async function log(person = "") {
     if (drawn.get(key)?.mark !== mark) drawn.set(key, { mark, el: make() });
     return drawn.get(key).el;
   }
+
+  // The name of a group of jobs. Clicking it folds the group away or brings it back.
+  const group = (key, text) => h("h2", { class: "jobs-head" }, h("button", { type: "button", "aria-expanded": String(!folded.has(key)), onclick: (e) => {
+    if (!folded.delete(key)) folded.add(key);
+    localStorage.setItem("folded", JSON.stringify([...folded].slice(-30)));
+    e.currentTarget.setAttribute("aria-expanded", String(!folded.has(key)));
+    show();
+  } }, text));
+  const queueName = h("span", {}), queueBody = h("div", {});
+  queue.append(group("queue", queueName), queueBody);
 
   // One job in the list on the left. Choosing it opens it on the right.
   const job = (a) => h("button", { type: "button", class: `job-line ${a.status}`, "aria-current": a.id === current()?.id ? "true" : null, "data-id": a.id, onclick: () => { chosen = a.id; show(); } },
@@ -165,17 +179,18 @@ export async function log(person = "") {
     const nodes = [], all = newest(), running = all.filter((a) => a.status === "running"), here = current();
     const add = (a) => nodes.push(element(a.id, JSON.stringify([a, a.id === here?.id]), () => job(a)));
     if (running.length) {
-      nodes.push(element("now", "now", () => h("h2", { class: "jobs-head" }, "Now")));
-      running.forEach(add);
+      nodes.push(element("now", "now", () => group("now", "Now")));
+      if (!folded.has("now")) running.forEach(add);
     }
+    queueBody.classList.toggle("hide", folded.has("queue"));
     nodes.push(queue);
     let day = "";
     for (const a of all.filter((x) => x.status !== "running")) {
       if (dayOf(a.started_at) !== day) {
         day = dayOf(a.started_at);
-        nodes.push(element(day, day, () => h("h2", { class: "jobs-head" }, day)));
+        nodes.push(element(day, day, () => group(day, day)));
       }
-      add(a);
+      if (!folded.has(day)) add(a);
     }
     if (!all.length) {
       const text = wanted.status || wanted.phase || wanted.q || Number(wanted.person_id) ? "No job matches." : "Nothing yet. Each search, record read and answer appears here as it happens.";
@@ -217,8 +232,8 @@ export async function log(person = "") {
     const page = await api("queue?" + new URLSearchParams({ person_id: wanted.person_id, q: wanted.q, limit }));
     if (mine !== asked || queueMark === JSON.stringify(page)) return;
     queueMark = JSON.stringify(page);
-    queue.replaceChildren(h("h2", { class: "jobs-head" }, `Up next (${page.total.toLocaleString()})`),
-      ...page.jobs.length ? page.jobs.map((x) => h("div", { class: "job-line queued" }, h("span", { class: "job-title" }, x.label), h("span", { class: "job-about" }, h("a", { href: `#/case/${x.person_id}` }, x.person),
+    queueName.textContent = `Up next (${page.total.toLocaleString()})`;
+    queueBody.replaceChildren(...page.jobs.length ? page.jobs.map((x) => h("div", { class: "job-line queued" }, h("span", { class: "job-title" }, x.label), h("span", { class: "job-about" }, h("a", { href: `#/case/${x.person_id}` }, x.person),
         x.resting_until && h("span", { class: "soft" }, `Waiting until ${new Date(x.resting_until).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })} to ask ${x.source} again. ${x.error}`))))
         : [h("p", { class: "soft jobs-none" }, "No searches are waiting.")],
       page.total > page.jobs.length && limit + MORE <= 1000 ? h("button", { type: "button", class: "link jobs-more", onclick: () => { limit += MORE; refreshQueue().catch((error) => toast(error.message)); } }, "Show more") : "");
