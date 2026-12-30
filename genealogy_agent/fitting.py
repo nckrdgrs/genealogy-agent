@@ -12,7 +12,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from . import siblings
+from . import never, siblings
 from .court import RECORDS, Wanted, same_record
 from .db import Database
 from .names import fold, same_name
@@ -62,6 +62,8 @@ def span(record: str, person: Known, low: int | None = None, high: int | None = 
     from .connectors.world import countries
 
     if record in AFTER_DEATH and person.living == "yes":
+        return None
+    if record in person.ruled_out:
         return None
     begin, end = lifetime(person)
     begin -= SLACK
@@ -150,6 +152,8 @@ def _useless(db: Database, source: Connector, r: Any) -> str:
         return "nobody who may be living is searched for"
     cannot = "it can hold nothing on them, going by what is known now"
     if key.startswith("sibling|"):
+        if "no brothers or sisters" in person.never:
+            return "they had no brothers or sisters"
         sibling = next((s for s in siblings.find(db, person) if f"sibling|{s.key}" == key), None)
         if sibling is None:
             return ""
@@ -173,6 +177,9 @@ def _useless(db: Database, source: Connector, r: Any) -> str:
         about = subject(db, person, Wanted(record, who, *name, low, high, "", ""))
         if fits(source, about, (record,), low, high):
             return ""
+        if record in about.ruled_out:
+            said = next(x.label for x in never.ALL if x.type in about.never and record in x.records)
+            return f"you entered “{said}”"
         return f"{about.name if who != 'person' else 'they'} {'is' if who != 'person' else 'are'} living" \
             if about.living == "yes" else cannot
     under = next((p for p in person.by_surname() if key == f"name|{fold(p.surname)}"), person)
@@ -271,3 +278,16 @@ def tidy(db: Database, registry: Registry) -> None:
                            "status IN ('new', 'open')", (r["person_id"], r["source"]))
             c.conn.execute("DELETE FROM search WHERE person_id = ? AND source = ? AND NOT EXISTS "
                            "(SELECT 1 FROM lead l WHERE l.search_id = search.id)", (r["person_id"], r["source"]))
+    # A record of a brother or sister is no use for someone who had none.
+    for r in db.all("SELECT l.person_id, l.source, count(*) AS n FROM lead l WHERE l.status IN ('new', 'open') AND "
+                    "l.sibling != '' AND EXISTS (SELECT 1 FROM fact f WHERE f.person_id = l.person_id AND "
+                    "f.type = 'no brothers or sisters' AND f.set_aside = 0) GROUP BY l.person_id, l.source"):
+        source = registry.connectors.get(r["source"])
+        what, name = "a result" if r["n"] == 1 else f"{r['n']} results", source.name if source else r["source"]
+        with db.change("agent", "lead", f"Removed {what} from {name}, because they had no brothers or sisters",
+                       person_id=r["person_id"], source=name) as c:
+            c.conn.execute("DELETE FROM lead WHERE person_id = ? AND source = ? AND sibling != '' AND "
+                           "status IN ('new', 'open')", (r["person_id"], r["source"]))
+            c.conn.execute("DELETE FROM search WHERE person_id = ? AND source = ? AND key LIKE 'sibling|%' AND "
+                           "NOT EXISTS (SELECT 1 FROM lead l WHERE l.search_id = search.id)",
+                           (r["person_id"], r["source"]))

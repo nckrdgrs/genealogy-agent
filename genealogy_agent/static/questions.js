@@ -5,6 +5,9 @@ const redraw = () => window.dispatchEvent(new Event("redraw"));
 export const TAB = { birth: "Birth", death: "Death", residence: "Homes", siblings: "Brothers and sisters", marriage: "Marriage" };
 const STATUS = { decide: ["Waiting for you", "warn"], open: ["Being researched", ""], answered: ["Answered", "good"], closed: ["Closed by you", ""] };
 
+// The questions whose answer can be that there was none, and the fact that says so.
+const NONE = { marriage: ["never married", "They never married"], siblings: ["no brothers or sisters", "They had no brothers or sisters"] };
+
 // What a list says beneath a question.
 export const gist = (q) => q.status === "decide" ? q.answers.slice(0, 3).join("; ") + (q.answers.length > 3 ? `, and ${q.answers.length - 3} more` : "") : q.known.length ? (q.status === "open" ? "So far: " : "") + q.known.slice(0, 4).join("; ") : "";
 export const state = (q) => mark(VERDICTS[q.ruling]) || mark(STATUS[q.status]);
@@ -32,8 +35,13 @@ export async function question(id, kind) {
       q.looking.length > 0 && !q.closed ? h("section", {}, h("h2", {}, "Records to look for"), h("ul", {}, q.looking.map((x) => h("li", {}, [x.title, x.years].filter(Boolean).join(", "), `. ${x.why}`))),
         h("p", { class: "soft small" }, p.off_limits ? "Nothing is searched for while they may be living. Records you add are still examined." : ["The agent searches the sources that hold these. Those only you can open are prepared under ", h("a", { href: "#/leads" }, "To look up"), "."])) : null),
     h("aside", { class: "panel" }, h("section", {}, h("h3", {}, "The agent’s answer"), q.answers.length ? ruling(q) : h("p", { class: "soft" }, q.closed ? "The question is closed." : q.status === "answered" ? "Your tree already has this, so the agent is not looking for it." : "None yet. It goes on looking."), h("a", { href: `#/log/${id}` }, "See how the agent got this")),
+      NONE[kind] && !q.closed && !q.answers.length && !q.known.length ? h("section", {}, h("h3", {}, "If you know there was none"), h("p", { class: "soft" }, "It is kept on their profile as a fact, and the agent stops looking."), act(NONE[kind][1], async () => {
+        await api("person/" + id, { method: "PATCH", json: { never: { [NONE[kind][0]]: true } } });
+        toast("Saved. Undo is in History.");
+        redraw();
+      })) : null,
       q.closed ? null : h("section", {}, h("details", {}, h("summary", {}, "Close this question"), form({ class: "stack gap" }, (el) => decide({ action: "close", ...values(el) }, "Closed. You can reopen it here."),
-        h("p", { class: "soft" }, "The agent stops looking for an answer. Use this when there is nothing to find, such as an only child."), field("Note, if you want one", "note", { maxLength: 1000 }), h("button", { type: "submit" }, "Close the question"))))))];
+        h("p", { class: "soft" }, "The agent stops looking for an answer. Use this when it is not worth pursuing."), field("Note, if you want one", "note", { maxLength: 1000 }), h("button", { type: "submit" }, "Close the question"))))))];
 }
 
 const ruling = (q) => h("div", {}, q.ruling ? [q.answers.length === 1 && h("p", {}, mark(VERDICTS[q.answers[0].verdict])), h("p", {}, q.ruling.justification), h("p", { class: "soft small" }, `${q.ruling.judge}, ${when(q.ruling.created_at)}`)]

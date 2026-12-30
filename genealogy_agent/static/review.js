@@ -8,7 +8,7 @@ const people = (list) => h("p", { class: "small" }, meta(list.map(person)));
 // Conflicts -----------------------------------------------------------------------------------
 
 const GROUPS = [["facts", "Dates and places that disagree"], ["order", "Dates that do not fit together"], ["family", "Parents and children that do not fit"], ["claims", "Different parents"],
-  ["related", "Relationships that disagree"], ["role", "Relationships that disagree"], ["rejected", "Conclusions you rejected"], ["living", "Living or not"]];
+  ["related", "Relationships that disagree"], ["role", "Relationships that disagree"], ["rejected", "Conclusions you rejected"], ["living", "Living or not"], ["never", "Things you said never happened"]];
 
 const back = (list) => { if (location.hash === list) redraw(); else location.hash = list; };
 

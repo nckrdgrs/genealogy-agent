@@ -72,7 +72,7 @@ class WebSearch(Connector):
         if not (born or person.death_year or place or married):
             return []  # a bare name finds only strangers
         texts = [f"{name} {born or ''} {place} genealogy{' parents' if person.seeking else ''}"]
-        if person.death_year:
+        if person.death_year and "obituary" not in person.ruled_out:
             texts.append(f"{short} obituary {person.death_year} {place}")
         if married:
             texts.append(f'{short} "{married}" family history')

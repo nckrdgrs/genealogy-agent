@@ -88,9 +88,13 @@ class OwnPapers(Assisted):
         born = person.birth_year or person.birth_guess
         if born and born < 1860:
             return ""
+        found = ["birth", *([] if "marriage" in person.ruled_out else ["marriage"]),
+                 *([] if person.living == "yes" else ["death"])]
+        kinds = f"{', '.join(found[:-1])} or {found[-1]}" if len(found) > 1 else found[0]
         if person.living == "yes":
-            return "A birth or marriage certificate or a family Bible page would name the parents."
-        return "A birth, marriage or death certificate, obituary or family Bible page would name the parents."
+            return f"A {kinds} certificate or a family Bible page would name the parents."
+        obituary = " or" if "obituary" in person.ruled_out else ", obituary or"
+        return f"A {kinds} certificate{obituary} family Bible page would name the parents."
 
 
 class FamilySearch(Assisted):
@@ -119,7 +123,8 @@ class FamilySearch(Assisted):
     def applies(self, person: Known) -> str:
         if not (person.given and person.surname):
             return ""
-        first = "birth or marriage" if person.living == "yes" else "death or marriage"
+        first = "birth" if person.living == "yes" else "death"
+        first += "" if "marriage" in person.ruled_out else " or marriage"
         born = person.birth_year or person.birth_guess
         then = ", then a census as a child" if born is None or born <= 1950 else ""
         return f"Look first for a {first} record, which usually names both parents{then}."
@@ -360,7 +365,7 @@ class OldFulton(Assisted):
         died = person.death_year
         near = any("new york" in fold(p) for p in person.places)
         return "An obituary often names the parents, or brothers and sisters who lead to them." \
-            if near and died and 1830 <= died <= 2010 and person.surname else ""
+            if near and died and 1830 <= died <= 2010 and person.surname and "obituary" not in person.ruled_out else ""
 
     def covers(self, person: Known) -> bool:
         return any("new york" in fold(p) for p in person.places)

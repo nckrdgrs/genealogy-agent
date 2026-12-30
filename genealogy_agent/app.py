@@ -41,6 +41,7 @@ from . import (
     extraction,
     gedcom,
     modeltest,
+    never,
     proposals,
     questions,
     relatives,
@@ -75,7 +76,7 @@ from .settings import JOBS, ROLES, Secrets, SettingsFile, looks_local
 HERE = Path(str(files("genealogy_agent")))
 SESSION_DAYS = 30
 FACT_TYPES = ("birth", "baptism", "death", "burial", "residence", "occupation", "immigration", "naturalization",
-              "military", "probate")
+              "military", "probate", "education", "religion", "other")
 # Public record hosts the "add by address" box may download from. Anything else must be uploaded.
 RECORD_HOSTS = ("archives.gov", "loc.gov", "archive.org", "jfklibrary.org", "wikimedia.org",
                 "nara-1940-census.s3.us-east-2.amazonaws.com", "nara-1950-census.s3.us-east-2.amazonaws.com")
@@ -170,6 +171,7 @@ class PersonEdit(BaseModel):
     birth_place: str | None = Field(None, max_length=200)
     death_date: str | None = Field(None, max_length=80)
     death_place: str | None = Field(None, max_length=200)
+    never: dict[str, bool] = {}  # what never happened, by type, and whether the user says so
 
 
 class SkipIn(BaseModel):
@@ -278,8 +280,36 @@ class QuestionIn(BaseModel):
     note: str = Field("", max_length=1000)
 
 
-class FactUse(BaseModel):
-    set_aside: bool
+class FactEdit(BaseModel):
+    """What to change about a fact. Leave out what stays."""
+
+    set_aside: bool | None = None
+    date: str | None = Field(None, max_length=80)
+    place: str | None = Field(None, max_length=200)
+    value: str | None = Field(None, max_length=200)
+    source: str | None = Field(None, max_length=400)
+
+
+class MarriageIn(BaseModel):
+    """When and where someone married, and whom: someone here, or someone new."""
+
+    person_id: int | None = None
+    person: PersonIn | None = None
+    date: str = Field("", max_length=80)
+    place: str = Field("", max_length=200)
+
+
+class MarriageEdit(BaseModel):
+    date: str = Field("", max_length=80)
+    place: str = Field("", max_length=200)
+
+
+class NameIn(BaseModel):
+    """Another name someone went by."""
+
+    given: str = Field("", max_length=120)
+    surname: str = Field("", max_length=120)
+    kind: Literal["married", "nickname", "other"] = "other"
 
 
 class Typed(BaseModel):
@@ -811,6 +841,21 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                     result.append({"id": p["id"], "name": full(p["given"], p["surname"]), "life": life(p["id"])})
         return result[:10]
 
+    def known_instead(pid: int, x: never.Never, facts: list[dict[str, Any]]) -> str:
+        """What the tree has that would contradict something never having happened. Empty when it has nothing."""
+        if x.type == "never married":
+            found = [person_name(r[0]) for r in db.all("SELECT CASE WHEN a_id = ?1 THEN b_id ELSE a_id END FROM couple "
+                                                       "WHERE a_id = ?1 OR b_id = ?1", pid)]
+        elif x.type == "no children":
+            found = [person_name(r[0]) for r in db.all("SELECT child_id FROM parent_link WHERE parent_id = ?", pid)]
+        elif x.type == "no brothers or sisters":
+            found = [person_name(r["person_id"]) for r in relatives.relatives(db, pid)
+                     if r["type"] in ("sibling_of", "half_sibling_of", "shares_parent")]
+        else:
+            found = [", ".join(v for v in (f["date"], f["value"], f["place"]) if v) or f["type"]
+                     for f in facts if f["type"] in x.facts and not f["set_aside"]]
+        return "; ".join(found[:3]) + (f" and {len(found) - 3} more" if len(found) > 3 else "")
+
     @app.get("/api/person/{key}", dependencies=private)
     def person(key: str) -> dict[str, Any]:
         """One person, by personId. Their number in this database works too, as in links from before version 3.3."""
@@ -822,7 +867,8 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             "LEFT JOIN reading r ON r.id = rp.reading_id WHERE f.person_id = ? ORDER BY f.id", pid)]
         check = s.settings.get().check_known
         links = [{**dict(k), "settled": tree.is_settled(k, check), "origin": tree.origin(db, k),
-                  "name": person_name(k["parent_id"]), "personId": public_id(k["parent_id"])}
+                  "name": person_name(k["parent_id"]), "personId": public_id(k["parent_id"]),
+                  "life": life(k["parent_id"])}
                  for k in db.all("SELECT * FROM parent_link WHERE child_id = ? ORDER BY role", pid)]
         research = db.one("SELECT * FROM research WHERE person_id = ?", pid)
         return {**dict(p), "personId": p["uid"], "name": full(p["given"], p["surname"]), "life": life(pid),
@@ -837,14 +883,22 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                 "parents": links, "is_root": db.one("SELECT 1 FROM tree WHERE root_id = ?", pid) is not None,
                 "maybe_living": tree.maybe_living(db, pid),
                 "off_limits": tree.off_limits(db, pid),
-                "relatives": [{**x, "name": person_name(x["person_id"]), "personId": public_id(x["person_id"])}
+                "never": [{"type": x.type, "topic": x.topic, "label": x.label, "effect": x.effect,
+                           "held": any(f["type"] == x.type and not f["set_aside"] for f in facts),
+                           "have": known_instead(pid, x, facts)} for x in never.ALL],
+                "conflicts": [{"title": x.title, "key": x.key if x.pick else "", "case": x.case}
+                              for x in review.conflicts("all") if pid in x.people],
+                "relatives": [{**x, "name": person_name(x["person_id"]), "personId": public_id(x["person_id"]),
+                               "life": life(x["person_id"])}
                               for x in [*relatives.relatives(db, pid), *deductions.accepted(db, pid)]],
                 "children": [{"id": r["child_id"], "personId": public_id(r["child_id"]),
-                              "name": person_name(r["child_id"])} for r in db.all(
+                              "name": person_name(r["child_id"]), "life": life(r["child_id"]),
+                              "with": [k["parent_id"] for k in tree.parents(db, r["child_id"]).values()
+                                       if k["parent_id"] != pid]} for r in db.all(
                     "SELECT child_id FROM parent_link WHERE parent_id = ?", pid)],
                 "spouses": [{"id": r["o"], "personId": public_id(r["o"]), "name": person_name(r["o"]),
-                             "date": r["date"], "place": r["place"]}
-                            for r in db.all("SELECT date, place, CASE WHEN a_id = ?1 THEN b_id ELSE a_id END AS o "
+                             "life": life(r["o"]), "couple": r["id"], "date": r["date"], "place": r["place"]}
+                            for r in db.all("SELECT id, date, place, CASE WHEN a_id = ?1 THEN b_id ELSE a_id END AS o "
                                             "FROM couple WHERE a_id = ?1 OR b_id = ?1", pid)],
                 "research": dict(research) if research else None,
                 "claims": len(proposals.open_claims(db, pid, check))}
@@ -865,11 +919,19 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     def edit_person(pid: int, body: PersonEdit) -> dict[str, bool]:
         row("SELECT 1 FROM person WHERE id = ?", pid)
         changes = {k: v.strip() if isinstance(v, str) else int(v)
-                   for k, v in body.model_dump(exclude_none=True).items()}
+                   for k, v in body.model_dump(exclude_none=True, exclude={"never"}).items()}
+        if set(body.never) - set(never.KINDS):
+            raise HTTPException(422, "Choose something from the list.")
+        held = {f["type"]: f["id"] for f in db.all(
+            "SELECT id, type FROM fact WHERE person_id = ? AND set_aside = 0", pid) if f["type"] in never.KINDS}
+        denied = {kind: on for kind, on in body.never.items() if on != (kind in held)}
         vital = {kind: {k: changes.pop(f"{kind}_{k}") for k in ("date", "place") if f"{kind}_{k}" in changes}
                  for kind in ("birth", "death")}
-        if changes or any(vital.values()):
+        if changes or denied or any(vital.values()):
             message = f"Edited {person_name(pid)}"
+            if denied and not changes and not any(vital.values()):
+                message = f"{person_name(pid)}: " + "; ".join(
+                    f"{'entered' if on else 'took back'} “{never.spoken(kind)}”" for kind, on in denied.items())
             if set(changes) == {"research_living"}:
                 message = (f"Allowed research on {person_name(pid)}, who is not known to have died"
                            if body.research_living else f"Stopped research on {person_name(pid)}, who may be living")
@@ -877,6 +939,11 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                 for kind, given in vital.items():
                     if given:
                         set_vital(c, pid, kind, given)
+                for kind, on in denied.items():
+                    if on:
+                        c.insert("fact", person_id=pid, type=kind, status="confirmed", source="Entered by you")
+                    else:
+                        c.delete("fact", held[kind])
                 if any(vital["death"].values()):
                     changes["living"] = "no"
                 if changes:
@@ -885,7 +952,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return {"ok": True}
 
     def set_vital(c: Any, pid: int, kind: str, given: dict[str, str]) -> None:
-        """Set the birth or death shown for someone. One taken from a record is evidence, so it is never overwritten."""
+        """Set the birth or death shown for someone."""
         check_date(given.get("date", ""))
         old = db.one("SELECT * FROM fact WHERE person_id = ? AND type = ? AND set_aside = 0 ORDER BY "
                      "CASE status WHEN 'confirmed' THEN 0 WHEN 'imported' THEN 1 ELSE 2 END, id", pid, kind)
@@ -895,47 +962,146 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             return
         if all(old[k] == v for k, v in given.items()):
             return
+        change_fact(c, old, {**given, "source": "Entered by you"})
+
+    def change_fact(c: Any, old: Any, new: dict[str, str]) -> int:
+        """Change a fact. One taken from a record is evidence, so it is set aside and yours is entered beside it."""
+        if old["status"] == "provisional":
+            raise HTTPException(422, f"The {old['type']} is only suggested, by {old['source'] or 'a record'}. Approve "
+                                     "or reject the suggestion first.")
+        told = {k: old[k] for k in ("date", "place", "value")} | {k: v for k, v in new.items() if k != "source"}
+        given = any(told.values())
         if old["record_person_id"] or old["proposal_id"]:
-            raise HTTPException(422, f"The {kind} comes from {old['source'] or 'a record'}. Change it on their "
-                                     "profile.")
-        if not any({"date": old["date"], "place": old["place"], **given}.values()):
+            if told == {k: old[k] for k in told}:
+                return old["id"]
+            c.update("fact", old["id"], set_aside=1)
+            source = new.get("source", "")
+            return c.insert("fact", person_id=old["person_id"], type=old["type"], status="confirmed", **told,
+                            source=source if source and source != old["source"] else "Entered by you") if given else 0
+        if not given:
             c.delete("fact", old["id"])
-        else:
-            c.update("fact", old["id"], status="confirmed", source="Entered by you", **given)
+            return 0
+        c.update("fact", old["id"], status="confirmed", **new)
+        return old["id"]
 
     @app.post("/api/person/{pid}/facts", dependencies=private)
     def add_fact(pid: int, body: FactIn) -> dict[str, int]:
         row("SELECT 1 FROM person WHERE id = ?", pid)
         if body.type not in FACT_TYPES:
             raise HTTPException(422, "Choose a kind of fact from the list.")
-        if not (body.date or body.place or body.value):
+        given = {k: v.strip() for k, v in body.model_dump().items()}
+        if not (given["date"] or given["place"] or given["value"]):
             raise HTTPException(422, "Give a date, a place or a detail.")
-        check_date(body.date.strip())
-        with db.change("you", "edit", f"Added a {body.type} fact for {person_name(pid)}", person_id=pid) as c:
+        check_date(given["date"])
+        with db.change("you", "edit", f"Added a fact for {person_name(pid)}: {body.type}", person_id=pid) as c:
             fact = c.insert("fact", person_id=pid, status="confirmed",
-                            **{**body.model_dump(), "source": body.source or "Entered by you"})
+                            **{**given, "source": given["source"] or "Entered by you"})
         recheck(pid)
         return {"id": fact}
 
     @app.delete("/api/fact/{fid}", dependencies=private)
     def delete_fact(fid: int) -> dict[str, bool]:
         f = row("SELECT * FROM fact WHERE id = ?", fid)
-        with db.change("you", "edit", f"Removed a {f['type']} fact from {person_name(f['person_id'])}",
+        with db.change("you", "edit", f"Removed a fact from {person_name(f['person_id'])}: "
+                                      f"{never.spoken(f['type']).lower()}",
                        person_id=f["person_id"]) as c:
             c.delete("fact", fid)
         recheck(f["person_id"])
         return {"ok": True}
 
     @app.patch("/api/fact/{fid}", dependencies=private)
-    def use_fact(fid: int, body: FactUse) -> dict[str, bool]:
-        """Set a fact aside, or go by it again."""
+    def edit_fact(fid: int, body: FactEdit) -> dict[str, bool]:
+        """Correct a fact, set it aside, or go by it again."""
         f = row("SELECT * FROM fact WHERE id = ?", fid)
-        if bool(f["set_aside"]) != body.set_aside:
-            what = f"the {f['type']} of {person_name(f['person_id'])} from {f['source'] or 'an unnamed source'}"
+        new = {k: v.strip() for k, v in body.model_dump(exclude_none=True, exclude={"set_aside"}).items()}
+        if new:
+            if f["type"] in never.KINDS:
+                raise HTTPException(422, "There is nothing to change about this. Remove it if it is not so.")
+            if not any({k: new.get(k, f[k]) for k in ("date", "place", "value")}.values()):
+                raise HTTPException(422, "Give a date, a place or a detail. To take the fact away, choose Remove.")
+            if new.get("date", f["date"]) != f["date"]:  # one from a file or a record may be in words
+                check_date(new["date"])
+            with db.change("you", "edit", f"Changed a fact of {person_name(f['person_id'])}: {f['type']}",
+                           person_id=f["person_id"]) as c:
+                change_fact(c, f, new)
+            recheck(f["person_id"])
+            return {"ok": True}
+        if body.set_aside is not None and bool(f["set_aside"]) != body.set_aside:
+            what = f"“{never.spoken(f['type'])}” of {person_name(f['person_id'])} " \
+                   f"from {f['source'] or 'an unnamed source'}"
             with db.change("you", "edit", f"{'Set aside' if body.set_aside else 'Went back to using'} {what}",
                            person_id=f["person_id"]) as c:
                 c.update("fact", fid, set_aside=int(body.set_aside))
             recheck(f["person_id"])
+        return {"ok": True}
+
+    @app.post("/api/person/{pid}/marriage", dependencies=private)
+    def add_marriage(pid: int, body: MarriageIn) -> dict[str, int]:
+        """Record a marriage, to someone in the tree or someone new."""
+        row("SELECT 1 FROM person WHERE id = ?", pid)
+        if (body.person is None) == (body.person_id is None):
+            raise HTTPException(422, "Choose someone already here, or add someone new.")
+        if body.person_id == pid:
+            raise HTTPException(422, "Choose someone else.")
+        if body.person_id is not None:
+            row("SELECT 1 FROM person WHERE id = ?", body.person_id)
+        date, place = body.date.strip(), body.place.strip()
+        check_date(date)
+        with db.change("you", "edit", "", person_id=pid) as c:
+            other: int = add_person(c, body.person) if body.person else body.person_id  # type: ignore[assignment]
+            relatives.relate(db, c, pid, [("spouse_of", other)])
+            pair = db.one("SELECT * FROM couple WHERE (a_id = ?1 AND b_id = ?2) OR (a_id = ?2 AND b_id = ?1)", pid,
+                          other)
+            if date or place:
+                c.update("couple", pair["id"], date=date, place=place)
+            c.conn.execute("UPDATE event SET message = ? WHERE id = ?",
+                           (f"Entered the marriage of {person_name(pid)} and {person_name(other)}", c.event_id))
+        for x in (pid, other):
+            recheck(x)
+        return {"person_id": other}
+
+    @app.patch("/api/couple/{kid}", dependencies=private)
+    def edit_marriage(kid: int, body: MarriageEdit) -> dict[str, bool]:
+        k = row("SELECT * FROM couple WHERE id = ?", kid)
+        if body.date.strip() != k["date"]:
+            check_date(body.date.strip())
+        with db.change("you", "edit", f"Changed the marriage of {person_name(k['a_id'])} and {person_name(k['b_id'])}",
+                       person_id=k["a_id"]) as c:
+            c.update("couple", kid, date=body.date.strip(), place=body.place.strip())
+        for x in (k["a_id"], k["b_id"]):
+            recheck(x)
+        return {"ok": True}
+
+    @app.delete("/api/couple/{kid}", dependencies=private)
+    def delete_marriage(kid: int) -> dict[str, bool]:
+        k = row("SELECT * FROM couple WHERE id = ?", kid)
+        with db.change("you", "edit", f"Removed the marriage of {person_name(k['a_id'])} and {person_name(k['b_id'])}",
+                       person_id=k["a_id"]) as c:
+            conflicts.part(db, c, k)
+        for x in (k["a_id"], k["b_id"]):
+            recheck(x)
+        return {"ok": True}
+
+    @app.post("/api/person/{pid}/names", dependencies=private)
+    def add_name(pid: int, body: NameIn) -> dict[str, int]:
+        """Another name they went by. Searches and comparisons with records use it."""
+        p = row("SELECT * FROM person WHERE id = ?", pid)
+        given, surname = body.given.strip() or p["given"], body.surname.strip() or p["surname"]
+        if (given, surname) == (p["given"], p["surname"]):
+            raise HTTPException(422, "Give a name that differs from the one they have.")
+        with db.change("you", "edit", f"Added another name of {person_name(pid)}: {full(given, surname)}",
+                       person_id=pid) as c:
+            made = c.insert("person_name", person_id=pid, given=given, surname=surname, kind=body.kind)
+        recheck(pid)
+        return {"id": made}
+
+    @app.delete("/api/name/{nid}", dependencies=private)
+    def delete_name(nid: int) -> dict[str, bool]:
+        n = row("SELECT * FROM person_name WHERE id = ?", nid)
+        with db.change("you", "edit", f"Removed another name of {person_name(n['person_id'])}: "
+                                      f"{full(n['given'], n['surname'])}", person_id=n["person_id"]) as c:
+            c.delete("person_name", nid)
+        recheck(n["person_id"])
         return {"ok": True}
 
     @app.post("/api/person/{pid}/parent", dependencies=private)

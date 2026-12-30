@@ -817,11 +817,10 @@ class Agent:
         """What the tree knows of someone, for the interrogation."""
         facts = [f"Name: {person.name}"]
         facts += [f"Also known as: {full(g, s)}" for g, s in person.names[1:4]]
-        for f in self.db.all("SELECT type, date, place FROM fact WHERE person_id = ? AND set_aside = 0 "
-                             "AND status != 'provisional' LIMIT 12", person.id):
-            facts.append(f"{f['type'].capitalize()}: {', '.join(x for x in (f['date'], f['place']) if x)}")
+        facts += questions.told_facts(self.db, person.id)
         facts += ["Still living"] if person.living == "yes" else []
-        facts += [f"Spouse: {full(*n)}" for n in person.spouses[:3]]
+        spouse = "Partner" if "never married" in person.never else "Spouse"
+        facts += [f"{spouse}: {full(*n)}" for n in person.spouses[:3]]
         facts += [f"Child: {full(*n)}" for n in person.children[:8]]
         return facts
 
@@ -1665,7 +1664,7 @@ class Agent:
                               and "death" in c.records and (c.id, key) not in asked and c.covers(sibling.known)
                               and fitting.fits(c, sibling.known, fitting.OF_SIBLINGS)), None)
             if connector:
-                what = "marriage record" if sibling.known.living == "yes" else "death or marriage record"
+                what = " or ".join(x for x in fitting.OF_SIBLINGS if fitting.span(x, sibling.known)) + " record"
                 return Ask(connector, _named(connector, sibling.known)[0],
                            f"{missing} of {sibling.known.name}, sibling of {person.name}",
                            f"{sibling.because} A {what} of a sibling often names the same parents.",
@@ -1720,7 +1719,8 @@ class Agent:
             terms.append(f"Died: {subject.death_year}")
         if subject.places:
             terms.append(f"Places: {'; '.join(subject.places[:3])}")
-        terms += [f"Spouse: {full(*n)}" for n in subject.spouses[:2]]
+        spouse = "Partner" if "never married" in subject.never else "Spouse"
+        terms += [f"{spouse}: {full(*n)}" for n in subject.spouses[:2]]
         if chosen.key and not chosen.key.startswith("name|") and subject.children:
             terms.append(f"Child: {', '.join(full(*n) for n in subject.children[:3])}")
         with self.db.change("agent", "request", f"Prepared a search for you on {connector.name}: {title.lower()[:1]}"

@@ -128,6 +128,18 @@ The home page raises an alarm when something has been stuck for long, such as a 
 
 **Add the relatives a record names.** An obituary often lists brothers, sisters, aunts and uncles. Open the record, or what it says in a question, and choose **People this names**. Anyone not in the tree can be added there, filled in from the record and tied to your family by the relationships it gives. Check the names and relationships first, because you are the one confirming them. This works for secondhand sources too, and it can be undone under History. An obituary read before version 3.3 may lack brothers, sisters and other relatives, so add those relationships yourself, or have it read again.
 
+### A person's profile
+
+Each person has a profile with three tabs. **Facts** has their life in order of time, with the sources and the family beside it. **Records** has what is linked to them, and **Research** has the questions the agent is working on.
+
+What you save here decides what the agent looks for:
+
+- **Edit facts** changes the name, sex, birth, death and notes in one form, and takes what you know never happened: never married, no children, no brothers or sisters, never served, never moved to another country, never baptized, no grave, no obituary, no will or estate. The agent drops the searches and questions this rules out, and a found record that says otherwise counts as a sign of someone else.
+- **Add a fact** enters something that did happen, such as a home, a job, a marriage or another name. Its dates and places narrow the searches.
+- Changing a fact that came from a record sets the record's version aside and enters yours.
+
+Setting something back to "Not known" lets the agent look for it again. If you save "Never married" for someone the tree has married, both are kept and the contradiction is listed under Conflicts. Only you or a file you import can say that something never happened, never the agent.
+
 ## Conflicts and relationships
 
 **Conflicts** lists entries in the tree that cannot all be true, for you to settle:

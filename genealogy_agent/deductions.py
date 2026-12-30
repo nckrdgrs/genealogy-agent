@@ -96,6 +96,9 @@ class Family:
     def children_of(self, person: int) -> list[Any]:
         return [k for k in self.children.get(person, []) if k["status"] != "provisional"]
 
+    def children_together(self, a: int, b: int) -> bool:
+        return bool({k["child_id"] for k in self.children_of(a)} & {k["child_id"] for k in self.children_of(b)})
+
     def spouses_of(self, person: int) -> dict[int, Premise]:
         found = {}
         for c in self.couples.get(person, []):

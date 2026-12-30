@@ -24,6 +24,8 @@ class Sibling:
 
 def find(db: Database, person: Known) -> list[Sibling]:
     """Siblings already in the tree, then those a record lists beside this person under the same parent."""
+    if "no brothers or sisters" in person.never:
+        return []
     found: list[Sibling] = []
     for r in db.all("SELECT o.child_id, min(l.parent_id) AS parent_id FROM parent_link l "
                     "JOIN parent_link o ON o.parent_id = l.parent_id AND o.child_id != l.child_id "

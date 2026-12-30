@@ -8,7 +8,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from . import __version__
+from . import __version__, never
 from .dates import DateParseError, parse_date
 from .db import Change, Database
 from .names import fold, split_full
@@ -16,9 +16,10 @@ from .tree import is_ancestor, maybe_living
 
 EVENTS = {"BIRT": "birth", "BAPM": "baptism", "CHR": "baptism", "DEAT": "death", "BURI": "burial",
           "RESI": "residence", "CENS": "residence", "OCCU": "occupation", "IMMI": "immigration",
-          "NATU": "naturalization", "PROB": "probate"}
+          "NATU": "naturalization", "PROB": "probate", "EDUC": "education", "RELI": "religion"}
 TAGS = {"birth": "BIRT", "baptism": "BAPM", "death": "DEAT", "burial": "BURI", "residence": "RESI",
-        "occupation": "OCCU", "immigration": "IMMI", "naturalization": "NATU", "probate": "PROB"}
+        "occupation": "OCCU", "immigration": "IMMI", "naturalization": "NATU", "probate": "PROB",
+        "education": "EDUC", "religion": "RELI"}
 _LINE = re.compile(r"^\s*(\d+) +(?:(@[^@]+@) +)?([A-Za-z0-9_]+)(?: (.*))?$")
 _QUIET = {"CHAN", "RIN", "_UID", "UID", "OBJE", "_APID", "GIVN", "SURN", "REFN", "_TREE", "EXID", "FAMC", "FAMS"}
 
@@ -130,11 +131,14 @@ def import_file(db: Database, c: Change, data: bytes) -> dict[str, object]:
             c.insert("person_name", person_id=pid, given=g, surname=s, kind=(n.get("TYPE") or "other").lower())
         for node in r.children:
             if node.tag in EVENTS:
-                value = node.value if node.tag == "OCCU" else ""
+                value = node.value if node.tag in ("OCCU", "EDUC", "RELI") else ""
                 date, place = node.get("DATE").strip(), node.get("PLAC").strip()
                 if date or place or value:
                     c.insert("fact", person_id=pid, type=EVENTS[node.tag], date=date, place=place, value=value,
                              source=source(node), status="imported")
+            elif node.tag == "EVEN" and node.get("TYPE").strip().lower() in never.KINDS:
+                c.insert("fact", person_id=pid, type=node.get("TYPE").strip().lower(), source=source(node),
+                         status="imported")
             elif node.tag not in {"NAME", "SEX", "NOTE", "SNOTE", "SOUR"} | _QUIET:
                 skipped[node.tag] += 1
 

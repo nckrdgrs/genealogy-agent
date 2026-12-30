@@ -240,11 +240,11 @@ class Trove(Connector):
         if "australia" not in countries(person.places):
             return []
         spans = []
-        if person.death_year:
+        if person.death_year and "obituary" not in person.ruled_out:
             spans.append((person.death_year, person.death_year + 1, "death"))
         if born := person.birth_year or person.birth_guess:
             wed = min(born + 40, person.death_year or born + 40)
-            if wed >= born + 14:  # not of someone who died as a child
+            if wed >= born + 14 and "marriage" not in person.ruled_out:  # nor of someone who died a child
                 spans.append((min(born + 18, wed), wed, "marriage years"))
         return [self._query(form, low, high, [], note) for low, high, note in spans
                 for form in search_forms(person.given, person.surname)[:2]]

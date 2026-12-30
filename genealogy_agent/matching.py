@@ -136,6 +136,18 @@ def _judge(reading: Any, person: Known, rp: Any, people: dict[int, Any], relatio
                 m.supports.append(f"It also names a {label} in the tree, {full(other['given'], other['surname'])}.")
                 break
 
+    if "never married" in person.never and any(x["given"] for x in related["spouse"]) and not _known(
+            related["spouse"], person.spouses):
+        m.against.append(f"It gives {who} a husband or wife, but you entered that they never married.")
+    if "no children" in person.never and any(x["given"] for x in related["child"]) and not _known(
+            related["child"], person.children):
+        m.against.append(f"It gives {who} a child, but you entered that they had none.")
+    theirs_too = {r["a_id"] for r in relations if r["type"] == "parent_of" and r["b_id"] == rp["id"]}
+    if "no brothers or sisters" in person.never and any(
+            (r["type"] == "parent_of" and r["a_id"] in theirs_too and r["b_id"] != rp["id"])
+            or (r["type"] == "sibling_of" and rp["id"] in (r["a_id"], r["b_id"])) for r in relations):
+        m.against.append(f"It gives {who} a brother or sister, but you entered that they had none.")
+
     stated = []
     for parent, relation in related["parent"]:
         if not parent["given"]:
@@ -170,6 +182,11 @@ def _judge(reading: Any, person: Known, rp: Any, people: dict[int, Any], relatio
         return Outcome(kind, " ".join(m.against) or f"Only the name {who} matches. A date or place is needed.",
                        weighed=m)
     return Outcome("match", match=m, weighed=m)
+
+
+def _known(named: list[Any], ours: list[tuple[str, str]]) -> bool:
+    """Whether someone a record names is already in the tree in that place."""
+    return any(o[0] and x["given"] and same_name((x["given"], x["surname"]), o) for x in named for o in ours)
 
 
 def parent_name(father_surname: str, given: str, surname: str) -> tuple[str, str]:
