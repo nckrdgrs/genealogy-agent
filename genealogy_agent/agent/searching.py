@@ -139,6 +139,20 @@ class SearchingMixin(AgentBase):
                        (doc_id, f". {found.note}" if found.note else "", c.event_id))
         return doc_id, fresh
 
+    @staticmethod
+    def _open_or_copy(connector: Connector, lead: Lead, person: Known) -> Found | None:
+        """What a page says of someone. One that does not name them is copied whole, where the source can be copied."""
+        found = connector.fetch(lead, person)
+        if (found and (found.text or found.file)) or not connector.can_save():
+            return found
+        connector.rest()
+        try:
+            return connector.save(lead, person)
+        except SourceError as exc:
+            if exc.permanent:
+                return None  # there is nothing to copy, so the link is left for the user
+            raise
+
     def _fetch(self, connector: Connector, row: Any, person: Known) -> None:
         self._doing(f"Opening {row['title']}", person.id)
         if connector.same_for_everyone and (artifact := self.db.value(
@@ -161,7 +175,7 @@ class SearchingMixin(AgentBase):
         attempts = row["attempts"] + 1
         try:
             with self.actions.run("Discovery", f"Open {row['title']} on {connector.name}", person.id):
-                found = self.call_source(connector, lambda: connector.fetch(lead, subject))
+                found = self.call_source(connector, lambda: self._open_or_copy(connector, lead, subject))
         except SourceError as exc:
             gone = self._source_failed(connector, item, exc)
             with self.db.change("agent", "source", f"Could not use {row['title']}: {exc}", person_id=person.id,
