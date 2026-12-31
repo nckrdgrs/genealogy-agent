@@ -59,7 +59,8 @@ function review(d, { person, request, file, stored }) {
       }, which, h("div", { class: "row" }, h("button", { type: "submit", class: "main" }, person ? `Use it for ${person.name}` : "Use it for this search")))
         : h("p", {}, h("a", { href: `#/artifacts/item/${stored}` }, "Open the record")))];
   }
-  const by = !stored || d.reader === "the app" ? "Check this against the record before you save it. No model was used."
+  const by = d.again ? "The app read the file again, without a model. Saving puts this in place of what the record holds now, so look for corrections you made earlier."
+    : !stored || d.reader === "the app" ? "Check this against the record before you save it. No model was used."
     : !d.reader ? "The app cannot read this file by itself, and a model may not or could not. Type in what it says."
       : d.reader === "you" ? "This is what you typed in or checked before." : `This was read by ${d.reader}. Check it against the record before you save it.`;
   return [h("p", { class: "note" }, by, stored ? "" : " Nothing has been saved yet."), original,
@@ -177,6 +178,12 @@ export async function paste(kind = "", id = "") {
   return [heading(person ? `Paste a record for ${person.name}` : "Paste a link or record", { back: person ? [`#/leads/person/${person.person_id}`, `To look up for ${person.name}`] : ["#/artifacts", "Records"] }),
     h("p", {}, "Paste a link to a record, paste the record's whole page, choose a file that came in through the inbox, or upload one. The app fills in the form for you to check. FamilySearch and other sites that need a sign-in work with the copied page, the PDF or the one-click button, not the link."),
     h("div", { class: "steps" }, el, inbox.el, out, setup())];
+}
+
+// A stored page read anew by plain code, for the user to check and save in place of what is there.
+export async function readAgain(id) {
+  const d = await api(`artifact/${id}/draft?fresh=true`);
+  return [heading("Read the file again", { back: [`#/artifacts/item/${id}`, "The record"] }), h("div", { class: "steps" }, review(d, { stored: id }))];
 }
 
 // Opened by the bookmark button, with the page in the address.

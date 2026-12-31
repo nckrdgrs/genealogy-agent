@@ -13,6 +13,7 @@ from test_app import client, inside, start, work  # noqa: F401
 from test_reach import names, site  # noqa: F401
 
 from genealogy_agent.pasted import PasteError, read_page
+from genealogy_agent.printed import read_print
 
 ARK = "https://www.familysearch.org/ark:/61903/1:1:ABCD-123"
 DEATH = f"""Sign In
@@ -197,3 +198,96 @@ def test_a_page_printed_to_pdf(inside: TestClient) -> None:  # noqa: F811
     assert inside.get(f"/api/artifact/{doc}/file").content == pdf
     assert inside.post("/api/artifacts/printed", files={"file": ("x.pdf", b"%PDF-1.4 no")}).status_code == 422
     assert inside.post("/api/artifacts/printed", files={"file": ("x.pdf", b"hello")}).status_code == 422
+
+
+FAMILY_PRINT = (Path(__file__).parent / "files" / "printed-family.pdf").read_bytes()
+
+
+def check_the_family(r: Any) -> None:
+    """What the made-up page says: a boy, his parents opened with all their details, and a sister who is not."""
+    place = "Millbrook Heights, Wooster Township, Wayne, Ohio, United States"
+    assert (r.record_type, r.record_date, r.record_place) == ("census", "8 April 1950", place)
+    assert [(p.given, p.sex, p.age, p.birth_date, p.birth_place, p.residence, p.occupation) for p in r.people] == [
+        ("Thomas", "M", "3 years", "abt 1947", "Vermont", place, ""),
+        ("Nathaniel", "M", "34 years", "abt 1916", "Vermont", place, "Mill Foreman"),
+        ("Hannah", "F", "33 years", "abt 1917", "Vermont", place, ""), ("Ann", "F", "8 years", "", "Ohio", "", "")]
+    assert ties(r) == {("Nathaniel Hawthorne", "parent_of", "Thomas Hawthorne", True),
+                       ("Hannah Hawthorne", "parent_of", "Thomas Hawthorne", True),
+                       ("Ann Hawthorne", "sibling_of", "Thomas Hawthorne", True),
+                       ("Hannah Hawthorne", "spouse_of", "Nathaniel Hawthorne", True)}
+    who = {p.id: p.given for p in r.people}
+    said = [(who.get(d.about, ""), d.label, d.value or d.date) for d in r.details if d.label != "Citation"]
+    assert said == [
+        ("Thomas", "Residence", "1949"), ("Thomas", "Marital status", "Mar"), ("Thomas", "Race", "W"),
+        ("Thomas", "Line number", "8"), ("Nathaniel", "Residence", "1949"), ("Nathaniel", "Marital status", "Mar"),
+        ("Nathaniel", "Hours worked", "60"), ("Nathaniel", "Pigeons Kept", "11"), ("Nathaniel", "Line number", "4"),
+        ("Hannah", "Residence", "1949"), ("Hannah", "Marital status", "Mar"), ("Hannah", "Seeking work", "No"),
+        ("Hannah", "Line number", "5"), ("Hannah", "Father's Birthplace", "Canada"), ("", "House Number", "12"),
+        ("", "Enumeration District", "85-1"), ("", "FamilySearch Household Identifier Number", "189")]
+    cited = next(d.value for d in r.details if d.label == "Citation")
+    assert f"({ARK} : Tue Mar 19" in cited and cited.endswith("Nathaniel Hawthorne, 8 April 1950.")
+    assert all(d.quote and d.quote in r.transcription for d in r.details)
+    assert "County Marriages" not in r.transcription
+
+
+def test_a_printed_page_with_columns_beside_the_record_and_relatives_opened() -> None:
+    """Printed by Chromium as FamilySearch lays its records out: labels flush right, the citation to the left and
+    similar records to the right, and a father whose residence runs over to the next page."""
+    page = read_print(FAMILY_PRINT)
+    d = read_page(page.text, page.url, page.title)
+    check_the_family(d.reading)
+    assert d.title == "Census record of Thomas Hawthorne, United States, Census, 1950"
+
+
+def test_the_same_page_copied() -> None:
+    page = read_print(FAMILY_PRINT)
+    lines = page.text.split("\n")
+    at = lines.index("Similar Records")  # in a copy the similar records can come before the family
+    family = next(n for n, x in enumerate(lines) if x.endswith("Parents and Siblings"))
+    text = "\n".join(lines[:family] + lines[at:] + lines[family:at])
+    check_the_family(read_page(text, page.url, page.title).reading)
+    values_below = "\n".join(x.replace("\t", "\t\n\n") for x in text.split("\n"))
+    check_the_family(read_page(values_below.replace("\t\n\nEstimated", " Estimated"), page.url, page.title).reading)
+
+
+def test_events_with_their_date_and_place_under_one_label() -> None:
+    r = read_page("Ann Pell\nDeath • Ohio, Deaths, 1908-1953\nName\tAnn Pell\nDeath\t4 May 1910\tMillbrook, Ohio\n"
+                  "Birth\t12 Mar 1840\tVermont\nBurial\t6 May 1910\tOak Hill Cemetery, Ohio\n"
+                  "Mother's Birthplace\tCanada\nAnn Pell's Spouse and Children\nIra Vane\tHusband\tM\n"
+                  "Joy Vane\tDaughter\tF").reading
+    ann = r.people[0]
+    assert (r.record_type, r.record_date, r.record_place) == ("death", "4 May 1910", "Millbrook, Ohio")
+    assert (ann.birth_date, ann.birth_place, ann.death_date) == ("12 Mar 1840", "Vermont", "4 May 1910")
+    assert ties(r) == {("Ira Vane", "spouse_of", "Ann Pell", True), ("Ann Pell", "parent_of", "Joy Vane", True),
+                       ("Ira Vane", "parent_of", "Joy Vane", False)}
+    assert [(d.type, d.label, d.value, d.date, d.place) for d in r.details] == [
+        ("other", "Mother's Birthplace", "Canada", "", ""),
+        ("burial", "Burial", "", "6 May 1910", "Oak Hill Cemetery, Ohio")]
+    r = read_page("Name\tMary Vane\nMarriage\t3 June 1870\tWooster, Ohio\nMary Vane's Spouses and Children\n"
+                  "John Vane\tSpouse\tM\t22", page_title='Mary Vane, "Ohio, County Marriages, 1789-2016"').reading
+    assert (r.record_type, r.record_date, r.record_place) == ("marriage", "3 June 1870", "Wooster, Ohio")
+
+
+def test_a_stored_page_is_read_again_and_keeps_what_was_built_on_it(inside: TestClient) -> None:  # noqa: F811
+    start(inside)
+    thomas = inside.get("/api/people").json()["people"][0]["id"]
+    sent = {"file": ("thomas.pdf", FAMILY_PRINT, "application/pdf")}
+    little = {"title": "Census page", "source": "FamilySearch", "url": ARK, "person_id": thomas, "reading": {
+        "transcription": "Name: Thomas Hawthorne", "record_type": "other",
+        "people": [{"id": "p1", "given": "Thomas", "surname": "Hawthorne", "quote": "Name: Thomas Hawthorne"}]}}
+    doc = inside.post("/api/artifacts/printed/save", files=sent, data={"body": json.dumps(little)}).json()["id"]
+    before = inside.get(f"/api/artifact/{doc}").json()["readings"][0]["people"]
+    again = inside.post("/api/artifacts/printed/save", files=sent, data={"body": json.dumps(little)})
+    assert again.status_code == 422 and "Read the file again" in again.json()["detail"]
+    d = inside.get(f"/api/artifact/{doc}/draft?fresh=true").json()
+    assert d["again"] and d["title"] == "Census page" and len(d["reading"]["people"]) == 4
+    assert len(inside.get(f"/api/artifact/{doc}").json()["readings"][0]["people"]) == 1  # nothing saved yet
+    r = d["reading"]
+    body = {"title": d["title"], "source": d["source"], "url": d["url"], "reading": {
+        **r, "people": [{**p, "was": p["id"]} for p in r["people"]],
+        "relations": [{**x, "a": x["a_id"], "b": x["b_id"]} for x in r["relations"]]}}
+    assert inside.post(f"/api/artifact/{doc}/found", json=body).status_code == 200
+    saved = inside.get(f"/api/artifact/{doc}").json()
+    assert len(saved["readings"]) == 1 and saved["readings"][0]["people"][0]["id"] == before[0]["id"]
+    assert len(saved["readings"][0]["people"]) == 4 and [p["id"] for p in saved["people"]] == [thomas]
+    assert not saved["ai_allowed"]

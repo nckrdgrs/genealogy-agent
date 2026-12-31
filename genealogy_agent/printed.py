@@ -11,7 +11,8 @@ from dataclasses import dataclass, replace
 
 import pypdfium2 as pdfium
 
-from .pasted import MAX_PASTE, PasteError, starts_label
+from .names import fold
+from .pasted import DATE, EVENTS, MAX_PASTE, PasteError, is_role, is_section, starts_label
 
 MOST_PAGES = 30
 MOST_CHARACTERS = 20_000  # on one page
@@ -122,6 +123,11 @@ def _unwrap(cells: list[_Cell]) -> list[_Cell]:
 
 
 def _lines(cells: list[_Cell]) -> list[str]:
+    return [text for _, text in _placed(cells)]
+
+
+def _placed(cells: list[_Cell]) -> list[tuple[float, str]]:
+    """The rows of a page as text, each with how far down it is."""
     rows: list[list[_Cell]] = []
     for cell in sorted(cells, key=lambda c: c.top):
         row = next((r for r in reversed(rows[-8:]) if any(c.beside(cell) for c in r)), None)
@@ -143,24 +149,213 @@ def _lines(cells: list[_Cell]) -> list[str]:
             line = [c.text for c in row]
             if len(row) > 2:
                 columns = [c.left for c in row]
-        result.append("\t".join(line))
+        result.append((min(c.top for c in row), "\t".join(line)))
     return result
 
 
+@dataclass
+class _Form:
+    """Labels set flush right against the values beside them, as on a FamilySearch record."""
+
+    edge: float  # where the labels end
+    start: float  # where the values start
+    left: float  # where the longest label starts
+
+
+@dataclass
+class _Entry:
+    top: float
+    label: str
+    parts: list[str]
+
+
+def _beside(cell: _Cell, cells: list[_Cell]) -> _Cell | None:
+    """The nearest cell to the right on the same line, if it is close."""
+    right = [c for c in cells if c.left >= cell.right and c.beside(cell)]
+    near = min(right, key=lambda c: c.left, default=None)
+    return near if near and near.left - cell.right < 2.5 * cell.height else None
+
+
+def _forms(pages: list[list[_Cell]]) -> list[_Form]:
+    groups: list[list[tuple[_Cell, _Cell]]] = []
+    for cells in pages:
+        for cell in cells:
+            if value := _beside(cell, cells):
+                group = next((g for g in groups if abs(g[0][0].right - cell.right) < 2
+                              and abs(g[0][1].left - value.left) < 2), None)
+                if group is None:
+                    groups.append(group := [])
+                group.append((cell, value))
+    forms = []
+    for group in groups:
+        lefts = [label.left for label, _ in group]
+        if sum(starts_label(label.text) for label, _ in group) >= 3 and max(lefts) - min(lefts) > 4:
+            forms.append(_Form(group[0][0].right, group[0][1].left, min(lefts)))
+    return forms
+
+
+def _entries(form: _Form, cells: list[_Cell], used: set[int]) -> list[_Entry]:
+    """The labels of a form on one page with all lines of their values. A value going on from the page before has none.
+
+    Each line set apart from the one above it is a part of its own, as a place is below its date.
+    """
+    ends = [c for c in cells if abs(c.right - form.edge) < 2 and id(c) not in used]
+    starts = sorted((c for c in cells if abs(c.left - form.start) < 2 and id(c) not in used), key=lambda c: c.top)
+    labels: list[_Cell] = []
+    for c in sorted(ends, key=lambda c: c.top):
+        above = labels[-1] if labels else None
+        # A label with a value starting right beside it is one of its own, unless the two lines make a known one.
+        own = any(abs(v.top - c.top) < 0.3 * c.height for v in starts)
+        if (above and c.top - above.bottom < 0.6 * c.height
+                and (starts_label(f"{above.text} {c.text}") or not own and not starts_label(c.text))):
+            above.text += f" {c.text}"
+            above.left, above.bottom = min(above.left, c.left), c.bottom
+        elif any(v.beside(c) for v in starts):
+            labels.append(replace(c))
+        else:
+            continue
+        used.add(id(c))
+    entries = [_Entry(c.top, c.text, []) for c in labels]
+    last: list[_Cell | None] = [None] * len(labels)
+    first = min((c.top for c in cells), default=0)
+    lead: _Cell | None = None
+    for v in starts:
+        at = max((n for n, c in enumerate(labels) if c.top < v.top + 0.6 * v.height), default=-1)
+        above = last[at] if at >= 0 else lead
+        if at < 0 and above is None and v.top > first + 2:
+            continue  # not at the top of the page, so not the rest of a value
+        if above and v.top - above.bottom > 1.3 * v.height:
+            continue
+        if above and any(c.right < form.start and c.left >= form.left - 1 and id(c) not in used and c.beside(v)
+                         for c in cells):
+            continue  # a row of something else that happens to line up
+        if at < 0 and lead is None:
+            entries.insert(0, _Entry(v.top, "", []))
+        entry = entries[at + 1 if lead or at < 0 else at] if at >= 0 else entries[0]
+        if (above and v.top - above.bottom < 0.6 * v.height and not DATE.fullmatch(entry.parts[-1])
+                and fold(entry.parts[-1]) != "estimated"):
+            entry.parts[-1] += f" {v.text}"
+        else:
+            entry.parts.append(v.text)
+        used.add(id(v))
+        line = v
+        while (extra := _beside(line, cells)) and id(extra) not in used:
+            entry.parts.append(extra.text)
+            used.add(id(extra))
+            line = extra
+        if at < 0:
+            lead = v
+        else:
+            last[at] = v
+    return entries
+
+
+def _paragraphs(cells: list[_Cell]) -> list[str]:
+    """What stands in a narrow column beside a form, with its lines put back together."""
+    done: list[_Cell] = []
+    for c in sorted(cells, key=lambda c: (c.top, c.left)):
+        above = next((x for x in reversed(done) if abs(x.left - c.left) < 8 and -2 < c.top - x.bottom < 0.5 * c.height),
+                     None)
+        if above and not starts_label(above.text) and not starts_label(c.text):
+            above.text += f" {c.text}"
+            above.left, above.right, above.bottom = min(above.left, c.left), max(above.right, c.right), c.bottom
+        else:
+            done.append(replace(c))
+    # An address was cut wherever the column ended.
+    return [re.sub(r"\(https?://[^()]*? : ", lambda m: "".join(m[0][:-3].split()) + " : ", c.text) for c in done]
+
+
+def _sides(forms: list[_Form], cells: list[_Cell], used: set[int],
+           before: list[_Cell]) -> tuple[list[_Cell], list[_Cell]]:
+    """What stands to the left and to the right of the forms on a page, and is no part of the record's own column.
+
+    ``before`` is what stood to the right on the page before, which may go on at the top of this one.
+    """
+    edge = min(f.left for f in forms)
+    listed: list[_Cell] = []  # names in a list of relatives, which may start further left than the labels
+    rest = sorted((c for c in cells if id(c) not in used), key=lambda c: c.top)
+    for c in rest:
+        if is_section(c.text) or any(is_role(x.text) and x.left > c.right and x.beside(c) for x in rest) or any(
+                _under(x, c) for x in listed):
+            listed.append(c)
+    held = {id(c) for c in listed}
+    left = [c for c in rest if c.right < edge and id(c) not in held]
+    form = [c for c in cells if id(c) in used]
+    right: list[_Cell] = []
+    for c in rest:
+        if id(c) in held or c.right < edge or any(x.beside(c) for x in listed):
+            continue
+        beside = [x for x in form if x.beside(c) or x.top < c.top < x.bottom]
+        within = form and min(x.top for x in form) - 2 * c.height < c.top < max(x.bottom for x in form)
+        clear = all(x.right < c.left for x in form if abs(x.top - c.top) < 60)
+        onward = any(abs(x.left - c.left) < 2 and 0 <= c.top - x.bottom < 4 * c.height for x in right)
+        past = c.left > min(f.start for f in forms)
+        alone = not any(x.right < c.left and x.right >= edge and x.beside(c) for x in rest)
+        onward = onward or any(abs(x.left - c.left) < 2 for x in before) and not any(
+            x.top < c.top and id(x) not in {id(y) for y in right} for x in cells)
+        if beside and all(x.right < c.left for x in beside) or within and clear and past or onward and alone:
+            right.append(c)
+    return left, right
+
+
+def _with_forms(forms: list[_Form], pages: list[list[_Cell]]) -> list[str]:
+    """The text of a page whose record is a form in the middle, with other columns beside it.
+
+    The columns are read one after the other, so that a list of similar records does not cut through the record.
+    """
+    left, main, right = [], [], []
+    after: list[_Cell] = []
+    for cells in pages:
+        used: set[int] = set()
+        found: list[tuple[float, _Entry | str]] = []
+        for form in forms:
+            found += [(e.top, e) for e in _entries(form, cells, used)]
+        before, after = _sides(forms, cells, used, after)
+        left += _paragraphs(before)
+        right += _paragraphs(after)
+        aside = {id(c) for c in before + after}
+        found += _placed(_unwrap([c for c in cells if id(c) not in used and id(c) not in aside]))
+        for _, item in sorted(found, key=lambda x: x[0]):
+            if isinstance(item, _Entry) and not item.label and main and isinstance(main[-1], _Entry):
+                parts = main[-1].parts
+                if parts and parts[-1].endswith(",") and not DATE.fullmatch(item.parts[0]):
+                    parts[-1] += f" {item.parts.pop(0)}"
+                parts += item.parts
+            else:
+                main.append(item)
+    lines = []
+    for item in main:
+        if isinstance(item, _Entry):
+            event = fold(item.label) in EVENTS
+            item = "\t".join([item.label, *item.parts]) if event else f"{item.label}\t{' '.join(item.parts)}"
+        lines.append(item)
+    return [*left, *lines, *right]
+
+
+def _margin(cells: list[_Cell], pattern: re.Pattern[str], bottom: bool) -> tuple[list[_Cell], str]:
+    """A page without what the browser printed above or below it, and what that was."""
+    if not cells:
+        return cells, ""
+    outer = max(cells, key=lambda c: c.top) if bottom else min(cells, key=lambda c: c.top)
+    line = sorted((c for c in cells if c is outer or c.beside(outer)), key=lambda c: c.left)
+    text = " ".join(c.text for c in line)
+    return ([c for c in cells if c not in line], text) if pattern.fullmatch(text) else (cells, "")
+
+
 def read_print(data: bytes) -> Printed:
-    lines: list[str] = []
     url = ""
     try:
         with pdfium.PdfDocument(data) as pdf:
             title = pdf.get_metadata_value("Title").strip()
+            pages = []
             for n in range(min(len(pdf), MOST_PAGES)):
-                found = _lines(_unwrap(_cells(pdf[n])))
-                if found and FOOT.fullmatch(foot := found[-1].replace("\t", " ").strip()):
-                    url = url or foot.split()[0] if foot.startswith("http") else url
-                    found.pop()
-                if found and HEAD.fullmatch(found[0].replace("\t", " ")):
-                    found.pop(0)
-                lines += found
+                cells, foot = _margin(_cells(pdf[n]), FOOT, True)
+                url = url or (foot.split()[0] if foot.startswith("http") else "")
+                pages.append(_margin(cells, HEAD, False)[0])
+        if forms := _forms(pages):
+            lines = _with_forms(forms, pages)
+        else:
+            lines = [line for cells in pages for line in _lines(_unwrap(cells))]
     except pdfium.PdfiumError as exc:
         raise PasteError("This PDF is damaged or locked.") from exc
     text = "\n".join(lines)[:MAX_PASTE]

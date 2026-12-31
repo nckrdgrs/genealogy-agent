@@ -1577,7 +1577,8 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                                        original_name=file_name,
                                        ai_allowed=bool(named_source and s.registry.overridden(named_source)))
             if not fresh:
-                raise ArtifactError("This record is already here.")
+                raise ArtifactError("This record is already here." + (
+                    " Open it under Records and press “Read the file again” to fill it in anew." if file else ""))
             pages = c.conn.execute("SELECT pages FROM artifact WHERE id = ?", (doc,)).fetchone()[0]
             save(c.conn, doc, r, "you", pages=(1, pages), checked=True)
             c.conn.execute("UPDATE artifact SET status = 'read', pages_read = pages WHERE id = ?", (doc,))
@@ -1602,27 +1603,51 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         c = s.registry.connectors.get(row("SELECT source FROM request WHERE id = ?", request_id)["source"])
         return bool(c) and not s.registry.ai_allowed(c)
 
+    def by_code(d: dict[str, Any], source: str) -> Draft:
+        """Read a stored web page without a model."""
+        if d["mime"] == "text/plain":
+            return read_page(d["text"], d["url"], "", source)
+        page = read_print((s.library.folder / d["file"]).read_bytes())
+        return read_page(page.text, page.url or d["url"], page.title)
+
+    def same_people(draft: Draft, held: list[Any]) -> Draft:
+        """Give people the ids of those already stored under the same name, so what was built on them stays."""
+        ids: dict[str, str] = {}
+        for p in draft.reading.people:
+            old = next((x for x in held if str(x["id"]) not in ids.values() and fold(full(x["given"], x["surname"]))
+                        == fold(full(p.given, p.surname)) and (not x["sex"] or not p.sex or x["sex"] == p.sex)), None)
+            ids[p.id] = str(old["id"]) if old else p.id
+            p.id = ids[p.id]
+        for r in draft.reading.relations:
+            r.a, r.b = ids[r.a], ids[r.b]
+        for x in draft.reading.details:
+            x.about = ids.get(x.about, "")
+        return draft
+
     @app.get("/api/artifact/{did}/draft", dependencies=private)
-    def stored_draft(did: int, request_id: int | None = None) -> dict[str, Any]:
+    def stored_draft(did: int, request_id: int | None = None, fresh: bool = False) -> dict[str, Any]:
         """The form for an artifact already stored, filled in from its deposition or, failing that, by plain code.
 
-        ``reading`` is missing when neither can fill it in and a model may still depose it.
+        ``reading`` is missing when neither can fill it in and a model may still depose it. With ``fresh``, plain code
+        reads the file anew, whatever is stored, which an update may have taught it to do better.
         """
         d = artifact(did)
         source = one_request(request_id)["source_name"] if request_id and d["source"] == "Inbox" else d["source"]
         about = {"title": d["title"], "source": source, "url": d["url"], "status": d["status"]}
+        if fresh:
+            if len(d["readings"]) > 1 or d["mime"] not in ("application/pdf", "text/plain"):
+                raise HTTPException(422, "Only a web page saved as a PDF or as text can be read this way.")
+            held = [p for r in d["readings"] for p in r["people"]]
+            found = same_people(by_code(d, source), held)
+            return {**about, **shown(found), "title": d["title"], "source": source, "url": d["url"] or found.url,
+                    "reader": "the app", "again": bool(held)}
         if len(d["readings"]) == 1 and d["status"] != "new":
             r = d["readings"][0]
             return {**about, "reading": r, "reader": r["reader"],
                     "searches": open_searches([(p["given"], p["surname"]) for p in r["people"]])}
         if not d["readings"] and d["mime"] in ("application/pdf", "text/plain"):
             try:
-                if d["mime"] == "text/plain":
-                    draft = read_page(d["text"], d["url"], "", source)
-                else:
-                    page = read_print((s.library.folder / d["file"]).read_bytes())
-                    draft = read_page(page.text, page.url or d["url"], page.title)
-                return {**about, **shown(draft), "reader": "the app"}
+                return {**about, **shown(by_code(d, source)), "reader": "the app"}
             except PasteError:
                 pass
         about["searches"] = open_searches([])
