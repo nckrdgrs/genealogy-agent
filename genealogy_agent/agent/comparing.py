@@ -73,7 +73,7 @@ class ComparingMixin(ModelsMixin):
 
     def _compare_one(self) -> bool:
         for slot in self.targets():
-            person = known(self.db, slot.person_id)  # type: ignore[arg-type]
+            person = known(self.db, slot.person_id, apart=True)  # type: ignore[arg-type]
             if self._check_siblings(person):
                 return True  # it may have changed who is in the tree
             for reading in self.db.all(
@@ -90,8 +90,7 @@ class ComparingMixin(ModelsMixin):
         """Compare one reading with one person. True if anything worth a step happened."""
         item = self._here.item = "compare", person.id, reading["id"]
         done = proposals.evidence_for(self.db, person.id, reading["id"])
-        outcome, sibling = households.weigh(self.db, reading, person, compare(self.db, reading, person)), None
-        outcome = circle.weigh(self.db, reading, person, outcome)
+        outcome, sibling = self._weigh(person, reading), None
         if not done and outcome.kind in ("silent", "unnamed"):
             outcome, sibling = self._about_a_sibling(person, reading) or (outcome, None)
         doc = self.db.need("SELECT * FROM artifact WHERE id = ?", reading["artifact_id"])
@@ -108,6 +107,13 @@ class ComparingMixin(ModelsMixin):
                                 source=doc["source"])
             return False
         match = outcome.match
+        if not sibling and proposals.repeats_rejected(self.db, person.id, match, reading, doc):
+            why = "It repeats a record behind parents you rejected."
+            with self.db.tx() as conn:
+                self._note_comparison(conn, reading["id"], person.id, "different", why)
+                self.db.log("agent", "different", f"Set aside {doc['title']} for {person.name}: {why}",
+                            person_id=person.id, artifact_id=doc["id"], source=doc["source"])
+            return False
         subject = sibling.known if sibling else person
         if sibling:
             match.supports.insert(0, sibling.because)
@@ -145,6 +151,44 @@ class ComparingMixin(ModelsMixin):
                     households.look_again(conn, person.id)
         return True
 
+    def _weigh(self, person: Known, reading: Any) -> Outcome:
+        """Compare a reading with a person, by itself and beside the family's other records."""
+        outcome = households.weigh(self.db, reading, person, compare(self.db, reading, person))
+        outcome = circle.weigh(self.db, reading, person, outcome)
+        if outcome.weighed and self.db.one("SELECT 1 FROM record_link WHERE record_person_id = ? AND person_id = ?",
+                                           outcome.weighed.child["id"], person.id):
+            outcome.weighed.telling |= {"your word", "name"}  # you said that this is them
+        return outcome
+
+    def _grade(self) -> bool:
+        """Work out how surely the records behind claims from before version 4.15 are about the person.
+
+        No model is asked. Open claims are worked out again. An approved one keeps the strength it was approved with,
+        and a doubt is raised where too little is left of it.
+        """
+        rows = self.db.all("SELECT e.*, p.child_id, p.status FROM evidence e JOIN proposal p ON p.id = e.proposal_id "
+                           "WHERE e.level = '' ORDER BY e.id")
+        if not rows:
+            return False
+        self._doing("Weighing earlier records again by the current rules")
+        with self.db.change("agent", "evidence", f"Weighed {len(rows)} earlier "
+                            f"{'record' if len(rows) == 1 else 'records'} again by the current rules") as c:
+            for e in rows:
+                person = known(self.db, e["child_id"], apart=True, without=e["proposal_id"])
+                if e["sibling"]:
+                    found = next((x for x in siblings.find(self.db, person) if x.known.name == e["sibling"]), None)
+                    outcome = self._weigh(found.known, self._reading(e)) if found else Outcome("silent")
+                else:
+                    outcome = self._weigh(person, self._reading(e))
+                same = outcome.weighed if outcome.weighed and outcome.weighed.child["id"] == e["child_rp"] else None
+                c.update("evidence", e["id"], level=same.level if same else "weak")
+            for x in dict.fromkeys(e["proposal_id"] for e in rows if e["status"] == "pending"):
+                proposals.refresh(self.db, c, x)
+        return True
+
+    def _reading(self, evidence: Any) -> Any:
+        return self.db.need("SELECT * FROM reading WHERE id = ?", evidence["reading_id"])
+
     def _interrogate_one(self) -> bool:
         """Interrogate testimony that was heard without it, once a model can."""
         if not self._model_ready("check"):
@@ -155,7 +199,7 @@ class ComparingMixin(ModelsMixin):
                 if self.health.resting(item):
                     continue
                 self._here.item = item
-                person = known(self.db, slot.person_id)  # type: ignore[arg-type]
+                person = known(self.db, slot.person_id, apart=True)  # type: ignore[arg-type]
                 sibling = next((x for x in siblings.find(self.db, person) if x.known.name == e["sibling"]), None)
                 if e["sibling"] and sibling is None:
                     continue

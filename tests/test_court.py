@@ -41,7 +41,7 @@ def test_the_judge_can_keep_a_claim_out_of_the_tree_and_you_can_overrule_it(worl
     [ruling] = proposals.details(world.db, p["id"])["rulings"]
     assert ruling["standing"] and ruling["judge"] == "fake-judge" and "another Thomas" in ruling["justification"]
     proposals.approve(world.db, p["id"])
-    assert parents(world.db, child)["father"]["strength"] == "proven"
+    assert parents(world.db, child)["father"]["strength"] == "probable"
 
 
 def test_new_testimony_brings_a_new_ruling_which_can_take_a_claim_back_out(world: World) -> None:

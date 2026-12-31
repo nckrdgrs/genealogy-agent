@@ -128,10 +128,16 @@ def _clear(rows: list[Any]) -> list[Any]:
 
 
 def _direct(rows: list[Any]) -> list[Any]:
-    """Records made to state the parents, by someone who should have known.
+    """Records that state the parents and are surely about this person.
 
     On a death record the informant speaks for someone who cannot, so a stranger's word on the parents is hearsay.
     """
+    return [r for r in _clear(rows) if r["stated"] and r["level"] == "strong"
+            and not (r["record_type"] == "death" and stranger(r["informant"]))]
+
+
+def _made_for_it(rows: list[Any]) -> list[Any]:
+    """Records made to state the parents, by someone who should have known."""
     return [r for r in _clear(rows) if r["stated"] and r["kind"] == "record" and r["record_type"] in NAMES_PARENTS
             and not (r["record_type"] == "death" and stranger(r["informant"])) and len(json.loads(r["supports"])) >= 2]
 
@@ -147,15 +153,33 @@ def _corroborated(rows: list[Any]) -> list[Any]:
 
 
 def assess(rows: list[Any], conflicts: list[str]) -> str:
-    """Proven by deduction from one direct record, or by induction from two independent ones, with no open conflict."""
-    if not records(rows) or conflicts:
+    """How far the records alone reach, by how surely each is about this person.
+
+    Proven takes one that states the parents and is surely about them, a second independent one, and no open conflict.
+    One that states them, or two that agree, makes it probable. A record that fits only by name, year and state shows
+    where to look and no more.
+    """
+    fitting = [r for r in records(rows) if r["level"] in ("strong", "moderate")]
+    if not fitting or conflicts:
         return "possible"
-    if _direct(rows) or _corroborated(rows):
+    if any(not same(a, b) and a["doc_id"] != b["doc_id"] for a in _direct(fitting) for b in _clear(fitting)):
         return "proven"
-    if any(not json.loads(r["against"]) or (len(json.loads(r["supports"])) > 1 and not r["sibling"])
-           for r in records(rows)):
-        return "probable"
-    return "possible"
+    useful = [r for r in fitting if not json.loads(r["against"])
+              or (len(json.loads(r["supports"])) > 1 and not r["sibling"])]
+    return "probable" if any(r["stated"] for r in useful) or _corroborated(useful) else "possible"
+
+
+def lacking(rows: list[Any]) -> str:
+    """What keeps the records from proving the parents, in a sentence, or empty when nothing does."""
+    found = records(rows)
+    if not found or assess(rows, []) == "proven":
+        return ""
+    if all(r["level"] not in ("strong", "moderate") for r in found):
+        return ("What the records share with this person, such as a name, a year and a state, fits others of that name "
+                "as well. A day of birth, a town or a relative in common would show that it is the same person.")
+    if not _direct(found):
+        return "To prove it, a record that states the parents must share more with this person, or have fewer doubts."
+    return "A second independent record would prove it."
 
 
 def capped(strength: str, verdict: str) -> str:
@@ -178,7 +202,7 @@ def reasoning(rows: list[Any], conflicts: list[str], claim: str, child: str) -> 
         step("inductive", [f"{name} is a sibling of {child}.", "Half-siblings share only one parent."],
              f"The parents of {name} are probably also the parents of {child}, which cannot justify the claim alone.",
              False)
-    direct = _direct(rows)
+    direct = _made_for_it(rows)
     if direct:
         r = direct[0]
         step("deductive", [f"{r['title']} is a {r['record_type']} record, which is made to state the parents.",
@@ -329,12 +353,11 @@ def together(first: dict[str, Any], second: dict[str, Any], judge: str) -> dict[
 
 
 def by_rules(rows: list[Any], strength: str, steps: list[dict[str, Any]], why: str) -> dict[str, Any]:
-    """A ruling from the rules alone, for when no model may or can hear the testimony."""
-    verdict = {"proven": "justified", "probable": "insufficient"}.get(strength, "insufficient")
+    """A ruling from the rules alone, for when no model may or can hear the testimony. They never prove anything."""
     chosen = {k: [{"premises": s["premises"], "conclusion": s["conclusion"]} for s in steps if s["kind"] == k]
               for k in ("deductive", "inductive")}
     said = " ".join(s["conclusion"] for s in steps)
-    missing = "" if strength == "proven" else ("A record made to state the parents, or a second independent record, "
-                                               "would settle it.")
-    return {"verdict": verdict, "justification": f"{said} {why}".strip(), "missing": missing,
+    missing = "A model that weighs the records could settle it." if strength == "proven" else (
+        "A record that states the parents, or a second independent record, would settle it.")
+    return {"verdict": "insufficient", "justification": f"{said} {why}".strip(), "missing": missing,
             "leads": [], **chosen}

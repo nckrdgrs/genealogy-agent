@@ -110,7 +110,7 @@ def test_the_whole_path_from_a_typed_record_to_an_approved_parent(inside: TestCl
     assert r.status_code == 200, r.text
     work(inside)
     c = inside.get("/api/cases").json()[0]
-    assert c["pending"] == 1 and c["strength"] == "proven" and c["ruling"] == "justified"
+    assert c["pending"] == 1 and c["strength"] == "probable" and c["ruling"] == "insufficient"
     case = inside.get(f"/api/case/{c['person_id']}").json()
     [p] = detail, = case["claims"]
     assert detail["rulings"][0]["judge"] == "The rules of evidence"  # typed records never go to a model
@@ -118,7 +118,7 @@ def test_the_whole_path_from_a_typed_record_to_an_approved_parent(inside: TestCl
     assert detail["evidence"][0]["father"]["given"] == "Nathaniel"
     assert inside.post(f"/api/proposal/{p['id']}/approve", json={}).status_code == 200
     links = lambda: [(k["role"], k["status"], k["strength"]) for k in inside.get(f"/api/tree/{tid}").json()["links"]]  # noqa: E731
-    assert sorted(links()) == [("father", "confirmed", "proven"), ("mother", "confirmed", "proven")]
+    assert sorted(links()) == [("father", "confirmed", "probable"), ("mother", "confirmed", "probable")]
     event = next(e for e in inside.get("/api/trail").json()["events"] if e["kind"] == "approve")
     assert event["can_undo"] and inside.post(f"/api/undo/{event['id']}").status_code == 200
     assert {k[1] for k in links()} == {"provisional"}

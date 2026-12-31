@@ -205,8 +205,8 @@ class Agent(PlanningMixin):  # which builds on all the other parts
 
     def _evidence_stages(self) -> list[Callable[[], bool]]:
         # What has been read is used before more is read, so that every deposition counts at once.
-        stages = [self._look_one, self._compare_one, self._interrogate_one, self._rule_one, self._doubt_one,
-                  self._advise_one, self._answer_one, self._screen_leads, self._extend_one]
+        stages = [self._grade, self._look_one, self._compare_one, self._interrogate_one, self._rule_one,
+                  self._doubt_one, self._advise_one, self._answer_one, self._screen_leads, self._extend_one]
         # A large pile of records must not hold up everything else.
         stages.insert(2 if self._reads < READS_IN_A_ROW else len(stages), self._read_one)
         return stages

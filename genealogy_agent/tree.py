@@ -7,11 +7,11 @@ to two trees is one person, and whatever was learned about them for one tree alr
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from . import stated
-from .dates import years
+from .dates import day, years
 from .db import Change, Database, insert, now
 from .names import fold, full, same_name, same_surname
 
@@ -44,6 +44,8 @@ class Known:
     births: list[tuple[int | None, int | None]] = field(default_factory=list)
     deaths: list[tuple[int | None, int | None]] = field(default_factory=list)
     death_place: str = ""
+    birth_days: list[date] = field(default_factory=list)  # where the day itself is known
+    death_days: list[date] = field(default_factory=list)
     stated: frozenset[str] = frozenset()  # what the user knows of their life in general, from stated.KINDS
     siblings: list[tuple[str, str]] = field(default_factory=list)  # only filled in once all of them are known
     seeking: bool = True  # whether a search is to find their parents, rather than more about them
@@ -152,7 +154,9 @@ def origin(db: Database, link: Any) -> str:
         "SELECT 1 FROM proposal WHERE id = ? AND status = 'approved'", link["proposal_id"]) else "you"
 
 
-def known(db: Database, person_id: int) -> Known:
+def known(db: Database, person_id: int, *, apart: bool = False, without: int = 0) -> Known:
+    """What the tree knows of someone. ``apart`` leaves out what open claims about their own parents added, so that
+    such a claim does not vouch for the records it rests on. ``without`` leaves out one claim, even an approved one."""
     p = db.one("SELECT * FROM person WHERE id = ?", person_id)
     if p is None:
         raise KeyError(person_id)
@@ -162,10 +166,14 @@ def known(db: Database, person_id: int) -> Known:
     places: list[str] = []
     births: list[tuple[int | None, int | None]] = []
     deaths: list[tuple[int | None, int | None]] = []
+    birth_days: list[date] = []
+    death_days: list[date] = []
     death_place = ""
     facts = db.all(
-        "SELECT * FROM fact WHERE person_id = ? AND set_aside = 0 "
-        "ORDER BY CASE status WHEN 'confirmed' THEN 0 WHEN 'imported' THEN 1 ELSE 2 END, id", person_id)
+        "SELECT * FROM fact WHERE person_id = ?1 AND set_aside = 0 AND NOT (?2 AND status = 'provisional' AND "
+        "coalesce(proposal_id, 0) IN (SELECT id FROM proposal WHERE child_id = ?1)) "
+        "AND (?3 = 0 OR proposal_id IS NOT ?3) "
+        "ORDER BY CASE status WHEN 'confirmed' THEN 0 WHEN 'imported' THEN 1 ELSE 2 END, id", person_id, apart, without)
     told = frozenset(f["type"] for f in facts if f["type"] in stated.KINDS)
     for f in facts:
         if f["type"] in stated.KINDS or f["type"] == "baptism" and "baptized when older" in told:
@@ -179,6 +187,8 @@ def known(db: Database, person_id: int) -> Known:
             death = span
         if span != (None, None) and f["type"] in (*BIRTH_TYPES, "death", "burial"):
             (births if f["type"] in BIRTH_TYPES else deaths).append(span)
+        if f["type"] in ("birth", "death") and (exactly := day(f["date"])):
+            (birth_days if f["type"] == "birth" else death_days).append(exactly)
         if f["type"] in ("death", "burial"):
             death_place = death_place or f["place"]
         if f["place"] and f["place"] not in places:
@@ -197,7 +207,8 @@ def known(db: Database, person_id: int) -> Known:
     result = Known(person_id, p["given"], p["surname"], p["sex"], names, birth, exact, death, places,
                    spouses, children, stated=told,
                    married=married_names(db, p) if p["sex"] == "F" and not stated.UNMARRIED & told else [],
-                   living=p["living"], births=births, deaths=deaths, death_place=death_place)
+                   living=p["living"], births=births, deaths=deaths, death_place=death_place,
+                   birth_days=birth_days, death_days=death_days)
     if stated.COMPLETE["siblings"] in told:
         result.siblings = [(r["given"], r["surname"]) for r in db.all(
             "SELECT DISTINCT p.given, p.surname FROM person p WHERE p.id != ?1 AND (p.id IN (SELECT o.child_id FROM "

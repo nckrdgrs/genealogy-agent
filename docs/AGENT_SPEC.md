@@ -658,7 +658,7 @@ A missing feature is `unknown`. It never counts as agreement.
 - **Weak:** only common features agree, or a conflict is unexplained.
 - **Excluded:** a feature is impossible.
 
-A feature distinguishes if few others nearby would share it: an exact date, a named spouse or parent, a farm or street, a rare occupation. A common name, a county or an approximate age does not. If the frequency of a name is unknown, treat it as common.
+A feature distinguishes if few others nearby would share it: an exact date, a named spouse or child, a town, a farm or street, a rare occupation. A common name, a county or an approximate age does not. If the frequency of a name is unknown, treat it as common.
 
 **Rival check:** before giving `strong`, look in the same results for others of similar name, age and place. Record who was considered. If the rival check could not be made, the highest level is `moderate`.
 

@@ -207,10 +207,10 @@ def sureness(verdict: str, strength: str, records: int, against: str, secondhand
         return "weak", "Secondhand only"
     if verdict == "not justified":
         return "weak", "The agent doubts it"
-    if verdict == "insufficient":
-        return "weak", "Not enough proof yet"
     if by_rules and strength != "possible":
         return "likely", "No model has weighed it"
+    if verdict == "insufficient":
+        return "weak", "Not enough proof yet"
     if verdict and strength == "proven":
         return "strong", f"{records} records agree" if records > 1 else "One clear record"
     if strength in ("proven", "probable"):

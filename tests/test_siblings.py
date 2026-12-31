@@ -123,10 +123,10 @@ def test_the_persons_own_certificate_outranks_a_half_sisters(world: World) -> No
     world.record(*certificate(mother="Ruth Dale"))
     world.run()
     mother = parents(world.db, child)["mother"]
-    assert mother["strength"] == "proven"
+    assert mother["strength"] == "probable"
     assert world.db.value("SELECT given FROM person WHERE id = ?", mother["parent_id"]) == "Ruth"
     assert [(proposals.named(p), p["strength"], p["placed"]) for p in world.proposals()] == [
-        ("Nathaniel Hawthorne and Hannah Pell", "possible", 0), ("Nathaniel Hawthorne and Ruth Dale", "proven", 1)]
+        ("Nathaniel Hawthorne and Hannah Pell", "possible", 0), ("Nathaniel Hawthorne and Ruth Dale", "probable", 1)]
 
 
 def test_a_sibling_who_cannot_be_found_any_more_is_treated_as_living(world: World) -> None:

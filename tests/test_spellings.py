@@ -15,6 +15,6 @@ def test_a_spelling_on_a_good_record_is_searched_for(world: World) -> None:
     text, reading = certificate(surname="Hawthorn", father="Nathaniel Hawthorn")
     world.record(text, reading)
     world.run()
-    assert world.proposals()[0]["strength"] == "proven"
+    assert world.proposals()[0]["strength"] == "probable"
     [other] = spellings.learned(world.db, known(world.db, child))
     assert (other.given, other.surname) == ("Thomas", "Hawthorn")

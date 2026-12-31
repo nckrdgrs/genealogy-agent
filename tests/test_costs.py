@@ -33,15 +33,16 @@ def test_costs_are_told_by_person_source_and_link(world: World, monkeypatch) -> 
         conn.execute("INSERT INTO usage (at, endpoint, model, purpose, tokens_in, tokens_out, cost) "
                      "VALUES ('2025-01-01', 'x', 'm', 'read', 1, 1, 0.5)")
     world.record(*certificate())
+    world.record(*certificate(kind="marriage", made="1865"))
     world.run()
     found = costs.summary(world.db, {})
-    assert found["proven"] == 2 and found["requests"] == 4
+    assert found["proven"] == 2 and found["requests"] == 6
     assert found["people"][0]["person_id"] == tid
-    assert (found["people"][0]["requests"], found["people"][0]["dollars"]) == (3, 0.03)
+    assert (found["people"][0]["requests"], found["people"][0]["dollars"]) == (5, 0.05)
     assert found["before"] == {"requests": 1, "dollars": 0.5}
-    assert found["per_link"] == {"requests": 2.0, "searches": 0.0, "dollars": 0.265}
+    assert found["per_link"] == {"requests": 3.0, "searches": 0.0, "dollars": 0.275}
     [source] = found["sources"]
-    assert (source["name"], source["artifacts"], source["links"], source["dollars"]) == ("Added by you", 1, 1, 0.01)
+    assert (source["name"], source["artifacts"], source["links"], source["dollars"]) == ("Added by you", 2, 1, 0.02)
 
 
 def test_requests_to_sources_are_counted(world: World) -> None:

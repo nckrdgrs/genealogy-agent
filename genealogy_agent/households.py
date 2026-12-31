@@ -88,13 +88,14 @@ def _strangers(a: Household, b: Household, born: int | None) -> bool:
         same_given(x.given, n) for x in first.others for n in names)
 
 
-def known_ones(db: Database, person_id: int, reading_id: int) -> list[Household]:
-    """The households this person is already held to be in, in other records."""
+def known_ones(db: Database, person_id: int, reading_id: int, settled: bool = False) -> list[Household]:
+    """The households this person is already held to be in, in other records, or only those you confirmed."""
     rows = db.all(
         "SELECT e.child_rp AS id FROM evidence e JOIN proposal p ON p.id = e.proposal_id WHERE p.child_id = ?1 "
-        "AND p.status IN ('pending', 'approved') AND e.sibling = '' AND e.verdict = 'yes' AND e.reading_id != ?2 "
+        "AND p.status IN ('approved', CASE WHEN ?3 THEN 'approved' ELSE 'pending' END) "
+        "AND e.sibling = '' AND e.verdict = 'yes' AND e.reading_id != ?2 "
         "UNION SELECT l.record_person_id FROM record_link l JOIN record_person rp ON rp.id = l.record_person_id "
-        "WHERE l.person_id = ?1 AND rp.reading_id != ?2 ORDER BY 1", person_id, reading_id)
+        "WHERE l.person_id = ?1 AND rp.reading_id != ?2 ORDER BY 1", person_id, reading_id, settled)
     return [h for r in rows if (h := of(db, r["id"]))]
 
 
@@ -111,6 +112,8 @@ def weigh(db: Database, reading: Any, person: Known, outcome: Outcome) -> Outcom
             names = shared(here, other)
             m.supports.append(f"The household fits: {', '.join(names[:-1])} and {names[-1]} are also in {other.title} "
                               f"({other.year}), each of the right age.")
+            if any(fits(here, x) for x in known_ones(db, person.id, reading["id"], settled=True)):
+                m.telling.add("household")
             return Outcome("match", match=m, weighed=m, person=outcome.person)
         if _strangers(here, other, person.birth_year):
             m.against.append(f"Nobody else in this household is in {other.title} ({other.year}), although "

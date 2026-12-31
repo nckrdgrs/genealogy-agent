@@ -1,8 +1,4 @@
-"""Known gaps between the agent and docs/AGENT_SPEC.md, by their number in docs/agent_spec_comparison.md.
-
-Those marked with ``gap`` are expected to fail for now. The marks are strict, so a test that starts to pass fails the
-run until its mark is taken off, and from then on it guards the fix.
-"""
+"""Gaps once found between the agent and docs/AGENT_SPEC.md, listed in docs/agent_spec_comparison.md. All are closed."""
 
 from __future__ import annotations
 
@@ -23,10 +19,6 @@ from genealogy_agent.llm import ModelError
 from genealogy_agent.matching import birth_years
 from genealogy_agent.migrations import MIGRATIONS
 from genealogy_agent.tree import known, parents
-
-
-def gap(number: int, why: str) -> pytest.MarkDecorator:
-    return pytest.mark.xfail(strict=True, raises=AssertionError, reason=f"Finding {number}: {why}")
 
 
 def vague(world: World) -> int:
@@ -94,7 +86,6 @@ def missing(world: World, broken: bool) -> list[str]:
     return absence.lines(world.db, known(world.db, person), world.registry.connectors)
 
 
-@gap(1, "a birth year and a state are enough to prove a parent")
 def test_one_loosely_matched_record_proves_nothing(world: World) -> None:
     vague(world)
     world.record(*namesake())
@@ -102,7 +93,6 @@ def test_one_loosely_matched_record_proves_nothing(world: World) -> None:
     assert strength(world) != "proven"
 
 
-@gap(1, "the same, over the whole loop with a model that believes everything")
 def test_a_namesake_nearby_is_not_let_in(world: World, tmp_path: Path) -> None:
     papers = (*benchmark.PAPERS, benchmark.STRANGERS[-1])  # by itself, since the others hold the research up early on
     found = benchmark.run(world.settings, Clerk(papers, careful=False), tmp_path, papers=papers)
@@ -110,7 +100,6 @@ def test_a_namesake_nearby_is_not_let_in(world: World, tmp_path: Path) -> None:
     assert outcome not in ("let in", "not met")
 
 
-@gap(2, "what a suggestion added to the tree helps to prove that suggestion")
 def test_a_suggestion_does_not_vouch_for_itself(world: World) -> None:
     vague(world)
     world.record(*namesake("obituary"), kind="newspaper")
@@ -149,7 +138,6 @@ def test_earlier_failures_are_told_apart_by_the_history(tmp_path: Path) -> None:
     assert found == {"a 100%": "nothing", "b": "failed", "c": "found"}
 
 
-@gap(4, "two records can prove parents that neither states")
 def test_inferred_parents_are_not_proven_by_two_censuses(world: World) -> None:
     thomas(world)
     world.record(*census("1850", "8", "Abel Crane, 51, miller, born in Vermont", "Ruth, 47"), title="1850 census")
@@ -216,7 +204,6 @@ def test_a_date_you_checked_counts_although_it_is_not_on_the_page() -> None:
     assert birth_years(noted | {"flags": "[]"}, "1910") == (1842, 1842, True)
 
 
-@gap(7, "a copy of a record brings back what it was rejected on")
 def test_a_copy_does_not_bring_back_a_rejected_answer(world: World) -> None:
     thomas(world)
     text, reading = certificate()
@@ -229,7 +216,6 @@ def test_a_copy_does_not_bring_back_a_rejected_answer(world: World) -> None:
     assert not world.proposals()
 
 
-@gap(8, "the rules prove a parent without a judge")
 def test_nothing_is_proven_without_a_judge(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     thomas(world)
     ask = world.model.ask

@@ -42,7 +42,7 @@ class RulingMixin(ComparingMixin):
         item = self._here.item = "rule", claim["id"], heard["docket"]
         if self.health.resting(item) and not appeal:
             return False
-        child = known(self.db, claim["child_id"])
+        child = known(self.db, claim["child_id"], apart=True)
         rows = heard["rows"]
         why, ruling, judge = "", None, court.BY_RULES
         failed = False  # whether a judge that should be able to rule did not

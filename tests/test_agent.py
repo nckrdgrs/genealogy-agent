@@ -25,7 +25,7 @@ def test_a_certificate_adds_both_parents_as_provisional(world: World) -> None:
     world.record(*certificate())
     world.run()
     [p] = world.proposals()
-    assert p["strength"] == "proven" and p["placed"]
+    assert p["strength"] == "probable" and p["placed"]  # one record can be mistaken
     assert names(world) == {"Thomas Hawthorne", "Nathaniel Hawthorne", "Hannah Pell"}
     assert {k["status"] for k in parents(world.db, child).values()} == {"provisional"}
     assert [s.state for s in slots(world.db, 1)] == ["settled", "open", "open"]
@@ -48,6 +48,7 @@ def test_a_known_parent_is_found_again_and_becomes_proven(world: World) -> None:
     father = world.person("Nathaniel", "Hawthorne", "M", "1810")
     world.parent(child, father, "father")
     world.record(*certificate())
+    world.record(*certificate(kind="marriage", made="1865"))
     world.run()
     [p] = world.proposals()
     assert parents(world.db, child)["father"]["parent_id"] == father
@@ -77,7 +78,7 @@ def test_the_second_check_can_reject_but_its_doubts_must_quote_the_record(world:
     world.record(*certificate())
     world.run()
     [p] = world.proposals()
-    assert p["strength"] == "proven"
+    assert p["strength"] == "probable"
     proposals.deny(world.db, p["id"])
     world.model.verdict = {"same_person": "no", "argument": "A different man."}
     world.record(*certificate(made="5 May 1910"))
@@ -113,7 +114,6 @@ def test_a_census_needs_a_second_independent_record(world: World) -> None:
     world.run()
     assert world.proposals()[0]["strength"] == "probable"
     text, reading = certificate(kind="marriage", made="1865", mother="Hannah Pell")
-    reading["people"][0]["birth_date"] = ""
     world.record(text, reading, title="Marriage")
     world.run()
     [p] = world.proposals()
@@ -167,7 +167,9 @@ def test_denying_removes_everything_built_on_the_link_and_is_remembered(world: W
     assert names(world) == {"Thomas Hawthorne"}
     world.run()
     assert not world.proposals()  # the same record does not raise it again
-    world.record(*certificate(made="4 May 1911", kind="probate"))
+    text, reading = certificate(made="4 May 1911", kind="probate")
+    world.record(f"To the court of Licking County, in the matter of the estate, its debts and its heirs.\n{text}\n"
+                 "Sworn before me, with an inventory of tools, two cows and a clock.", reading)
     world.run()
     [again] = world.proposals()
     assert "rejected" in again["note"] and not again["placed"]
@@ -355,7 +357,7 @@ def test_records_no_model_may_see_are_compared_without_one(world: World) -> None
         save(c.conn, doc, Reading.model_validate({"transcription": text, **reading}), "you", checked=True)
     world.run()
     assert world.model.prompts == []
-    assert world.proposals()[0]["strength"] == "proven"
+    assert world.proposals()[0]["strength"] == "probable"
 
 
 def test_a_mothers_married_name_is_not_taken_for_her_maiden_name(world: World) -> None:
@@ -391,11 +393,12 @@ def test_a_father_may_be_named_in_a_marriage_after_his_death(world: World) -> No
     assert world.db.value("SELECT outcome FROM comparison WHERE person_id = ?", father) != "different"
 
 
-@pytest.mark.parametrize(("made", "strength"), [("13 January 1842", "proven"), ("20 March 1842", "proven")])
+@pytest.mark.parametrize(("made", "strength"), [("13 January 1842", "probable"), ("20 March 1842", "proven")])
 def test_a_baptism_weeks_before_the_birth_counts_against_it(world: World, made: str, strength: str) -> None:
     world.person("Thomas", "Hawthorne", "M", "12 March 1842", "Millbrook, Ohio", root=True)
     world.record(*certificate(kind="baptism", made=made))
+    world.record(*certificate(kind="marriage", made="1865"))
     world.run()
     [claim] = world.proposals()
-    early = "before the day" in world.db.value("SELECT against FROM evidence")
-    assert early is (made.startswith("13")) and (claim["strength"] == strength) is not early
+    early = any("before the day" in r["against"] for r in world.db.all("SELECT against FROM evidence"))
+    assert early is (made.startswith("13")) and claim["strength"] == strength
