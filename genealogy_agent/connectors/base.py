@@ -91,6 +91,13 @@ class Found:
     note: str = ""  # what could not be saved, for the history
 
 
+def _keep_keys(request: httpx.Request, asked: httpx.URL, headers: dict[str, str]) -> None:
+    """Send a source's own headers, such as its key, to that source alone and not where it redirects to."""
+    if request.url.host != asked.host or (asked.scheme == "https" and request.url.scheme != "https"):
+        for name in headers:
+            request.headers.pop(name, None)
+
+
 class Http:
     """GET requests with a timeout, a size cap and errors that never include the search terms."""
 
@@ -112,6 +119,7 @@ class Http:
         try:
             with (
                 httpx.Client(timeout=75, follow_redirects=True, transport=self.transport,
+                             event_hooks={"request": [lambda r: _keep_keys(r, address, headers or {})]},
                              headers={"User-Agent": USER_AGENT, **(headers or {})}) as client,
                 client.stream("GET", address) as r,
             ):

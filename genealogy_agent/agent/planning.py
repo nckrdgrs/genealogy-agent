@@ -13,6 +13,7 @@ from ..connectors.base import Connector, Query
 from ..court import same_record
 from ..dates import years
 from ..llm import ModelError, NotAvailable
+from ..reading import on_page
 from ..siblings import Sibling
 from ..tree import Known, is_settled, known, maybe_living, off_limits, sought
 from .base import Later
@@ -497,13 +498,13 @@ class PlanningMixin(RequestsMixin, SearchingMixin, ReadingMixin):
 
     def _hints(self, person_id: int) -> list[tuple[str, str, int | None]]:
         rows = self.db.all(
-            "SELECT DISTINCT rp.given, rp.surname, rp.death_date, "
+            "SELECT DISTINCT rp.given, rp.surname, rp.death_date, rp.flags, "
             "CASE WHEN rp.id = e.mother_rp THEN h.surname END AS married FROM evidence e "
             "JOIN proposal p ON p.id = e.proposal_id JOIN record_person rp ON rp.id IN (e.father_rp, e.mother_rp) "
             "LEFT JOIN record_person h ON h.id = e.father_rp "
             "WHERE p.child_id = ? AND p.status IN ('pending', 'approved')", person_id)
         # A mother's obituary carries her married name, so that comes before the maiden name.
-        return list(dict.fromkeys((r["given"], s, years(r["death_date"])[0])
+        return list(dict.fromkeys((r["given"], s, years(on_page(r, "death_date"))[0])
                                   for r in rows for s in (r["married"], r["surname"]) if s))
 
     def _allowed(self, mode: str, person: Known) -> list[Connector]:

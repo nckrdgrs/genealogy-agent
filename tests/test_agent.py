@@ -146,7 +146,7 @@ def test_impossible_ages_are_refused(world: World) -> None:
     thomas(world)
     text, reading = certificate()
     reading["people"][1]["birth_date"] = "1835"
-    world.record(text, reading)
+    world.record(f"{text}, born 1835", reading)
     world.run()
     assert not world.proposals()
 

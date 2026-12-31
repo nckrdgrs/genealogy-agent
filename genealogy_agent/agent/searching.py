@@ -96,23 +96,25 @@ class SearchingMixin(AgentBase):
                 leads: list[Lead] = self.call_source(connector, lambda: connector.search(query))
                 action.detail = f"{len(leads)} results"
             note = f"{len(leads)} results" if leads else "nothing found"
+            outcome = "found" if leads else "nothing"
         except SourceError as exc:
             if not self._source_failed(connector, item, exc):
                 self.db.log("agent", "source", f"{connector.name} is unavailable, so it will be tried later: {exc}",
                             person_id=person.id, source=connector.name)
                 return
-            leads, note = [], str(exc)
+            leads, note, outcome = [], str(exc), "failed"  # which says nothing of what the source holds
         else:
             self.health.worked(f"source {connector.id}", item)
         with self.db.change("agent", "search", f"Searched {connector.name} for {query.description}: {note}",
                             person_id=person.id, source=connector.name) as c:
             c.conn.execute(
-                "INSERT INTO search (person_id, source, key, description, results, searched_at, more) "
-                "VALUES (?,?,?,?,?,?,?) "
+                "INSERT INTO search (person_id, source, key, description, results, searched_at, more, outcome) "
+                "VALUES (?,?,?,?,?,?,?,?) "
                 "ON CONFLICT (person_id, source, key) DO UPDATE SET results = excluded.results, more = excluded.more, "
-                "searched_at = excluded.searched_at, barren = search.barren + 1",
+                "searched_at = excluded.searched_at, outcome = excluded.outcome, "
+                "barren = search.barren + (excluded.outcome != 'failed')",
                 (person.id, connector.id, query.key, query.description, len(leads),
-                 self.clock().isoformat(timespec="seconds"), query.more))
+                 self.clock().isoformat(timespec="seconds"), query.more, outcome))
             search_id = self.db.value("SELECT id FROM search WHERE person_id = ? AND source = ? AND key = ?",
                                       person.id, connector.id, query.key)
             # A source that offers no way to read its items leaves them for the user to open.

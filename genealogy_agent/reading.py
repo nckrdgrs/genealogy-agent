@@ -307,6 +307,18 @@ def in_text(quote: str, text: str) -> bool:
     return bool(q) and f" {q} " in f" {fold(text)} "
 
 
+# Fields whose numbers must stand in the record, and what is noted of one that does not.
+NUMBERED = {"birth_date": "birth date", "death_date": "death date", "age": "age"}
+ABSENT = "The {} is not in the transcription."
+
+
+def on_page(person: Any, field: str) -> str:
+    """A stored date or age, or nothing when it is not in the record. What the user has checked carries no notes."""
+    if "flags" in person.keys() and ABSENT.format(NUMBERED[field]) in person["flags"]:
+        return ""
+    return str(person[field])
+
+
 def flags(person: ReadPerson, transcription: str) -> list[str]:
     """What plain code could not confirm about one person."""
     result = []
@@ -318,10 +330,10 @@ def flags(person: ReadPerson, transcription: str) -> list[str]:
             result.append("The first name is not in the quoted words.")
         if words(person.surname) and not set(words(person.surname)) <= page:
             result.append("The surname is carried over from another line.")
-    for label, value in (("birth date", person.birth_date), ("death date", person.death_date), ("age", person.age)):
-        numbers = re.findall(r"\d+", value)
+    for field, label in NUMBERED.items():
+        numbers = re.findall(r"\d+", getattr(person, field))
         if numbers and not all(re.search(rf"(?<!\d){n}(?!\d)", transcription) for n in numbers):
-            result.append(f"The {label} is not in the transcription.")
+            result.append(ABSENT.format(label))
     if any("[?]" in v for v in (person.given, person.surname, person.birth_date, person.age)):
         result.append(UNSURE)
     return result

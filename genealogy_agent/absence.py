@@ -35,7 +35,7 @@ def lines(db: Database, person: Known, sources: Mapping[str, Connector]) -> list
             source = sources.get(r["source"])
             when = f"{low}" if low == high else f"{low}–{high}"
             found.append(f"{r['title']}, {when}, searched by a person in {source.name if source else r['source']}")
-    for r in db.all("SELECT * FROM search WHERE person_id = ? AND results = 0 ORDER BY id DESC", person.id):
+    for r in db.all("SELECT * FROM search WHERE person_id = ? AND outcome = 'nothing' ORDER BY id DESC", person.id):
         source = sources.get(r["source"])
         if source and source.complete:
             found.append(f"{source.name}: {r['description']}. {source.complete}")

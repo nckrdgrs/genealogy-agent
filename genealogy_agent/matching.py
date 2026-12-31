@@ -13,6 +13,7 @@ from .dates import DateParseError, parse_date, years
 from .db import Database
 from .names import fold, full, same_given, same_name, same_surname
 from .places import explain, joined
+from .reading import on_page
 from .tree import Known
 
 # Record types made close to the event by someone who should have known the parents.
@@ -45,14 +46,15 @@ class Outcome:
 
 def birth_years(rp: Any, record_date: str) -> tuple[int | None, int | None, bool]:
     """Birth years a record allows, and whether it states the date outright."""
-    span = years(rp["birth_date"])
+    span = years(on_page(rp, "birth_date"))
     if span != (None, None):
         return span[0], span[1], True
     made = years(record_date)[0]
-    age = re.search(r"\d+", rp["age"] or "")
+    told = on_page(rp, "age")
+    age = re.search(r"\d+", told)
     if made and age:
         whole = int(age.group())
-        if re.search(r"mo|month|week|wk|day|\d+/12", rp["age"], re.I) and not re.search(r"y", rp["age"], re.I):
+        if re.search(r"mo|month|week|wk|day|\d+/12", told, re.I) and not re.search(r"y", told, re.I):
             whole = 0
         return made - whole - 1, made - whole, False
     return None, None, False
@@ -123,7 +125,7 @@ def _judge(reading: Any, person: Known, rp: Any, people: dict[int, Any], relatio
             m.against.append(f"Birth year is {gap} years off: the record gives {shown}, the tree has {ours}.")
     elif low and person.birth_guess and abs(low - person.birth_guess) > 25:
         return Outcome("different", f"{who} in this record was born about {low}, which does not fit the family.")
-    died = years(rp["death_date"])
+    died = years(on_page(rp, "death_date"))
     if died[0] and died[1] and person.death[0] and person.death[1]:
         gap = max(person.death[0] - died[1], died[0] - person.death[1], 0)
         if gap > 1:
@@ -140,7 +142,7 @@ def _judge(reading: Any, person: Known, rp: Any, people: dict[int, Any], relatio
 
     ours_places = set().union(*(place_words(p) for p in person.places)) if person.places else set()
     theirs = place_words(" ".join((reading["record_place"], rp["birth_place"], rp["death_place"], rp["residence"])))
-    when = [y for y in (made, years(rp["birth_date"])[1]) if y]
+    when = [y for y in (made, years(on_page(rp, "birth_date"))[1]) if y]
     renamed = explain(person.places, ", ".join((reading["record_place"], rp["birth_place"], rp["death_place"],
                                                 rp["residence"])), min(when, default=None))
     shared = ours_places & theirs

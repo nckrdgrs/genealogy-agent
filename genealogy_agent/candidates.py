@@ -15,6 +15,7 @@ from .db import Database
 from .matching import agrees, birth_years, place_words
 from .names import full, same_given, same_name
 from .places import states
+from .reading import on_page
 from .tree import Known
 
 ENOUGH = 3  # points for taking a record to be about someone
@@ -101,7 +102,7 @@ def _mentions(db: Database, person: Known) -> list[Mention]:
             low, high, exact = birth_years(r, r["record_date"])
             m = Mention(r["id"], r["reading_id"], r["artifact_id"], r["title"], r["record_type"],
                         bool(r["ai_allowed"]) and not r["mentions_living"], years(r["record_date"]), (low, high),
-                        exact and low == high, years(r["death_date"]),
+                        exact and low == high, years(on_page(r, "death_date")),
                         [p for p in (r["residence"], r["birth_place"], r["death_place"], r["record_place"]) if p])
             for x in db.all(
                 "SELECT x.type, x.a_id, o.given, o.surname, o.sex FROM record_relation x JOIN record_person o "
