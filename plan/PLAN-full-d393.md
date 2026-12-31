@@ -139,7 +139,7 @@ Needs phase 4, whose checks catch a name that did not move along. Every step mov
   - **Verify:** The list of routes is unchanged. mypy and all checks pass.
   - **Effort:** M
 
-- [ ] **5.2** (G1, second part) Move records and searches
+- [x] **5.2** (G1, second part) Move records and searches
   - **Where:** `app.py`; new `routes/records.py` and `routes/searches.py`
   - **Change:** Move `/api/artifact*` and `/api/inbox*` to `records.py`, and `/api/leads*`, `/api/lead/*` and `/api/request/*` to `searches.py`. The helper `about_living()` from step 1.1 goes with the records. Helpers used by both go to `Context`.
   - **Depends on:** 5.1
