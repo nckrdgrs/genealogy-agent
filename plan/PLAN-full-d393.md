@@ -3,7 +3,8 @@
 - **Tag:** full-d393
 - **Review:** [CODE_REVIEW-full-d393.md](CODE_REVIEW-full-d393.md)
 - **Base commit:** 42b9a29
-- **Status:** Not started
+- **Base branch:** main
+- **Status:** In progress
 - **Run with:** `/cleanup-apply full-d393 phase <n>`, one phase per session
 
 Rules for every phase:
@@ -15,21 +16,21 @@ Rules for every phase:
 
 ## Phase 1: Close the privacy gap and stop small failures from spreading
 
-- [ ] **1.1** (F1) Mark records as naming a living person whenever the search or person they answer says so
+- [x] **1.1** (F1) Mark records as naming a living person whenever the search or person they answer says so
   - **Where:** `genealogy_agent/app.py`: `upload()`, `keep_typed()`, the handler of `POST /api/artifact/{did}/found`, `from_link()`
   - **Change:** Inside `create_app()`, add a helper `about_living(person_id, request_id) -> bool`. It collects `person_id` and, when `request_id` is given, the `person_id` of that row in `request`, and answers whether `tree.maybe_living(db, x)` is true for any of them. In `upload()`, store `mentions_living or about_living(None, request_id)`. Pass `mentions_living=about_living(body.person_id, body.request_id)` to `s.library.add()` in `keep_typed()` and `from_link()`. In the `/found` handler, use it for `living`. The value must be set when the record is stored, before `s.agent.wake()`.
   - **Depends on:** nothing
   - **Verify:** Add tests to `tests/test_from_inbox.py`. A file uploaded with the `request_id` of someone who may be living has `mentions_living = 1`. One for someone known to have died has 0. The user's own mark is never removed. Do the same for `/found` and `/api/artifacts/link` with only a `request_id`. Then run all checks.
   - **Effort:** S
 
-- [ ] **1.2** (F2) Let work go on when the daily backup fails
+- [x] **1.2** (F2) Let work go on when the daily backup fails
   - **Where:** `genealogy_agent/agent.py`, `Agent._daily_backup()`; `genealogy_agent/backup.py`, `Backups.run()` and `_note()`
   - **Change:** In `Backups.run()`, wrap `self.db.backup(label)` so that an `OSError` or `sqlite3.Error` is first noted with `_note("The database could not be backed up (…).")` and then raised again. The manual backup needs the error. In `_daily_backup()`, catch the same two errors, log them, and set a time in memory one hour ahead, before which no new try is made. Leave `last_backup` as it was. A later success clears the problem, because `run()` calls `_note()` with an empty text.
   - **Depends on:** nothing
   - **Verify:** Add a test to `tests/test_backup.py`: with `Database.backup` replaced by one that raises `OSError`, `_daily_backup()` does not raise, `backups.status()["problem"]` is set, a second call within the hour does not try again, and a good backup an hour later clears the problem. Then run all checks.
   - **Effort:** S
 
-- [ ] **1.3** (F3) Never overwrite a `config.yaml` that could not be read
+- [x] **1.3** (F3) Never overwrite a `config.yaml` that could not be read
   - **Where:** `genealogy_agent/settings.py`, `SettingsFile.__init__()`, `saved()`, `save()`, `update()`
   - **Change:** Remember whether any good settings have been loaded or saved. When loading fails, `error` says "the default settings are in use" if none have, and "the last good settings are in use" otherwise. In `update()`, after calling `self.saved()` and before `self.save()`, copy the current file to `config.yaml.broken-<YYYYmmdd-HHMMSS>` beside it if `self.error` is set.
   - **Depends on:** nothing
@@ -187,7 +188,11 @@ Needs phase 4. It does not need phase 5. Every step moves code without changing 
 
 ## Confirm first
 
-- [ ] **P1** (affects the order of all phases after 1): Will you run the benchmark on the Results page with the model you intend to use, and share the score? If it reads or judges poorly, improving that is worth more than phases 3 to 7.
-- [ ] **O2** (affects phase 2): Do your OCR model and your main model fit in the graphics card's memory together? If they do, nothing is needed. If not, a step after 2.1 would let each model finish a batch before the other gets its turn.
+- [-] **P1** (affects no step): The owner does not want to run the benchmark for now (2026-12-31). It can be run at any time from the Results page.
+- [-] **O2** (affects phase 2): The owner's models are loaded at the same time, with enough graphics memory for both (2026-12-31). No step to let models take turns in batches is needed.
 
 ## Log
+
+- 2026-12-31, bb90263, phase 1: usable. Steps 1.1, 1.2 and 1.3 are all valid; no code has changed since the base commit.
+- 2026-12-31: O2 was answered. Step 2.1 is being reworked outside this phase, so that both models stay loaded together. Read its current text before starting phase 2.
+- 2026-12-31, phase 1: done. Steps 1.1, 1.2 and 1.3 are complete and all checks pass (812 tests).

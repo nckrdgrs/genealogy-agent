@@ -1662,6 +1662,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         """Store files. One found with a prepared search keeps to the rules of the site that was searched."""
         added, problems = [], []
         ai_allowed = ai_allowed and not models_barred(request_id)
+        mentions_living = mentions_living or about_living(None, request_id)
         for f in files:
             name = Path(f.filename or "record").name
             try:
@@ -1731,7 +1732,8 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         with db.change("you", "artifact", f"Typed in {body.title}", source=body.source) as c:
             doc, fresh = s.library.add(c, file or text.encode(), body.title, source=body.source, url=link,
                                        original_name=file_name,
-                                       ai_allowed=bool(named_source and s.registry.overridden(named_source)))
+                                       ai_allowed=bool(named_source and s.registry.overridden(named_source)),
+                                       mentions_living=about_living(body.person_id, body.request_id))
             if not fresh:
                 raise ArtifactError("This record is already here." + (
                     " Open it under Records and press “Read the file again” to fill it in anew." if file else ""))
@@ -1758,6 +1760,13 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             return False
         c = s.registry.connectors.get(row("SELECT source FROM request WHERE id = ?", request_id)["source"])
         return bool(c) and not s.registry.ai_allowed(c)
+
+    def about_living(person_id: int | None, request_id: int | None) -> bool:
+        """Whether the person a record is for, or the one its search is about, may be living."""
+        people = {person_id}
+        if request_id is not None:
+            people.add(row("SELECT person_id FROM request WHERE id = ?", request_id)["person_id"])
+        return any(tree.maybe_living(db, x) for x in people if x is not None)
 
     def by_code(d: dict[str, Any], source: str) -> Draft:
         """Read a stored web page without a model."""
@@ -1825,7 +1834,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         link = body.url if urlsplit(body.url).scheme in ("http", "https") else ""
         barred = (models_barred(body.request_id) or bool(named_source and not s.registry.ai_allowed(named_source))
                   or bool(link and not s.registry.page_ai_allowed(link)))
-        living = body.person_id is not None and tree.maybe_living(db, body.person_id)
+        living = about_living(body.person_id, body.request_id)
         title = body.title.strip() or d["title"]
         with db.change("you", "check", f"Checked the reading of {title}" if r else f"Chose {title} from the inbox",
                        artifact_id=did) as c:
@@ -1891,7 +1900,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                 needs = ", ".join(s.registry.missing(c))
                 return {"copy": f"To save from this link, first fill in {needs} for {c.name} under Sources."}
             try:
-                doc = copy_item(c, lead, body.person_id)
+                doc = copy_item(c, lead, body.person_id, request_id=body.request_id)
             except SourceError as exc:
                 return {"copy": str(exc)}
             found_for(doc, body.person_id, body.request_id)
@@ -1927,7 +1936,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         with db.change("you", "artifact", f"Added {title} from {host}", source=host) as c:
             doc, fresh = s.library.add(
                 c, content, title, source=host, url=page.url, kind=kind, ai_allowed=registry.page_ai_allowed(page.url),
-                mentions_living=body.person_id is not None and tree.maybe_living(db, body.person_id))
+                mentions_living=about_living(body.person_id, body.request_id))
             if not fresh:
                 raise ArtifactError("This page is already here.")
             c.conn.execute("UPDATE event SET artifact_id = ? WHERE id = ?", (doc, c.event_id))
@@ -1935,13 +1944,14 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         s.agent.wake()
         return stored(doc)
 
-    def copy_item(c: Connector, lead: Lead, person_id: int | None, lead_id: int | None = None) -> int:
+    def copy_item(c: Connector, lead: Lead, person_id: int | None, lead_id: int | None = None,
+                  request_id: int | None = None) -> int:
         """Save an item of a source the app can copy from, and return the record's id."""
         who = tree.known(db, person_id) if person_id is not None else None
         found = s.agent.call_source(c, lambda: c.save(lead, who))
         with db.change("you", "artifact", f"Saved {found.title} from {c.name}", person_id=person_id,
                        source=c.name) as ch:
-            doc, fresh = s.agent.keep(ch, c, found, person_id is not None and tree.maybe_living(db, person_id))
+            doc, fresh = s.agent.keep(ch, c, found, about_living(person_id, request_id))
             if not fresh and lead_id is None:
                 raise ArtifactError("This record is already here.")
             if lead_id is not None:
