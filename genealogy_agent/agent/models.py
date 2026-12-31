@@ -1,0 +1,112 @@
+"""Choosing the model for a job, and asking it."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable, Hashable
+from typing import Any
+
+from .. import leads
+from ..llm import ModelError, NotAvailable
+from ..tree import Known, known, maybe_living
+from .base import AgentBase, Later
+
+log = logging.getLogger(__name__)
+
+
+class ModelsMixin(AgentBase):
+    def _choices(self, purpose: str) -> list[str]:
+        """The models that may do a job, first choice first."""
+        s = self.settings.get()
+        main, spare = {
+            "read": (s.reading_endpoint, s.reading_backup),
+            "judge": (s.judge_endpoint or s.reasoning_endpoint, s.judge_backup or s.reasoning_backup),
+        }.get(purpose, (s.reasoning_endpoint, s.reasoning_backup))
+        return list(dict.fromkeys([main, *([spare] if spare else [])]))
+
+    def _spares(self) -> set[str]:
+        s = self.settings.get()
+        return {s.reading_backup, s.reasoning_backup, s.judge_backup} - {""}
+
+    def _barred(self, purpose: str, endpoint: str, private: bool, pictures: bool = False) -> NotAvailable | None:
+        """Why a model may not do some work: privacy, prices, the monthly limit, images, or because there is none."""
+        try:
+            self.model.check(purpose, private=private, endpoint_id=endpoint, pictures=pictures)
+        except NotAvailable as exc:
+            return exc
+        return None
+
+    def _check(self, purpose: str, private: bool, pictures: bool = False) -> None:
+        """Raise NotAvailable when no model may do this, with the reason of the first choice."""
+        reasons = [self._barred(purpose, x, private, pictures) for x in self._choices(purpose)]
+        if all(reasons):
+            raise reasons[0]  # type: ignore[misc]
+
+    def _endpoint(self, purpose: str, private: bool = False, pictures: bool = False) -> str:
+        """The model to do a job now: the first that is allowed to and is up. Each one rests by itself when it fails."""
+        choices = self._choices(purpose)
+        allowed = [x for x in choices if not self._barred(purpose, x, private, pictures)] if len(
+            choices) > 1 else choices
+        return next((x for x in allowed if self.health.ready(x) and not self.model.share_spent(x)),
+                    (allowed or choices)[0])
+
+    def _model_ready(self, purpose: str, private: bool = False, pictures: bool = False) -> bool:
+        endpoint = self._endpoint(purpose, private, pictures)
+        if spent := self.model.share_spent(endpoint):
+            self.blockers["budget"] = spent
+            return False
+        self.blockers.pop("budget", None)
+        return self.health.ready(endpoint)
+
+    def _consult[T](self, endpoint: str, item: Hashable, work: Callable[[], T]) -> T:
+        """Have a model do some work. Raises Later when its endpoint is the trouble, which then rests."""
+        try:
+            with self._turns[endpoint]:
+                result = work()
+        except ModelError as exc:
+            if not exc.temporary:
+                raise
+            self._here.fell_back = any(x != endpoint and self.health.ready(x) for x in self._spares())
+            if self.health.failed(endpoint, item, spare=self._here.fell_back):
+                tries = self.health.tries(item)
+                raise ModelError(f"It failed {tries} times while other work succeeded. {exc}") from exc
+            self.blockers[f"model {endpoint}"] = str(exc)
+            raise Later(str(exc)) from exc
+        self.health.worked(endpoint, item)
+        self.blockers.pop(f"model {endpoint}", None)
+        return result
+
+    def _quick_answer(self, purpose: str, system: str, asked: str, private: bool,
+                      images: list[bytes] | None = None) -> dict[str, Any]:
+        """What the small model says, or nothing when there is none, it may not, or it fails. No work waits for it."""
+        return self._aside(self.settings.get().small_endpoint, ("quick", purpose), purpose, system, asked, private,
+                           images)
+
+    def _aside(self, endpoint: str, item: Hashable, purpose: str, system: str, asked: str, private: bool,
+               images: list[bytes] | None = None) -> dict[str, Any]:
+        """Ask a model the work can do without. Its trouble is noted, and the answer is then empty."""
+        if (not endpoint or self._barred(purpose, endpoint, private, bool(images)) or not self.health.ready(endpoint)
+                or self.model.share_spent(endpoint)):
+            return {}
+        try:
+            return self._consult(endpoint, item, lambda: self.model.ask(
+                purpose, system, asked, images, private=private, endpoint_id=endpoint))
+        except (ModelError, NotAvailable, Later) as exc:
+            log.info("%s gave no answer: %s", endpoint, exc)
+            return {}
+
+    def _screen_leads(self) -> bool:
+        """Have the small model look through a pile of leads. Those it calls unlikely are opened last, never dropped."""
+        if not self.settings.get().small_endpoint or not (found := leads.unscreened(self.db)):
+            return False
+        person, rows = known(self.db, found[0]), found[1]
+        private = maybe_living(self.db, person.id)
+        look = f"Look through {len(rows)} search results for {person.name}"
+        with self.actions.run("Discovery", look, person.id) as action:
+            answer = self._quick_answer("plan", leads.SYSTEM, leads.question(self._facts(person), rows), private)
+            count = leads.screened(self.db, rows, answer)
+            action.detail = f"{count} look like someone else" if answer else "The small model gave no answer"
+        return True
+
+    def _facts(self, person: Known) -> list[str]:
+        raise NotImplementedError  # in ComparingMixin

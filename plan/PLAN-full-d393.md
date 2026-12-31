@@ -157,7 +157,7 @@ Needs phase 4, whose checks catch a name that did not move along. Every step mov
 
 Needs phase 4. It does not need phase 5. Every step moves code without changing what it does.
 
-- [ ] **6.1** (G2, first part) Turn `agent.py` into a package, and move models, reading and comparing
+- [x] **6.1** (G2, first part) Turn `agent.py` into a package, and move models, reading and comparing
   - **Where:** `genealogy_agent/agent.py` becomes `genealogy_agent/agent/core.py`; new `agent/__init__.py`, `agent/models.py`, `agent/reading.py`, `agent/comparing.py`
   - **Change:** Use `git mv`, so that the history is kept. `agent/__init__.py` exports `Agent` and whatever else is imported from `.agent` today; search for it first. Relative imports go one level deeper (`.tree` becomes `..tree`). Move the methods under the headings "Models", "Reading" and "Comparing" into mixin classes. Constants and prompts go with the code that uses them. A shared base class declares the attributes set in `Agent.__init__()`, so that mypy can check the mixins. In `tests/test_loop.py`, the line `monkeypatch.setattr(agent, "compare", flaky)` must name the module that now holds `_compare()`.
   - **Depends on:** 4.2

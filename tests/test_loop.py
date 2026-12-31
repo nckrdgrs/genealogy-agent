@@ -13,12 +13,14 @@ import pytest
 from conftest import World, certificate
 from test_agent import thomas
 
-from genealogy_agent import agent, leads, proposals, strategy
+from genealogy_agent import leads, proposals, strategy
+from genealogy_agent.agent import comparing, core
 from genealogy_agent.connectors.base import Connector, Found, Lead, Query, SourceError
 from genealogy_agent.db import SCHEMA, Database
 from genealogy_agent.health import Health
 from genealogy_agent.llm import ModelError, NotAvailable, _explain
 from genealogy_agent.migrations import MIGRATIONS
+from genealogy_agent.reading import Reading, save
 from genealogy_agent.settings import Endpoint, Settings
 from genealogy_agent.tree import known
 
@@ -85,7 +87,7 @@ def test_an_unforeseen_failure_sets_one_record_aside_and_the_rest_goes_on(
     thomas(world)
     first = world.record("Unrelated", {"record_type": "other"})
     world.record(*certificate())
-    compare = agent.compare
+    compare = comparing.compare
     broken = [True]
 
     def flaky(db, reading, person):
@@ -93,7 +95,7 @@ def test_an_unforeseen_failure_sets_one_record_aside_and_the_rest_goes_on(
             raise ValueError("a surprise")
         return compare(db, reading, person)
 
-    monkeypatch.setattr(agent, "compare", flaky)
+    monkeypatch.setattr(comparing, "compare", flaky)
     world.run()
     assert len(world.proposals()) == 1
     assert world.db.value("SELECT count(*) FROM event WHERE message LIKE '%ValueError%'") == 3  # once for each person
@@ -222,7 +224,7 @@ def test_a_pile_of_records_does_not_hold_up_the_searches(world: World) -> None:
     world.registry.add(shelf)
     for n in range(12):
         world.record(f"Page {n}", {"record_type": "other"})
-    for _ in range(agent.READS_IN_A_ROW + 1):
+    for _ in range(core.READS_IN_A_ROW + 1):
         world.agent.step()
     assert len(shelf.searched) == 1
     world.run()
@@ -334,7 +336,7 @@ def test_a_review_is_not_told_of_records_no_model_may_see_or_of_parents_in_the_t
     text, reading = certificate(kind="obituary", father="Secret Hawthorne")
     with world.db.change("you", "artifact", "Typed") as c:
         doc, _ = world.library.add(c, text.encode(), "Barred", ai_allowed=False)
-        agent.save(c.conn, doc, agent.Reading.model_validate({"transcription": text, **reading}), "you")
+        save(c.conn, doc, Reading.model_validate({"transcription": text, **reading}), "you")
         c.conn.execute("UPDATE artifact SET status = 'read'")
     world.run()
     asked = [p for p in reviews(world) if "parents of Thomas" in p]
@@ -615,7 +617,7 @@ def test_leads_the_small_model_calls_unlikely_are_opened_last(world: World) -> N
     world.model.screen = {"unlikely": [1, 9, "x"]}
     world.agent.step()  # the search
     world.agent.step()  # the look through its leads
-    promising, doubtful = agent.leads.ranked(world.db, known(world.db, child))
+    promising, doubtful = leads.ranked(world.db, known(world.db, child))
     assert [r["external_id"] for r in promising] == ["1", "2", "3"] and [r["external_id"] for r in doubtful] == ["0"]
     world.time += timedelta(minutes=1)
     world.run()
