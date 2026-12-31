@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from . import private
 from .actions import ActionLog
 from .artifacts import MAX_BYTES, ArtifactError, Library, sniff
 from .connectors import Registry
@@ -245,6 +246,8 @@ class Inbox:
             c.conn.execute("UPDATE event SET artifact_id = ?, message = ? WHERE id = ?", (
                 doc_id, f"Added {name} from the inbox" if fresh else f"{name} in the inbox was already here",
                 c.event_id))
+            if fresh:
+                private.guard(self.db, self.library, c, doc_id)
             if fresh and draft:
                 pages = c.conn.execute("SELECT pages FROM artifact WHERE id = ?", (doc_id,)).fetchone()[0]
                 save(c.conn, doc_id, draft.reading, "the app", pages=(1, pages))

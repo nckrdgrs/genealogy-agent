@@ -106,11 +106,30 @@ class PlanningMixin(RequestsMixin, SearchingMixin, ReadingMixin):
                                                         old)}
         far = max(steps.values(), default=0) + 1
 
+        if self._full():  # until some are decided, only those with an open question are researched further
+            asked = {p["child_id"] for p in self.db.all("SELECT DISTINCT child_id FROM proposal WHERE "
+                                                        "status = 'pending'")}
+            lines = [x for x in lines if x in asked]
+
         def rank(person_id: int) -> tuple[Any, ...]:
             again = person_id in searched and self._only_repeats(person_id, person_id in side)
             return again, person_id != focus, steps.get(person_id, far), person_id not in close
 
         return sorted([*lines, *side], key=rank)
+
+    def _full(self) -> bool:
+        """Whether as many suggested parents wait for the user as they want at once."""
+        s = self.settings.get()
+        here = self.review.everyone() if s.most_suggestions else set()
+        waiting = sum(p["strength"] != "possible" for p in proposals.undecided(self.db, here, s.check_known)) \
+            if s.most_suggestions else 0
+        full = bool(s.most_suggestions) and waiting >= s.most_suggestions
+        if full:
+            self.blockers["suggestions"] = (f"{waiting} suggested parents wait for you. Until you decide on some, the "
+                                            "agent only looks for more about the people they concern.")
+        else:
+            self.blockers.pop("suggestions", None)
+        return full
 
     def _only_repeats(self, person_id: int, errand: bool) -> bool:
         if off_limits(self.db, person_id):

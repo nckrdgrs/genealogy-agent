@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from typing import Any
 
 from . import court, fitting
@@ -27,6 +28,8 @@ from .tree import (
 )
 
 ROLES = ("father", "mother")
+# Why the user may reject a claim. "reading" has the records read again instead of being remembered against them.
+REASONS = ("person", "relationship", "reading", "known")
 
 
 class DecisionError(ValueError):
@@ -71,13 +74,23 @@ def evidence_for(db: Database, child_id: int, reading_id: int) -> Any:
                   "WHERE p.child_id = ? AND e.reading_id = ? AND p.status != 'withdrawn'", child_id, reading_id)
 
 
-def _open_claim(db: Database, child_id: int, wanted: dict[str, tuple[str, str]], sibling: str) -> tuple[Any, bool]:
+def _separate(db: Database, child_id: int) -> bool:
+    """Whether the user decides on this person's father and mother one at a time."""
+    said = [tuple(bool(names(p)[r][0]) for r in ROLES) for p in db.all(
+        "SELECT * FROM proposal WHERE child_id = ? AND status != 'withdrawn'", child_id)]
+    return (True, False) in said and (False, True) in said
+
+
+def _open_claim(db: Database, child_id: int, wanted: dict[str, tuple[str, str]], sibling: str,
+                role: str = "") -> tuple[Any, bool]:
     """The open claim this testimony belongs to, and whether it may be heard at all.
 
     A sibling's record may back an open claim, or open the first one. It never starts a rival to a claim made by the
     person's own records, nor revives one the user denied, because a same-name sibling is an easy mistake.
     """
     claims = db.all("SELECT * FROM proposal WHERE child_id = ? AND status != 'withdrawn' ORDER BY status, id", child_id)
+    if role:  # a claim about the other parent says nothing of this one
+        claims = [p for p in claims if names(p)[role][0]]
     fits = [p for p in claims if _compatible(p, wanted) and (not sibling or True in _agreement(p, wanted))]
     live = [p for p in claims if p["status"] != "denied"]
     # One approved for a single parent has nothing more to ask, so a record that names the other opens a new claim.
@@ -101,12 +114,24 @@ def repeats_rejected(db: Database, child_id: int, m: Match, reading: Any, doc: A
 
 def add(db: Database, child: Any, reading: Any, doc: Any, m: Match, verdict: str, opinion: str,
         questions: list[dict[str, str]] | None = None, sibling: str = "") -> int:
+    """Hear testimony, for both parents together or for each where the user decides on them one at a time."""
+    if not _separate(db, child["id"]):
+        return _hear(db, child, reading, doc, m, verdict, opinion, questions, sibling)
+    alone = [(role, replace(m, father=m.father if role == "father" else None,
+                            mother=m.mother if role == "mother" else None))
+             for role, n in match_names(m).items() if n[0]]
+    return max((_hear(db, child, reading, doc, one, verdict, opinion, questions, sibling, role)
+                for role, one in alone), default=0)
+
+
+def _hear(db: Database, child: Any, reading: Any, doc: Any, m: Match, verdict: str, opinion: str,
+          questions: list[dict[str, str]] | None = None, sibling: str = "", role: str = "") -> int:
     """Hear testimony for an agreeing claim, or open a new claim. The judge rules on it afterwards.
 
     Returns 0 when a sibling's testimony is not welcome.
     """
     wanted = match_names(m)
-    proposal, heard = _open_claim(db, child["id"], wanted, sibling)
+    proposal, heard = _open_claim(db, child["id"], wanted, sibling, role)
     if not heard:
         return 0
     who = full(child["given"], child["surname"])
@@ -233,7 +258,11 @@ def moot(db: Database, p: Any, check: bool = False) -> str:
     A claim that agrees with the tree asks nothing, unless it names a parent or a maiden name the tree lacks. One that
     disagrees is put to the user only if a record of the person's own says so and the judge does not turn it down.
     """
-    if p["status"] != "pending" or check:
+    if p["status"] != "pending":
+        return ""
+    if p["put_off"] and p["put_off"] == _docket(db, p, claim_rows(db, p["id"])):
+        return "You put this off until another record speaks to it."
+    if check:
         return ""
     ours, beside = names(p), _beside_tree(db, p)
     said = [role for role in ROLES if ours[role][0]]
@@ -552,7 +581,9 @@ def filed_under(person: Known, p: Any, who: str, record: str) -> tuple[str, str]
 def _argument(db: Database, p: Any, rows: list[Any], strength: str) -> str:
     child = db.need("SELECT given, surname FROM person WHERE id = ?", p["child_id"])
     records = [r for r in rows if r["kind"] != "clue"]
-    lines = [f"The parents of {full(child['given'], child['surname'])} appear to be {named(p)}."]
+    who = full(child["given"], child["surname"])
+    lines = [f"The parents of {who} appear to be {named(p)}." if all(n[0] for n in names(p).values()) else
+             f"{named(p)} appears to be a parent of {who}."]
     if not records:
         lines.append("So far this rests only on family trees or books, "
                      "which are secondhand and prove nothing by themselves.")
@@ -779,14 +810,96 @@ def approve(db: Database, proposal_id: int, corrections: dict[str, str] | None =
                        (f"Approved {named(p)} as parents of {who}{note}", c.event_id))
 
 
-def deny(db: Database, proposal_id: int, reason: str = "") -> None:
+def split(db: Database, proposal_id: int) -> dict[str, int]:
+    """Make two claims of one, so that the user can decide on each parent. Returns the claim about each."""
+    p = _pending(db, proposal_id)
+    if not all(p[f"{r}_given"] for r in ROLES):
+        return {r: proposal_id for r in ROLES if p[f"{r}_given"]}
+    rows, ruling = claim_rows(db, proposal_id), standing_ruling(db, p)
+    child = db.need("SELECT given, surname FROM person WHERE id = ?", p["child_id"])
+    with db.change("you", "split", f"Took {named(p)} apart, as the parents of "
+                   f"{full(child['given'], child['surname'])}, to decide on each", person_id=p["child_id"],
+                   proposal_id=proposal_id) as c:
+        link = parents(db, p["child_id"]).get("mother")
+        mine = link is not None and link["proposal_id"] == proposal_id
+        other = c.insert("proposal", child_id=p["child_id"], strength=p["strength"], created_at=now(), note=p["note"],
+                         mother_given=p["mother_given"], mother_surname=p["mother_surname"],
+                         placed=int(bool(mine and p["placed"])))
+        for r in rows:
+            kept = {k: v for k, v in dict(db.need("SELECT * FROM evidence WHERE id = ?", r["id"])).items() if k != "id"}
+            if r["mother_rp"]:
+                c.insert("evidence", **{**kept, "proposal_id": other, "father_rp": None,
+                                        "stated": int(r["mother_stated"] or 0)})
+            if r["father_rp"]:
+                c.update("evidence", r["id"], mother_rp=None, stated=int(r["father_stated"] or 0))
+            else:
+                c.delete("evidence", r["id"])
+        c.update("proposal", proposal_id, mother_given="", mother_surname="")
+        if mine and link is not None:
+            c.update("parent_link", link["id"], proposal_id=other)
+            for f in db.all("SELECT id FROM fact WHERE proposal_id = ? AND person_id = ?", proposal_id,
+                            link["parent_id"]):
+                c.update("fact", f["id"], proposal_id=other)
+        halves = {"father": proposal_id, "mother": other}
+        for pid in halves.values():
+            if ruling and ruling["verdict"] == "justified":  # what supports both supports each
+                half = db.need("SELECT * FROM proposal WHERE id = ?", pid)
+                c.insert("ruling", **{**{k: v for k, v in dict(ruling).items() if k != "id"}, "proposal_id": pid,
+                                      "docket": _docket(db, half, claim_rows(db, pid)), "leads": "[]"})
+        for pid in halves.values():
+            refresh(db, c, pid)
+    return halves
+
+
+def about(db: Database, proposal_id: int, role: str) -> int:
+    """The claim to decide on: the one given, or the part of it about one parent."""
+    if not role:
+        return proposal_id
+    found = split(db, proposal_id).get(role)
+    if found is None:
+        raise DecisionError(f"This names no {role}.")
+    return found
+
+
+def put_off(db: Database, proposal_id: int) -> None:
+    """Leave a claim undecided and out of the lists until its testimony changes. The search for more goes on."""
+    p = _pending(db, proposal_id)
+    child = db.need("SELECT given, surname FROM person WHERE id = ?", p["child_id"])
+    with db.change("you", "later", f"Not sure yet about {named(p)} as parents of "
+                   f"{full(child['given'], child['surname'])}", person_id=p["child_id"], proposal_id=proposal_id) as c:
+        c.update("proposal", proposal_id, put_off=_docket(db, p, claim_rows(db, proposal_id)))
+
+
+def read_afresh(db: Database, c: Change, artifact_id: int) -> None:
+    """Drop what was read in a record, with what rests on it, and have it read again."""
+    for r in db.all("SELECT id FROM reading WHERE artifact_id = ?", artifact_id):
+        withdraw_reading(db, c, r["id"])
+        c.conn.execute("DELETE FROM reading WHERE id = ?", (r["id"],))
+    c.conn.execute("UPDATE artifact SET status = 'new', pages_read = 0, attempts = 0, error = '' WHERE id = ?",
+                   (artifact_id,))
+
+
+def misread(db: Database, proposal_id: int, reason: str = "") -> None:
+    """Have the records behind a claim read again, because what was read is wrong. The parents are not held against."""
+    p = _pending(db, proposal_id)
+    rows = claim_rows(db, proposal_id)
+    if closed := [r["title"] for r in rows if not r["ai_allowed"]]:
+        raise DecisionError(f"No model may read {closed[0]}. Open the record and correct what it says instead.")
+    with db.change("you", "artifact", f"Asked for the records that name {named(p)} to be read again, because they were "
+                   "misread" + (f": {reason.strip()}" if reason.strip() else ""), person_id=p["child_id"]) as c:
+        for doc_id in dict.fromkeys(r["doc_id"] for r in rows):
+            read_afresh(db, c, doc_id)
+
+
+def deny(db: Database, proposal_id: int, reason: str = "", code: str = "") -> None:
     p = _pending(db, proposal_id)
     child = db.need("SELECT given, surname FROM person WHERE id = ?", p["child_id"])
     message = f"Rejected {named(p)} as parents of {full(child['given'], child['surname'])}"
     with db.change("you", "deny", message + (f": {reason.strip()}" if reason.strip() else ""),
                    person_id=p["child_id"], proposal_id=proposal_id) as c:
         _remove_from_tree(db, c, proposal_id)
-        c.update("proposal", proposal_id, status="denied", placed=0, decided_at=now(), note=reason.strip())
+        c.update("proposal", proposal_id, status="denied", placed=0, decided_at=now(), note=reason.strip(),
+                 reason=code)
         for other in db.all("SELECT id FROM proposal WHERE child_id = ? AND status = 'pending'", p["child_id"]):
             refresh(db, c, other["id"])
 

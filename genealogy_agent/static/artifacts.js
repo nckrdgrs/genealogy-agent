@@ -64,12 +64,16 @@ async function artifact(id) {
     if (d.readings.length && !confirm("This discards what was read so far, including your corrections. Continue?")) return;
     await api(`artifact/${id}/read`, { method: "POST" });
     after("The agent will read it shortly.");
-  }) : null, menu("More", act("Delete", async () => {
+  }) : null, menu("More", d.ai_allowed ? act(d.mentions_living ? "Let hosted models read it" : "Keep it from hosted models", async () => {
+    await api(`artifact/${id}/private`, { method: "POST", json: { private: !d.mentions_living } });
+    after(d.mentions_living ? "Hosted models may read it now." : "Kept from hosted models.");
+  }) : null, act("Delete", async () => {
     if (!confirm("Delete this record? Anything it alone supports is removed from the tree unless you approved it. This cannot be undone. Backups made before now still hold a copy.")) return;
     await api("artifact/" + id, { method: "DELETE" });
     location.hash = "#/artifacts";
   }, { class: "danger" }))] }),
     d.error && h("p", { class: "note" }, d.error),
+    d.mentions_living && d.ai_allowed ? h("p", { class: "note" }, "This may name someone who is living, so it is kept from hosted models. If it does not, choose More, Let hosted models read it.") : null,
     manual ? h("div", { class: "compare gap" }, h("div", { class: "original" }, scan(d) || highlighted(d.text, [])), h("section", {}, h("h2", {}, "Type in what it says"),
       readingForm({}, { label: "Save", submit: async (reading) => {
         await api(`artifact/${id}/reading/0`, { method: "PUT", json: reading });

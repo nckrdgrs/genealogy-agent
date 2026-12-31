@@ -116,7 +116,9 @@ def routes(ctx: Context) -> APIRouter:
     @router.post("/api/proposal/{pid}/approve")
     def approve(pid: int, body: Approval) -> dict[str, Any]:
         before = latest()
-        proposals.approve(db, pid, body.corrections, replace=body.replace)
+        with db.tx():
+            proposals.approve(db, proposals.about(db, pid, body.only), {} if body.only else body.corrections,
+                              replace=body.replace)
         s.agent.tidy()
         s.agent.wake()
         return decided(before)
@@ -124,7 +126,20 @@ def routes(ctx: Context) -> APIRouter:
     @router.post("/api/proposal/{pid}/deny")
     def deny(pid: int, body: Denial) -> dict[str, Any]:
         before = latest()
-        proposals.deny(db, pid, body.reason)
+        with db.tx():
+            chosen = proposals.about(db, pid, body.only)
+            if body.code == "reading":
+                proposals.misread(db, chosen, body.reason)
+            else:
+                proposals.deny(db, chosen, body.reason, body.code)
+        s.agent.wake()
+        return decided(before)
+
+    @router.post("/api/proposal/{pid}/later")
+    def later(pid: int) -> dict[str, Any]:
+        """Leave it undecided until another record speaks to it."""
+        before = latest()
+        proposals.put_off(db, pid)
         s.agent.wake()
         return decided(before)
 

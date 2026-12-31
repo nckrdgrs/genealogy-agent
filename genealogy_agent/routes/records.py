@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Respon
 from fastapi.responses import FileResponse
 from pydantic import ValidationError
 
-from .. import corrections, extraction, proposals, relatives, tree
+from .. import corrections, extraction, private, proposals, relatives, tree
 from ..addresses import ArtifactPath, ArtifactQuery, PersonPath, RequestQuery
 from ..artifacts import CHOSEN_PAGE, MAX_BYTES, ArtifactError, passages
 from ..connectors.base import Connector, SourceError
@@ -20,7 +20,7 @@ from ..connectors.census import page_1940
 from ..connectors.pages import open_page
 from ..connectors.web import WebSearch
 from ..downloads import download
-from ..forms import Address, CensusPage, Closed, Found, LinkIn, NamedIn, PageLink, Pasted, Typed
+from ..forms import Address, CensusPage, Closed, Found, LinkIn, NamedIn, PageLink, Pasted, Private, Typed
 from ..names import fold, full, same_name, split_full
 from ..ocr import notes as ocr_notes
 from ..pasted import Draft, PasteError, read_page
@@ -85,6 +85,7 @@ def routes(ctx: Context) -> APIRouter:
                     if not fresh:
                         raise ArtifactError("this record is already here.")
                     c.conn.execute("UPDATE event SET artifact_id = ? WHERE id = ?", (doc, c.event_id))
+                    private.guard(db, s.library, c, doc)
                 added.append(doc)
             except ArtifactError as exc:
                 problems.append(f"{name}: {exc}")
@@ -112,6 +113,7 @@ def routes(ctx: Context) -> APIRouter:
             if not fresh:
                 raise ArtifactError("This record is already here.")
             c.conn.execute("UPDATE event SET artifact_id = ? WHERE id = ?", (doc, c.event_id))
+            private.guard(db, s.library, c, doc)
         s.agent.wake()
         return stored(doc)
 
@@ -345,6 +347,7 @@ def routes(ctx: Context) -> APIRouter:
             if not fresh:
                 raise ArtifactError("This page is already here.")
             ch.conn.execute("UPDATE event SET artifact_id = ? WHERE id = ?", (doc, ch.event_id))
+            private.guard(db, s.library, ch, doc)
         found_for(doc, body.person_id, body.request_id)
         s.agent.wake()
         return stored(doc)
@@ -530,12 +533,18 @@ def routes(ctx: Context) -> APIRouter:
         if not d["ai_allowed"]:
             raise HTTPException(422, "This record is kept away from models. Type in what it says instead.")
         with db.change("you", "artifact", f"Asked for {d['title']} to be read again", artifact_id=did) as c:
-            for r in db.all("SELECT id FROM reading WHERE artifact_id = ?", did):
-                proposals.withdraw_reading(db, c, r["id"])
-                c.conn.execute("DELETE FROM reading WHERE id = ?", (r["id"],))
-            c.conn.execute("UPDATE artifact SET status = 'new', pages_read = 0, attempts = 0, error = '' WHERE id = ?",
-                           (did,))
+            proposals.read_afresh(db, c, did)
         s.agent.wake()
+        return {"ok": True}
+
+    @router.post("/api/artifact/{did}/private")
+    def keep_private(did: ArtifactPath, body: Private) -> dict[str, bool]:
+        """Say whether a record names someone who may be living, which keeps it from hosted models."""
+        d = row("SELECT * FROM artifact WHERE id = ?", did)
+        said = "is kept from hosted models" if body.private else "may be read by hosted models"
+        with db.change("you", "artifact", f"Said that {d['title']} {said}", artifact_id=did) as c:
+            c.conn.execute("UPDATE artifact SET mentions_living = ? WHERE id = ?", (int(body.private), did))
+        s.agent.retry_model()
         return {"ok": True}
 
     @router.post("/api/artifact/{did}/ocr")

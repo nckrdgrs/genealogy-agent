@@ -531,6 +531,13 @@ def _levels(conn: sqlite3.Connection) -> None:
     _remember(conn, "evidence", {"level": ""})
 
 
+def _decisions(conn: sqlite3.Connection) -> None:
+    """Why a claim was rejected, and which testimony it was put off with."""
+    for column in ("reason", "put_off"):
+        conn.execute(f"ALTER TABLE proposal ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+    _remember(conn, "proposal", {"reason": "", "put_off": ""})
+
+
 def _runs(script: str) -> Callable[[sqlite3.Connection], None]:
     """A migration that is only a script."""
     def upgrade(conn: sqlite3.Connection) -> None:
@@ -571,4 +578,5 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (23, _second), (24, _runs(_DOUBTS)), (25, _runs(_DETAILS)),
     (26, _runs(_EXCHANGES)), (27, _runs(_SOURCES)),
     (28, _addresses), (29, _runs(_PASSED_OVER)),
-    (30, _runs(_ATTACHED)), (31, _families), (32, _runs(_COPIES)), (33, _runs(_OUTCOMES)), (34, _levels)]
+    (30, _runs(_ATTACHED)), (31, _families), (32, _runs(_COPIES)), (33, _runs(_OUTCOMES)), (34, _levels),
+    (35, _decisions)]

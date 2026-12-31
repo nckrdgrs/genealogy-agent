@@ -195,6 +195,7 @@ class Settings(BaseModel):
     generations: int = Field(4, ge=1, le=6)
     recheck_days: int = Field(30, ge=1, le=365)
     open_requests: int = Field(5, ge=1, le=50)
+    most_suggestions: int = Field(20, ge=0, le=500, description="Suggested parents waiting for you; 0 means no limit")
     reads_per_search: int = Field(3, ge=0, le=50, description="While records wait to be read; 0 means no balance")
     unread_limit: int = Field(50, ge=0, le=10_000, description="Unread records that stop searching; 0 means no limit")
     untested_judge: bool = False  # let a model decide that has not passed the test of deciding
@@ -261,6 +262,7 @@ ENV_SETTINGS = {"MONTHLY_LIMIT": "monthly_limit", "SPREAD_BUDGET": "spread_budge
                 "WITHHOLD_LIVING": "withhold_living", "TZ": "timezone",
                 "WORK_FROM": "work_from", "WORK_TO": "work_to", "GENERATIONS": "generations",
                 "RECHECK_DAYS": "recheck_days", "OPEN_REQUESTS": "open_requests",
+                "MOST_SUGGESTIONS": "most_suggestions",
                 "READS_PER_SEARCH": "reads_per_search", "UNREAD_LIMIT": "unread_limit",
                 "CHECK_KNOWN": "check_known", "UNTESTED_JUDGE": "untested_judge",
                 "OCR": "ocr", "OCR_MODEL": "ocr_model",

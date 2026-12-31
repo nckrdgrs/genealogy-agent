@@ -152,7 +152,7 @@ TRACKED = {"person", "person_name", "fact", "parent_link", "couple", "proposal",
 # Ids that outlive any one database. Addresses use these, never row numbers.
 PUBLIC_ID = {"person": "uid", "artifact": "asset_id", "tree": "uid", "request": "uid", "photo": "uid"}
 
-UNDOABLE = {"approve", "deny", "edit", "conflict", "deduction", "answer", "question", "reopen"}
+UNDOABLE = {"approve", "deny", "edit", "conflict", "deduction", "answer", "question", "reopen", "later"}
 
 
 def now() -> str:

@@ -33,6 +33,7 @@ ROUTES = """
 /api/artifact/{did}/people/{rid} POST
 /api/artifact/{did}/person POST
 /api/artifact/{did}/person/{pid} DELETE
+/api/artifact/{did}/private POST
 /api/artifact/{did}/read POST
 /api/artifact/{did}/reading/{rid} PUT
 /api/artifact/{did}/thumbnail GET
@@ -119,6 +120,7 @@ ROUTES = """
 /api/proposal/{pid}/approve POST
 /api/proposal/{pid}/deny POST
 /api/proposal/{pid}/keep POST
+/api/proposal/{pid}/later POST
 /api/proposal/{pid}/reopen POST
 /api/questions GET
 /api/questions/{pid} GET

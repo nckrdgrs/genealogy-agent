@@ -161,7 +161,7 @@ export async function settings(view = "models", id = "") {
       h("button", { type: "submit" }, "Save"))),
     research: () => h("section", {}, h("h2", {}, "Research"), form({ class: "stack" }, async (el) => {
       const v = values(el);
-      await save({ timezone: v.timezone, check_known: v.check_known ?? s.check_known, untested_judge: v.untested_judge ?? s.untested_judge, ...Object.fromEntries(["work_from", "work_to", "generations", "recheck_days", "open_requests", "reads_per_search", "unread_limit"].map((k) => [k, Number(v[k])])) });
+      await save({ timezone: v.timezone, check_known: v.check_known ?? s.check_known, untested_judge: v.untested_judge ?? s.untested_judge, ...Object.fromEntries(["work_from", "work_to", "generations", "recheck_days", "open_requests", "most_suggestions", "reads_per_search", "unread_limit"].map((k) => [k, Number(v[k])])) });
       redraw();
     }, h("div", { class: "fields" },
       setting("Work from", "work_from", { value: s.work_from, options: [...Array(24).keys()].map((n) => [n, `${String(n).padStart(2, "0")}:00`]) }),
@@ -170,6 +170,7 @@ export async function settings(view = "models", id = "") {
       setting("Generations to find", "generations", { value: s.generations, options: [1, 2, 3, 4, 5, 6].map((n) => [n, `${n} (${2 ** (n + 1) - 2} ancestors)`]) }),
       setting("Repeat old searches after, in days", "recheck_days", { type: "number", min: 1, max: 365, value: s.recheck_days }),
       setting("Most prepared searches open at once", "open_requests", { type: "number", min: 1, max: 50, value: s.open_requests }),
+      setting("Most suggested parents waiting at once", "most_suggestions", { type: "number", min: 0, max: 500, value: s.most_suggestions, hint: "At this many, nobody new is researched until you decide on some. 0 means no limit." }),
       setting("Records read for each new search", "reads_per_search", { type: "number", min: 0, max: 50, value: s.reads_per_search, hint: "Applies while records wait to be read. 0 lets searches run freely." }),
       setting("Most records waiting to be read", "unread_limit", { type: "number", min: 0, max: 10000, value: s.unread_limit, hint: "At this many, searches and downloads stop until half are left. 0 means no limit." })),
     fixed.check_known ? h("p", { class: "soft" }, `Proof of parents already in the tree is ${s.check_known ? "" : "not "}looked for. Set by ${fixed.check_known} in .env.`)
