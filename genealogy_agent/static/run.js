@@ -1,5 +1,5 @@
-// Going through what waits for a decision: the order, what comes next, undoing, and the keys on the keyboard.
-import { act, api, h, plural, toast } from "./core.js";
+// Going through what waits for a decision: the order, what comes next, and the keys on the keyboard.
+import { api, h, toast } from "./core.js";
 
 // The sets of decisions that can be gone through, by the name they have in an address.
 const SETS = { all: ["", "", "#/home", "Home"], cases: ["cases", "", "#/cases", "Questions"], conflicts: ["conflicts", "", "#/conflicts", "Conflicts"], deductions: ["deductions", "", "#/deductions", "Relationships"], leads: ["leads", "", "#/leads", "To look up"],
@@ -71,39 +71,11 @@ export const wholePage = (href, key, text) => h("a", { href, onclick: () => { ru
 
 const redraw = () => window.dispatchEvent(new Event("redraw"));
 
-// Undoing ---------------------------------------------------------------------------------------
-
-const made = []; // what was decided since the app was opened, latest last
-
-// Says what was decided, with a way to undo it. `undo` is the number of an entry in History, several of them, or a function.
-export function decided(message, undo, where = "") {
-  if (undo) made.push({ undo: [undo].flat(), where }); else made.length = 0; // so that Undo never reaches past something it cannot take back
-  toast(message, undo && act("Undo", undoLast, { class: "link" }));
+// For the pages that show a whole question: says what was decided, then goes on with the run or draws the page again.
+export function settled(message) {
+  toast(message);
+  if (run.left && run.left === location.hash) move(run.leftKey); else redraw();
 }
-
-// For the pages that show a whole question: says it, then goes on with the run or draws the page again.
-export function settled(message, undo) {
-  if (run.left && run.left === location.hash) {
-    decided(message, undo, address(run.name, run.leftKey));
-    move(run.leftKey);
-  } else {
-    decided(message, undo);
-    redraw();
-  }
-}
-
-async function undoLast() {
-  const last = made.pop();
-  if (!last) return;
-  let failed = 0, why = "";
-  for (const x of last.undo.toReversed()) {
-    try { await (typeof x === "function" ? x() : api("undo/" + x, { method: "POST" })); } catch (error) { failed++; why = error.message; }
-  }
-  if (failed) toast(last.undo.length > 1 ? `${plural(failed, "decision")} could not be undone. ${why}` : why); else toast("Undone.");
-  if (last.where && last.where !== location.hash) location.hash = last.where; else redraw();
-}
-
-export const undoButton = () => made.length ? act("Undo", undoLast, { key: "u", title: "Undo your last decision" }) : null;
 
 // Keys ------------------------------------------------------------------------------------------
 
