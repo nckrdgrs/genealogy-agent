@@ -4,14 +4,9 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
-import hmac
 import json
 import os
 import re
-import secrets as tokens
-import threading
-import time
-from collections import deque
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -24,7 +19,7 @@ import httpx
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import (
@@ -36,17 +31,14 @@ from . import (
     conflicts,
     corrections,
     costs,
-    court,
     deductions,
     digest,
     extraction,
     gedcom,
-    modeltest,
     proposals,
     questions,
     relatives,
     reopen,
-    sourcebook,
     stated,
     strategy,
     suggestions,
@@ -63,7 +55,6 @@ from .addresses import (
     RequestPath,
     RequestQuery,
     TreePath,
-    TreeQuery,
     answers,
 )
 from .agent import Agent
@@ -73,30 +64,65 @@ from .benchmark import Benchmark
 from .connectors import Registry
 from .connectors.base import USER_AGENT, Connector, Lead, SourceError
 from .connectors.census import page_1940
-from .connectors.own import BLANKS
 from .connectors.pages import open_page
 from .connectors.web import WebSearch
 from .dates import DateParseError, parse_date, years
 from .db import UNDOABLE, Database, UndoError, now
+from .forms import (
+    Address,
+    Appeal,
+    Approval,
+    CasesOpen,
+    CensusPage,
+    Closed,
+    DeductionIn,
+    Denial,
+    FactEdit,
+    FactIn,
+    Found,
+    LinkIn,
+    MarriageEdit,
+    MarriageIn,
+    NamedIn,
+    NameIn,
+    PageLink,
+    ParentIn,
+    Password,
+    Pasted,
+    Paused,
+    PersonEdit,
+    PersonIn,
+    QuestionIn,
+    RecordUse,
+    RelationIn,
+    RelativeIn,
+    SettleIn,
+    SkipIn,
+    TreeEdit,
+    TreeIn,
+    Typed,
+    WaitingIn,
+)
 from .inbox import Inbox
 from .judgetest import JudgeTest
-from .llm import ModelClient, ModelError, list_models
+from .llm import ModelClient, ModelError
 from .names import fold, full, same_name, split_full
 from .ocr import OcrError, SecondReader
 from .ocr import notes as ocr_notes
-from .ocrmodels import MODELS as OCR_MODELS
-from .pasted import MAX_PASTE, Draft, PasteError, read_page
+from .pasted import Draft, PasteError, read_page
 from .printed import read_print
-from .reading import RELATIONS, Reading, details_of, save
-from .settings import JOBS, ROLES, OwnSource, Secrets, SettingsFile, looks_local
+from .reading import Reading, details_of, save
+from .routes import Context, sources, system
+from .settings import Secrets, SettingsFile
+from .sign_in import SignIn, hash_password
 
 HERE = Path(str(files("genealogy_agent")))
-SESSION_DAYS = 30
 FACT_TYPES = ("birth", "baptism", "death", "burial", "residence", "occupation", "immigration", "naturalization",
               "military", "divorce", "probate", "education", "religion", "other")
 # Public record hosts the "add by address" box may download from. Anything else must be uploaded.
 RECORD_HOSTS = ("archives.gov", "loc.gov", "archive.org", "jfklibrary.org", "wikimedia.org",
                 "nara-1940-census.s3.us-east-2.amazonaws.com", "nara-1950-census.s3.us-east-2.amazonaws.com")
+SAVABLE = {"new", "open", "failed", "dismissed"}  # leads whose page is not here yet
 
 
 class Services:
@@ -145,307 +171,6 @@ def network_share(path: Path) -> bool:
     return best is not None and best[2] in {"nfs", "nfs4", "cifs", "smb3", "smbfs", "9p", "fuse.sshfs"}
 
 
-# Passwords and sessions ---------------------------------------------------------------
-
-
-def hash_password(password: str) -> str:
-    salt = tokens.token_bytes(16)
-    return salt.hex() + ":" + hashlib.scrypt(password.encode(), salt=salt, n=2**15, r=8, p=1, maxmem=2**26).hex()
-
-
-def check_password(password: str, stored: str) -> bool:
-    salt, digest = stored.split(":")
-    found = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=2**15, r=8, p=1, maxmem=2**26)
-    return hmac.compare_digest(found.hex(), digest)
-
-
-# Request bodies -----------------------------------------------------------------------
-
-
-class Password(BaseModel):
-    password: str = Field(min_length=8, max_length=200)
-
-
-class NewPassword(Password):
-    current: str = Field(max_length=200)
-
-
-class PersonIn(BaseModel):
-    given: str = Field("", max_length=120)
-    surname: str = Field("", max_length=120)
-    sex: Literal["", "M", "F"] = ""
-    living: Literal["yes", "no", "unknown"] = "unknown"
-    birth_date: str = Field("", max_length=80)
-    birth_place: str = Field("", max_length=200)
-    death_date: str = Field("", max_length=80)
-    death_place: str = Field("", max_length=200)
-
-
-class PersonEdit(BaseModel):
-    given: str | None = Field(None, max_length=120)
-    surname: str | None = Field(None, max_length=120)
-    sex: Literal["", "M", "F"] | None = None
-    living: Literal["yes", "no", "unknown"] | None = None
-    research_living: bool | None = None  # research them although they may be living
-    notes: str | None = Field(None, max_length=20000)
-    birth_date: str | None = Field(None, max_length=80)
-    birth_place: str | None = Field(None, max_length=200)
-    death_date: str | None = Field(None, max_length=80)
-    death_place: str | None = Field(None, max_length=200)
-    stated: dict[str, bool] = {}  # what they know of the life in general, from stated.KINDS, and whether it holds
-
-
-class SkipIn(BaseModel):
-    key: str = Field(max_length=60)
-
-
-class FactIn(BaseModel):
-    type: str
-    date: str = Field("", max_length=80)
-    place: str = Field("", max_length=200)
-    value: str = Field("", max_length=200)
-    source: str = Field("", max_length=400)
-
-
-class ParentIn(PersonIn):
-    role: Literal["father", "mother"]
-
-
-class RelationIn(BaseModel):
-    """What the person being added is to someone already here."""
-
-    type: RELATIONS
-    person_id: int
-
-
-class NamedIn(BaseModel):
-    """Someone a record names: a new person, or one already here."""
-
-    person: PersonIn | None = None
-    person_id: int | None = None
-    relations: list[RelationIn] = Field([], max_length=50)
-
-
-class RelativeIn(BaseModel):
-    """Someone new, or already here, and what they are to people in the tree."""
-
-    person: PersonIn | None = None
-    person_id: int | None = None
-    relations: list[RelationIn] = Field(min_length=1, max_length=50)
-
-
-class TreeIn(BaseModel):
-    name: str = Field("", max_length=120)
-    person_id: int | None = None  # someone already here
-    person: PersonIn | None = None  # or someone new
-    activate: bool = True
-
-
-class TreeEdit(BaseModel):
-    name: str | None = Field(None, min_length=1, max_length=120)
-    root_id: int | None = None
-    active: Literal[True] | None = None
-
-
-class LinkIn(BaseModel):
-    person_id: int
-
-
-class Paused(BaseModel):
-    paused: bool
-
-
-class Approval(BaseModel):
-    corrections: dict[str, str] = {}
-    replace: bool = False
-
-
-class Denial(BaseModel):
-    reason: str = Field("", max_length=1000)
-
-
-class Appeal(BaseModel):
-    grounds: str = Field("", max_length=1000)
-
-
-class SettleIn(BaseModel):
-    """What you decided about a conflict: which side is right or wrong, the true value, or that all of it is fine."""
-
-    action: Literal["right", "wrong", "enter", "half", "fine"]
-    kind: str = Field("", max_length=20)  # with id, the side you chose
-    id: int = 0
-    date: str = Field("", max_length=80)
-    place: str = Field("", max_length=200)
-    reason: str = Field("", max_length=1000)
-
-
-class RecordUse(BaseModel):
-    reading_id: int
-    type: Literal["birth", "death"]
-
-
-class DeductionIn(BaseModel):
-    a: int
-    type: str = Field(max_length=40)
-    b: int
-    accept: bool
-
-
-class WaitingIn(BaseModel):
-    """Decisions made from a list, or one at a time. Several at once can only be approved."""
-
-    keys: list[str] = Field(min_length=1, max_length=1000)
-    pages: list[Literal["cases", "conflicts", "deductions"]] = ["cases", "conflicts", "deductions"]  # where to look
-    accept: bool = True
-    reason: str = Field("", max_length=1000)
-
-
-class CasesOpen(BaseModel):
-    open: bool
-
-
-class QuestionIn(BaseModel):
-    action: Literal["accept", "reject", "close", "reopen"]
-    answer: int = 0
-    note: str = Field("", max_length=1000)
-
-
-class FactEdit(BaseModel):
-    """What to change about a fact. Leave out what stays."""
-
-    set_aside: bool | None = None
-    date: str | None = Field(None, max_length=80)
-    place: str | None = Field(None, max_length=200)
-    value: str | None = Field(None, max_length=200)
-    source: str | None = Field(None, max_length=400)
-
-
-class MarriageIn(BaseModel):
-    """When and where someone married, and whom: someone here, or someone new."""
-
-    person_id: int | None = None
-    person: PersonIn | None = None
-    date: str = Field("", max_length=80)
-    place: str = Field("", max_length=200)
-
-
-class MarriageEdit(BaseModel):
-    date: str = Field("", max_length=80)
-    place: str = Field("", max_length=200)
-
-
-class NameIn(BaseModel):
-    """Another name someone went by."""
-
-    given: str = Field("", max_length=120)
-    surname: str = Field("", max_length=120)
-    kind: Literal["married", "nickname", "other"] = "other"
-
-
-class Typed(BaseModel):
-    title: str = Field(min_length=1, max_length=200)
-    source: str = Field("", max_length=200)
-    url: str = Field("", max_length=1000)
-    reading: Reading
-    request_id: int | None = None  # the prepared search this finishes
-    person_id: int | None = None  # who it was found for
-
-
-class Found(BaseModel):
-    """What a stored artifact turned out to be. Without a reading, it only says who and what it was found for."""
-
-    title: str = Field("", max_length=200)
-    source: str = Field("", max_length=200)
-    url: str = Field("", max_length=1000)
-    reading: Reading | None = None
-    request_id: int | None = None
-    person_id: int | None = None
-
-
-class Pasted(BaseModel):
-    text: str = Field(min_length=1, max_length=MAX_PASTE)
-    url: str = Field("", max_length=2000)
-    title: str = Field("", max_length=500)
-    source: str = Field("", max_length=200)
-
-
-class PageLink(BaseModel):
-    url: str = Field(max_length=2000, pattern=r"^https?://\S+$")
-    person_id: int | None = None
-    request_id: int | None = None
-
-
-class Address(BaseModel):
-    url: str = Field(max_length=2000)
-    title: str = Field("", max_length=200)
-
-
-class CensusPage(BaseModel):
-    state: str = Field(max_length=40)
-    district: str = Field(max_length=20)
-    sheet: str = Field(max_length=10)
-
-
-class Closed(BaseModel):
-    status: Literal["open", "done", "nothing"]
-
-
-SAVABLE = {"new", "open", "failed", "dismissed"}  # leads whose page is not here yet
-OF_SOURCES = {"sources", "own_sources", "source_order"}  # settings that only the Sources page changes
-
-
-class LimitsIn(BaseModel):
-    per_day: int = Field(0, ge=0, le=100_000)
-    work_from: int | None = Field(None, ge=0, le=23)
-    work_to: int | None = Field(None, ge=1, le=24)
-    who: Literal["everyone", "branch", "person"] = "everyone"
-    who_id: int = 0
-
-
-class SourceIn(BaseModel):
-    enabled: bool | None = None
-    override: bool | None = None  # set the source's own usage rules aside
-    account: bool | None = None
-    limits: LimitsIn | None = None
-    credentials: dict[str, str] = {}
-
-
-class SwitchIn(BaseModel):
-    on: list[str] = Field([], max_length=500)
-    off: list[str] = Field([], max_length=500)
-    why: str = Field("", max_length=80)
-
-
-class OrderIn(BaseModel):
-    ids: list[str] = Field([], max_length=500)
-    by: Literal["track record", "mine"]
-
-
-class OwnSourceIn(OwnSource):
-    id: str = ""
-
-
-class SettingsIn(BaseModel):
-    settings: dict[str, Any]
-    keys: dict[str, str] = {}
-
-
-class ModelIn(BaseModel):
-    """Enables a model on an endpoint, changes how it is used, or turns it off."""
-
-    name: str = Field(min_length=1, max_length=200)
-    enabled: bool = True
-    price_in: float | None = None
-    price_out: float | None = None
-    max_tokens: int | None = None
-
-
-class OcrIn(BaseModel):
-    on: bool | None = None
-    model: str | None = Field(None, max_length=300)
-    accept: bool = False
-
-
 def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Path | None = None, *,
                run_agent: bool = True, hosts: list[str] | None = None) -> FastAPI:
     data = data or Path(os.environ.get("GENEALOGY_DATA", "/data"))
@@ -468,7 +193,6 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     app.state.services = s
     allowed = hosts or [h.strip() for h in os.environ.get("GENEALOGY_HOSTS", "").split(",") if h.strip()]
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "[::1]", *allowed])
-    failures: deque[float] = deque(maxlen=10)
 
     @app.middleware("http")
     async def guard(request: Request, call_next: Any) -> Response:
@@ -493,42 +217,6 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         async def explain(_: Request, exc: Exception) -> JSONResponse:
             return JSONResponse({"detail": str(exc)}, 422)
 
-    def signed_in(request: Request) -> bool:
-        token = request.cookies.get("session", "")
-        if not token:
-            return False
-        digest = hashlib.sha256(token.encode()).hexdigest()
-        return db.value("SELECT 1 FROM session WHERE token_hash = ? AND expires_at > ?", digest, now()) is not None
-
-    def login(request: Request) -> None:
-        if not signed_in(request):
-            raise HTTPException(401, "Sign in first.")
-
-    def new_session(response: Response, request: Request) -> None:
-        token = tokens.token_urlsafe(32)
-        expires = (datetime.now(UTC) + timedelta(days=SESSION_DAYS)).isoformat(timespec="seconds")
-        with db.tx() as conn:
-            conn.execute("DELETE FROM session WHERE expires_at < ?", (now(),))
-            conn.execute("INSERT INTO session VALUES (?, ?)", (hashlib.sha256(token.encode()).hexdigest(), expires))
-        response.set_cookie("session", token, max_age=SESSION_DAYS * 86400, httponly=True, samesite="strict",
-                            secure=request.url.scheme == "https")
-
-    private = [Depends(login)]
-
-    def row(sql: str, *args: Any) -> Any:
-        found = db.one(sql, *args)
-        if found is None:
-            raise HTTPException(404, "That no longer exists.")
-        return found
-
-    def tree_people(which: str = "active") -> set[int] | None:
-        """The people of the active tree, or None for everyone."""
-        return None if which == "all" else tree.members(db, tree.root_id(db))
-
-    def person_name(person_id: int | None) -> str:
-        p = db.one("SELECT given, surname FROM person WHERE id = ?", person_id) if person_id else None
-        return full(p["given"], p["surname"]) if p else ""
-
     def public_id(person_id: int | None) -> str:
         return db.value("SELECT uid FROM person WHERE id = ?", person_id) or "" if person_id else ""
 
@@ -545,8 +233,6 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         """The answer once a record is saved, which leads to its page."""
         return {"id": artifact_id, "assetId": asset_id(artifact_id)}
 
-    review = s.agent.review
-
     def latest() -> int:
         return db.value("SELECT max(id) FROM event") or 0
 
@@ -557,6 +243,12 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                         before, *UNDOABLE)
         return {"ok": True, "undo": made, **more}
 
+    sign_in = SignIn(db)
+    ctx = Context(s, sign_in)
+    review = ctx.review
+    person_name, row, tree_people = ctx.person_name, ctx.row, ctx.tree_people
+    private = [Depends(ctx.login)]
+
     # Start-up and login -----------------------------------------------------------------
 
     @app.get("/healthz")
@@ -566,7 +258,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
 
     @app.get("/api/state")
     def state(request: Request) -> dict[str, Any]:
-        inside = signed_in(request)
+        inside = sign_in.signed_in(request)
         result: dict[str, Any] = {"version": __version__, "has_login": bool(db.get("password")), "signed_in": inside}
         if inside:
             current = tree.active(db)
@@ -581,23 +273,13 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             if db.get("password"):
                 raise HTTPException(409, "A login already exists.")
             db.set("password", hash_password(body.password))
-        new_session(response, request)
+        sign_in.new_session(response, request)
         return {"ok": True}
 
-    def require_password(password: str, status: int, wrong: str) -> None:
-        """Refuse a wrong password, and everything for a while after too many of them."""
-        if len(failures) == failures.maxlen and time.monotonic() - failures[0] < 300:
-            raise HTTPException(429, "Too many attempts. Wait five minutes.")
-        stored = db.get("password")
-        if not stored or not check_password(password, stored):
-            failures.append(time.monotonic())
-            raise HTTPException(status, wrong)
-        failures.clear()
-
     @app.post("/api/login")
-    def sign_in(body: Password, request: Request, response: Response) -> dict[str, bool]:
-        require_password(body.password, 401, "That password is not right.")
-        new_session(response, request)
+    def log_in(body: Password, request: Request, response: Response) -> dict[str, bool]:
+        sign_in.require_password(body.password, 401, "That password is not right.")
+        sign_in.new_session(response, request)
         return {"ok": True}
 
     @app.post("/api/logout")
@@ -2369,303 +2051,6 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     def bring_back_lead(lid: int) -> dict[str, bool]:
         return set_lead(lid, "dismissed", "open")
 
-    # Sources and settings -----------------------------------------------------------------
-
-    @app.get("/api/sources", dependencies=private)
-    def sources() -> list[dict[str, Any]]:
-        month = datetime.now(UTC).strftime("%Y-%m")
-        config = s.settings.get()
-        own = {x.id: x for x in config.own_sources}
-        result = []
-        for more in sourcebook.shown(db, s.registry, config, s.agent.clock()):
-            c = more.pop("connector")
-            used = db.one("SELECT * FROM source_state WHERE source = ?", c.id)
-            result.append({"id": c.id, "name": c.name, "mode": c.mode, "about": c.about, "limits_note": c.limits,
-                           "website": c.website, "kind": c.kind, "ai_allowed": s.registry.ai_allowed(c), "cost": c.cost,
-                           "rules": c.rules, "unlocks": c.unlocks, "overridden": s.registry.overridden(c),
-                           "override_fixed": s.settings.env.fixed.get(f"override:{c.id}", ""),
-                           "enabled": s.registry.enabled(c), "fixed": s.settings.env.fixed.get(f"source:{c.id}", ""),
-                           "missing": s.registry.missing(c),
-                           "credentials": [{"name": x.name, "label": x.label, "help_url": x.help_url,
-                                            "saved": s.secrets.has(f"source:{c.id}:{x.name}"),
-                                            "fixed": s.secrets.variable(f"source:{c.id}:{x.name}")}
-                                           for x in c.credentials],
-                           "calls": used["calls"] if used and used["month"] == month else 0,
-                           "error": used["error"] if used else "", **more,
-                           "entered": own[c.id].model_dump() if c.id in own else None})
-        return result
-
-    @app.get("/api/sources/setup", dependencies=private)
-    def source_setup() -> dict[str, Any]:
-        config = s.settings.get()
-        return {"access": sourcebook.ACCESS, "good_for": sourcebook.GOOD_FOR, "order": config.source_order,
-                "profiles": sourcebook.profiles(s.registry, config), "records": court.RECORDS,
-                "timezone": config.timezone}
-
-    measured: dict[str, Any] = {}  # the last answer of the next one, which takes a while in a large tree
-
-    @app.get("/api/sources/tree", dependencies=private)
-    def sources_and_tree() -> dict[str, Any]:
-        """Whom in the active tree each source fits, and the records none of them covers."""
-        root, config = tree.root_id(db), s.settings.get()
-        key = (root, db.value("SELECT max(id) FROM event"), config.model_dump_json(), datetime.now(UTC).date())
-        if measured.get("key") != key:
-            found = sourcebook.against(db, s.registry, config, sorted(tree.members(db, root)))
-            measured.update(key=key, found=found)
-        return measured["found"]
-
-    def change_sources(changes: dict[str, dict[str, Any]], **more: Any) -> None:
-        with choosing:
-            chosen = {k: v.model_dump() for k, v in s.settings.saved().sources.items()}
-            for cid, values in changes.items():
-                chosen[cid] = chosen.get(cid, {}) | values
-            apply_settings({"sources": chosen, **more})
-
-    @app.post("/api/sources/switch", dependencies=private)
-    def switch_sources(body: SwitchIn) -> dict[str, Any]:
-        """Turn several sources on or off at once. Those that .env decides stay as they are."""
-        wanted = dict.fromkeys(body.off, False) | dict.fromkeys(body.on, True)
-        for cid in wanted:
-            connector(cid)
-        kept = [cid for cid in wanted if f"source:{cid}" in s.settings.env.fixed]
-        changes = {cid: on for cid, on in wanted.items()
-                   if cid not in kept and s.registry.enabled(connector(cid)) != on}
-        if changes:
-            change_sources({cid: {"enabled": on} for cid, on in changes.items()})
-            for on in (True, False):
-                names = [connector(cid).name for cid, x in changes.items() if x == on]
-                if names:
-                    db.log("you", "source", f"Turned {'on' if on else 'off'} {', '.join(names)}"
-                                            + (f" ({body.why})" if body.why else ""))
-            s.agent.wake()
-        return {"changed": len(changes), "kept": [connector(cid).name for cid in kept]}
-
-    @app.post("/api/sources/order", dependencies=private)
-    def order_sources(body: OrderIn) -> dict[str, bool]:
-        for cid in body.ids:
-            connector(cid)
-        change_sources({cid: {"order": n} for n, cid in enumerate(body.ids)}, source_order=body.by)
-        db.log("you", "source", "Set the order sources are tried in" if body.by == "mine"
-               else "Let the track record decide the order of sources")
-        s.agent.wake()
-        return {"ok": True}
-
-    @app.post("/api/sources/own", dependencies=private)
-    def add_own_source(body: OwnSourceIn) -> dict[str, str]:
-        """Add a site, or change one that was added."""
-        given = body.model_dump(exclude={"id"})
-        if unknown := set(body.records) - set(court.RECORDS):
-            raise HTTPException(422, f"There is no kind of record called {', '.join(sorted(unknown))}.")
-        if odd := set(re.findall(r"\{([^{}]*)\}", body.search)) - set(BLANKS):
-            raise HTTPException(422, f"The search address has {{{sorted(odd)[0]}}}, which the app cannot fill in. Use "
-                                     f"{', '.join('{' + x + '}' for x in BLANKS)}.")
-        with choosing:
-            here = s.settings.saved().own_sources
-            if body.id and body.id not in {x.id for x in here}:
-                raise HTTPException(404, "There is no such source.")
-            twin = s.registry.named(body.name)
-            if twin and twin.id != body.id:
-                raise HTTPException(422, f"There is already a source called {twin.name}.")
-            taken, cid, n = set(s.registry.connectors), body.id, 1
-            slug = "-".join(re.findall(r"[a-z0-9]+", fold(body.name)))[:50].strip("-") or "site"
-            while not cid:
-                candidate = f"own-site-{slug}{'' if n == 1 else f'-{n}'}"
-                cid, n = ("" if candidate in taken else candidate), n + 1
-            entry = {**given, "id": cid}
-            apply_settings({"own_sources": [entry if x.id == cid else x.model_dump() for x in here]
-                            + ([] if body.id else [entry])})
-            s.registry.load_own()
-        db.log("you", "source", f"{'Changed' if body.id else 'Added'} the source {body.name}", source=body.name)
-        s.agent.wake()
-        return {"id": cid}
-
-    @app.delete("/api/sources/own/{cid}", dependencies=private)
-    def remove_own_source(cid: str) -> dict[str, bool]:
-        """Remove a site the user added, with the searches prepared there. Records from it stay."""
-        with choosing:
-            saved = s.settings.saved()
-            if cid not in {x.id for x in saved.own_sources}:
-                raise HTTPException(404, "There is no such source.")
-            name = connector(cid).name
-            apply_settings({"own_sources": [x.model_dump() for x in saved.own_sources if x.id != cid],
-                            "sources": {k: v.model_dump() for k, v in saved.sources.items() if k != cid}})
-            s.registry.load_own()
-        with db.change("you", "source", f"Removed the source {name}", source=name) as c:
-            for r in db.all("SELECT id FROM request WHERE source = ? AND status = 'open'", cid):
-                c.delete("request", r["id"])
-        s.agent.wake()
-        return {"ok": True}
-
-    def connector(cid: str) -> Any:
-        if cid not in s.registry.connectors:
-            raise HTTPException(404, "There is no such source.")
-        return s.registry.connectors[cid]
-
-    @app.post("/api/source/{cid}", dependencies=private)
-    def set_source(cid: str, body: SourceIn) -> dict[str, bool]:
-        c = connector(cid)
-        known_names = {x.name for x in c.credentials}
-        for name, value in body.credentials.items():
-            if name in known_names:
-                s.secrets.set(f"source:{cid}:{name}", value.strip())
-        if body.enabled is not None and (var := s.settings.env.fixed.get(f"source:{cid}")):
-            raise HTTPException(422, f"{var} in .env decides this. Change it there and restart the app.")
-        if body.override is not None and (var := s.settings.env.fixed.get(f"override:{cid}")):
-            raise HTTPException(422, f"{var} in .env decides this. Change it there and restart the app.")
-        if body.override and not c.rules:
-            raise HTTPException(422, "This source has no usage rules to override.")
-        changes = body.model_dump(include={"enabled", "override", "account"}, exclude_none=True)
-        if body.limits:
-            if (body.limits.work_from is None) != (body.limits.work_to is None):
-                raise HTTPException(422, "Give both the hour to start and the hour to stop, or neither.")
-            if body.limits.work_from is not None and body.limits.work_from == body.limits.work_to:
-                raise HTTPException(422, "The hours to start and stop are the same.")
-            if body.limits.who != "everyone" and not db.one("SELECT 1 FROM person WHERE id = ?", body.limits.who_id):
-                raise HTTPException(422, "Choose the person this source is for.")
-            changes |= body.limits.model_dump()
-        if changes:
-            change_sources({cid: changes})
-        if body.limits:
-            db.log("you", "source", f"Changed the limits of {c.name}", source=c.name)
-        if body.enabled is not None:
-            db.log("you", "source", f"Turned {c.name} {'on' if body.enabled else 'off'}", source=c.name)
-        if body.override is not None:
-            db.log("you", "source", f"{'Overrode' if body.override else 'Went back to'} the usage rules of {c.name}",
-                   source=c.name)
-        s.registry.refresh(c)
-        with db.tx() as conn:  # a new key or a fresh start deserves an immediate try
-            if body.override and c.can_open():  # links left for the user are now the agent's to follow
-                conn.execute("UPDATE lead SET status = 'new', attempts = 0 WHERE source = ? AND status = 'open'",
-                             (cid,))
-            conn.execute("UPDATE source_state SET next_at = '', failures = 0, error = '', code = 0 WHERE source = ?",
-                         (cid,))
-        s.agent.wake()
-        return {"ok": True}
-
-    @app.post("/api/source/{cid}/test", dependencies=private)
-    def test_source(cid: str) -> dict[str, str]:
-        c = connector(cid)
-        if c.mode != "automatic":
-            raise HTTPException(422, "You search this source yourself, so there is no connection to test.")
-        if s.registry.missing(c):
-            raise HTTPException(422, f"Fill in {', '.join(s.registry.missing(c))} first.")
-        return {"message": s.agent.call_source(c, c.test)}
-
-    @app.get("/api/settings", dependencies=private)
-    def get_settings() -> dict[str, Any]:
-        config = s.settings.get()
-        month = datetime.now(UTC).strftime("%Y-%m")
-        return {"settings": config.model_dump(exclude=OF_SOURCES), "fixed": s.settings.env.fixed,
-                "keys": {e.id: s.secrets.has(f"endpoint:{e.id}") for e in config.endpoints},
-                "judging": {c.id: s.judge_test.status(c) for e in config.endpoints
-                            for c in map(e.choose, e.models)},
-                "web": {"enabled": s.registry.enabled(s.registry.connectors["web-search"]),
-                        "fixed": s.settings.env.fixed.get("source:web-search", ""),
-                        "key": s.secrets.has("source:web-search:brave_key"),
-                        "key_fixed": s.secrets.variable("source:web-search:brave_key")},
-                "spent": s.model.spent(),
-                "usage": [dict(r) for r in db.all(
-                    "SELECT endpoint, model, count(*) AS calls, sum(tokens_in) AS tokens_in, sum(tokens_out) AS "
-                    "tokens_out, sum(cost) AS cost FROM usage WHERE at LIKE ? GROUP BY endpoint, model", month + "%")],
-                "backups": [{"name": p.name, "size": p.stat().st_size}
-                            for p in sorted(db.backup_dir.glob("*.sqlite3"), reverse=True)[:20]],
-                "records": s.backups.status()}
-
-    choosing = threading.Lock()  # two quick clicks must not undo each other
-
-    def apply_settings(changes: dict[str, Any]) -> Any:
-        try:
-            return s.settings.update(changes)
-        except ValidationError as exc:
-            problem = exc.errors()[0]
-            where = str(problem["loc"][-1]).replace("_", " ") + ": " if problem["loc"] else ""
-            raise HTTPException(422, where + problem["msg"].removeprefix("Value error, ")) from exc
-
-    @app.put("/api/settings", dependencies=private)
-    def put_settings(body: SettingsIn) -> dict[str, bool]:
-        with choosing:
-            config = apply_settings({k: v for k, v in body.settings.items() if k not in OF_SOURCES})
-        ids = {e.id for e in config.endpoints}
-        for eid, key in body.keys.items():
-            if eid in ids:
-                s.secrets.set(f"endpoint:{eid}", key.strip())
-        for r in db.all("SELECT key FROM secret WHERE key LIKE 'endpoint:%'"):
-            if r["key"].split(":", 1)[1] not in ids:
-                s.secrets.set(r["key"], "")
-        s.agent.retry_model()
-        s.ocr.changed()
-        db.log("you", "settings", "Changed the settings")
-        return {"ok": True}
-
-    @app.get("/api/address-kind", dependencies=private)
-    def address_kind(url: str) -> dict[str, bool]:
-        return {"local": looks_local(url)}
-
-    @app.get("/api/endpoint/{eid}/models", dependencies=private)
-    def offered_models(eid: str) -> list[dict[str, Any]]:
-        """What the endpoint itself says it offers, asked for afresh each time."""
-        found = s.settings.get().endpoint(eid)
-        if found is None:
-            raise HTTPException(404, "There is no such endpoint.")
-        return list_models(found, s.secrets.get(f"endpoint:{eid}"))
-
-    @app.put("/api/endpoint/{eid}/model", dependencies=private)
-    def set_model(eid: str, body: ModelIn) -> dict[str, bool]:
-        if eid == "env":
-            raise HTTPException(422, "MODEL_NAME in .env decides this. Change it there and restart the app.")
-        with choosing:
-            config = s.settings.saved()
-            found = config.endpoint(eid)
-            if found is None:
-                raise HTTPException(404, "There is no such endpoint.")
-            name = body.name.strip()
-            ref = f"{eid}/{name}"
-            models = {m.name: m.model_dump() for m in found.models}
-            changes: dict[str, Any] = {}
-            if body.enabled:
-                done = "Changed" if name in models else "Enabled"
-                models[name] = models.get(name, {"name": name}) | body.model_dump(
-                    include={"price_in", "price_out", "max_tokens"}, exclude_none=True)
-                if done == "Enabled" and not any(getattr(config, job) for job in JOBS):
-                    # The first model does every job until the user says otherwise.
-                    changes = {"reading_endpoint": ref, "reasoning_endpoint": ref}
-            elif ref in [config.ocr_model, *(getattr(config, job) for job in ROLES)]:
-                raise HTTPException(422, f"{name} has a job. Give that job to another model first.")
-            else:
-                models.pop(name, None)
-                done = "Turned off"
-            changes["endpoints"] = [{**e.model_dump(), "models": list(models.values())} if e.id == eid
-                                    else e.model_dump() for e in config.endpoints]
-            apply_settings(changes)
-        s.agent.retry_model()
-        db.log("you", "settings", f"{done} the model {name} on {found.name}")
-        return {"ok": True}
-
-    def endpoint(eid: str, model: str) -> Any:
-        found = s.settings.get().chosen(f"{eid}/{model}")
-        if found is None:
-            raise HTTPException(404, "There is no such model.")
-        return found
-
-    @app.post("/api/endpoint/{eid}/test", dependencies=private)
-    def test_endpoint(eid: str, model: str = "") -> dict[str, Any]:
-        s.model.forget()
-        return modeltest.run(s.model, endpoint(eid, model).id)
-
-    @app.get("/api/sight", dependencies=private)
-    def sight() -> dict[str, bool | None]:
-        """Which enabled models accept images. Asked for by itself, because an endpoint that is down answers slowly."""
-        return {c.id: s.model.sees(c) for e in s.settings.get().endpoints for c in map(e.choose, e.models)}
-
-    @app.post("/api/endpoint/{eid}/judge-test", dependencies=private)
-    def start_judge_test(eid: str, model: str = "") -> dict[str, Any]:
-        s.judge_test.start(endpoint(eid, model))
-        return s.judge_test.status(endpoint(eid, model))
-
-    @app.get("/api/endpoint/{eid}/judge-test", dependencies=private)
-    def judge_test(eid: str, model: str = "") -> dict[str, Any]:
-        return s.judge_test.status(endpoint(eid, model))
-
     # Results ----------------------------------------------------------------------------
 
     @app.get("/api/ask", dependencies=private)
@@ -2685,68 +2070,8 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                 "reader": corrections.count(db),
                 "costs": costs.summary(db, {c.id: c.name for c in s.registry.connectors.values()})}
 
-    @app.post("/api/benchmark/{family}", dependencies=private)
-    def start_benchmark(family: Literal["made-up", "own"]) -> dict[str, Any]:
-        s.benchmark.start(family)
-        return s.benchmark.status()
-
-    @app.delete("/api/benchmark", dependencies=private)
-    def stop_benchmark() -> dict[str, Any]:
-        s.benchmark.stop()
-        return s.benchmark.status()
-
-    @app.get("/api/ocr", dependencies=private)
-    def ocr_status() -> dict[str, Any]:
-        return s.ocr.status()
-
-    @app.post("/api/ocr", dependencies=private)
-    def set_ocr(body: OcrIn) -> dict[str, Any]:
-        """Turn OCR on or off, or choose its model. The download starts once it is on and has a model."""
-        wanted = OCR_MODELS.get(body.model or "")
-        if wanted and wanted.terms and not body.accept:
-            raise HTTPException(422, f"Accept the license of {wanted.name} first.")
-        with choosing:
-            apply_settings({k: v for k, v in (("ocr", body.on), ("ocr_model", body.model)) if v is not None})
-        s.ocr.changed()
-        db.log("you", "settings", "Changed the OCR settings")
-        return s.ocr.status()
-
-    @app.delete("/api/ocr/{mid}", dependencies=private)
-    def delete_ocr_model(mid: str) -> dict[str, Any]:
-        if mid not in OCR_MODELS:
-            raise HTTPException(404, "There is no such model.")
-        s.ocr.delete(OCR_MODELS[mid])
-        return s.ocr.status()
-
-    @app.post("/api/password", dependencies=private)
-    def change_password(body: NewPassword, request: Request, response: Response) -> dict[str, bool]:
-        # Not 401, which the pages take to mean that the user is signed out.
-        require_password(body.current, 422, "The current password is not right.")
-        db.set("password", hash_password(body.password))
-        with db.tx() as conn:
-            conn.execute("DELETE FROM session")
-        new_session(response, request)
-        return {"ok": True}
-
-    @app.get("/api/export", dependencies=private)
-    def export(provisional: bool = False, living: bool = False, tree_id: TreeQuery = None) -> Response:
-        only = tree.members(db, row("SELECT * FROM tree WHERE id = ?", tree_id)["root_id"]) if tree_id else None
-        return Response(gedcom.export(db, provisional=provisional, living=living, only=only),
-                        media_type="text/plain; charset=utf-8",
-                        headers={"Content-Disposition": 'attachment; filename="family-tree.ged"'})
-
-    @app.post("/api/backup", dependencies=private)
-    def backup() -> dict[str, str]:
-        name = s.backups.run("manual").name
-        return {"name": name, "problem": db.get("backup_problem", "")}
-
-    @app.get("/api/backup/{name}", dependencies=private)
-    def get_backup(name: str) -> FileResponse:
-        found = next((p for p in db.backup_dir.glob("*.sqlite3") if p.name == name), None)
-        if found is None:
-            raise HTTPException(404, "There is no such backup.")
-        return FileResponse(found, filename=name)
-
+    for area in (sources, system):
+        app.include_router(area.routes(ctx))
     app.mount("/", StaticFiles(directory=HERE / "static", html=True), name="static")
     return app
 

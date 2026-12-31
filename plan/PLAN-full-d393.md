@@ -132,7 +132,7 @@ Rules for every phase:
 
 Needs phase 4, whose checks catch a name that did not move along. Every step moves code without changing what it does.
 
-- [ ] **5.1** (G1, first part) Make room for separate route modules, and move sources and system
+- [x] **5.1** (G1, first part) Make room for separate route modules, and move sources and system
   - **Where:** `genealogy_agent/app.py`; new `genealogy_agent/forms.py`, `genealogy_agent/routes/__init__.py`, `routes/sources.py`, `routes/system.py`
   - **Change:** First save the sorted list of methods and paths of `create_app(...).routes` as a test in `tests/test_routes.py`. Move the request models (`class ...(BaseModel)`) to `forms.py`. In `routes/__init__.py`, add a `Context` class that holds `Services`, the database and the login check, and the helpers that more than one area uses, such as `row()`, `person_name()` and `tree_people()`. Each module has one function `routes(ctx) -> APIRouter`, and `create_app()` includes them. Move `/api/source*` to `sources.py`, and settings, endpoints, sight, OCR, password, export, backup and benchmark to `system.py`. `create_app`, `hash_password`, `download` and `HERE` must stay importable from `genealogy_agent.app`. The route modules must not import from `app.py`, to avoid a circular import, so move what they share to `Context` or a small module and import it back.
   - **Depends on:** 4.1, 4.2
