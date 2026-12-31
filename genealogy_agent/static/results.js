@@ -23,6 +23,8 @@ export async function results() {
   return [heading("Results", { about: h("p", {}, "How often the agent is right, how often you agree with it, and what each proven link costs.") }),
     data.digests.length ? h("section", { class: "block" }, h("h2", {}, "Week by week"), weekly(data.digests[0]),
       data.digests.length > 1 ? h("details", {}, h("summary", {}, plural(data.digests.length - 1, "earlier week")), data.digests.slice(1).map(weekly)) : null) : null,
+    data.scorecard.length ? h("section", { class: "block" }, h("h2", {}, "The models you use now"), h("p", {}, "What their last tests say. A model that decides must not accept a stranger, not even once."),
+      table(["Job", "Model", "Result", ""], data.scorecard.map((x) => [x.job, x.model, h("span", { class: `tag ${x.state || "warn"}` }, { good: "Passed", bad: "Did not pass" }[x.state] || "Not known"), x.text]))) : null,
     h("section", { class: "block" }, h("h2", {}, "Benchmark"), h("p", {}, "Hides parents that are already known and lets a separate agent look for them, from the first search to the last answer. Run it again after changing a model to see whether the change helped."), benchmark),
     h("section", { class: "block" }, h("h2", {}, "Your decisions and the agent’s"), judged(data.track)),
     data.reader.corrections ? h("section", { class: "block" }, h("h2", {}, "What the reader learned from you"), h("p", {}, `You corrected ${plural(data.reader.corrections, "detail")} in what it read. Only the letters that were confused are kept, never a name.`),
@@ -41,12 +43,22 @@ export function weekly(d) {
     d.waiting.claims || d.waiting.searches ? h("p", {}, `Waiting for you when this was written: ${plural(d.waiting.claims, "question")} and ${plural(d.waiting.searches, "prepared search", "prepared searches")}.`) : null);
 }
 
+// How a run compares with the one before it, and what was different.
+function since(last, before) {
+  const more = last.right - before.right, wrong = last.wrong - before.wrong;
+  const found = more ? `${Math.abs(more)} ${more > 0 ? "more" : "fewer"} found` : "As many found";
+  const other = Object.entries({ read: "reads", check: "double-checks", judge: "decides" }).filter(([k]) => last.models[k] !== before.models[k]).map(([k, word]) => `${last.models[k]} ${word} instead of ${before.models[k]}`);
+  if (last.version !== before.version) other.push(`version ${last.version} instead of ${before.version}`);
+  return `${found} and ${wrong ? `${Math.abs(wrong)} ${wrong > 0 ? "more" : "fewer"} wrong` : "as many wrong"} than in the run before. ${other.length ? `What changed: ${other.join(", ")}.` : "Nothing was changed between them, so this is chance."}`.replace("As many found and as many wrong than", "As many found and as many wrong as");
+}
+
 function oneBenchmark(family, b, status, show) {
   const [name, about] = FAMILY[family], [last, ...earlier] = b.results, busy = Object.values(status).some((x) => x.running);
   return h("section", { class: "sheet" }, h("h3", {}, name), h("p", { class: "soft" }, about),
     b.error && h("p", { class: "error" }, b.error),
     b.running ? h("p", {}, `Running: ${plural(b.steps, "step")} so far. You can leave this page.`) : null,
     last && [h("p", {}, h("strong", {}, `${last.right} of ${last.total} parents found`), `, ${last.proven} of them well supported. ${last.wrong} wrong, ${last.missed} missed. ${plural(last.requests, "model request")}.`),
+      earlier.length ? h("p", {}, since(last, earlier[0])) : null,
       strangers(last.strangers),
       h("p", { class: "soft small" }, `Version ${last.version}, ${when(last.at)}. Read by ${last.models.read}, double-checked by ${last.models.check}, decided by ${last.models.judge}.`),
       h("details", {}, h("summary", {}, "Each parent"), table(["Child", "Parent sought", "Found", "Outcome"], last.links.map((x) => [x.child, `${x.wanted}, ${x.role}`, x.found || "No one",

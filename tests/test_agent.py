@@ -369,3 +369,23 @@ def test_a_mothers_married_name_is_not_taken_for_her_maiden_name(world: World) -
     world.run()
     [p] = world.proposals()
     assert p["mother_surname"] == "Pell"
+
+
+@pytest.mark.parametrize(("kind", "made", "fits"), [
+    ("marriage", "21 June 1919", False), ("census", "1920", False), ("marriage", "1911", True),  # a year of slack
+    ("birth", "1919", True), ("probate", "1919", True)])  # registered late, or settled long after
+def test_the_dead_do_not_marry(world: World, kind: str, made: str, fits: bool) -> None:
+    """Even a model that believes everything cannot make a record of someone else's life into proof."""
+    world.person("Thomas", "Hawthorne", "M", "12 March 1842", "Millbrook, Ohio", death="1910", root=True)
+    world.record(*certificate(kind=kind, made=made))
+    world.run()
+    assert bool(world.proposals()) is fits
+    if not fits:
+        assert "died in 1910" in world.db.value("SELECT detail FROM comparison WHERE outcome = 'different'")
+
+
+def test_a_father_may_be_named_in_a_marriage_after_his_death(world: World) -> None:
+    father = world.person("Nathaniel", "Hawthorne", "M", "1810", "Millbrook, Ohio", death="1850", root=True)
+    world.record(*certificate(kind="marriage", made="1868"))
+    world.run()
+    assert world.db.value("SELECT outcome FROM comparison WHERE person_id = ?", father) != "different"

@@ -16,6 +16,8 @@ from .tree import Known
 
 # Record types made close to the event by someone who should have known the parents.
 NAMES_PARENTS = {"birth", "baptism", "marriage", "death", "bible", "probate"}
+# Made only of someone living. Births were registered late, and pensions paid to a widow, so those are not here.
+WHILE_ALIVE = {"census", "marriage", "baptism", "immigration", "naturalization"}
 _PLACE_NOISE = {"county", "co", "usa", "us", "united", "states", "city", "town", "township", "of", "the", "st"}
 
 
@@ -108,6 +110,11 @@ def _judge(reading: Any, person: Known, rp: Any, people: dict[int, Any], relatio
     made = years(reading["record_date"])[1]
     if made and person.birth[0] and made < person.birth[0] - 1:
         return Outcome("different", f"The record was made in {made}, before this person was born.")
+    began, ends = years(reading["record_date"])[0], [d[1] or 9999 for d in person.deaths or [person.death]]
+    beside = any(r["type"] == "parent_of" and r["a_id"] == rp["id"] for r in relations)
+    if began and began > max(ends, default=9999) + 1 and reading["record_type"] in WHILE_ALIVE and not (
+            beside and reading["record_type"] != "census"):  # the parents a record names may have died before
+        return Outcome("different", f"The record was made in {began}, but this person died in {max(ends)}.")
 
     ours_places = set().union(*(place_words(p) for p in person.places)) if person.places else set()
     theirs = place_words(" ".join((reading["record_place"], rp["birth_place"], rp["death_place"], rp["residence"])))
