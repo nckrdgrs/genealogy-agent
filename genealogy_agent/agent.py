@@ -8,7 +8,7 @@ import logging
 import sqlite3
 import threading
 import time
-from collections import Counter, defaultdict
+from collections import defaultdict
 from collections.abc import Callable, Hashable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -87,6 +87,10 @@ HELD_UP = timedelta(days=1)  # a model or an appeal that cannot go on for this l
 SOURCE_DOWN = timedelta(days=3)
 MANY = 5  # pieces of work that keep failing before the user hears of it
 PACING = timedelta(minutes=1)  # a source that waits longer than this between requests is resting, not pacing itself
+SOON = timedelta(minutes=30)  # a source back within this is waited for, before the next person gets a turn
+LONGEST_STAY = timedelta(hours=2)  # with one person while nothing at all gets done
+SOURCE_WAIT = "Waiting for a source to be ready again."
+READS_FIRST = "Records found so far are read first."
 
 
 @dataclass
@@ -110,6 +114,7 @@ class Job:
     query: Query | None = None
     sibling: Sibling | None = None
     lead: Any = None
+    again: bool = False  # whether this search was run before, long enough ago to repeat it
 
     @property
     def key(self) -> tuple[str, str, str]:
@@ -192,8 +197,8 @@ class Agent:
         self.payoff = Payoff(db, clock)
         self.unadvised: dict[str, str] = {}  # conflicts no judge may weigh now, and why
         self.unheard: dict[tuple[int, str], str] = {}  # questions no judge may rule on now, and why
-        self._errand_first = True  # conflicts and other questions take turns with parents
-        self._turn = 0  # how often the searches had a turn
+        self._stay = ""  # why the search for one person is not over although nothing can be searched now, in words
+        self._stuck: datetime | None = None  # since when nothing got done because of that
         self._heard: list[str] = []  # the conflicts that were open at the last look
         self._stop = threading.Event()
         self._threads: dict[str, threading.Thread] = {}
@@ -262,7 +267,7 @@ class Agent:
                         if other != name:
                             event.set()  # what one finds is work for the other
                 else:
-                    pause = 20
+                    pause = 5 if name == "searches" and self._stay else 20  # a source is often back in seconds
                 failures = 0
             except Exception as exc:  # the service must outlive any single failure
                 failures += 1
@@ -343,6 +348,7 @@ class Agent:
     def _step(self, stages: list[Callable[[], bool]]) -> bool:
         for stage in stages:
             if self._attempt(stage):
+                self._stuck = None
                 if stage not in (self._compare_one, self._look_one):
                     self._reads = self._reads + 1 if stage == self._read_one else 0
                 return True
@@ -350,6 +356,8 @@ class Agent:
             self._doing("Waiting for an active tree with a starting person", idle=True)
         elif self._waits and (why := self.held_back()):
             self._doing(why, idle=True)
+        elif self._stay:
+            self._doing(self._stay, self.db.get("focus"), idle=True)
         else:
             self._doing("Watching for new records. Everything that can be opened now has been.", idle=True)
         return False
@@ -510,11 +518,13 @@ class Agent:
     # Reading ------------------------------------------------------------------------
 
     def _read_one(self) -> bool:
-        # What the user added goes first, and a certificate before a long file, which would hold it up for hours.
+        # What the user added goes first, then what was found for the person being researched, and a certificate before
+        # a long file, which would hold it up for hours.
         waiting = self.db.all("SELECT * FROM artifact WHERE status = 'new' ORDER BY id NOT IN (SELECT artifact_id "
                               "FROM event WHERE kind = 'artifact' AND actor != 'agent' AND artifact_id NOT NULL), "
-                              "kind = 'clue', "
-                              "(pages - pages_read + ?) / ?, id", PAGES_PER_READ - 1, PAGES_PER_READ)
+                              "id NOT IN (SELECT artifact_id FROM lead WHERE person_id = ? AND artifact_id NOT NULL), "
+                              "kind = 'clue', (pages - pages_read + ?) / ?, id",
+                              self.db.get("focus"), PAGES_PER_READ - 1, PAGES_PER_READ)
         self.blockers.pop("reading", None)
         if not waiting or not self._model_ready("read"):
             return False
@@ -534,16 +544,21 @@ class Agent:
             return self._read(doc)
         return False
 
-    def _can_read(self) -> bool:
-        """Whether any waiting record could be read now. Unlike a real attempt, looking changes nothing."""
+    def _able(self, purpose: str, private: bool = False, pictures: bool = False) -> bool:
+        """Whether a model could do a job now. Unlike a real attempt, looking changes nothing."""
+        return any(self.health.ready(x) and not self._barred(purpose, x, private, pictures)
+                   and not self.model.share_spent(x) for x in self._choices(purpose))
+
+    def _can_read(self, person_id: int | None = None) -> bool:
+        """Whether any waiting record could be read now, or any that was found for one person."""
         if self.health.resting("_read_one"):
             return False
         able: dict[tuple[bool, bool], bool] = {}
-        for doc in self.db.all("SELECT id, mentions_living, mime FROM artifact WHERE status = 'new'"):
+        for doc in self.db.all("SELECT id, mentions_living, mime FROM artifact WHERE status = 'new' AND (?1 IS NULL OR "
+                               "id IN (SELECT artifact_id FROM lead WHERE person_id = ?1))", person_id):
             needs = bool(doc["mentions_living"]), _pictured(doc)
             if needs not in able:
-                able[needs] = any(self.health.ready(x) and not self._barred("read", x, *needs)
-                                  and not self.model.share_spent(x) for x in self._choices("read"))
+                able[needs] = self._able("read", *needs)
             if able[needs] and not self.health.resting(("read", doc["id"])):
                 return True
         return False
@@ -1190,27 +1205,99 @@ class Agent:
             self._state(person_id, "settled" if approved else "review",
                         "" if approved else "Both parents are well supported and wait for your approval.")
 
-        def turn(work: Callable[[int, Any], bool], people: list[int]) -> bool:
-            for x in people:
-                if not self.health.resting(("research", x)):
-                    self._here.item = "research", x
-                    if work(x, s):
-                        return True
+        side = self._side_work(waiting)
+        for person_id in self._order(waiting, side):
+            if self.health.resting(("research", person_id)):
+                continue
+            self._here.item = "research", person_id
+            self._stay = ""
+            if (self._run_errand if person_id in side else self._research)(person_id, s):
+                self._stuck = None
+                self._settle_on(person_id)
+                return True
+            if self._waits:
+                return False
+            if self._stay:
+                self._stuck = self._stuck or self.clock()
+                if self.clock() - self._stuck < LONGEST_STAY:
+                    self._settle_on(person_id)
+                    return False
+        self._stay = ""
+        return False
+
+    def _order(self, lines: list[int], side: list[int]) -> list[int]:
+        """Everyone there is work for, in the order they are researched, each as far as possible before the next.
+
+        The person under way comes first, then whoever is nearest to the starting person. Of those equally near, one
+        whom one more good record may settle goes first. Repeating old searches waits until everyone had their turn.
+        """
+        focus, steps, close = self.db.get("focus"), self.review.steps(), self._close(lines)
+        old = (self.clock() - timedelta(days=self.settings.get().recheck_days)).isoformat()
+        searched = {r["person_id"] for r in self.db.all("SELECT DISTINCT person_id FROM search WHERE searched_at <= ?",
+                                                        old)}
+        far = max(steps.values(), default=0) + 1
+
+        def rank(person_id: int) -> tuple[Any, ...]:
+            again = person_id in searched and self._only_repeats(person_id, person_id in side)
+            return again, person_id != focus, steps.get(person_id, far), person_id not in close
+
+        return sorted([*lines, *side], key=rank)
+
+    def _only_repeats(self, person_id: int, errand: bool) -> bool:
+        if off_limits(self.db, person_id):
             return False
+        first = next(self._jobs(self._subject_of(person_id, errand), self.settings.get(), errand=errand), None)
+        return first is not None and first.again
 
-        def errands() -> bool:
-            return turn(self._run_errand, self._side_work(waiting))
+    def _subject_of(self, person_id: int, errand: bool) -> Known:
+        """What is known of someone, as their searches need it."""
+        person = replace(known(self.db, person_id), seeking=not errand)
+        if not errand:
+            person.hints = self._hints(person_id)
+        return person
 
-        def lines() -> bool:
-            return turn(self._research, waiting)
+    def _settle_on(self, person_id: int) -> None:
+        """Stay with this person until nothing more can be done for them. A restart does not change who it is."""
+        if self.db.get("focus") == person_id:
+            return
+        self.db.set("focus", person_id)
+        with self.db.tx() as conn:  # nobody else is being searched for any more
+            conn.execute("UPDATE research SET reason = 'Its turn comes after the person being researched now.' WHERE "
+                         "state = 'searching' AND person_id != ? AND reason IN ('', ?, ?)",
+                         (person_id, SOURCE_WAIT, READS_FIRST))
 
-        self._turn += 1
-        if self._turn % 4 > 1:  # every other round of errands and lines, those close to an answer go first
-            close = self._close(waiting)
-            waiting.sort(key=lambda x: x not in close)
-        self._errand_first = not self._errand_first
-        first, second = (errands, lines) if self._errand_first else (lines, errands)
-        return first() or second()
+    def _back_soon(self, connector: Connector) -> bool:
+        """Whether a source that cannot be used now is worth waiting for."""
+        held = self._held(connector)
+        next_at = self.db.value("SELECT next_at FROM source_state WHERE source = ?", connector.id)
+        back = [*([held[0]] if held else []), *([datetime.fromisoformat(next_at)] if next_at else [])]
+        return max(back, default=self.clock()) <= self.clock() + SOON
+
+    def _unweighed(self, person_id: int) -> bool:
+        """Whether something found for this person can be read or weighed now, which may lead to further searches."""
+        if self._can_read(person_id):
+            return True
+        if not any(x.person_id == person_id for x in self.targets()):
+            return False  # nobody weighs records for them
+        if self._able("check") and any(not self.health.resting(("compare", person_id, r["id"])) for r in self.db.all(
+                "SELECT DISTINCT r.id FROM reading r JOIN lead l ON l.artifact_id = r.artifact_id WHERE "
+                "l.person_id = ?1 AND NOT EXISTS (SELECT 1 FROM comparison c WHERE c.reading_id = r.id AND "
+                "c.person_id = ?1)", person_id)):
+            return True
+        if not self._able("judge"):
+            return False
+        return any(not self.health.resting(("rule", p["id"], proposals.hearing(self.db, p)["docket"]))
+                   for p in proposals.awaiting_judge(self.db, person_id, self.settings.get().check_known)) or any(
+            q.status == "decide" and not q.ruling and not q.barred and (person_id, q.kind) not in self.unheard
+            and not self.health.resting(("answer", person_id, q.kind)) for q in self.questions().get(person_id, []))
+
+    def _stays(self, person: Known, soon: bool) -> bool:
+        """Whether to wait with this person, rather than go on to the next. Sets why."""
+        if soon:
+            self._stay = f"Waiting for a source to be ready again, to go on with {person.name}."
+        elif self._unweighed(person.id):
+            self._stay = f"What was found for {person.name} is read and weighed before anyone else is researched."
+        return bool(self._stay)
 
     def tidy(self) -> None:
         """Take away prepared searches and unopened finds that no longer have anything to tell."""
@@ -1219,12 +1306,11 @@ class Agent:
                              self.settings.get().check_known)
 
     def _lines(self) -> tuple[list[int], dict[int, bool]]:
-        """Whose parents are still sought, in the order they are worked on, and whose are settled.
+        """Whose parents are still sought, ancestors first and nearest first, and whose are settled.
 
         The second part tells whether both parents are in the tree for good, or proven and waiting for approval.
         """
         check = self.settings.get().check_known
-        worked = {r["person_id"]: r["worked_at"] for r in self.db.all("SELECT * FROM research")}
         waiting, justified = [], {}
         for slot in self.targets():
             person_id: int = slot.person_id  # type: ignore[assignment]
@@ -1232,9 +1318,8 @@ class Agent:
             if len(links) == 2 and all(is_settled(k, check) or k["strength"] == "proven" for k in links):
                 justified[person_id] = all(is_settled(k, check) for k in links)
                 continue
-            waiting.append((worked.get(person_id, ""), len(links) == 2, slot.generation, person_id))
-        # Least recently worked first, so one stubborn line never starves the others.
-        return [w[3] for w in sorted(waiting, key=lambda w: w[:3])], justified
+            waiting.append(person_id)
+        return waiting, justified
 
     def _close(self, people: list[int]) -> set[int]:
         """Those with a probable claim, whom one more good record may settle."""
@@ -1260,7 +1345,7 @@ class Agent:
     def _research(self, person_id: int, s: Any) -> bool:
         person = known(self.db, person_id)
         living = off_limits(self.db, person_id)
-        later = held = False
+        later = held = soon = False
         waiting: dict[str, bool] = {}
         if not living:
             person.hints = self._hints(person_id)
@@ -1271,26 +1356,29 @@ class Agent:
                     waiting[job.connector.id] = self._held(job.connector) is not None
                 if waiting[job.connector.id]:
                     held = True
+                    soon = soon or self._back_soon(job.connector)
                     continue
                 if not self._source_ready(job.connector):
                     later = True
+                    soon = soon or self._back_soon(job.connector)
                     continue
                 if self._must_wait(job):
-                    self._state(person_id, "searching", "Records found so far are read first.")
+                    self._state(person_id, "searching", READS_FIRST)
                     return False
                 self._touch(person_id)
                 self._work(person, job)
                 return True
         # A source that is merely pacing itself will be back in seconds. One that is down may not, so ask meanwhile.
         if later and (living or not self._sources_down()):
-            self._state(person_id, "searching", "Waiting for a source to be ready again.")
+            self._stays(person, soon)
+            self._state(person_id, "searching", SOURCE_WAIT)
             return False
         if not living and self._review_case(person):
             return True
         if self._ask_for_records(person, living, s.open_requests):
             return True
         open_count = self.db.value("SELECT count(*) FROM request WHERE person_id = ? AND status = 'open'", person_id)
-        unread = self._unread()
+        unread, stays = self._unread(), not living and self._stays(person, soon)
         if open_count:
             what = "1 prepared search is" if open_count == 1 else f"{open_count} prepared searches are"
             state, reason = "waiting", f"{what} waiting for you."
@@ -1300,6 +1388,8 @@ class Agent:
             state, reason = "searching", "A source is not answering, so its searches will be tried again later."
         elif held or any(self._held(c) for c in self._allowed("assisted", person)):
             state, reason = "searching", "A source has reached the limits you set for it, so it goes on later."
+        elif stays:
+            state, reason = "searching", "What was found is being read and weighed."
         elif unread:
             state, reason = "waiting", "Records are waiting to be read."
         else:
@@ -1378,19 +1468,31 @@ class Agent:
         researched."""
         if off_limits(self.db, person_id):
             return False
-        person = replace(known(self.db, person_id), seeking=False)
+        person, soon = self._subject_of(person_id, errand=True), False
         for job in self._jobs(person, s, errand=True):
-            if self._source_ready(job.connector) and not self._held(job.connector):
-                if self._must_wait(job):
-                    return False
-                self._work(person, job)
-                return True
-        return self._ask_for_records(person, False, s.open_requests, errand=True)
+            if not self._source_ready(job.connector) or self._held(job.connector):
+                soon = soon or self._back_soon(job.connector)
+                continue
+            if self._must_wait(job):
+                return False
+            self._work(person, job)
+            return True
+        if self._ask_for_records(person, False, s.open_requests, errand=True):
+            return True
+        self._stays(person, soon)
+        return False
 
     def _jobs(self, person: Known, s: Any, *, errand: bool = False) -> Iterator[Job]:
         """Everything the agent can still do by itself for one person, in the order it would do it."""
-        return (job for job in self._all_jobs(person, s, errand)
-                if not self.health.resting(("job", person.id, job.key)))
+        repeats = []
+        for job in self._all_jobs(person, s, errand):
+            if self.health.resting(("job", person.id, job.key)):
+                continue
+            if job.again:
+                repeats.append(job)  # what was never tried comes first
+            else:
+                yield job
+        yield from repeats
 
     def _all_jobs(self, person: Known, s: Any, errand: bool) -> Iterator[Job]:
         sources = self._sources("automatic", person)
@@ -1408,6 +1510,7 @@ class Agent:
         yield from follow(promising)
         # A search that keeps finding nothing new is repeated less and less often.
         before = self.db.all("SELECT * FROM search WHERE person_id = ?", person.id)
+        ever = {(r["source"], r["key"]) for r in before}
         done = {(r["source"], r["key"]) for r in before
                 if datetime.fromisoformat(r["searched_at"]) > self.clock() - timedelta(
                     days=max(s.recheck_days, min(s.recheck_days * 2 ** min(r["barren"], 9), LONGEST_RECHECK)))}
@@ -1422,7 +1525,7 @@ class Agent:
             for q in sorted(queries, key=lambda q: tries(connector.id, "search", q.key)):
                 if (connector.id, q.key) not in done:
                     done.add((connector.id, q.key))
-                    yield Job(connector, q, sibling)
+                    yield Job(connector, q, sibling, again=(connector.id, q.key) in ever)
                 if (connector.id, q.key) in more and q.page < MOST_PAGES:
                     more.discard((connector.id, q.key))
                     deeper.append((connector, q.next_page(), sibling))
@@ -1481,7 +1584,8 @@ class Agent:
         """The searches and leads waiting their turn, soonest first, as things stand now.
 
         Nothing is stored: this is worked out from the same jobs the agent picks from, so it cannot fall out of step.
-        People take turns, and what a resting source holds up comes last, because the agent passes over it.
+        One person is finished before the next. What a resting source holds up comes last of a person's work, or last
+        of all when the agent will not wait for that source. Repeated searches come after everything never tried.
         """
         s = self.settings.get()
         resting = {r["source"]: r for r in self.db.all("SELECT * FROM source_state")
@@ -1492,23 +1596,21 @@ class Agent:
         turns = []
         lines = self._lines()[0]
         errands = self._side_work(lines)
-        for order, person_id in enumerate([*errands, *lines]):
+        until = (self.clock() + SOON).isoformat()
+        for order, person_id in enumerate(self._order(lines, errands)):
             if off_limits(self.db, person_id):
                 continue
             errand = person_id in errands
-            person = replace(known(self.db, person_id), seeking=not errand)
-            if not errand:
-                person.hints = self._hints(person_id)
-            turn: Counter[bool] = Counter()
-            for job in self._jobs(person, s, errand=errand):
+            person = self._subject_of(person_id, errand)
+            for n, job in enumerate(self._jobs(person, s, errand=errand)):
                 if self._working == (person_id, job.key):
                     continue
                 rest = resting.get(job.connector.id)
-                turns.append((rest is not None, turn[rest is not None], order, {
-                    "person_id": person_id, "person": person.name, "source": job.connector.name, "label": job.label,
-                    "resting_until": rest["next_at"] if rest else "", "error": rest["error"] if rest else ""}))
-                turn[rest is not None] += 1
-        return [job for *_, job in sorted(turns, key=lambda x: x[:3])]
+                turns.append((rest is not None and rest["next_at"] > until, job.again, order, rest is not None, n, {
+                    "person_id": person_id, "person": person.name, "source": job.connector.name,
+                    "label": job.label, "resting_until": rest["next_at"] if rest else "",
+                    "error": rest["error"] if rest else ""}))
+        return [job for *_, job in sorted(turns, key=lambda x: x[:5])]
 
     def _sibling_queries(self, connector: Connector, person: Known, sibling: Sibling) -> list[Query]:
         """The best few searches for a sibling, kept apart from the person's own by their keys."""

@@ -54,7 +54,7 @@ def test_the_queue_is_what_the_agent_then_does_in_that_order(world: World) -> No
         world.registry.add(shelf)
     expected = labels(world)
     assert len(expected) == 8 and expected[:3] == [
-        "Search Shelf for Ada 0", "Search Shelf for Ben 0", "Search Shelf for Ada 1"]
+        "Search Shelf for Ada 0", "Search Shelf for Ada 1", "Search Attic for Ada 0"]
     assert done(world) == []  # looking at the queue starts nothing
     world.run()
     assert done(world) == expected
