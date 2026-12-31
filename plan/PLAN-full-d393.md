@@ -173,7 +173,7 @@ Needs phase 4. It does not need phase 5. Every step moves code without changing 
 
 ## Phase 7: Documentation
 
-- [ ] **7.1** (D2) Write down the project's rules
+- [x] **7.1** (D2) Write down the project's rules
   - **Where:** a new `CLAUDE.md` in the project root
   - **Change:** At most 80 lines: the commands to test and check, a map of the modules, and the rules. The rules are: full IDs in every address, plain words in the interface, the agent approves nothing, every change to the tree goes through `db.change()`, new settings need a default and a variable in `.env.example`, source terms are kept, no build step for the browser code, no Docker build in CI, and no family details in the repository.
   - **Depends on:** nothing. If phases 5 and 6 are done, the map shows the new layout.
