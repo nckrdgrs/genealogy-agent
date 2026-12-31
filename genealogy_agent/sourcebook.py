@@ -49,7 +49,8 @@ GOOD_FOR = {
     "obituary": "Obituaries", "census": "Census records", "immigration": "Immigration records",
     "naturalization": "Naturalization records", "military": "Military records", "probate": "Wills and probate",
     "land": "Land records", "court": "Court records", "bible": "Family Bibles", "yearbook": "Yearbooks",
-    "newspaper": "Newspapers", "book": "Published histories", "family tree": "Family trees"}
+    "newspaper": "Newspapers", "directory": "Town directories", "book": "Published histories",
+    "family tree": "Family trees"}
 
 
 def access(c: Connector) -> str:

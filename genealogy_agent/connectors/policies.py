@@ -36,6 +36,10 @@ _ANCESTRY = Policy(
     "beyond that of a person, and using its content to train AI", "https://www.ancestry.com/c/legal/termsandconditions",
     READ)
 
+_CONGRESS = Policy(
+    "silent", "allowed", "silent", (), "Open to programs without a key, up to 20 searches a minute",
+    "https://www.loc.gov/apis/json-and-yaml/working-within-limits/", READ)
+
 POLICIES: dict[str, Policy] = {
     "familysearch": Policy(
         "barred", "barred", "barred", ("personal",), "Its terms bar bulk downloads, scraping and harvesting without "
@@ -57,9 +61,7 @@ POLICIES: dict[str, Policy] = {
     "myheritage": Policy(
         "barred", "barred", "barred", (), "Its terms bar AI agents and bots from reading the site, and using its "
         "content to train or operate any AI model", "https://www.myheritage.com/terms-and-conditions", READ),
-    "loc-newspapers": Policy(
-        "silent", "allowed", "silent", (), "Open to programs without a key, up to 20 searches a minute",
-        "https://www.loc.gov/apis/json-and-yaml/working-within-limits/", READ),
+    "loc-newspapers": _CONGRESS, "loc-directories": _CONGRESS, "loc-histories": _CONGRESS,
     "nara-catalog": Policy(
         "silent", "allowed", "allowed", ("store",), "Programs may search with a key, up to 10,000 times a month, but "
         "are asked not to store what they get. The whole catalog is offered for download elsewhere",

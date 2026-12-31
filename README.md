@@ -283,11 +283,13 @@ Select any tag to see only the sources that have it, and group the list by acces
 | Source | How it works |
 |---|---|
 | Library of Congress newspapers | The agent searches it, copies the text and downloads the scan of each page that names the person |
+| US town directories | The agent finds the city, county and telephone directories of the towns a person lived in, and keeps the pages that name them. They give a home, and often a job, between two censuses |
+| Library of Congress histories | The agent looks inside published family, town and county histories for clues, which never count as proof |
 | National Archives Catalog | The agent searches it with your free key, and you open what it finds |
 | WikiTree, Wikidata, Internet Archive books | The agent searches them for clues, which never count as proof |
 | Digital Public Library of America | The agent searches it with your free key and [copies what it finds](#copies-from-the-library-of-congress-and-the-dpla) |
 | Web search | The agent searches the web and reads what it finds, for clues. [Off until you turn it on](#web-search) |
-| 1950 census | The agent searches the names and downloads the pages that fit |
+| 1950 census | The agent searches the names, of children and grown people alike, and downloads the pages that fit. A wife is looked for under her married name |
 | 1940 census | You look up where the family is listed, and the agent downloads the page |
 | Your own papers, FamilySearch, Find a Grave | The agent prepares the search and you bring back the result |
 | Old Fulton New York Postcards | The same, for people who died in New York |
