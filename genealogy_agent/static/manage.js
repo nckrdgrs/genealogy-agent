@@ -180,7 +180,7 @@ export async function settings(view = "models", id = "") {
       localStorage.setItem("theme", e.target.value);
       document.documentElement.dataset.theme = e.target.value;
     } })),
-    h("section", { class: "block" }, h("h2", {}, "Backups"), h("p", { class: "soft" }, "Trees, research and original records are backed up daily to data/backups. That folder is on the same disk, so copy it to another drive now and then."),
+    h("section", { class: "block" }, h("h2", {}, "Backups"), h("p", { class: "soft" }, "Trees, research, original records, settings and added sources are backed up daily to data/backups. That folder is on the same disk, so copy it to another drive now and then."),
       records.total ? h("p", {}, `${records.saved} of ${plural(records.total, "record")} backed up.`) : null,
       records.problem ? h("p", { class: "soft" }, records.problem) : null,
       act("Back up now", async () => { const { problem } = await api("backup", { method: "POST" }); toast(problem || "Backed up."); redraw(); }),
