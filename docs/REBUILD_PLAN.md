@@ -188,7 +188,7 @@ Each phase was meant to pass its test on real family records before the next beg
 | 2. Read and review documents | Upload, depositions, their review and the research trail | All phase 0 records are read without prompting, and every value traces back to its image | Built; needs the phase 0 records |
 | 3. Prove one parent link | Interrogation, testimony, the judge's ruling, claimed entries, approve, deny and undo | It re-finds the known parents with their names hidden from it, and rejects a planted same-name stranger | Built; the judge has only been tested with scripted answers, not a real model |
 | 4. Find someone new | Automatic sources, one that needs a key, and leads for assisted sources | It proves one ancestor you did not know. This is the first real success. | Built; not yet shown |
-| 5. Leave it running | All lines worked in turn, dead ends remembered, a weekly summary on Home, full backups | After a week unattended, it has produced useful results, no duplicates and no unjustified links | Built; not yet shown |
+| 5. Leave it running | Every person researched as far as possible, nearest first, dead ends remembered, a weekly summary on Home, full backups | After a week unattended, it has produced useful results, no duplicates and no unjustified links | Built; not yet shown |
 | 6. Hand it to someone else | Setup guide, sample family, connector guide, clear errors | Another person builds and starts it with Docker and reaches a first claimed ancestor without your help | Built; not yet shown |
 
 **Next step: test the judge with a real model.** Everything in the tree depends on it. Give it one true match and one same-name stranger, and see whether it rejects the stranger.

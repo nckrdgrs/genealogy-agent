@@ -576,21 +576,17 @@ def test_a_slow_model_does_not_hold_up_a_search(world: World, monkeypatch: pytes
     assert world.proposals() and not any(x.is_alive() for x in world.agent._threads.values())
 
 
-def test_a_line_close_to_an_answer_gets_every_other_turn(world: World) -> None:
+def test_of_two_equally_near_the_one_close_to_an_answer_goes_first(world: World) -> None:
     child = thomas(world)
     father = world.person("Nathaniel", "Hawthorne", "M", birth="1812", place="Ohio", death="1880")
+    mother = world.person("Hannah", "Pell", "F", birth="1815", place="Ohio", death="1890")
     world.parent(child, father, "father")
-    others = [world.person(f"Child {x}", "Reed", "M", birth="1840", place="Ohio", death="1900") for x in "AB"]
+    world.parent(child, mother, "mother")
+    assert world.agent._order([child, father, mother], []) == [child, father, mother]
     with world.db.tx() as conn:
         conn.execute("INSERT INTO proposal (child_id, father_given, strength, created_at) VALUES (?, 'Silas', "
-                     "'probable', '')", (father,))
-    assert world.agent._close([child, father, *others]) == {father}
-    turns = []
-    world.agent._research = lambda person_id, s: turns.append(person_id) or True  # type: ignore[assignment]
-    world.agent._lines = lambda: ([child, father], {})  # type: ignore[method-assign]
-    for _ in range(8):
-        world.agent._research_one()
-    assert turns.count(father) == turns.count(child) == 4
+                     "'probable', '')", (mother,))
+    assert world.agent._order([child, father, mother], []) == [child, mother, father]
 
 
 def test_the_next_page_follows_a_full_one_after_everything_else(world: World) -> None:
