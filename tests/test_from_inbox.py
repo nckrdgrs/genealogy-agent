@@ -6,11 +6,14 @@ import io
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from numbers_client import TestClient
 from PIL import Image
 from test_app import client, inside, start  # noqa: F401
 from test_pasted import ARK
+from test_reach import names, site  # noqa: F401
+from test_saving import PAGE, newspaper, no_waiting  # noqa: F401
 
 from genealogy_agent.db import insert, now
 from genealogy_agent.reading import Reading, ReadPerson, save
@@ -131,3 +134,77 @@ def test_what_a_model_already_read_is_checked_not_doubled(inside: TestClient, th
     saved = inside.get(f"/api/artifact/{did}").json()
     assert [(r["checked"], r["people"][0]["surname"]) for r in saved["readings"]] == [(1, "Hawthorne")]
     assert saved["ai_allowed"] == 1
+
+
+@pytest.fixture
+def grace(inside: TestClient, thomas: int) -> int:  # noqa: F811
+    """Someone who may be living, beside Thomas, who is known to have died."""
+    db = inside.app.state.services.db  # type: ignore[attr-defined]
+    with db.change("you", "edit", "Added Grace") as c:
+        return c.insert("person", given="Grace", surname="Hawthorne", status="confirmed", origin="you",
+                        created_at=now())
+
+
+def living(client: TestClient, did: int) -> int:  # noqa: F811
+    db = client.app.state.services.db  # type: ignore[attr-defined]
+    return db.value("SELECT mentions_living FROM artifact WHERE id = ?", did)
+
+
+def test_a_file_uploaded_for_someone_who_may_be_living_is_marked(
+        inside: TestClient, thomas: int, grace: int) -> None:  # noqa: F811
+    def upload(color: str, **data: Any) -> int:
+        r = inside.post("/api/artifacts", files=[("files", ("x.png", scan(color), "image/png"))], data=data)
+        return living(inside, r.json()["added"][0])
+
+    for_grace, for_thomas = (str(search(inside, x, "county-clerk")) for x in (grace, thomas))
+    assert upload("red", request_id=for_grace) == 1
+    assert upload("blue", request_id=for_thomas) == 0
+    assert upload("green") == 0
+    assert upload("white", request_id=for_thomas, mentions_living="true") == 1  # the user's own mark stays
+
+
+def test_a_stored_file_found_for_someone_who_may_be_living_is_marked(
+        inside: TestClient, thomas: int, grace: int) -> None:  # noqa: F811
+    drop(inside, "print.pdf", PRINT)
+    did = inside.get("/api/inbox/recent").json()["files"][0]["id"]
+    d = inside.get(f"/api/artifact/{did}/draft").json()
+    for person, mark in ((thomas, 0), (grace, 1), (thomas, 1)):  # once set, the mark stays
+        rid = search(inside, person, f"source-{mark}-{person}")
+        r = inside.post(f"/api/artifact/{did}/found", json=checked(d, request_id=rid))
+        assert r.status_code == 200, r.text
+        assert living(inside, did) == mark
+        with inside.app.state.services.db.tx() as conn:  # type: ignore[attr-defined]
+            conn.execute("DELETE FROM request")
+
+
+def test_a_typed_record_for_someone_who_may_be_living_is_marked(
+        inside: TestClient, thomas: int, grace: int) -> None:  # noqa: F811
+    def typed(title: str, **who: int) -> int:
+        body = {"title": title, "source": "County clerk", "url": "", **who, "reading": {
+            "transcription": title, "people": [{"id": "p1", "given": "Grace", "surname": "Hawthorne"}]}}
+        r = inside.post("/api/artifacts/typed", json=body)
+        assert r.status_code == 200, r.text
+        return living(inside, r.json()["id"])
+
+    assert typed("One", request_id=search(inside, grace)) == 1
+    assert typed("Two", person_id=grace) == 1
+    assert typed("Three", person_id=thomas, request_id=search(inside, thomas)) == 0
+
+
+def test_a_page_opened_for_someone_who_may_be_living_is_marked(
+        inside: TestClient, thomas: int, grace: int) -> None:  # noqa: F811
+    connectors = inside.app.state.services.registry.connectors  # type: ignore[attr-defined]
+    connectors["web-search"].http.transport = site({
+        "robots.txt": httpx.Response(404),
+        "/grace": httpx.Response(200, content=scan("red"), headers={"content-type": "image/png"}),
+        "/thomas": httpx.Response(200, content=scan("blue"), headers={"content-type": "image/png"})}, [])
+    connectors["loc-newspapers"].http.transport = site(newspaper())
+
+    def link(url: str, person: int, source: str) -> int:
+        r = inside.post("/api/artifacts/link", json={"url": url, "request_id": search(inside, person, source)}).json()
+        assert "id" in r, r
+        return living(inside, r["id"])
+
+    assert link("https://a.example/grace", grace, "a") == 1
+    assert link("https://a.example/thomas", thomas, "a") == 0
+    assert link(PAGE, grace, "b") == 1  # copied from a source the app knows

@@ -16,7 +16,7 @@ Rules for every phase:
 
 ## Phase 1: Close the privacy gap and stop small failures from spreading
 
-- [ ] **1.1** (F1) Mark records as naming a living person whenever the search or person they answer says so
+- [x] **1.1** (F1) Mark records as naming a living person whenever the search or person they answer says so
   - **Where:** `genealogy_agent/app.py`: `upload()`, `keep_typed()`, the handler of `POST /api/artifact/{did}/found`, `from_link()`
   - **Change:** Inside `create_app()`, add a helper `about_living(person_id, request_id) -> bool`. It collects `person_id` and, when `request_id` is given, the `person_id` of that row in `request`, and answers whether `tree.maybe_living(db, x)` is true for any of them. In `upload()`, store `mentions_living or about_living(None, request_id)`. Pass `mentions_living=about_living(body.person_id, body.request_id)` to `s.library.add()` in `keep_typed()` and `from_link()`. In the `/found` handler, use it for `living`. The value must be set when the record is stored, before `s.agent.wake()`.
   - **Depends on:** nothing
