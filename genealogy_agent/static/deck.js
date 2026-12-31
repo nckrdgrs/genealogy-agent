@@ -5,7 +5,7 @@ import { lookup, lookupPage } from "./manage.js";
 import { answerButtons } from "./questions.js";
 import { changes, level, viewer } from "./record.js";
 import { conflictParts } from "./review.js";
-import { address, again, decided, following, forget, keepUp, load, move, setOf, skip, undoButton, wholePage } from "./run.js";
+import { address, again, following, forget, keepUp, load, move, setOf, skip, wholePage } from "./run.js";
 
 const fold = (title, ...body) => h("details", {}, h("summary", {}, title), h("div", { class: "gap-small" }, body));
 const bullets = (list, attrs) => list.map((x) => h("li", attrs || {}, x));
@@ -19,13 +19,13 @@ export async function deck(name = "all", key = "") {
   }
   const x = items.find((i) => i.key === key), at = run.keys.indexOf(key) + 1;
   const bar = (...more) => h("div", { class: "deck-bar" }, h("a", { href: home }, title === "To look up" ? "Back to the list" : `Back to ${title}`), at ? h("div", { class: "deck-at" }, h("strong", {}, `${at} of ${run.keys.length}`), h("progress", { max: run.keys.length, value: run.keys.filter((k) => !run.waiting.has(k)).length, "aria-label": "Decided so far" })) : null,
-    h("div", { class: "row deck-do" }, undoButton(), more));
+    h("div", { class: "row deck-do" }, more));
   if (key === "done") return finished(run, bar());
   if (!x) return [bar(following(key) ? act("Next", () => move(key), { key: "s", class: "main" }) : null), heading("This is decided"), h("p", { class: "soft" }, "It is no longer waiting for you, or what it rested on has changed.")];
 
   const box = h("div", { class: "deck" });
   // Nothing here can be pressed again once it is decided, while the next one loads.
-  const finish = (message, undo) => { box.inert = true; decided(message, undo, address(name, key)); move(key); };
+  const finish = (message) => { box.inert = true; toast(message); move(key); };
   const { left, right, lead = x.summary } = await SHOWN[x.kind](x, finish);
   box.append(bar(act("Skip", () => skip(key), { key: "s" })),
     h("header", { class: "deck-top" }, h("h1", {}, x.title), h("div", { class: "row deck-about" }, h("a", { href: `#/person/${x.person.personId}` }, x.person.name), x.person.life && h("span", { class: "soft" }, x.person.life), level(x)), lead && h("p", { class: "lead" }, lead)),
@@ -80,8 +80,8 @@ async function answer(x, finish) {
 
 function relationship(x, finish) {
   const say = (accept) => async () => {
-    const { undo } = await api("deductions", { method: "POST", json: { a: x.a, type: x.type, b: x.b, accept } });
-    finish(accept ? "Approved." : "Noted as wrong. Go to Conflicts to say which fact is wrong.", undo);
+    await api("deductions", { method: "POST", json: { a: x.a, type: x.type, b: x.b, accept } });
+    finish(accept ? "Approved." : "Noted as wrong. Go to Conflicts to say which fact is wrong.");
   };
   return { lead: null, left: h("section", {}, h("h2", {}, "It follows from your tree"), h("ol", { class: "cards" }, x.premises.map((t) => h("li", {}, `${t[0].toUpperCase()}${t.slice(1)}.`)), h("li", { class: "so" }, `So ${x.title}`))),
     right: h("aside", { class: "panel" }, h("section", { class: "stack decide" }, h("h3", {}, "Your decision"), h("p", { class: "soft" }, `${x.fills ? "If it is right, it is added to your tree. " : ""}If it is wrong, one of the facts must be wrong, and it moves to Conflicts.`),

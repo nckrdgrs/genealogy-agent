@@ -147,7 +147,7 @@ function claim(p, titled) {
 
 // Something new speaks against parents you approved. Only you decide what follows from it.
 export function doubt(p, finish = done) {
-  const answer = (what, said) => async () => { const { undo } = await api(`proposal/${p.id}/${what}`, { method: "POST" }); finish(said, undo); };
+  const answer = (what, said) => async () => { await api(`proposal/${p.id}/${what}`, { method: "POST" }); finish(said); };
   return h("div", { class: "sheet" }, h("h3", {}, "New records speak against this"), h("ul", {}, p.doubt.reasons.map((x) => h("li", {}, x))),
     h("p", { class: "soft" }, "You approved these parents, so they stay in the tree unless you say otherwise. If you open the question again, the agent weighs it afresh and you decide anew."),
     h("div", { class: "row" }, act("Keep my approval", answer("keep", "Kept. The same records are not brought up again."), { class: "main", key: finish !== done && "a" }),
@@ -213,16 +213,16 @@ export function decide(p, finish = done, brief = false) {
   const verdict = p.rulings[0]?.standing && p.rulings[0].verdict;
   return form({ class: "stack decide" }, async (el) => {
     const { replace = false, reason: _, ...corrections } = values(el);
-    const { undo } = await api(`proposal/${p.id}/approve`, { method: "POST", json: { corrections, replace } });
-    finish("Approved.", undo);
+    await api(`proposal/${p.id}/approve`, { method: "POST", json: { corrections, replace } });
+    finish("Approved.");
   }, h("h3", {}, "Your decision"),
   brief && !secondhand ? null : h("p", { class: "soft" }, secondhand ? "This rests only on secondhand sources. If you approve, the parents join the tree and the agent stops looking for others."
     : verdict === "justified" ? "If you approve, they become part of your tree and the agent goes on to their parents." : verdict ? "The agent does not find this proven. You can still approve it." : "You can decide without waiting for the agent."),
   p.replaces && check("Replace the parent already in the tree", "replace", false),
   h("div", { class: "pair" }, h("button", { type: "submit", class: "main", ...keyed(brief && "a") }, "Approve", hint(brief && "a")),
   act("Reject", async () => {
-    const { undo } = await api(`proposal/${p.id}/deny`, { method: "POST", json: { reason: reason.querySelector("input").value } });
-    finish("Rejected and remembered.", undo);
+    await api(`proposal/${p.id}/deny`, { method: "POST", json: { reason: reason.querySelector("input").value } });
+    finish("Rejected and remembered.");
   }, { class: "danger", key: brief && "r" })),
   h("details", {}, h("summary", {}, "Correct the names first"), h("div", { class: "fields gap" }, [["father_given", "Father’s first names"], ["father_surname", "Father’s surname"], ["mother_given", "Mother’s first names"], ["mother_surname", "Mother’s maiden name"]]
     .map(([name, label]) => field(label, name, { value: p[name] })))),

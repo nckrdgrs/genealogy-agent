@@ -1,7 +1,7 @@
 // The lists of what waits for a decision: in an order you choose, decided in place, several at once, or by person.
-import { act, api, field, h, heading, plural } from "./core.js";
+import { act, api, field, h, heading, plural, toast } from "./core.js";
 import { level } from "./record.js";
-import { aboutPerson, address, arrange, decided, forget, LEVELS, load, SORTS, undoButton, view } from "./run.js";
+import { aboutPerson, address, arrange, forget, LEVELS, load, SORTS, view } from "./run.js";
 
 const redraw = () => window.dispatchEvent(new Event("redraw"));
 const KIND = { cases: "Question", conflicts: "Conflict", deductions: "Relationship" };
@@ -10,7 +10,7 @@ const MOST = 50; // rows shown before "Show more"
 async function send(items, accept) {
   const { done, failed } = await api("review", { method: "POST", json: { keys: items.map((x) => x.key), pages: [...new Set(items.map((x) => x.page))], accept } });
   if (!done.length) { redraw(); throw new Error(failed[0].why); }
-  decided([items.length === 1 ? (accept ? "Approved." : "Rejected.") : `${done.length} approved.`, failed.length && `${plural(failed.length, "other")} could not be: ${failed[0].why}`].filter(Boolean).join(" "), done.map((x) => x.undo).filter(Boolean));
+  toast([items.length === 1 ? (accept ? "Approved." : "Rejected.") : `${done.length} approved.`, failed.length && `${plural(failed.length, "other")} could not be: ${failed[0].why}`].filter(Boolean).join(" "));
   redraw();
 }
 
@@ -27,7 +27,7 @@ function bar(items, set, page, people, change) {
   return h("div", { class: "review-bar" }, items.length ? h("a", { class: "button main", href: address(set) }, "Review one at a time") : null,
     field("Order", "sort", { value: v.sort, options: SORTS, onchange: (e) => change({ sort: e.target.value }) }),
     levels ? field("Show", "show", { value: v.show, options: [["all", `Everything (${items.length})`], ...Object.entries(LEVELS).map(([id, [name]]) => [id, `${id === "disagrees" ? "Only what disagrees" : `${name} only`} (${count(id)})`])], onchange: (e) => change({ show: e.target.value }) }) : null,
-    page ? switcher(page, people) : null, h("span", { class: "review-undo" }, undoButton()));
+    page ? switcher(page, people) : null);
 }
 
 // Draws a list again when its order or filter changes, without asking for it again.
@@ -93,4 +93,4 @@ export async function grouped(page) {
 
 // For To look up, which is already by person: the order, and one search at a time.
 export const lookupBar = (set, n, change) => h("div", { class: "review-bar" }, n ? h("a", { class: "button main", href: address(set) }, "One search at a time") : null,
-  field("Order", "sort", { value: view().sort, options: [["easy", "Most to do first"], ...SORTS.slice(1)], onchange: (e) => { view({ sort: e.target.value }); change(); } }), h("span", { class: "review-undo" }, undoButton()));
+  field("Order", "sort", { value: view().sort, options: [["easy", "Most to do first"], ...SORTS.slice(1)], onchange: (e) => { view({ sort: e.target.value }); change(); } }));

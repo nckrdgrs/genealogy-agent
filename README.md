@@ -192,14 +192,13 @@ These follow fixed rules, not a model's opinion, and never rest on parents you h
 
 ## Reviewing
 
-Nothing enters your tree until you approve it. **Review one at a time**, on Home and above each list, shows one decision per screen: a sentence that sums it up, the record with the matching words highlighted, and only the details that are new or different. What already matches, the reasoning and the research notes are folded away. After each decision the next one opens.
+Nothing enters your tree until you approve it. **Review one at a time**, on Home and above each list, shows one decision per screen: a sentence that sums it up, the record with the matching words highlighted, and only the details that are new or different. What already matches, the reasoning and the research notes are folded away. After each decision the next one opens. To take a decision back, go to **Agent, History**.
 
 | Key | What it does |
 |---|---|
 | **A** | Approve |
 | **R** | Reject, or "Found nothing" under To look up |
 | **S** | Skip, which leaves it waiting |
-| **U** | Undo the last decision and go back to it |
 | **1, 2, 3** | Choose a side of a conflict |
 
 Each item says how sure the agent is, and why in a few words:

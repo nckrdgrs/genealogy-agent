@@ -46,12 +46,12 @@ export async function api(path, { method = "GET", json, form } = {}) {
 }
 
 let timer;
-export function toast(message, action) {
+export function toast(message) {
   const box = document.getElementById("toast");
-  box.replaceChildren(...linked(message), ...(action ? [" ", action] : []));
+  box.replaceChildren(...linked(message));
   box.classList.add("show");
   clearTimeout(timer);
-  timer = setTimeout(() => box.classList.remove("show"), action ? 12000 : 6000);
+  timer = setTimeout(() => box.classList.remove("show"), 6000);
 }
 
 // Turns the name of a screen in a message into a link to it, so "Undo is in History" leads there.

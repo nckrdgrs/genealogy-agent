@@ -2,7 +2,7 @@ import { searching } from "./paste.js";
 import { act, api, check, everyTree, field, form, h, heading, listing, menu, meta, outside, plural, tabs, toast, values, when } from "./core.js";
 import { endpointScreen, modelSection } from "./models.js";
 import { ocrSection } from "./ocr.js";
-import { arrange, decided, forget, load, view } from "./run.js";
+import { arrange, forget, load, view } from "./run.js";
 import { lookupBar } from "./waiting.js";
 
 const redraw = () => window.dispatchEvent(new Event("redraw"));
@@ -68,13 +68,13 @@ export async function leads(which = "active", id = "") {
 async function personLeads(id) {
   const p = await api("leads/" + id);
   const open = p.requests.filter((r) => r.status === "open"), closed = p.requests.filter((r) => r.status !== "open");
-  const said = (message, undo) => { decided(message, undo); redraw(); };
+  const said = (message) => { toast(message); redraw(); };
   const close = (r, status, message) => closing(r, status, message, said);
   const lead = (x) => h("li", { class: "row between" }, h("div", {},
     x.artifact_id ? h("a", { href: `#/artifacts/item/${x.assetId}` }, x.title) : outside(x.url, x.title) || x.title,
     x.detail && h("div", { class: "small" }, x.detail),
     h("div", { class: "soft small" }, meta([x.source_name, x.search && `Found by searching for ${x.search}`]))),
-  x.status === "open" ? dismiss(x, said) : null);
+  x.status === "open" ? dismiss(x, said) : x.status === "dismissed" ? act("Reopen", async () => { await api(`lead/${x.id}/dismiss`, { method: "DELETE" }); said("Reopened."); }) : null);
   const group = (status, title, about, shut) => {
     const found = p.leads.filter((x) => x.status === status);
     if (!found.length) return null;
@@ -99,11 +99,11 @@ async function personLeads(id) {
 const setSearch = (r, status) => api("request/" + r.requestId, { method: "POST", json: { status } });
 const closing = (r, status, message, finish) => async () => {
   await setSearch(r, status);
-  finish(message, status === "open" ? null : () => setSearch(r, "open"));
+  finish(message);
 };
 const dismiss = (x, finish, key) => act("Dismiss", async () => {
   await api(`lead/${x.id}/dismiss`, { method: "POST" });
-  finish("Dismissed.", () => api(`lead/${x.id}/dismiss`, { method: "DELETE" }));
+  finish("Dismissed.");
 }, { key });
 
 // One search to run by hand: what to look for, where, and what came of it. With `keys`, the letter R says that nothing was found.
