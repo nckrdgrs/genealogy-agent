@@ -635,5 +635,14 @@ pre.terms { white-space: pre-wrap; font: inherit; background: var(--fill); borde
   .compare > .original { position: static; }
   .menu-list, .dropdown-panel { right: auto; left: 0; }
   .tree-panel { top: auto; bottom: 0; left: 0; right: 0; width: auto; max-height: 55%; border-radius: 10px 10px 0 0; }
+  .tree-tools { left: 50%; top: auto; bottom: max(.8rem, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; }
+  .tree-tools hr { width: 0; height: auto; margin: 0 .2rem; border: 0; border-left: 1px solid var(--line); }
+  .tool-list, .tree-tools > .tool-menu:last-child .tool-list { left: 0; top: auto; bottom: calc(100% + 10px); }
+  .tree-tools > .tool-menu:last-child .tool-list { left: auto; right: 0; }
 }
-@media (pointer: coarse) { button:not(.link), .button { min-height: 42px; } }
+@media (max-width: 400px) { .tool { width: 36px; } }
+@media (pointer: coarse) {
+  button:not(.link), .button { min-height: 42px; }
+  .node-fold.node-fold { min-height: 0; }
+  .node-fold::after { content: ""; position: absolute; inset: -9px; } /* small to look at, large enough to press */
+}
