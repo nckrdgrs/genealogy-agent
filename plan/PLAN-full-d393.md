@@ -121,7 +121,7 @@ Rules for every phase:
   - **Verify:** The new command passes. A made-up name in one file makes it fail; undo that. CI is green.
   - **Effort:** S
 
-- [ ] **4.2** (D1, Python part) Check the types in CI
+- [x] **4.2** (D1, Python part) Check the types in CI
   - **Where:** `pyproject.toml`, `.github/workflows/ci.yml`
   - **Change:** Add mypy to the `dev` extras with an exact version, and a `[tool.mypy]` section for the package `genealogy_agent` with `check_untyped_defs`, `warn_unused_ignores` and `warn_redundant_casts`. Fix real errors. Where a library has no types, ignore that import only. If there are more than about 100 errors, exclude the worst modules by name, list them in the pull request, and do not exclude `app.py` or `agent.py`.
   - **Depends on:** nothing
