@@ -198,3 +198,5 @@ Needs phase 4. It does not need phase 5. Every step moves code without changing 
 - 2026-12-31: O2 was answered. Step 2.1 is being reworked outside this phase, so that both models stay loaded together. Read its current text before starting phase 2.
 - 2026-12-31, phase 1: done. Steps 1.1, 1.2 and 1.3 are complete and all checks pass (812 tests).
 - 2026-12-31, bfc8e4f, phase 2: usable. Steps 2.2 to 2.6 are all valid; the only outside change since the base commit took Ollama out of `compose.yaml`, which no step touches.
+- 2026-12-31, phase 2: done, apart from the manual check in step 2.6. Steps 2.2 to 2.5 are complete and all checks pass (821 tests). Phase 3 can start once this is merged.
+- 2026-12-31, found on the way and not fixed: `import_file()` in `gedcom.py` still drops the text of a birth, death, residence and other events with a tag of their own, except occupation, education and religion. `export()` writes that text.
