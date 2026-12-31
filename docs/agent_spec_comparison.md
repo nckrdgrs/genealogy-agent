@@ -116,7 +116,7 @@ When the judge gave no usable answer, the fixed rules answered "well supported" 
 
 ### 9. A model that fails its test can still decide (Read)
 
-The tests for reading and deciding, and the benchmark, are good. A failing or untested model only produces a warning on Home (`scorecard.py:89`). This is not theoretical: the [rebuild plan](REBUILD_PLAN.md) records a model that got 5 of 10 in the test of deciding and accepted 4 matches it should have refused.
+The tests for reading and deciding, and the benchmark, are good. A failing or untested model only produces a warning on Home (`scorecard.py:89`). This is not theoretical: in a run on December 31, 2026, Gemma 4 12B (4-bit) got 5 of 10 in the test of deciding and accepted 4 matches it should have refused.
 
 - **Fix:** do not let an untested or failed model decide. Use the capped rules from finding 8 instead, unless the user overrides it.
 
@@ -238,4 +238,4 @@ The review also found places where the specification should give way:
 
 Steps 2 and 3 change results the user has already seen. Existing suggestions will need to be weighed again, and some marked proven will drop. **Approved parents must stay approved.** Any whose evidence no longer meets the rules should be raised as a doubt, which the app can already do.
 
-The rebuild plan's own next step still applies: test the judge with a real model. Do it after step 1, so that the same run also measures the new cases.
+The judge also still needs a full test with a real model. Do it after step 1, so that the same run also measures the new cases.
