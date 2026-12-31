@@ -352,11 +352,11 @@ If a linked page is not laid out as a record, the part that names the person is 
 
 ### Copies from the Library of Congress and the DPLA
 
-Paste a link to a newspaper page at `loc.gov` or to an item at `dp.la`, or choose **Save a copy** beside a page listed under To look up. The agent saves the same things by itself for the pages it opens:
+Paste a link to a newspaper page at `loc.gov` or to an item at `dp.la`, and the app copies it. The agent copies every page it finds in these two by itself, also when the text does not name the person, because the name may have been misread:
 
 | Source | What is saved |
 |---|---|
-| Library of Congress newspapers | The part of the text that names the person, for the agent to read. Beside it, the scan of the page as an image and the text of the whole page. The site keeps its PDFs for people, so for one of those choose **Open the source**. If you save a page that does not name the person, the scan itself is the record |
+| Library of Congress newspapers | The part of the text that names the person, for the agent to read. Beside it, the scan of the page as an image and the text of the whole page. The site keeps its PDFs for people, so for one of those choose **Open the source**. If the text does not name the person, the scan itself is the record, for the agent to read |
 | Digital Public Library of America | The item's scans as one file, with the library's description beside them. If there are none to download, the description alone, as a secondhand source |
 
 - A record's page lists its **Files**. Copy the text or download any of them. Newspaper records saved before version 4.11 have **Download the scan** there.

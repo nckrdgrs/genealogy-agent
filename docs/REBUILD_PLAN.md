@@ -1,6 +1,6 @@
 # Genealogy agent rebuild plan
 
-**Status, December 31, 2026:** built and in use as version 4.13.0. The software covers every phase of this plan and more. What remains is proving it on real family records: see [Where the build stands](#where-the-build-stands). The [README](../README.md) explains how to run it and describes everything it does today.
+**Status, December 31, 2026:** built and in use as version 4.13.1. The software covers every phase of this plan and more. What remains is proving it on real family records: see [Where the build stands](#where-the-build-stands). The [README](../README.md) explains how to run it and describes everything it does today.
 
 Version 3 treated each parent link as a court case. Since version 4 the screens use plain words, and so does this plan where it describes the app: a case is now a **question**, an artifact is a **record**, a deposition is **what was read**, and a ruling is **the agent's answer**. The code and the database keep the older words.
 
@@ -197,7 +197,7 @@ Each phase was meant to pass its test on real family records before the next beg
 1. **Test deciding,** in Settings, asks the model ten made-up questions, some of them about strangers with the right name. It takes little time. Do not let a model decide if it accepts one of the strangers.
 2. **The benchmark,** under Agent, Results, hides parents that are already known and has a separate agent find them again. Run it first on the made-up family, which has look-alikes planted beside it, then on a copy of your own tree with the records already read. The second run shows whether it re-finds known parents from real records, which is the first half of the phase 3 test. The planted stranger is so far only in the made-up family.
 
-No result from either is recorded yet. Run the benchmark again after every change of model.
+**First result, December 31, 2026.** Gemma 4 12B (the 4-bit version Google trained for it, with reasoning turned off) got 5 of 10 in Test deciding and accepted 4 matches it should have turned away: a marriage after the person's death, a man who lived in another state, a baptism before the birth, and one of two records that name different parents. So it should not decide by itself. Plain rules now stop the first of these and hold back the third, whatever the model says. The benchmark has not been run with a real model yet. Run both again after every change of model.
 
 **If no model reads well enough,** automated reading is not yet practical for these records, and typing in what they say is the fallback. If only a hosted model does, use that one for reading.
 

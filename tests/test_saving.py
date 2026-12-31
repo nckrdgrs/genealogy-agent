@@ -227,6 +227,41 @@ def test_a_page_that_does_not_name_the_person_is_kept_as_its_scan() -> None:
     assert found.file == picture() and "Nobody we know" in found.attached[0].data.decode()
 
 
+def found_page(world: World, text: str, **answers: Any) -> None:
+    world.person("Thomas", "Hawthorne", "M", "1842", "Millbrook, Ohio", "1910", root=True)
+    source = world.registry.connectors["loc-newspapers"]
+    source.http.transport = site({"/collections/": {"results": [
+        {"id": PAGE, "date": "1910-05-05", "partof_title": "Millbrook News"}]}, **newspaper(text), **answers})
+    source.enabled_by_default = True
+    world.model.readings = [{"transcription": text, "record_type": "newspaper", "people": [], "relations": []}] * 20
+
+
+def test_the_agent_saves_a_page_that_does_not_name_the_person(world: World) -> None:
+    found_page(world, "Nobody we know. " * 20)
+    world.run()
+    [doc] = world.db.all("SELECT * FROM artifact")
+    assert doc["mime"] == "image/jpeg" and doc["status"] == "read"
+    assert {r["status"] for r in world.db.all("SELECT status FROM lead")} == {"fetched"}  # nothing is left to save
+    assert not world.db.all("SELECT * FROM artifact_link")  # it is not yet known to be about them
+
+
+def test_a_page_with_nothing_to_copy_is_left_as_a_link(world: World) -> None:
+    found_page(world, "", **{"/image-services/": httpx.Response(404), "0004.pdf": httpx.Response(404)})
+    world.run()
+    assert not world.db.all("SELECT * FROM artifact")
+    assert {r["status"] for r in world.db.all("SELECT status FROM lead")} == {"open"}
+
+
+def test_pages_waiting_to_be_saved_by_hand_go_to_the_agent(world: World) -> None:
+    pid = world.person("Thomas", "Hawthorne")
+    with world.db.tx() as conn:
+        for source in ("loc-newspapers", "dpla", "uk-archives"):
+            conn.execute("INSERT INTO lead (person_id, source, external_id, title, status) VALUES (?, ?, 'a', 'A', "
+                         "'open')", (pid, source))
+        dict(MIGRATIONS)[32](conn)
+    assert [r["status"] for r in world.db.all("SELECT status FROM lead ORDER BY id")] == ["new", "new", "open"]
+
+
 def test_the_update_hands_waiting_library_pages_to_the_agent(world: World) -> None:
     pid = world.person("Thomas", "Hawthorne")
     with world.db.tx() as conn:
