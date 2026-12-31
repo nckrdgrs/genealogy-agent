@@ -2,7 +2,7 @@ import { searching } from "./paste.js";
 import { act, api, check, everyTree, field, form, h, heading, listing, menu, meta, outside, plural, tabs, toast, values, when } from "./core.js";
 import { endpointScreen, modelSection } from "./models.js";
 import { ocrSection } from "./ocr.js";
-import { arrange, forget, load, view } from "./run.js";
+import { forget, view } from "./run.js";
 import { lookupBar } from "./waiting.js";
 
 const redraw = () => window.dispatchEvent(new Event("redraw"));

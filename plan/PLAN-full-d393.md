@@ -114,7 +114,7 @@ Rules for every phase:
 
 ## Phase 4: Automatic checks for the browser code and the types
 
-- [ ] **4.1** (D1, browser part) Check the JavaScript in CI
+- [x] **4.1** (D1, browser part) Check the JavaScript in CI
   - **Where:** a new `eslint.config.js` in the project root; `.github/workflows/ci.yml`
   - **Change:** Configure ESLint for ES modules in `genealogy_agent/static/*.js`, with `no-undef`, `no-unused-vars`, `no-dupe-keys` and `no-unreachable`, and list the browser globals in use. Fix what it finds. In CI, run it through `npx` with an exact version. The app itself gets no build step.
   - **Depends on:** nothing. Step 3.1 removes one unused export first.

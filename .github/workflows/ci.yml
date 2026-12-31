@@ -16,6 +16,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - run: pip install -r requirements.txt pytest ruff
       - run: ruff check .
+      - run: npx --yes eslint@10.16.0 genealogy_agent/static
       - run: pytest -q
