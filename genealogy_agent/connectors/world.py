@@ -3,16 +3,21 @@
 from __future__ import annotations
 
 import html
+import json
 import re
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlsplit
 
-from ..artifacts import passages
+from ..artifacts import WHOLE_PAGE, passages
 from ..court import Wanted
 from ..names import fold, full, same_name, search_forms, split_full
 from ..places import states
 from ..tree import Known
-from .base import Connector, Credential, Found, Lead, Query, SourceError
+from .base import Attached, Connector, Credential, Found, Lead, Query, SourceError
+from .files import address, gather, manifest_images
+from .pages import Robots, open_page, public
 
 _COUNTRIES = {
     "netherlands": ("netherlands", "the netherlands", "holland", "nederland"),
@@ -342,6 +347,15 @@ class UkArchives(Connector):
         return "Connected."
 
 
+def _said(value: Any) -> str:
+    """What a field of the catalog says, whether it is words, a list, or an object with a name."""
+    if isinstance(value, dict):
+        value = next((value[k] for k in ("displayDate", "name", "title", "@id") if value.get(k)), "")
+    if isinstance(value, list):
+        return "; ".join(dict.fromkeys(x for x in map(_said, value) if x))
+    return _plain(value)
+
+
 def _plain(value: Any) -> str:
     return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", str(value or ""))).split())
 
@@ -349,7 +363,8 @@ def _plain(value: Any) -> str:
 class PublicLibrary(Connector):
     id = "dpla"
     name = "Digital Public Library of America"
-    about = "Family Bibles, funeral programs and yearbooks from US libraries. The agent finds items; you open them."
+    about = ("Family Bibles, funeral programs and yearbooks from US libraries. The agent copies what the library says "
+             "of an item and downloads its scans where the library lets programs do so.")
     limits = "The key is free and arrives by email"
     website = "https://dp.la/"
     places = ("united states",)
@@ -358,7 +373,16 @@ class PublicLibrary(Connector):
     order = 55
     interval = 3.0
     cost = "free"
+    same_for_everyone = True
     credentials = (Credential("api_key", "API key (free)", "https://pro.dp.la/developers/policies"),)
+    API = "https://api.dp.la/v2/items"
+    # Books and histories are what an author says. A scan of anything else is the thing itself.
+    WRITTEN_LATER = re.compile(r"\b(books?|genealog\w*|histor(y|ies)|biograph\w*|yearbooks?)\b", re.I)
+
+    def __init__(self, transport: Any = None) -> None:
+        super().__init__(transport)
+        self.robots = Robots(self.http)
+        self.barred: Callable[[str], bool] = lambda url: False  # set by the registry, as for web search
 
     def plan(self, person: Known) -> list[Query]:
         abroad = countries(person.places) and not states(person.places)
@@ -376,7 +400,7 @@ class PublicLibrary(Connector):
                 for f in search_forms(wanted.given, wanted.surname)[:1]]
 
     def search(self, query: Query) -> list[Lead]:
-        data = self.http.json("https://api.dp.la/v2/items", {
+        data = self.http.json(self.API, {
             "q": query.params["q"], "page_size": 20, "api_key": self.secrets.get("api_key", ""),
             **({"page": query.page} if query.page > 1 else {})})
         found = data.get("docs") if isinstance(data, dict) else None
@@ -392,6 +416,87 @@ class PublicLibrary(Connector):
             if x.get("id") and url.startswith("http") and fold(query.params["surname"]) in fold(text):
                 leads.append(Lead(str(x["id"]), title[:200] or "Untitled item", url, _plain(text)[:300]))
         return leads[:8]
+
+    def item(self, url: str) -> Lead | None:
+        parts = urlsplit(url)
+        m = re.match(r"/item/([0-9a-f]{32})/?$", parts.path)
+        return Lead(m[1], "", url) if m and (parts.hostname or "").removeprefix("www.") == "dp.la" else None
+
+    def fetch(self, lead: Lead, person: Known) -> Found | None:
+        found = self._copy(lead, person)
+        return found if found.file or found.kind != "bare" else None
+
+    def save(self, lead: Lead, person: Known | None) -> Found:
+        found = self._copy(lead, person)
+        found.kind = "" if found.kind == "bare" else found.kind
+        return found
+
+    def _copy(self, lead: Lead, person: Known | None) -> Found:
+        """An item's scans with the library's description beside them, or the description alone.
+
+        The kind is "bare" when all there is is a title, which is no more than the link says.
+        """
+        data = self.http.json(f"{self.API}/{lead.external_id}", {"api_key": self.secrets.get("api_key", "")})
+        docs = data.get("docs") if isinstance(data, dict) else None
+        if not isinstance(docs, list):
+            raise SourceError(f"{self.name} did not send usable data.")
+        if not docs or not isinstance(docs[0], dict):
+            raise SourceError(f"{self.name} no longer has this item.", permanent=True)
+        x = docs[0]
+        about = x.get("sourceResource") if isinstance(x.get("sourceResource"), dict) else {}
+        title = lead.title or _said(about.get("title"))[:200] or "Untitled item"
+        url = address(x.get("isShownAt")) or lead.url
+        rows = [(label, _said(value)) for label, value in (
+            ("Title", about.get("title")), ("Description", about.get("description")), ("Date", about.get("date")),
+            ("Made by", about.get("creator")), ("Subjects", about.get("subject")), ("Places", about.get("spatial")),
+            ("Kind", about.get("format") or about.get("type")), ("Collection", about.get("collection")),
+            ("Held by", x.get("dataProvider")), ("Rights", about.get("rights") or x.get("rights")))]
+        words = "\n".join([*(f"{label}: {value[:8000]}" for label, value in rows if value), f"Address: {url}",
+                           f"Found in the {self.name}: {self.website}item/{lead.external_id}"])
+        file, note, near = b"", "", ""
+        try:
+            file = self._scans(x)
+        except SourceError as exc:
+            note = f"The scan was not saved. {exc}"
+            file, near = self._shown(url, person)
+        if file:
+            kind = "clue" if any(self.WRITTEN_LATER.search(v) for k, v in rows if k in ("Title", "Kind")) else "record"
+            return Found(title, url, file=file, kind=kind, attached=[
+                Attached("The library's description", words.encode(), url)])
+        bare = not near and not any(v for k, v in rows if k == "Description")
+        return Found(title, url, text=words + (f"\n\nFrom the library's page:\n{near}" if near else ""), note=note,
+                     kind="bare" if bare else "")
+
+    def _scans(self, x: dict[str, Any]) -> bytes:
+        urls = [address(m) for m in _many(x.get("mediaMaster"))]
+        manifest = address(x.get("iiifManifest"))
+        if not any(urls) and manifest:
+            try:
+                urls = manifest_images(json.loads(self._get(manifest)))
+            except ValueError as exc:
+                raise SourceError("The library's list of its scans could not be read.", permanent=True) from exc
+            self.rest()
+        return gather([u for u in urls if u], self._get, self.rest)
+
+    def _shown(self, url: str, person: Known | None) -> tuple[bytes, str]:
+        """The item's own page at the library: the file itself if it is one, or the part that names the person."""
+        try:
+            page = open_page(self.http, url, self._allowed)
+        except SourceError:
+            return b"", ""
+        if page.mime == "application/pdf" or page.mime.startswith("image/"):
+            return page.body, ""
+        return b"", passages(page.text, person.names, whole=WHOLE_PAGE) if person else ""
+
+    def _get(self, url: str) -> bytes:
+        return open_page(self.http, url, self._allowed).body
+
+    def _allowed(self, url: str) -> None:
+        """The libraries' own sites have rules of their own, so the same limits hold as for any web page."""
+        if self.barred(url):
+            raise SourceError(f"{urlsplit(url).hostname} does not let programs open its pages.", permanent=True)
+        public(url)
+        self.robots.check(url)
 
     def test(self) -> str:
         self.search(Query("", "", {"q": "bible", "surname": "bible"}))

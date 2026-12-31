@@ -15,6 +15,7 @@ import io
 import logging
 import os
 import re
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -158,9 +159,28 @@ class Library:
             os.fsync(file.fileno())  # the inbox deletes its copy next, so this one must outlast a power cut
         partial.replace(path)
 
-    def delete(self, doc: Any) -> None:
-        """Remove an artifact's original and everything made from it."""
-        (self.folder / doc["file"]).unlink(missing_ok=True)
+    def attach(self, c: Change, artifact_id: int, name: str, data: bytes, url: str = "") -> bool:
+        """Keep a file beside an artifact. Returns whether it is new there."""
+        mime, digest = sniff(data), hashlib.sha256(data).hexdigest()
+        if len(data) > MAX_BYTES or c.conn.execute(
+                "SELECT 1 FROM attachment WHERE artifact_id = ? AND (sha256 = ? OR name = ?) UNION "
+                "SELECT 1 FROM artifact WHERE id = ? AND sha256 = ?",
+                (artifact_id, digest, name, artifact_id, digest)).fetchone():
+            return False
+        uid = str(uuid4())
+        file = original_path(uid, mime)
+        self._write(self.folder / file, data)
+        c.insert("attachment", uid=uid, artifact_id=artifact_id, name=name, file=file, mime=mime, sha256=digest,
+                 size=len(data), url=url, created_at=now())
+        return True
+
+    def attached(self, artifact_id: int) -> list[Any]:
+        return self.db.all("SELECT * FROM attachment WHERE artifact_id = ? ORDER BY id", artifact_id)
+
+    def delete(self, doc: Any, attached: Iterable[Any] = ()) -> None:
+        """Remove an artifact's original, everything made from it and the files kept beside it."""
+        for x in (doc, *attached):
+            (self.folder / x["file"]).unlink(missing_ok=True)
         thumbs = (self.folder / nested("thumbs", doc["asset_id"], "x")).parent
         for path in thumbs.glob(f"{doc['asset_id']}_*"):
             path.unlink(missing_ok=True)

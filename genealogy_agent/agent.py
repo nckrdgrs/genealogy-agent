@@ -47,10 +47,10 @@ from .artifacts import PAGES_PER_READ, ArtifactError, Library
 from .backup import Backups
 from .balance import Balance, Hold, resume_at
 from .connectors import Registry
-from .connectors.base import Connector, Lead, Query, SourceError
+from .connectors.base import Connector, Found, Lead, Query, SourceError
 from .court import Wanted, same_record
 from .dates import years
-from .db import Database, insert, now
+from .db import Change, Database, insert, now
 from .extraction import read
 from .health import MAX_ATTEMPTS, Health
 from .llm import Model, ModelError, NotAvailable
@@ -1626,6 +1626,17 @@ class Agent:
                 c.conn.execute("UPDATE search SET barren = 0 WHERE id = ?", (search_id,))
         self.balance.searched()
 
+    def keep(self, c: Change, connector: Connector, found: Found, private: bool) -> tuple[int, bool]:
+        """Store what a source gave, with the files that go beside it. Returns its id and whether it is new."""
+        doc_id, fresh = self.library.add(
+            c, found.file or found.text.encode(), found.title, source=connector.name, url=found.url,
+            kind=found.kind or connector.kind, ai_allowed=self.registry.ai_allowed(connector), mentions_living=private)
+        for x in found.attached:
+            self.library.attach(c, doc_id, x.name, x.data, x.url)
+        c.conn.execute("UPDATE event SET artifact_id = ?, message = message || ? WHERE id = ?",
+                       (doc_id, f". {found.note}" if found.note else "", c.event_id))
+        return doc_id, fresh
+
     def _fetch(self, connector: Connector, row: Any, person: Known) -> None:
         self._doing(f"Opening {row['title']}", person.id)
         if connector.same_for_everyone and (artifact := self.db.value(
@@ -1670,11 +1681,7 @@ class Agent:
                                 c.event_id))
             else:
                 try:
-                    doc_id, fresh = self.library.add(
-                        c, found.file or found.text.encode(), found.title, source=connector.name, url=found.url,
-                        kind=found.kind or connector.kind, ai_allowed=self.registry.ai_allowed(connector),
-                        mentions_living=private)
-                    c.conn.execute("UPDATE event SET artifact_id = ? WHERE id = ?", (doc_id, c.event_id))
+                    doc_id, fresh = self.keep(c, connector, found, private)
                     c.conn.execute("UPDATE lead SET artifact_id = ? WHERE id = ?", (doc_id, row["id"]))
                     if fresh and found.reading:
                         save(c.conn, doc_id, Reading.model_validate(found.reading), connector.name)

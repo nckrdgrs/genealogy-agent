@@ -175,7 +175,7 @@ export async function paste(kind = "", id = "") {
   });
   await inbox.refresh();
   return [heading(person ? `Paste a record for ${person.name}` : "Paste a link or record", { back: person ? [`#/leads/person/${person.personId}`, `To look up for ${person.name}`] : ["#/artifacts", "Records"] }),
-    h("p", {}, "Paste a link to a record, paste the record's whole page, choose a file that came in through the inbox, or upload one. The app fills in the form for you to check. FamilySearch and other sites that need a sign-in work with the copied page, the PDF or the one-click button, not the link."),
+    h("p", {}, "Paste a link to a record, paste the record's whole page, choose a file that came in through the inbox, or upload one. The app fills in the form for you to check. FamilySearch and other sites that need a sign-in work with the copied page, the PDF or the one-click button, not the link. A link to a newspaper page at the Library of Congress, or to an item at the Digital Public Library of America, saves the scan and the text at once."),
     h("div", { class: "steps" }, el, inbox.el, out, setup())];
 }
 

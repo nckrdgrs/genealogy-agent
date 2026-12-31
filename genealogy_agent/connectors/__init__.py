@@ -10,7 +10,7 @@ from typing import Any
 from ..names import fold
 from ..settings import Secrets, SettingsFile
 from . import assisted, census, open_sources, own, web, world
-from .base import Connector
+from .base import Connector, Lead
 from .policies import POLICIES, Policy
 
 log = logging.getLogger(__name__)
@@ -51,7 +51,7 @@ class Registry:
         if connector.policy is None:
             connector.policy = POLICIES.get(connector.id, Policy())
         self.connectors[connector.id] = connector
-        if isinstance(connector, web.WebSearch):
+        if isinstance(connector, web.WebSearch | world.PublicLibrary):
             connector.barred = self.barred
 
     def _load(self, path: Path) -> None:
@@ -82,6 +82,10 @@ class Registry:
     def named(self, name: str) -> Connector | None:
         """The source a user means by a name they typed or picked."""
         return next((c for c in self.connectors.values() if fold(c.name) == fold(name)), None)
+
+    def item(self, url: str) -> tuple[Connector, Lead] | None:
+        """The source and item a link leads to, where the app can copy it."""
+        return next(((c, lead) for c in self.connectors.values() if (lead := c.item(url))), None)
 
     def barred(self, url: str) -> bool:
         """Whether a web page belongs to a source whose rules keep the agent out and are not overridden."""

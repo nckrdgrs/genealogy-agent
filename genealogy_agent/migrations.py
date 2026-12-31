@@ -405,6 +405,19 @@ CREATE TABLE passed_over (
 """
 
 
+_ATTACHED = """
+-- Files kept beside a record, such as the scan of a newspaper page whose text was copied. No model reads them.
+CREATE TABLE attachment (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT NOT NULL UNIQUE,
+  artifact_id INTEGER NOT NULL REFERENCES artifact(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, file TEXT NOT NULL, mime TEXT NOT NULL, sha256 TEXT NOT NULL, size INTEGER NOT NULL,
+  url TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
+CREATE INDEX idx_attachment_artifact ON attachment(artifact_id);
+-- These were left for the user because the agent could not copy them. Now it can.
+UPDATE lead SET status = 'new', attempts = 0 WHERE source = 'dpla' AND status = 'open';
+"""
+
+
 def _remember(conn: sqlite3.Connection, table: str, extra: dict[str, Any]) -> None:
     """Undo compares whole rows, so remembered rows need the new columns too."""
     for change_id, *sides in conn.execute("SELECT id, before, after FROM change WHERE tbl = ?", (table,)).fetchall():
@@ -500,4 +513,5 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (20, _runs(_CORRECTIONS)), (21, _runs(_THEORIES)), (22, _runs(_INFORMANTS)),
     (23, _second), (24, _runs(_DOUBTS)), (25, _runs(_DETAILS)),
     (26, _runs(_EXCHANGES)), (27, _runs(_SOURCES)),
-    (28, _addresses), (29, _runs(_PASSED_OVER))]
+    (28, _addresses), (29, _runs(_PASSED_OVER)),
+    (30, _runs(_ATTACHED))]

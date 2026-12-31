@@ -71,7 +71,7 @@ from .artifacts import CHOSEN_PAGE, MAX_BYTES, ArtifactError, Library, passages
 from .backup import Backups
 from .benchmark import Benchmark
 from .connectors import Registry
-from .connectors.base import USER_AGENT, SourceError
+from .connectors.base import USER_AGENT, Connector, Lead, SourceError
 from .connectors.census import page_1940
 from .connectors.own import BLANKS
 from .connectors.pages import open_page
@@ -385,6 +385,7 @@ class Closed(BaseModel):
     status: Literal["open", "done", "nothing"]
 
 
+SAVABLE = {"new", "open", "failed", "dismissed"}  # leads whose page is not here yet
 OF_SOURCES = {"sources", "own_sources", "source_order"}  # settings that only the Sources page changes
 
 
@@ -1884,6 +1885,17 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         The same limits hold as for the agent: no sign-in, no private addresses, and robots.txt is followed.
         """
         check_found_for(body.person_id, body.request_id)
+        if known := s.registry.item(body.url):
+            c, lead = known
+            if s.registry.missing(c):
+                needs = ", ".join(s.registry.missing(c))
+                return {"copy": f"To save from this link, first fill in {needs} for {c.name} under Sources."}
+            try:
+                doc = copy_item(c, lead, body.person_id)
+            except SourceError as exc:
+                return {"copy": str(exc)}
+            found_for(doc, body.person_id, body.request_id)
+            return stored(doc)
         registry, web = s.registry, s.registry.connectors["web-search"]
 
         def allowed(url: str) -> None:
@@ -1922,6 +1934,20 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         found_for(doc, body.person_id, body.request_id)
         s.agent.wake()
         return stored(doc)
+
+    def copy_item(c: Connector, lead: Lead, person_id: int | None, lead_id: int | None = None) -> int:
+        """Save an item of a source the app can copy from, and return the record's id."""
+        who = tree.known(db, person_id) if person_id is not None else None
+        found = s.agent.call_source(c, lambda: c.save(lead, who))
+        with db.change("you", "artifact", f"Saved {found.title} from {c.name}", person_id=person_id,
+                       source=c.name) as ch:
+            doc, fresh = s.agent.keep(ch, c, found, person_id is not None and tree.maybe_living(db, person_id))
+            if not fresh and lead_id is None:
+                raise ArtifactError("This record is already here.")
+            if lead_id is not None:
+                ch.conn.execute("UPDATE lead SET status = 'fetched', artifact_id = ? WHERE id = ?", (doc, lead_id))
+        s.agent.wake()
+        return doc
 
     def shown(draft: Draft) -> dict[str, Any]:
         """A draft for the form, with the open searches it could belong to."""
@@ -2015,7 +2041,34 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                             "name": person_name(x["person_id"]), "roles": x["roles"].split(",")}
                            for x in db.all("SELECT person_id, group_concat(role) AS roles FROM artifact_person "
                                            "WHERE artifact_id = ? GROUP BY person_id", did)],
-                "text": s.library.text(d) if d["mime"] == "text/plain" else ""}
+                "text": s.library.text(d) if d["mime"] == "text/plain" else "",
+                "attached": [{k: x[k] for k in ("uid", "name", "mime", "size")} for x in s.library.attached(did)],
+                "more_files": not s.library.attached(did) and bool(files_of(d))}
+
+    def files_of(d: Any) -> Connector | None:
+        """The source that can still add the scan to a record saved without it."""
+        found = s.registry.item(d["url"]) if d["url"] else None
+        return found[0] if found and type(found[0]).files is not Connector.files else None
+
+    @app.post("/api/artifact/{did}/files", dependencies=private)
+    def add_files(did: ArtifactPath) -> dict[str, int]:
+        """Download the scan of a page whose text was saved without it."""
+        d = row("SELECT * FROM artifact WHERE id = ?", did)
+        c = files_of(d)
+        if c is None:
+            raise HTTPException(422, "There is nothing more to download for this record.")
+        files = s.agent.call_source(c, lambda: c.files(d["url"]))
+        with db.change("you", "artifact", f"Downloaded the scan of {d['title']}", source=c.name,
+                       artifact_id=did) as ch:
+            return {"added": sum(s.library.attach(ch, did, x.name, x.data, x.url) for x in files)}
+
+    @app.get("/api/artifact/{did}/files/{uid}", dependencies=private)
+    def attached_file(did: ArtifactPath, uid: str, show: bool = False) -> FileResponse:
+        x = row("SELECT x.*, a.title FROM attachment x JOIN artifact a ON a.id = x.artifact_id "
+                "WHERE x.artifact_id = ? AND x.uid = ?", did, uid)
+        path = s.library.folder / x["file"]
+        return FileResponse(path, media_type=x["mime"], filename=f"{x['title'][:80]}, {x['name'].lower()}{path.suffix}",
+                            content_disposition_type="inline" if show else "attachment")
 
     @app.get("/api/artifact/{did}/people", dependencies=private)
     def named_people(did: ArtifactPath) -> list[dict[str, Any]]:
@@ -2136,11 +2189,12 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     def delete_artifact(did: ArtifactPath) -> dict[str, bool]:
         d = row("SELECT * FROM artifact WHERE id = ?", did)
         s.actions.forget(did)
+        attached = s.library.attached(did)
         with db.change("you", "artifact", f"Deleted {d['title']}") as c:
             for r in db.all("SELECT id FROM reading WHERE artifact_id = ?", did):
                 proposals.withdraw_reading(db, c, r["id"])
             c.conn.execute("DELETE FROM artifact WHERE id = ?", (did,))
-        s.library.delete(d)
+        s.library.delete(d, attached)
         return {"ok": True}
 
     @app.put("/api/artifact/{did}/reading/{rid}", dependencies=private)
@@ -2234,7 +2288,8 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                         "q.description AS search FROM lead l LEFT JOIN search q ON q.id = l.search_id "
                         "WHERE l.person_id = ? ORDER BY l.id DESC", pid):
             c = s.registry.connectors.get(x["source"])
-            found.append({**dict(x), "source_name": c.name if c else x["source"]})
+            found.append({**dict(x), "source_name": c.name if c else x["source"], "can_save": bool(
+                c and c.can_save() and x["status"] in SAVABLE and not s.registry.missing(c))})
         return {"person_id": pid, "personId": p["uid"], "name": full(p["given"], p["surname"]), "life": life(pid),
                 "requests": requests, "leads": found}
 
@@ -2262,6 +2317,20 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         with db.tx() as conn:
             conn.execute("UPDATE lead SET status = ? WHERE id = ? AND status = ?", (status, lid, was))
         return {"ok": True}
+
+    @app.post("/api/lead/{lid}/save", dependencies=private)
+    def save_lead(lid: int) -> dict[str, Any]:
+        """Copy a page the agent found, whether or not it names the person."""
+        x = row("SELECT * FROM lead WHERE id = ?", lid)
+        c = s.registry.connectors.get(x["source"])
+        if c is None or not c.can_save() or x["status"] not in SAVABLE:
+            raise HTTPException(422, "The app cannot save a copy of this page.")
+        if s.registry.missing(c):
+            raise HTTPException(422, f"Fill in {', '.join(s.registry.missing(c))} for {c.name} first.")
+        doc = copy_item(c, Lead(x["external_id"], x["title"], x["url"], x["detail"], json.loads(x["data"])),
+                        x["person_id"], lid)
+        link_artifact(doc, LinkIn(person_id=x["person_id"]))
+        return stored(doc)
 
     @app.post("/api/lead/{lid}/dismiss", dependencies=private)
     def dismiss_lead(lid: int) -> dict[str, bool]:

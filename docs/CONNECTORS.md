@@ -99,6 +99,8 @@ CONNECTOR = StateArchive
 - For a woman with a married name, `plan` and `link` are called once for each surname, the married one first, with `person.surname` set to it. If the source lists women under their name at birth, set `birth_name = True` and only that name is used.
 - To look for a record the agent's answer asked for, add `follow(self, person, wanted)`, which returns searches like `plan` does. `wanted` has `record`, `given`, `surname`, `low` and `high` (years, or `None`) and `place`. Without it, only `plan` is used.
 - `Found` takes `text`, or `file` with the bytes of an image or PDF. Return `None` if the agent may only show you the link.
+- To keep files beside a record for the user to download, such as the scan of a page whose text you give, pass `attached=[Attached("Scan of the page", data, url)]`. No model reads them.
+- To let the user save an item from its link, write `item(self, url)`, which returns a `Lead` for a link to this source and `None` for any other, and `save(self, lead, person)`, which returns a `Found`. `person` may be `None`.
 - Set `same_for_everyone = True` if a lead holds the same content no matter who it was found for, such as a census page. The agent then reuses the record instead of fetching it again.
 - To leave what a search finds for the user to open, do not write `fetch`, or return `False` from `can_open`.
 - Set `kind = "clue"` for family trees and published books. Clues never count as proof.
