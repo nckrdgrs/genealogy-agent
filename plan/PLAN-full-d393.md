@@ -61,8 +61,8 @@ Rules for every phase:
   - **Effort:** S
 
 - [ ] **2.4** (F7) Keep every fact through an export and a new import
-  - **Where:** `genealogy_agent/gedcom.py`, `parse()` and `import_file()`
-  - **Change:** In `import_file()`, accept an `EVEN` whose `TYPE` is one of the app's own types without a tag: `divorce`, `military`, `other` and those in `stated.KINDS`. Keep its value too. In `parse()`, collect the raw values, including those of `CONT` and `CONC`, and replace `@@` with `@` in every node once all lines are read.
+  - **Where:** `genealogy_agent/gedcom.py`, `parse()`, `import_file()` and, in `export()`, `text()`
+  - **Change:** In `import_file()`, accept an `EVEN` whose `TYPE` is one of the app's own types without a tag: `divorce`, `military`, `other` and those in `stated.KINDS`. Keep its value too. In `parse()`, collect the raw values, including those of `CONT` and `CONC`, and replace `@@` with `@` in every node once all lines are read. In `text()`, keep a space that falls at the end of the first cut, which `rstrip()` drops, joining two words.
   - **Depends on:** nothing
   - **Verify:** Add a test to `tests/test_parts.py`: export a person with a military fact and a fact whose text is over 200 characters, has several lines and has an `@` at the point where a line is cut. Import it into an empty database and compare the facts. Then run all checks.
   - **Effort:** S
@@ -196,3 +196,4 @@ Needs phase 4. It does not need phase 5. Every step moves code without changing 
 - 2026-12-31, bb90263, phase 1: usable. Steps 1.1, 1.2 and 1.3 are all valid; no code has changed since the base commit.
 - 2026-12-31: O2 was answered. Step 2.1 is being reworked outside this phase, so that both models stay loaded together. Read its current text before starting phase 2.
 - 2026-12-31, phase 1: done. Steps 1.1, 1.2 and 1.3 are complete and all checks pass (812 tests).
+- 2026-12-31, bfc8e4f, phase 2: usable. Steps 2.2 to 2.6 are all valid; the only outside change since the base commit took Ollama out of `compose.yaml`, which no step touches.
