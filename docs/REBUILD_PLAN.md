@@ -132,7 +132,7 @@ Docker is the only thing a user must install. No ready-made image is published: 
 | Start | A supplied `compose.yaml` builds the image and starts everything with `docker compose up -d --build` |
 | Your data | One mounted `/data` folder holds the database, artifacts, settings and backups. The image holds none of it. |
 | Incoming records | A mounted `/inbox` folder, plus upload in the browser |
-| Models | Always reached by address. Ollama can run on the same computer, on another one, or in an optional second container. |
+| Models | Always reached by address. Ollama can run on the same computer or on another one. The app does not bring a model server of its own. |
 | Settings | Defaults are built into the program. The browser can change them, and a value in `.env` wins over both at every start. |
 | Backups | Once a day, the database is copied whole and each original record is copied once. Missing originals are put back at the next start. The backups share a disk with the app, so you copy them elsewhere. |
 | Keys and logins | Encrypted in `/data`, with the encryption key supplied separately. They are never in the image. |

@@ -55,16 +55,6 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"   # lets the app reach Ollama or SearXNG running on this computer
 
-  # Optional: docker compose --profile ollama up -d, then use the address http://ollama:11434/v1
-  ollama:
-    image: ollama/ollama
-    profiles: [ollama]
-    restart: unless-stopped
-    environment:
-      OLLAMA_CONTEXT_LENGTH: 16384   # the usual default is too short for a page of records
-    volumes:
-      - ollama:/root/.ollama
-
   # Optional: docker compose --profile searxng up -d, then use the address http://searxng:8080
   # Not needed if you already run SearXNG.
   searxng:
@@ -76,4 +66,3 @@ services:
 
 volumes:
   models:
-  ollama:
