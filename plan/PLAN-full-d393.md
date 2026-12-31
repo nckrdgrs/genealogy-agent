@@ -185,7 +185,7 @@ Needs phase 4. It does not need phase 5. Every step moves code without changing 
   - **Change:** Name the current version, use today's words for the pages, and mention the benchmark as the way to test the judge. Keep the tests that have not been passed marked as such, and keep the risks.
   - **Depends on:** nothing
   - **Verify:** The version equals `__version__` in `genealogy_agent/__init__.py`, and the links in the file work.
-  - **Pending:** The version is right, and the links within the repository, to GitHub and to the Library of Congress work. Still to do: click the 10 links to other sites (National Archives, Geni, Ancestry, Newspapers.com, MyHeritage, FamilySearch, Internet Archive, Gramps Web, arXiv), which this workspace could not reach. This step did not change them.
+  - **Pending:** The version is right, and the links within the repository, to GitHub and to the Library of Congress work. Still to do: click the 11 links to other sites (National Archives, Geni, Ancestry, Newspapers.com, MyHeritage, FamilySearch, Internet Archive, Gramps Web, arXiv), which this workspace could not reach. This step did not change them.
   - **Effort:** S
 
 ## Confirm first
