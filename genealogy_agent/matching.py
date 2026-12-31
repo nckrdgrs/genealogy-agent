@@ -111,9 +111,9 @@ def _judge(reading: Any, person: Known, rp: Any, people: dict[int, Any], relatio
     if made and person.birth[0] and made < person.birth[0] - 1:
         return Outcome("different", f"The record was made in {made}, before this person was born.")
     began, ends = years(reading["record_date"])[0], [d[1] or 9999 for d in person.deaths or [person.death]]
-    beside = any(r["type"] == "parent_of" and r["a_id"] == rp["id"] for r in relations)
+    a_parent = any(r["type"] == "parent_of" and r["a_id"] == rp["id"] for r in relations)
     if began and began > max(ends, default=9999) + 1 and reading["record_type"] in WHILE_ALIVE and not (
-            beside and reading["record_type"] != "census"):  # the parents a record names may have died before
+            a_parent and reading["record_type"] != "census"):  # the parents a record names may have died before
         return Outcome("different", f"The record was made in {began}, but this person died in {max(ends)}.")
 
     ours_places = set().union(*(place_words(p) for p in person.places)) if person.places else set()

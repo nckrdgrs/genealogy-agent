@@ -9,6 +9,7 @@ from collections import defaultdict
 from typing import Any
 
 from . import stated
+from .dates import years
 from .db import Change, Database, now
 from .names import fold, full, same_name
 from .proposals import DecisionError
@@ -18,6 +19,7 @@ from .tree import is_ancestor, known, parents
 # What the app keeps on each person for its own use. It follows the person who stays, and is left there by an undo.
 FOLLOWS = ("search", "lead", "request", "artifact_link")
 YEARS_APART = 3  # that two births may differ for a pair to be offered
+ROUGHLY = 13  # the same for the first year of a date, which for "about 1870" comes some years before it
 
 
 def _name(p: Any) -> str:
@@ -169,24 +171,33 @@ def _pair(a: str, b: str) -> str:
 def alike(db: Database) -> list[tuple[int, int]]:
     """Pairs of entries that may be one person: names that fit, and nothing known of them that speaks against it."""
     told_apart = {r["key"] for r in db.all("SELECT key FROM settled WHERE key LIKE 'twins|%'")}
+    born: dict[int, int] = {}
+    for f in db.all("SELECT person_id, date FROM fact WHERE type IN ('birth', 'baptism') AND set_aside = 0 ORDER BY "
+                    "type DESC, id"):
+        if year := years(f["date"])[0]:
+            born.setdefault(f["person_id"], year)
     groups: dict[str, list[Any]] = defaultdict(list)
     for p in db.all("SELECT * FROM person WHERE given != '' AND surname != '' AND status = 'confirmed' ORDER BY id"):
-        groups[fold(p["surname"])[:1]].append(p)  # spellings of one surname nearly always begin alike
+        if p["id"] in born:  # a shared name alone is common within a family
+            groups[fold(p["surname"])[:1]].append(p)  # spellings of one surname nearly always begin alike
     found = []
     for group in groups.values():
+        group.sort(key=lambda p: (born[p["id"]], p["id"]))
         for n, a in enumerate(group):
             for b in group[n + 1:]:
+                if born[b["id"]] - born[a["id"]] > ROUGHLY:
+                    break
                 if a["sex"] and b["sex"] and a["sex"] != b["sex"] or _pair(a["uid"], b["uid"]) in told_apart or \
                         not same_name((a["given"], a["surname"]), (b["given"], b["surname"])):
                     continue
                 x, y = known(db, a["id"]), known(db, b["id"])
                 if not x.birth_year or not y.birth_year or abs(x.birth_year - y.birth_year) > YEARS_APART:
-                    continue  # a shared name alone is common within a family
+                    continue
                 if x.death_year and y.death_year and abs(x.death_year - y.death_year) > YEARS_APART:
                     continue
                 if not (is_ancestor(db, a["id"], b["id"]) or is_ancestor(db, b["id"], a["id"])):
-                    found.append((a["id"], b["id"]))
-    return found
+                    found.append((min(a["id"], b["id"]), max(a["id"], b["id"])))
+    return sorted(found)
 
 
 def tell_apart(db: Database, c: Change, a: int, b: int) -> None:
