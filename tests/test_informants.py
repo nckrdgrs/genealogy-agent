@@ -25,6 +25,8 @@ def test_a_strangers_word_on_a_death_record_is_not_direct_proof(world: World, ki
     world.person("Thomas", "Hawthorne", "M", "12 Mar 1842", "Millbrook, Ohio", root=True)
     text, reading = certificate(kind=kind, made="4 May 1910" if kind == "death" else "12 Mar 1842")
     world.record(text, {**reading, "informant": who})
+    text, reading = certificate(kind="marriage", made="3 June 1865")  # which agrees, but does not state it
+    world.record(text, {**reading, "relations": [{**x, "stated": False} for x in reading["relations"]]})
     world.run()
     assert world.proposals()[0]["strength"] == strength
     asked = next(p for purpose, p, _ in world.model.prompts if purpose == "judge")

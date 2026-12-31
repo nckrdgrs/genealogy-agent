@@ -4,15 +4,15 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import timedelta
 from difflib import SequenceMatcher
 from typing import Any
 
 from . import stated
-from .dates import DateParseError, parse_date, years
+from .dates import day, years
 from .db import Database
 from .names import fold, full, same_given, same_name, same_surname
-from .places import explain, joined
+from .places import explain, joined, town
 from .reading import on_page
 from .tree import Known
 
@@ -20,6 +20,7 @@ from .tree import Known
 NAMES_PARENTS = {"birth", "baptism", "marriage", "death", "bible", "probate"}
 # Made only of someone living. Births were registered late, and pensions paid to a widow, so those are not here.
 WHILE_ALIVE = {"census", "marriage", "baptism", "immigration", "naturalization"}
+SLIP = timedelta(days=31)  # between two days that may be one, misread or counted by another calendar
 _PLACE_NOISE = {"county", "co", "usa", "us", "united", "states", "city", "town", "township", "of", "the", "st"}
 
 
@@ -31,6 +32,13 @@ class Match:
     stated: bool = True
     supports: list[str] = field(default_factory=list)
     against: list[str] = field(default_factory=list)
+    # What few others of the name would share: a day of birth or death, a town, a husband, wife or child.
+    telling: set[str] = field(default_factory=set)
+
+    @property
+    def level(self) -> str:
+        """How surely this is the person. A birth year and a state fit many people of one name."""
+        return "strong" if len(self.telling) > 1 else "moderate" if self.telling else "weak"
 
 
 @dataclass
@@ -64,6 +72,10 @@ def place_words(place: str) -> set[str]:
     return {w for w in joined(fold(place)).split() if w not in _PLACE_NOISE and len(w) > 1}
 
 
+def _town_words(place: str) -> set[str]:
+    return place_words(town(place))
+
+
 def compare(db: Database, reading: Any, person: Known) -> Outcome:
     people = {r["id"]: r for r in db.all("SELECT * FROM record_person WHERE reading_id = ?", reading["id"])}
     relations = db.all("SELECT * FROM record_relation WHERE reading_id = ?", reading["id"])
@@ -89,19 +101,10 @@ def compare(db: Database, reading: Any, person: Known) -> Outcome:
     return best
 
 
-def _day(text: str) -> date | None:
-    """The day a date gives, or None when it is any less exact."""
-    try:
-        parsed = parse_date(text)
-    except DateParseError:
-        return None
-    return parsed.start if parsed.start and parsed.start == parsed.end else None
-
-
 def _too_early(db: Database, reading: Any, person: Known) -> str:
     """Whether the record was made weeks before the day this person was born, though in about the same year."""
-    made = _day(reading["record_date"])
-    born = [_day(f["date"]) for f in db.all(
+    made = day(reading["record_date"])
+    born = [day(f["date"]) for f in db.all(
         "SELECT date FROM fact WHERE person_id = ? AND type = 'birth' AND set_aside = 0", person.id)]
     if not made or not born or any(b is None or made > b - timedelta(days=30) for b in born):
         return ""
@@ -125,6 +128,12 @@ def _judge(reading: Any, person: Known, rp: Any, people: dict[int, Any], relatio
             m.against.append(f"Birth year is {gap} years off: the record gives {shown}, the tree has {ours}.")
     elif low and person.birth_guess and abs(low - person.birth_guess) > 25:
         return Outcome("different", f"{who} in this record was born about {low}, which does not fit the family.")
+    for days, field_, what in ((person.birth_days, "birth_date", "birth"), (person.death_days, "death_date", "death")):
+        given = day(on_page(rp, field_))
+        if given in days:
+            m.telling.add(f"day of {what}")
+        elif given and days and min(abs(given - x) for x in days) > SLIP:
+            m.against.append(f"The day of {what} differs: the record gives {rp[field_]}, the tree has another.")
     died = years(on_page(rp, "death_date"))
     if died[0] and died[1] and person.death[0] and person.death[1]:
         gap = max(person.death[0] - died[1], died[0] - person.death[1], 0)
@@ -146,6 +155,9 @@ def _judge(reading: Any, person: Known, rp: Any, people: dict[int, Any], relatio
     renamed = explain(person.places, ", ".join((reading["record_place"], rp["birth_place"], rp["death_place"],
                                                 rp["residence"])), min(when, default=None))
     shared = ours_places & theirs
+    if any(_town_words(a) & _town_words(b) for a in person.places for b in (
+            reading["record_place"], rp["birth_place"], rp["death_place"], rp["residence"])):
+        m.telling.add("town")
     if shared:
         m.supports.append(f"The place fits: {', '.join(sorted(w.replace("_", " ").title() for w in shared))}.")
     elif renamed:
@@ -166,6 +178,7 @@ def _judge(reading: Any, person: Known, rp: Any, people: dict[int, Any], relatio
         for other in related[label]:
             if any(o[0] and other["given"] and same_name((other["given"], other["surname"]), o) for o in listed):
                 m.supports.append(f"It also names a {label} in the tree, {full(other['given'], other['surname'])}.")
+                m.telling.add(label)
                 break
 
     if stated.UNMARRIED & person.stated and any(x["given"] for x in related["spouse"]) and not _known(

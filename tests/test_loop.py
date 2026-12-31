@@ -176,7 +176,7 @@ def test_testimony_heard_without_a_model_is_interrogated_and_judged_later(world:
     world.run()
     assert world.db.value("SELECT verdict FROM evidence") == "yes"
     assert world.db.value("SELECT judge FROM ruling ORDER BY id DESC") == "fake-judge"
-    assert world.proposals()[0]["strength"] == "proven"
+    assert world.proposals()[0]["strength"] == "probable"
 
 
 def test_a_late_interrogation_can_find_a_stranger(world: World) -> None:
@@ -459,7 +459,7 @@ def test_once_the_days_share_is_spent_claims_wait_for_tomorrow(world: World) -> 
     del world.model.share_spent
     world.run()
     [claim] = world.proposals()
-    assert claim["strength"] == "proven" and not world.agent.blockers
+    assert claim["strength"] == "probable" and not world.agent.blockers
 
 
 # Backup models ----------------------------------------------------------------------------
@@ -491,7 +491,7 @@ def test_a_backup_model_takes_over_when_the_first_is_down(world: World, monkeypa
     world.run()
     assert asked == ["m/main", "m/spare", "m/spare", "m/spare"]
     [claim] = world.proposals()
-    assert claim["strength"] == "proven"
+    assert claim["strength"] == "probable"
 
 
 def test_a_backup_model_takes_what_the_first_may_not_see(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -538,7 +538,7 @@ def test_easy_interrogations_go_to_the_small_model_and_its_doubts_to_the_main_on
     world.record(*certificate())
     world.run()
     assert seen == asked
-    assert world.proposals()[0]["strength"] == "proven"
+    assert world.proposals()[0]["strength"] == "probable"
 
 
 # Two things at once -----------------------------------------------------------------------

@@ -95,7 +95,7 @@ def routes(ctx: Context) -> APIRouter:
                            "ORDER BY id DESC LIMIT 100"),
             "requests": every("SELECT id, source, title, status FROM request WHERE person_id = ? ORDER BY id"),
             "review": strategy.details(db, pid), "circle": circle.shown(db, tree.known(db, pid)),
-            "candidates": candidates.shown(candidates.find(db, tree.known(db, pid))),
+            "candidates": candidates.shown(candidates.find(db, tree.known(db, pid, apart=True))),
             "examined": every("SELECT a.id, a.asset_id, a.title, c.outcome, c.detail FROM comparison c JOIN reading r "
                               "ON r.id = c.reading_id JOIN artifact a ON a.id = r.artifact_id WHERE c.person_id = ? "
                               "AND c.outcome != 'silent' ORDER BY a.id DESC LIMIT 200"),

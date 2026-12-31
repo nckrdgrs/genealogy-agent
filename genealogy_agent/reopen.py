@@ -49,7 +49,8 @@ def reasons(db: Database, p: Any) -> tuple[list[str], str]:
             mark.append(["rival", rival["id"], [r["id"] for r in theirs]])
     approved = _before(db, "proposal", p["id"], "status", "approved")
     if approved and approved["after"]["strength"] != "possible" and claim_strength(rows) == "possible":
-        found.append("The records you approved this on no longer prove it, because they were corrected or withdrawn."
+        found.append(court.lacking(rows) if any(r["level"] == "weak" for r in rows) else
+                     "The records you approved this on no longer prove it, because they were corrected or withdrawn."
                      if rows else "No record speaks for this any more. Those it rested on were corrected or withdrawn.")
         mark.append(["weak", [r["id"] for r in rows]])
     ruling = db.one("SELECT * FROM ruling WHERE proposal_id = ? ORDER BY id DESC LIMIT 1", p["id"])

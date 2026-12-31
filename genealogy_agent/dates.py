@@ -256,6 +256,15 @@ def parse_date(raw: str) -> ParsedDate:
     raise DateParseError(f"cannot parse date: {raw!r}")
 
 
+def day(raw: str | None) -> date | None:
+    """The day a date gives, or None when it is any less exact."""
+    try:
+        parsed = parse_date(raw or "")
+    except DateParseError:
+        return None
+    return parsed.start if parsed.start and parsed.start == parsed.end else None
+
+
 def years(raw: str | None) -> tuple[int | None, int | None]:
     """Earliest and latest year for a date, or ``(None, None)`` if unreadable."""
     try:

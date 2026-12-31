@@ -7,7 +7,8 @@ import re
 from typing import Any
 
 from . import court, fitting
-from .court import ORDER, Wanted, assess, same_record
+from .copies import same
+from .court import ORDER, Wanted, assess, lacking, same_record
 from .db import Change, Database, now
 from .matching import Match, agrees, birth_years, parent_name
 from .names import fold, full, words
@@ -90,6 +91,14 @@ def welcome(db: Database, child_id: int, m: Match, sibling: str) -> bool:
     return _open_claim(db, child_id, match_names(m), sibling)[1]
 
 
+def repeats_rejected(db: Database, child_id: int, m: Match, reading: Any, doc: Any) -> bool:
+    """Whether a record only repeats one behind parents the user rejected, such as an index entry of it."""
+    new = {**dict(reading), "doc_id": doc["id"]}
+    return any(_compatible(p, match_names(m)) and True in _agreement(p, match_names(m))
+               and any(same(new, r) for r in claim_rows(db, p["id"]) if not r["sibling"])
+               for p in db.all("SELECT * FROM proposal WHERE child_id = ? AND status = 'denied'", child_id))
+
+
 def add(db: Database, child: Any, reading: Any, doc: Any, m: Match, verdict: str, opinion: str,
         questions: list[dict[str, str]] | None = None, sibling: str = "") -> int:
     """Hear testimony for an agreeing claim, or open a new claim. The judge rules on it afterwards.
@@ -126,7 +135,7 @@ def add(db: Database, child: Any, reading: Any, doc: Any, m: Match, verdict: str
                  father_rp=m.father["id"] if m.father else None, mother_rp=m.mother["id"] if m.mother else None,
                  stated=int(m.stated), supports=json.dumps(m.supports), against=json.dumps(m.against),
                  verdict=verdict, opinion=opinion, interrogation=json.dumps(questions or []),
-                 sibling=sibling)
+                 sibling=sibling, level=m.level)
         c.conn.execute("UPDATE event SET proposal_id = ? WHERE id = ?", (pid, c.event_id))
         others = [x["id"] for x in db.all("SELECT id FROM proposal WHERE child_id = ? AND id != ? AND status = "
                                           "'pending'", child["id"], pid)]
@@ -141,7 +150,10 @@ def claim_rows(db: Database, proposal_id: int) -> list[Any]:
     return db.all(
         "SELECT e.*, r.transcription, r.record_type, r.record_date, r.record_place, "
         "r.reader, r.checked, r.version, r.informant, "
-        "d.kind, d.title, d.id AS doc_id, d.ai_allowed FROM evidence e JOIN reading r ON r.id = e.reading_id "
+        "d.kind, d.title, d.id AS doc_id, d.ai_allowed, "
+        + ", ".join(f"(SELECT max(x.stated) FROM record_relation x WHERE x.type = 'parent_of' AND x.a_id = e.{role}_rp "
+                    f"AND x.b_id = e.child_rp) AS {role}_stated" for role in ROLES)
+        + " FROM evidence e JOIN reading r ON r.id = e.reading_id "
         "JOIN artifact d ON d.id = r.artifact_id WHERE e.proposal_id = ? ORDER BY e.id", proposal_id)
 
 
@@ -152,7 +164,12 @@ def own_record(rows: list[Any]) -> bool:
 
 def by_role(rows: list[Any], conflicts: list[str]) -> dict[str, str]:
     """Strength for each parent, judged only on the records that name that parent."""
-    return {role: assess(found, conflicts) for role in ROLES if (found := [r for r in rows if r[f"{role}_rp"]])}
+    return {role: assess(found, conflicts) for role in ROLES if (found := _naming(rows, role))}
+
+
+def _naming(rows: list[Any], role: str) -> list[dict[str, Any]]:
+    """The records that name this parent. One can state the father and only suggest the mother."""
+    return [{**dict(r), "stated": r[f"{role}_stated"]} for r in rows if r[f"{role}_rp"]]
 
 
 def claim_strength(rows: list[Any]) -> str:
@@ -274,7 +291,8 @@ def refresh(db: Database, c: Change, proposal_id: int) -> None:
              argument=_argument(db, p, rows, strength))
     yields = p["status"] == "pending" and any(r["sibling"] for r in rows) and not own_record(rows) and any(
         own_record(claim_rows(db, x["id"])) for x in other_claims(db, p, rows))
-    if p["placed"] and (yields or (ruling and ruling["verdict"] == "not justified")):
+    vague = p["status"] == "pending" and own_record(rows) and claim_strength(rows) == "possible"
+    if p["placed"] and (yields or vague or (ruling and ruling["verdict"] == "not justified")):
         _remove_from_tree(db, c, proposal_id)
         c.update("proposal", proposal_id, placed=0)
     elif p["status"] == "approved" or p["placed"]:
@@ -534,8 +552,8 @@ def _argument(db: Database, p: Any, rows: list[Any], strength: str) -> str:
         lines.append(f"{len(records)} records agree.")
     if any(not r["stated"] for r in records):
         lines.append("At least one relationship is inferred from the household, not stated.")
-    if records and strength == "probable":
-        lines.append("A second independent record, or one made to state the parents, would prove it.")
+    if more := next((x for role in ROLES if (x := lacking(_naming(rows, role)))), ""):
+        lines.append(more)
     return " ".join(lines)
 
 
@@ -743,6 +761,9 @@ def approve(db: Database, proposal_id: int, corrections: dict[str, str] | None =
         for fact in db.all("SELECT id FROM fact WHERE proposal_id = ? AND status = 'provisional'", proposal_id):
             c.update("fact", fact["id"], status="confirmed")
         c.update("proposal", proposal_id, status="approved", decided_at=now(), strength=strength, conflicts="[]")
+        # More is known of them now, so records once too vague or ruled out are looked at again.
+        c.conn.execute("DELETE FROM comparison WHERE person_id = ? AND outcome IN ('weak', 'different')",
+                       (p["child_id"],))
         note = " (names corrected)" if changed else ""
         c.conn.execute("UPDATE event SET message = ? WHERE id = ?",
                        (f"Approved {named(p)} as parents of {who}{note}", c.event_id))

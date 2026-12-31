@@ -36,10 +36,12 @@ def outcomes(found: dict[str, Any]) -> dict[str, str]:
     return {x["wanted"]: x["outcome"] for x in found["links"]}
 
 
-def test_every_documented_parent_is_found_again(world: World, tmp_path: Path) -> None:
+def test_every_parent_that_a_record_states_is_found_again(world: World, tmp_path: Path) -> None:
     found = run(world.settings, Clerk(PAPERS), tmp_path, papers=PAPERS)
-    assert (found["right"], found["wrong"], found["missed"]) == (10, 0, 0), found["links"]
-    assert found["proven"] >= 8 and found["requests"] > 10
+    # All but the couple named only in the census of 1850, which does not say how the people in a house were related.
+    assert (found["right"], found["wrong"], found["missed"]) == (8, 0, 2), found["links"]
+    assert {name for name, outcome in outcomes(found).items() if outcome == "missed"} == {"Silas Stroud", "Ann"}
+    assert found["proven"] >= 4 and found["requests"] > 10
 
 
 def test_without_records_every_parent_is_missed(world: World, tmp_path: Path) -> None:
@@ -73,7 +75,7 @@ def test_it_runs_in_the_background_and_keeps_earlier_results(world: World) -> No
     test.start("made-up").join()
     test.start("made-up").join()
     made, own = (test.status()[x] for x in benchmark.FAMILIES)
-    assert [x["right"] for x in made["results"]] == [10, 10] and not made["running"] and not own["results"]
+    assert [x["right"] for x in made["results"]] == [8, 8] and not made["running"] and not own["results"]
     test.model.error = ModelError("not reachable", temporary=True)
     test.model.papers = ()
     test.start("made-up").join()
@@ -101,7 +103,7 @@ def met(found: dict[str, Any]) -> dict[str, str]:
 def test_a_careful_model_keeps_every_stranger_out(world: World, tmp_path: Path) -> None:
     found = run(world.settings, Clerk(PAPERS + STRANGERS), tmp_path)
     assert set(met(found).values()) == {"turned away"}
-    assert (found["right"], found["wrong"]) == (10, 0)
+    assert (found["right"], found["wrong"]) == (8, 0)
 
 
 def test_a_model_that_believes_everything_still_lets_no_stranger_in(world: World, tmp_path: Path) -> None:
