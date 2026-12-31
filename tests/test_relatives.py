@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fastapi.testclient import TestClient
+from numbers_client import TestClient
 
 from genealogy_agent import siblings, tree
 from genealogy_agent.app import create_app

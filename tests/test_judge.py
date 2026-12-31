@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from conftest import World
-from fastapi.testclient import TestClient
+from numbers_client import TestClient
 
 from genealogy_agent import court
 from genealogy_agent.app import create_app

@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 from conftest import World, certificate
-from fastapi.testclient import TestClient
+from numbers_client import TestClient
 from test_app import client, inside  # noqa: F401
 from test_pasted import ARK, DEATH
 

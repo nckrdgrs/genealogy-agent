@@ -108,14 +108,14 @@ function details(a) {
     window.dispatchEvent(new Event("exact"));
   } }, exact ? "Show plain view" : "Show exact text");
   return [h("header", { class: "job-top" }, h("div", {}, h("h2", {}, `${jobName(a.phase)}: ${plain(a.label)}`),
-    h("p", { class: "soft" }, status(a), h("span", {}, `${new Date(a.started_at).toLocaleDateString([], { dateStyle: "medium" })}, ${clock(a.started_at)}`), h("span", {}, "Took ", time(a)), a.person && h("a", { href: `#/case/${a.person_id}` }, a.person))), steps.length ? toggle : null),
+    h("p", { class: "soft" }, status(a), h("span", {}, `${new Date(a.started_at).toLocaleDateString([], { dateStyle: "medium" })}, ${clock(a.started_at)}`), h("span", {}, "Took ", time(a)), a.person && h("a", { href: `#/case/${a.personId}` }, a.person))), steps.length ? toggle : null),
   a.detail && h("p", { class: a.status === "failed" ? "error" : "outcome" }, a.status !== "failed" && h("strong", {}, "Came to: "), VERDICTS[a.detail.toLowerCase()]?.[0] || a.detail),
   steps.length ? [h("h3", {}, `${plural(steps.length, "step")}${failed ? `, ${failed} failed` : ""}`), steps.map(step)] : h("p", { class: "soft" }, "This job sent nothing to a model or a site.")];
 }
 
 // The page -------------------------------------------------------------------------------------
 
-const wanted = { status: "", phase: "", person_id: "0", q: "" }; // kept while the user looks at other screens
+const wanted = { status: "", phase: "", person_id: "", q: "" }; // kept while the user looks at other screens
 const QUEUED = 3, MORE = 50;
 const folded = new Set(JSON.parse(localStorage.getItem("folded") || "[]")); // the groups of jobs the user folded away
 let chosen = 0; // the job the user opened; 0 follows the latest
@@ -193,7 +193,7 @@ export async function log(person = "") {
       if (!folded.has(day)) add(a);
     }
     if (!all.length) {
-      const text = wanted.status || wanted.phase || wanted.q || Number(wanted.person_id) ? "No job matches." : "Nothing yet. Each search, record read and answer appears here as it happens.";
+      const text = wanted.status || wanted.phase || wanted.q || wanted.person_id ? "No job matches." : "Nothing yet. Each search, record read and answer appears here as it happens.";
       nodes.push(element("none", text, () => h("p", { class: "soft jobs-none" }, text)));
     }
     const keep = new Set(nodes), focus = list.contains(document.activeElement) && document.activeElement.dataset.id;
@@ -233,7 +233,7 @@ export async function log(person = "") {
     if (mine !== asked || queueMark === JSON.stringify(page)) return;
     queueMark = JSON.stringify(page);
     queueName.textContent = `Up next (${page.total.toLocaleString()})`;
-    queueBody.replaceChildren(...page.jobs.length ? page.jobs.map((x) => h("div", { class: "job-line queued" }, h("span", { class: "job-title" }, x.label), h("span", { class: "job-about" }, h("a", { href: `#/case/${x.person_id}` }, x.person),
+    queueBody.replaceChildren(...page.jobs.length ? page.jobs.map((x) => h("div", { class: "job-line queued" }, h("span", { class: "job-title" }, x.label), h("span", { class: "job-about" }, h("a", { href: `#/case/${x.personId}` }, x.person),
         x.resting_until && h("span", { class: "soft" }, `Waiting until ${new Date(x.resting_until).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })} to ask ${x.source} again. ${x.error}`))))
         : [h("p", { class: "soft jobs-none" }, "No searches are waiting.")],
       page.total > page.jobs.length && limit + MORE <= 1000 ? h("button", { type: "button", class: "link jobs-more", onclick: () => { limit += MORE; refreshQueue().catch((error) => toast(error.message)); } }, "Show more") : "");
@@ -284,7 +284,7 @@ export async function log(person = "") {
     h("div", { class: "fields filters" },
       field("Show", "status", { value: wanted.status, options: [["", "Everything"], ["running", "Running"], ["failed", "Failed"], ["success", "Done"]], onchange: (e) => change({ status: e.target.value }) }),
       field("Kind of job", "phase", { value: wanted.phase, options: [["", "Every kind"], ...choices.phases.map((p) => [p, jobName(p)])], onchange: (e) => change({ phase: e.target.value }) }),
-      field("Person", "person_id", { value: wanted.person_id, options: [["0", "Everyone"], ...choices.people.map((p) => [p.id, p.name])], onchange: (e) => change({ person_id: e.target.value }) }),
+      field("Person", "person_id", { value: wanted.person_id, options: [["", "Everyone"], ...choices.people.map((p) => [p.personId, p.name])], onchange: (e) => change({ person_id: e.target.value }) }),
       field("Search", "q", { type: "search", value: wanted.q, placeholder: "A site, a model, a name", oninput: (e) => {
         clearTimeout(typing);
         typing = setTimeout(() => change({ q: e.target.value }), 300);

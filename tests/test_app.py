@@ -9,10 +9,11 @@ import httpx
 import pytest
 import yaml
 from conftest import FakeModel, certificate
-from fastapi.testclient import TestClient
+from numbers_client import TestClient
 
 from genealogy_agent.app import create_app, download
 from genealogy_agent.artifacts import ArtifactError
+from genealogy_agent.db import insert
 from genealogy_agent.llm import list_models
 from genealogy_agent.reading import Reading, save
 from genealogy_agent.settings import Endpoint
@@ -322,8 +323,7 @@ def test_leads_are_grouped_by_person(inside: TestClient) -> None:
                          "'Page', ?)", (thomas, str(n), "open" if n < 2 else "fetched"))
         conn.execute("INSERT INTO lead (person_id, source, external_id, title) VALUES (?, 'gone', 'x', 'Old page')",
                      (other["person_id"],))
-        conn.execute("INSERT INTO request (person_id, source, title, why, created_at) VALUES (?, 'familysearch', "
-                     "'Parents', 'Why', '')", (thomas,))
+        insert(conn, "request", person_id=thomas, source="familysearch", title="Parents", why="Why", created_at="")
     [only] = inside.get("/api/leads").json()
     assert (only["person_id"], only["prepared"], only["open"], only["followed"]) == (thomas, 1, 2, 1198)
     assert [p["name"] for p in inside.get("/api/leads?trees=all").json()] == ["Thomas Hawthorne", "Ada Moss"]

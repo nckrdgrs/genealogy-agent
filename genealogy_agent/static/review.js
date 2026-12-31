@@ -21,7 +21,7 @@ export async function conflicts(which = "active", key = "") {
   }
   const kind = (c) => GROUPS.find(([k]) => k === c.kind)[1];
   const order = GROUPS.map(([, title]) => title);
-  const rows = data.conflicts.map((c) => [order.indexOf(kind(c)), { href: c.pick ? `#/conflicts/item/${encodeURIComponent(c.key)}` : `#/case/${c.case}`, title: c.title, about: kind(c),
+  const rows = data.conflicts.map((c) => [order.indexOf(kind(c)), { href: c.pick ? `#/conflicts/item/${encodeURIComponent(c.key)}` : `#/case/${c.caseId}`, title: c.title, about: kind(c),
     cells: [c.people.map((p) => h("div", {}, p.name, p.life && h("span", { class: "soft small" }, ` ${p.life}`))), c.advice?.side_id ? h("span", { class: "tag good" }, "Has a favorite") : h("span", { class: "tag" }, c.advice ? "Not sure" : "No answer yet")] }]).sort((x, y) => x[0] - y[0]).map(([, row]) => row);
   return [heading("Conflicts", { about: h("p", {}, "These cannot all be true. Choose the one that is right, and the rest is set aside with its source.") }),
     rows.length ? listing(["Conflict", "Person", "Agent’s answer"], rows, { label: "Conflicts" }) : h("p", { class: "nothing" }, "Nothing in the tree contradicts anything else."),
@@ -39,13 +39,13 @@ function conflict(c) {
   };
   const favored = (s) => c.advice?.side_id && c.advice.side_kind === s.kind && c.advice.side_id === s.id;
   const side = (s) => h("li", { class: `side-of ${favored(s) && c.pick === "right" ? "favored" : ""}` }, h("div", { class: "question" }, s.text),
-    h("div", { class: "soft small" }, s.kind === "fact" && [s.artifact_id ? h("a", { href: `#/artifacts/item/${s.artifact_id}` }, s.source || "Record") : s.source || "No source given", s.quote && ` “${s.quote}”`]),
+    h("div", { class: "soft small" }, s.kind === "fact" && [s.artifact_id ? h("a", { href: `#/artifacts/item/${s.assetId}` }, s.source || "Record") : s.source || "No source given", s.quote && ` “${s.quote}”`]),
     h("div", {}, favored(s) && h("span", { class: `tag ${c.pick === "right" ? "good" : "warn"}` }, `The agent says: likely ${c.pick}`), " ", !!s.claimed && h("span", { class: "tag warn" }, "Suggested")),
     h("div", { class: "row" }, choose(s), s.sibling && act("They are half-siblings", () => settle({ action: "half", kind: s.kind, id: s.id }, "Changed to half-siblings."))));
   const choose = (s) => {
     const label = { "aria-label": `${c.pick === "right" ? "This is right" : "This is wrong"}: ${s.text}` };
     if (!c.pick) return null;
-    if (s.case) return h("a", { class: "button", href: `#/case/${s.case}` }, "Decide on the question");
+    if (s.case) return h("a", { class: "button", href: `#/case/${s.caseId}` }, "Decide on the question");
     if (c.pick === "right") return act("This is right", () => settle({ action: "right", kind: s.kind, id: s.id }, "Settled. The others are set aside."), label);
     if (s.kind === "rejection") return act("It is right after all", () => settle({ action: "wrong", kind: s.kind, id: s.id }, "Accepted."));
     return act("This is wrong", () => settle({ action: "wrong", kind: s.kind, id: s.id }, { fact: "Set aside.", sex: "Corrected.", living: "Marked as no longer living." }[s.kind] || "Removed from the tree."), label);
@@ -58,14 +58,14 @@ function conflict(c) {
             field("Date", "date", { placeholder: "12 Mar 1842, or abt 1842" }), field("Place", "place", { placeholder: "Town, county, state" }), h("button", { type: "submit" }, "Use this instead"))),
           h("details", {}, h("summary", {}, "This is not a conflict"), form({ class: "stack gap" }, (el) => settle({ action: "fine", ...values(el) }, "Kept as it is."),
             h("p", { class: "soft" }, "Everything stays as it is. It is asked again only if one of these entries changes."), field("Why, if you want to note it", "reason", { maxLength: 1000 }), h("button", { type: "submit" }, "Keep them all")))]
-          : h("a", { class: "button main", href: `#/case/${c.case}` }, "Compare the records"))))];
+          : h("a", { class: "button main", href: `#/case/${c.caseId}` }, "Compare the records"))))];
 }
 
 // Other records that speak to a conflict, and what the agent is looking for.
 function records(c) {
   return [c.records.length ? h("section", {}, h("h2", {}, "Other records that speak to this"), h("p", { class: "soft" }, "Check that each is about the right person before you rely on it."), h("ul", { class: "cards" }, c.records.map((r) =>
     h("li", { class: "row between" }, h("div", {}, h("span", { class: "name" }, r.text), " ", r.hearsay && h("span", { class: "tag warn" }, "Secondhand"),
-      h("div", { class: "soft small" }, h("a", { href: `#/artifacts/item/${r.artifact_id}` }, r.title), r.made && `, ${r.made}`, r.quote && ` “${r.quote}”`)),
+      h("div", { class: "soft small" }, h("a", { href: `#/artifacts/item/${r.assetId}` }, r.title), r.made && `, ${r.made}`, r.quote && ` “${r.quote}”`)),
     act("Go by this record", async () => {
       await api(`conflicts/${c.key}/record`, { method: "POST", json: { reading_id: r.reading_id, type: r.type } });
       toast("Settled by this record. Undo is in History.");
@@ -88,18 +88,18 @@ function advice(c) {
 
 export async function deductions(which = "start", limit = 50, type = "", b = "") {
   if (which === "estimates") return estimated();
-  if (which === "item") return deduction(Number(limit), type, Number(b));
+  if (which === "item") return deduction(limit, type, b);
   const everyone = which === "everyone";
   const data = await api(`deductions?about=${everyone ? "everyone" : "start"}&limit=${Number(limit) || 50}`);
   return [heading("Relationships", { about: h("p", {}, "Worked out from people already in your tree. If the tree is right, these must be true too.") }),
     tabs(everyone ? "everyone" : "start"),
-    data.waiting.length ? listing(["Relationship", "Because", "If you approve"], data.waiting.map((x) => ({ href: `#/deductions/item/${x.a}/${x.type}/${x.b}`, title: `${x.text}.`, cells: [h("span", { class: "soft" }, cap(`${x.premises.join(", and ")}.`)), x.fills ? h("span", { class: "tag good" }, "Added to the tree") : h("span", { class: "tag" }, "Noted")] })), { label: "Relationships" })
+    data.waiting.length ? listing(["Relationship", "Because", "If you approve"], data.waiting.map((x) => ({ href: `#/deductions/item/${x.people[0].personId}/${x.type}/${x.people[1].personId}`, title: `${x.text}.`, cells: [h("span", { class: "soft" }, cap(`${x.premises.join(", and ")}.`)), x.fills ? h("span", { class: "tag good" }, "Added to the tree") : h("span", { class: "tag" }, "Noted")] })), { label: "Relationships" })
       : h("p", { class: "nothing" }, "Nothing is waiting. More appear as parents, brothers, sisters and couples are confirmed."),
     data.total > data.waiting.length ? h("p", { class: "gap" }, `Showing ${data.waiting.length} of ${data.total}. `, h("a", { href: `#/deductions/${everyone ? "everyone" : "start"}/${data.waiting.length + 100}` }, "Show more")) : null,
     data.decided.length ? h("details", { class: "block big after" }, h("summary", {}, `Decided (${data.decided.length})`), h("ul", { class: "list gap" }, data.decided.map((d) =>
       h("li", { class: "row between" }, h("div", {}, d.text, " ", h("span", { class: `tag ${d.status === "accepted" ? "good" : "bad"}` }, d.status === "accepted" ? "Right" : "Wrong"),
         h("div", { class: "soft small" }, meta([d.premises.join("; "), when(d.decided_at)]))),
-      d.fills ? h("a", { class: "small", href: "#/trail/0/deduction" }, "Undo in History") : act("Ask again", async () => { await api("deductions/" + d.id, { method: "DELETE" }); redraw(); }))))) : null];
+      d.fills ? h("a", { class: "small", href: "#/trail/everyone/deduction" }, "Undo in History") : act("Ask again", async () => { await api("deductions/" + d.id, { method: "DELETE" }); redraw(); }))))) : null];
 }
 
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
@@ -115,7 +115,7 @@ async function estimated() {
 }
 
 async function deduction(a, type, b) {
-  const x = (await api("deductions?about=everyone&limit=1000")).waiting.find((y) => y.a === a && y.type === type && y.b === b);
+  const x = (await api("deductions?about=everyone&limit=1000")).waiting.find((y) => y.people[0].personId === a && y.type === type && y.people[1].personId === b);
   if (!x) return [heading("This is decided", { back: ["#/deductions", "Back to Relationships"] }), h("p", { class: "soft" }, "It is no longer waiting, or the tree no longer leads to it.")];
   const decide = (accept) => async () => {
     await api("deductions", { method: "POST", json: { a: x.a, type: x.type, b: x.b, accept } });

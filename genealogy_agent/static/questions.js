@@ -51,7 +51,7 @@ function answer(p, q, a, decide) {
   const label = { "aria-label": `Reject: ${a.text}`, class: "danger" };
   return h("article", { class: "sheet" }, h("div", { class: "row between" }, h("h3", { class: "question" }, a.text), mark(VERDICTS[a.verdict]) || strength(a.strength)),
     a.differs.length ? h("p", { class: "note" }, `The tree has something else: ${a.differs.join("; ")}. If you approve this, choose between them under `, h("a", { href: "#/conflicts" }, "Conflicts"), ".") : null,
-    h("ul", { class: "list" }, a.findings.map((f) => h("li", {}, h("a", { href: `#/artifacts/item/${f.artifact_id}` }, f.title), " ", f.hearsay && h("span", { class: "tag warn" }, "Secondhand"),
+    h("ul", { class: "list" }, a.findings.map((f) => h("li", {}, h("a", { href: `#/artifacts/item/${f.assetId}` }, f.title), " ", f.hearsay && h("span", { class: "tag warn" }, "Secondhand"),
       h("div", { class: "soft small" }, meta([f.made, f.text !== a.text && f.text, f.quote && `“${f.quote}”`])), f.note && h("div", { class: "small" }, f.note), !f.stated && !f.note && h("div", { class: "small" }, "Inferred, not stated."),
       f.supports.length || f.against.length ? h("details", {}, h("summary", {}, `Why this is thought to be ${p.name}`), h("ul", {}, f.supports.map((x) => h("li", {}, x)), f.against.map((x) => h("li", { class: "warn-text" }, `Against: ${x}`)))) : null))),
     a.relation === "spouse_of" && !a.person.surname && h("p", { class: "soft small gap" }, "The record gives her married name, so her surname at birth is left empty."),
@@ -62,7 +62,7 @@ function answer(p, q, a, decide) {
 // A relative goes into the tree through the record that names them, as someone new or someone already here.
 function adding(p, a) {
   const send = (type, who) => async () => {
-    const made = await api(`artifact/${a.artifact_id}/people/${a.id}`, { method: "POST", json: { ...who, relations: [{ type, person_id: p.person_id }] } });
+    const made = await api(`artifact/${a.assetId}/people/${a.id}`, { method: "POST", json: { ...who, relations: [{ type, person_id: p.person_id }] } });
     toast(`${made.name} is in the tree. Undo is in History.`);
     redraw();
   };
@@ -71,11 +71,11 @@ function adding(p, a) {
   const half = a.relation === "sibling_of" && act("Add as half-brother or half-sister", send("half_sibling_of", { person }));
   return [others.map((x) => act(`This is ${x.name} ${x.life}, already here`.replace(" ,", ","), send(a.relation, { person_id: x.id }), { class: "main" })),
     act(others.length ? "Add as someone new" : a.relation === "spouse_of" ? "Add to the tree as married" : `Add as ${KIN[a.relation].toLowerCase()}`, send(a.relation, { person }), { class: others.length ? "" : "main" }), half,
-    h("a", { class: "button", href: `#/artifacts/item/${a.artifact_id}` }, "Check the details first")];
+    h("a", { class: "button", href: `#/artifacts/item/${a.assetId}` }, "Check the details first")];
 }
 
 const follow = (p) => act(p.chosen ? "Stop researching them" : "Research them", async () => {
-  await api("questions/" + p.person_id, { method: "POST", json: { open: !p.chosen } });
+  await api("questions/" + p.personId, { method: "POST", json: { open: !p.chosen } });
   toast(p.chosen ? "The agent leaves them out from now on." : "The agent now looks for answers about them, their parents included.");
   redraw();
 });
@@ -94,4 +94,4 @@ export async function questionsOf(id, parents = []) {
 export const caseLine = (href, title, about, ...side) => h("li", { class: "line" }, h("div", { class: "line-main" }, h("a", { class: "line-title question", href }, title), about && h("div", { class: "soft small" }, about)), h("div", { class: "line-side" }, side));
 export const questionLine = (id, q) => caseLine(`#/case/${id}/${q.kind}`, q.title, gist(q), state(q));
 
-export const waitingFor = (list) => list.flatMap((p) => p.questions.filter((q) => q.status === "decide").map((q) => ({ ...q, person_id: p.person_id })));
+export const waitingFor = (list) => list.flatMap((p) => p.questions.filter((q) => q.status === "decide").map((q) => ({ ...q, personId: p.personId })));

@@ -7,12 +7,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fastapi.testclient import TestClient
+from numbers_client import TestClient
 from PIL import Image
 from test_app import client, inside, start  # noqa: F401
 from test_pasted import ARK
 
-from genealogy_agent.db import now
+from genealogy_agent.db import insert, now
 from genealogy_agent.reading import Reading, ReadPerson, save
 
 PRINT = (Path(__file__).parent / "files" / "printed-census.pdf").read_bytes()
@@ -42,8 +42,8 @@ def thomas(inside: TestClient) -> int:  # noqa: F811
 def search(client: TestClient, person: int, source: str = "familysearch") -> int:  # noqa: F811
     db = client.app.state.services.db  # type: ignore[attr-defined]
     with db.tx() as conn:
-        return conn.execute("INSERT INTO request (person_id, source, title, why, terms, created_at) VALUES "
-                            "(?, ?, 'Census', '', 'Name: Thomas Hawthorne', ?)", (person, source, now())).lastrowid
+        return insert(conn, "request", person_id=person, source=source, title="Census", why="",
+                      terms="Name: Thomas Hawthorne", created_at=now())
 
 
 def recent(client: TestClient, **params: Any) -> list[str]:  # noqa: F811

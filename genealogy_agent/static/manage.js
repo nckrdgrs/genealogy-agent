@@ -11,10 +11,12 @@ const KINDS = [["", "Everything"], ["search", "Searches"], ["artifact", "Records
   ["evidence", "More records for a suggestion"], ["ruling", "The agent’s answers"], ["appeal", "Second looks"], ["different", "Ruled out"], ["weak", "Too vague"], ["unnamed", "No parent named"], ["unresolved", "Stuck for now"],
   ["approve", "Approved"], ["deny", "Rejected"], ["answer", "Answers accepted or rejected"], ["question", "Questions closed or opened"], ["conflict", "Conflicts settled"], ["advice", "Advice on conflicts"], ["deduction", "Relationships"], ["edit", "Your edits"], ["error", "Problems"]];
 
-export async function trail(person = "0", kind = "", source = "") {
-  const query = (before = 0) => `trail?person_id=${Number(person) || 0}&kind=${encodeURIComponent(kind === "-" ? "" : kind)}&source=${encodeURIComponent(source)}&before=${before}`;
+const EVERYONE = "everyone"; // in the address, where a personId would be
+
+export async function trail(person = EVERYONE, kind = "", source = "") {
+  const query = (before = 0) => `trail?person_id=${person === EVERYONE ? "" : encodeURIComponent(person)}&kind=${encodeURIComponent(kind === "-" ? "" : kind)}&source=${encodeURIComponent(source)}&before=${before}`;
   const data = await api(query());
-  const move = (p, k, s) => { location.hash = `#/trail/${p || 0}/${encodeURIComponent(k || "-")}/${encodeURIComponent(s || "")}`; };
+  const move = (p, k, s) => { location.hash = `#/trail/${p}/${encodeURIComponent(k || "-")}/${encodeURIComponent(s || "")}`; };
   const list = h("ul", { class: "list boxed" });
   const more = act("Show older", async () => {
     const next = await api(query(more.dataset.before));
@@ -23,8 +25,8 @@ export async function trail(person = "0", kind = "", source = "") {
   const show = (d) => {
     list.append(...d.events.map((e) => h("li", { class: "row between" }, h("div", {}, e.message, " ",
       e.undone ? h("span", { class: "tag" }, "Undone") : null,
-      h("div", { class: "soft small" }, meta([when(e.at), { agent: "Agent", you: "You", app: "App" }[e.actor], e.source, e.artifact_id && h("a", { href: `#/artifacts/item/${e.artifact_id}` }, "Record"),
-        e.proposal_id && h("a", { href: `#/case/${e.person_id}` }, "Question"), e.person && h("a", { href: `#/person/${e.personId}` }, e.person)]))),
+      h("div", { class: "soft small" }, meta([when(e.at), { agent: "Agent", you: "You", app: "App" }[e.actor], e.source, e.artifact_id && h("a", { href: `#/artifacts/item/${e.assetId}` }, "Record"),
+        e.proposal_id && h("a", { href: `#/case/${e.personId}` }, "Question"), e.person && h("a", { href: `#/person/${e.personId}` }, e.person)]))),
     e.can_undo ? act("Undo", async () => {
       await api("undo/" + e.id, { method: "POST" });
       toast("Undone.");
@@ -35,7 +37,7 @@ export async function trail(person = "0", kind = "", source = "") {
   };
   show(data);
   return [heading("History", { about: h("p", {}, "Everything that was found, answered and changed. Your decisions can be undone here.") }), h("div", { class: "fields filters" },
-    field("Person", "person", { value: person, options: [["0", "Everyone"], ...data.people.map((p) => [p.id, p.name])], onchange: (e) => move(e.target.value, kind, source) }),
+    field("Person", "person", { value: person, options: [[EVERYONE, "Everyone"], ...data.people.map((p) => [p.personId, p.name])], onchange: (e) => move(e.target.value, kind, source) }),
     field("Kind", "kind", { value: kind === "-" ? "" : kind, options: KINDS, onchange: (e) => move(person, e.target.value, source) }),
     field("Source", "source", { value: source, options: [["", "Every source"], ...data.sources.map((s) => [s, s])], onchange: (e) => move(person, kind, e.target.value) })),
   data.events.length ? list : h("p", { class: "soft" }, "Nothing here yet."), more];
@@ -49,7 +51,7 @@ export async function leads(which = "active", id = "") {
   const yours = people.filter((p) => p.prepared || p.open);
   const rest = people.filter((p) => !p.prepared && !p.open);
   const now = (p) => meta([p.waiting && `${p.waiting} to open`, p.followed && `${p.followed} opened`, p.failed && `${p.failed} could not be opened`, p.dismissed && `${p.dismissed} dismissed`, p.finished && plural(p.finished, "finished search", "finished searches")]);
-  const row = (p) => ({ href: `#/leads/person/${p.person_id}`, title: p.name || "No name", about: p.life });
+  const row = (p) => ({ href: `#/leads/person/${p.personId}`, title: p.name || "No name", about: p.life });
   return [heading("To look up", { about: h("p", {}, "Records on sites the agent cannot search, or may not copy. Look them up yourself.") }),
     yours.length ? listing(["Person", "For you", "With the agent"], yours.map((p) => ({ ...row(p), cells: [[p.prepared ? h("div", {}, h("span", { class: "tag warn" }, plural(p.prepared, "search", "searches") + " to run")) : null, p.open ? h("div", {}, h("span", { class: "tag warn" }, plural(p.open, "page") + " to open")) : null], h("span", { class: "soft small" }, now(p))] })), { label: "For you to look up" })
       : h("p", { class: "nothing" }, people.length ? "Nothing for you to look up." : "Nothing yet. Searches appear here as the agent works."),
@@ -61,12 +63,12 @@ async function personLeads(id) {
   const p = await api("leads/" + id);
   const open = p.requests.filter((r) => r.status === "open"), closed = p.requests.filter((r) => r.status !== "open");
   const close = (r, status, message) => async () => {
-    await api("request/" + r.id, { method: "POST", json: { status } });
+    await api("request/" + r.requestId, { method: "POST", json: { status } });
     toast(message);
     redraw();
   };
   const lead = (x) => h("li", { class: "row between" }, h("div", {},
-    x.artifact_id ? h("a", { href: `#/artifacts/item/${x.artifact_id}` }, x.title) : outside(x.url, x.title) || x.title,
+    x.artifact_id ? h("a", { href: `#/artifacts/item/${x.assetId}` }, x.title) : outside(x.url, x.title) || x.title,
     x.detail && h("div", { class: "small" }, x.detail),
     h("div", { class: "soft small" }, meta([x.source_name, x.search && `Found by searching for ${x.search}`]))),
   x.status === "open" ? act("Dismiss", async () => { await api(`lead/${x.id}/dismiss`, { method: "POST" }); redraw(); }) : null);
@@ -82,7 +84,7 @@ async function personLeads(id) {
       : h("a", { class: "button", href: r.ai_allowed ? "#/artifacts/add" : "#/artifacts/add/type" }, r.ai_allowed ? "Upload a file" : "Type it in");
     return h("section", { class: "sheet request" }, h("div", {}, h("h3", { class: "question" }, r.title), h("p", { class: "soft" }, r.source_name), h("p", {}, r.why), r.limits && h("p", { class: "soft small" }, r.limits + ".")),
       h("pre", { class: "terms" }, r.terms),
-      h("div", { class: "row" }, outside(r.url, "Open the search", { class: "button main", onclick: () => searching(r.id) }), h("a", { class: r.url ? "button" : "button main", href: `#/artifacts/paste/search/${r.id}` }, "Paste what I found"),
+      h("div", { class: "row" }, outside(r.url, "Open the search", { class: "button main", onclick: () => searching(r.id) }), h("a", { class: r.url ? "button" : "button main", href: `#/artifacts/paste/search/${r.requestId}` }, "Paste what I found"),
         act("Found nothing", close(r, "nothing", "Noted. This search will not be asked for again.")), menu("More", add, act("I have added it", close(r, "done", "Thanks. The next search will be prepared.")))));
   };
   return [heading(`To look up for ${p.name || "someone without a name"}`, { back: ["#/leads", "Back to To look up"], about: p.life && h("p", { class: "soft" }, p.life),

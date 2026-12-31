@@ -149,7 +149,8 @@ CREATE INDEX idx_proposal_child ON proposal(child_id);
 
 TRACKED = {"person", "person_name", "fact", "parent_link", "couple", "proposal", "evidence", "ruling", "appeal", "kin",
            "record_link", "deduction", "settled", "question", "refusal"}
-PUBLIC_ID = {"person": "uid", "artifact": "asset_id"}  # ids that outlive any one database
+# Ids that outlive any one database. Addresses use these, never row numbers.
+PUBLIC_ID = {"person": "uid", "artifact": "asset_id", "tree": "uid", "request": "uid"}
 
 UNDOABLE = {"approve", "deny", "edit", "conflict", "deduction", "answer", "question", "reopen"}
 

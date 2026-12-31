@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from conftest import World, certificate
-from fastapi.testclient import TestClient
+from numbers_client import TestClient
 
 from genealogy_agent.app import create_app
 from genealogy_agent.connectors.base import Connector, Query

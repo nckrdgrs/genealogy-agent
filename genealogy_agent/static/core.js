@@ -215,12 +215,12 @@ export function scan(doc, first = 1, last = doc.pages) {
   const box = h("div", { class: "scan", tabIndex: 0, "aria-label": "Record image" });
   for (let n = first; n <= last; n++) {
     box.append(h("img", {
-      src: `/api/artifact/${doc.id}/page/${n}`, alt: `${doc.title}, page ${n}`, loading: "lazy",
+      src: `/api/artifact/${doc.assetId}/page/${n}`, alt: `${doc.title}, page ${n}`, loading: "lazy",
       onclick: () => box.classList.toggle("zoomed"),
     }));
   }
   return h("div", {}, box, h("p", { class: "small soft" }, "Select the image to zoom. ",
-    h("a", { href: `/api/artifact/${doc.id}/file` }, "Download the original")));
+    h("a", { href: `/api/artifact/${doc.assetId}/file` }, "Download the original")));
 }
 
 // The fields that describe a person.

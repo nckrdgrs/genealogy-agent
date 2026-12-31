@@ -147,8 +147,8 @@ class ActionLog:
     def choices(self) -> dict[str, Any]:
         """The kinds of step and the people the kept log mentions."""
         return {"phases": [r["phase"] for r in self.db.all("SELECT DISTINCT phase FROM action ORDER BY phase")],
-                "people": [{"id": r["id"], "name": r["name"]} for r in self.db.all(
-                    "SELECT p.id, trim(p.given || ' ' || p.surname) AS name FROM person p WHERE p.id IN "
+                "people": [{"personId": r["uid"], "name": r["name"]} for r in self.db.all(
+                    "SELECT p.uid, trim(p.given || ' ' || p.surname) AS name FROM person p WHERE p.id IN "
                     "(SELECT person_id FROM action) ORDER BY p.surname, p.given")]}
 
     def recent(self, limit: int = 80) -> list[dict[str, Any]]:

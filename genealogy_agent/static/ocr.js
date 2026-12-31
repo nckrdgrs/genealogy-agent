@@ -77,7 +77,7 @@ export function ocrSection(s, first) {
 export function ocrReading(d, r) {
   if (!r.ocr_by && !r.ocr_error) return null;
   const again = act("Read it with OCR again", async () => {
-    await api(`artifact/${d.id}/ocr`, { method: "POST" });
+    await api(`artifact/${d.assetId}/ocr`, { method: "POST" });
     toast("OCR will read it again when it is on and gets to it.");
     window.dispatchEvent(new Event("redraw"));
   });

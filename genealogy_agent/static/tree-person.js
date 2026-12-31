@@ -6,22 +6,22 @@ const cap = (s) => s && s[0].toUpperCase() + s.slice(1);
 const head = (title, close) => h("div", { class: "row between nowrap" }, h("h2", {}, title), h("button", { type: "button", class: "link", onclick: close }, "Close"));
 
 // ctx: g (the family), tid, person (the selected one), about (what they are to the starting person), link (theirs to their child),
-// show(id) to select someone, close(), done(id) after a change, to(mode, role) to change what the panel shows.
+// show(id, personId) to select someone, close(), done(id) after a change, to(mode, role) to change what the panel shows.
 export async function profile(ctx) {
   const { g, tid, person, link } = ctx;
-  const p = await api("person/" + person.id);
+  const p = await api("person/" + person.personId);
   const claim = [...g.data.links].find((l) => l.a === p.id && l.status === "provisional");
-  const family = [...p.parents.map((k) => [cap(k.role), k.parent_id, k.name]), ...p.spouses.map((s) => ["Partner", s.id, s.name]),
-    ...p.children.map((c) => ["Child", c.id, c.name]), ...p.relatives.map((r) => [KIN[r.type], r.person_id, r.name])];
+  const family = [...p.parents.map((k) => [cap(k.role), k.parent_id, k]), ...p.spouses.map((s) => ["Partner", s.id, s]),
+    ...p.children.map((c) => ["Child", c.id, c]), ...p.relatives.map((r) => [KIN[r.type], r.person_id, r])];
   return [head(shown(person), ctx.close), h("p", { class: "soft" }, meta([maiden(person), p.life || "Dates unknown", ctx.about])),
     link && h("p", {}, standing(link)),
     h("div", { class: "stack-row" }, h("a", { class: "button main", href: `#/person/${p.personId}` }, "Profile"),
       h("button", { type: "button", onclick: () => ctx.to("add") }, "Add relative"), h("button", { type: "button", onclick: () => ctx.to("edit", p) }, "Edit"),
-      h("a", { class: "button", href: `#/case/${claim ? claim.b : p.id}` }, claim ? "Review the suggestion" : "Questions"),
-      p.id !== g.data.base && h("a", { class: "button", href: `#/tree/${tid}/${p.id}` }, "View their tree")),
+      h("a", { class: "button", href: `#/case/${claim ? g.people.get(claim.b).personId : p.personId}` }, claim ? "Review the suggestion" : "Questions"),
+      p.id !== g.data.base && h("a", { class: "button", href: `#/tree/${tid}/${p.personId}` }, "View their tree")),
     p.facts.some((f) => !f.set_aside) ? h("ul", { class: "list small gap" }, p.facts.filter((f) => !f.set_aside).slice(0, 5).map((f) => h("li", {}, h("strong", {}, (p.stated.flatMap((t) => t.choices).find((x) => x.type === f.type)?.text || cap(f.type)) + " "), [f.date, f.value, f.place].filter(Boolean).join(", ")))) : null,
-    family.length ? h("section", { class: "gap" }, h("h3", {}, "Family"), h("ul", { class: "list small" }, family.map(([what, id, name]) =>
-      h("li", {}, h("span", { class: "soft" }, what + ": "), h("button", { type: "button", class: "link", onclick: () => ctx.show(id) }, name))))) : null,
+    family.length ? h("section", { class: "gap" }, h("h3", {}, "Family"), h("ul", { class: "list small" }, family.map(([what, id, who]) =>
+      h("li", {}, h("span", { class: "soft" }, what + ": "), h("button", { type: "button", class: "link", onclick: () => ctx.show(id, who.personId) }, who.name))))) : null,
     h("section", { class: "gap" }, h("h3", {}, "Records"), p.artifacts.length ? h("div", { class: "thumbs" }, p.artifacts.slice(0, 6).map(thumb)) : h("p", { class: "soft small" }, "None yet."))];
 }
 
@@ -74,11 +74,11 @@ export function editing(ctx, p) {
   const shown = (kind) => p.facts.filter((f) => f.type === kind && !f.set_aside).sort((a, b) => ["confirmed", "imported", "provisional"].indexOf(a.status) - ["confirmed", "imported", "provisional"].indexOf(b.status) || a.id - b.id)[0];
   const vital = (kind, on, at) => {
     const f = shown(kind);
-    if (f?.status === "provisional") return h("p", { class: "soft small wide" }, `${on} ${[f.date, f.place].filter(Boolean).join(", ")}, suggested by ${f.source || "a record"}. `, h("a", { href: `#/case/${p.id}` }, "Review it"));
+    if (f?.status === "provisional") return h("p", { class: "soft small wide" }, `${on} ${[f.date, f.place].filter(Boolean).join(", ")}, suggested by ${f.source || "a record"}. `, h("a", { href: `#/case/${p.personId}` }, "Review it"));
     return [field(on, `${kind}_date`, { value: f?.date || "", placeholder: "12 Mar 1942, or abt 1942" }), field(at, `${kind}_place`, { value: f?.place || "", placeholder: "Town, county, state" })];
   };
   return [head("Edit", ctx.close), form({ class: "stack" }, async (el) => {
-    await api("person/" + p.id, { method: "PATCH", json: values(el) });
+    await api("person/" + p.personId, { method: "PATCH", json: values(el) });
     toast("Saved. Undo is in History.");
     ctx.done(p.id);
   }, h("div", { class: "fields" }, field("First and middle names", "given", { value: p.given }), field("Surname at birth", "surname", { value: p.surname }),
@@ -102,7 +102,7 @@ export function finding(ctx) {
 }
 
 export function thumb(a) {
-  return h("a", { class: "thumb", href: `#/artifacts/item/${a.id}`, title: a.title },
-    a.mime === "text/plain" ? h("span", { class: "thumb-text" }, "Text") : h("img", { src: `/api/artifact/${a.id}/thumbnail`, alt: "", loading: "lazy" }),
+  return h("a", { class: "thumb", href: `#/artifacts/item/${a.assetId}`, title: a.title },
+    a.mime === "text/plain" ? h("span", { class: "thumb-text" }, "Text") : h("img", { src: `/api/artifact/${a.assetId}/thumbnail`, alt: "", loading: "lazy" }),
     h("span", { class: "thumb-title" }, a.title));
 }

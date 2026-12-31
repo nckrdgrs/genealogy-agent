@@ -11,7 +11,7 @@ from typing import Any
 import httpx
 import pytest
 from conftest import World
-from fastapi.testclient import TestClient
+from numbers_client import TestClient
 from PIL import Image, ImageDraw
 from pydantic import ValidationError
 from test_app import client, inside  # noqa: F401 - fixtures

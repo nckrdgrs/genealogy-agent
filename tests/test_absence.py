@@ -6,13 +6,14 @@ import pytest
 from conftest import World, certificate
 
 from genealogy_agent import absence
+from genealogy_agent.db import insert
 from genealogy_agent.tree import known
 
 
 def looked(world: World, person: int, key: str, status: str = "nothing") -> None:
     with world.db.tx() as conn:
-        conn.execute("INSERT INTO request (person_id, source, key, title, why, status, created_at) "
-                     "VALUES (?, 'ancestry', ?, 'Death record of Amos Reed', '', ?, '')", (person, key, status))
+        insert(conn, "request", person_id=person, source="ancestry", key=key, title="Death record of Amos Reed", why="",
+               status=status, created_at="")
 
 
 @pytest.mark.parametrize(("key", "status", "told"), [

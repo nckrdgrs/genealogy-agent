@@ -32,7 +32,7 @@ async function boot() {
   if (!state.has_login || !state.signed_in) return gate(state.has_login);
   shell();
   if (!state.tree) history.replaceState(null, "", "#/start");
-  else if (!state.has_root) history.replaceState(null, "", `#/start/root/${state.tree.id}`);
+  else if (!state.has_root) history.replaceState(null, "", `#/start/root/${state.tree.treeId}`);
   draw();
 }
 
@@ -84,7 +84,7 @@ async function pick() {
       if (location.hash.startsWith("#/tree/")) go("tree"); else draw();
     } catch (error) { toast(error.message); }
     pick();
-  } }, all.map((t) => h("option", { value: t.id, selected: Boolean(t.active) }, t.name)), h("option", { value: "manage" }, "Manage trees…")) : h("a", { href: "#/start" }, "Start a tree"));
+  } }, all.map((t) => h("option", { value: t.treeId, selected: Boolean(t.active) }, t.name)), h("option", { value: "manage" }, "Manage trees…")) : h("a", { href: "#/start" }, "Start a tree"));
 }
 
 async function badges(data) {
@@ -133,7 +133,7 @@ function pedigree(chart) {
     const role = x.number === 1 ? "" : x.number % 2 ? "Mother" : "Father";
     const look = x.number === 1 ? "root" : x.state === "missing" ? "missing" : x.claimed ? "claim" : x.state === "settled" ? "justified" : "unproven";
     const says = [x.name || `${role} not known yet`, { claim: "suggested", unproven: "still looking for proof" }[look]].filter(Boolean).join(", ");
-    const href = x.personId ? `#/person/${x.personId}` : x.child_id ? `#/case/${x.child_id}` : null;
+    const href = x.personId ? `#/person/${x.personId}` : x.childId ? `#/case/${x.childId}` : null;
     const text = row.length <= 4 && x.name ? h("span", {}, x.number === 1 ? x.name : x.name.split(" ")[0]) : null;
     return href ? h("a", { class: `place ${look}`, href, title: says, "aria-label": says }, text) : h("span", { class: `place ${look}` });
   }))));
@@ -203,14 +203,14 @@ async function home() {
 async function question(box) {
   const show = ({ question: q }) => {
     if (!q) return box.replaceChildren();
-    const send = async (json) => { await api("person/" + q.person_id, { method: "PATCH", json }); toast("Saved. The research goes on with it."); show(await api("ask")); };
+    const send = async (json) => { await api("person/" + q.personId, { method: "PATCH", json }); toast("Saved. The research goes on with it."); show(await api("ask")); };
     const skip = act("I don’t know", async () => show(await api("ask/skip", { method: "POST", json: { key: q.key } })));
     const typed = (...fields) => form({ class: "stack" }, async (el) => {
       const given = Object.fromEntries(Object.entries(values(el)).filter(([, x]) => x));
       if (!Object.keys(given).length) throw new Error("Fill in what you know, or choose “I don’t know”.");
       await send(given);
     }, h("div", { class: "fields" }, fields), h("div", { class: "row" }, h("button", { type: "submit" }, "Save"), skip));
-    box.replaceChildren(h("section", { class: "sheet" }, h("h2", {}, q.text), h("p", { class: "soft" }, q.why, " ", h("a", { href: `#/case/${q.person_id}` }, "See the question")),
+    box.replaceChildren(h("section", { class: "sheet" }, h("h2", {}, q.text), h("p", { class: "soft" }, q.why, " ", h("a", { href: `#/case/${q.personId}` }, "See the question")),
       q.kind === "died" ? [typed(field("Date of death, if you know it", "death_date", { placeholder: "about 1950" })),
         h("div", { class: "row gap" }, act("Yes, but I don’t know when", () => send({ living: "no" })), act("No, still living", () => send({ living: "yes" })))]
         : q.kind === "maiden" ? typed(field("Maiden name", "surname"))
@@ -222,9 +222,9 @@ async function question(box) {
 // Starting out ---------------------------------------------------------------------------
 
 async function start(step, tid) {
-  if (step === "root") return chooseRoot(Number(tid));
+  if (step === "root") return chooseRoot(tid);
   const state = await api("state");
-  const done = (tree) => { toast(`Research on this tree has started.`); pick(); go(state.has_model ? "tree/" + tree.id : "settings"); };
+  const done = (tree) => { toast(`Research on this tree has started.`); pick(); go(state.has_model ? "tree/" + tree.treeId : "settings"); };
   const name = () => field("Name of the tree", "name", { placeholder: "Hawthorne family", hint: "Left empty, it is named after the starting person." });
   const known = h("div", {});
   const create = async (json) => done(await api("trees", { method: "POST", json }));
@@ -249,7 +249,7 @@ async function start(step, tid) {
           data.append("file", el.elements.file.files[0]);
           const result = await api("trees/import", { method: "POST", form: data });
           pick();
-          main.replaceChildren(...(await chooseRoot(result.id, result)).filter(Boolean));
+          main.replaceChildren(...(await chooseRoot(result.treeId, result)).filter(Boolean));
         }, h("label", {}, "Family file", h("div", {}, h("input", { type: "file", name: "file", accept: ".ged,.gedcom", required: true }))),
         h("button", { type: "submit" }, "Import"))),
       h("section", { class: "sheet" }, h("h2", {}, "Try it with the Kennedy family"),
@@ -274,29 +274,29 @@ async function tree(tid, personId) {
   if (!tid) {
     const state = await api("state");
     if (!state.tree) return start();
-    if (!state.has_root) return chooseRoot(state.tree.id);
-    tid = state.tree.id;
+    if (!state.has_root) return chooseRoot(state.tree.treeId);
+    tid = state.tree.treeId;
   }
-  return drawTree(Number(tid), Number(personId) || 0);
+  return drawTree(tid, personId);
 }
 
 async function trees() {
   const all = await api("trees");
-  const change = async (t, json) => { await api("tree/" + t.id, { method: "PATCH", json }); pick(); draw(); };
+  const change = async (t, json) => { await api("tree/" + t.treeId, { method: "PATCH", json }); pick(); draw(); };
   return [heading("Trees", { actions: h("a", { class: "button main", href: "#/start" }, "Start a tree"),
     about: h("p", {}, "The agent researches the active tree. The others keep everything they have and wait.") }),
     all.map((t) => h("section", { class: "sheet" },
-      h("div", { class: "row between" }, h("h2", {}, h("a", { href: "#/tree/" + t.id }, t.name)), t.active ? h("span", { class: "tag good" }, "Active") : act("Make active", () => change(t, { active: true }))),
+      h("div", { class: "row between" }, h("h2", {}, h("a", { href: "#/tree/" + t.treeId }, t.name)), t.active ? h("span", { class: "tag good" }, "Active") : act("Make active", () => change(t, { active: true }))),
       h("p", { class: "soft" }, t.root ? `Starts with ${t.root}. ${plural(t.people, "person", "people")}. ${t.slots.settled} ancestors known, ${t.slots.open} still to be settled, ${t.slots.missing} unknown.` : "No starting person yet."),
-      h("div", { class: "row" }, h("a", { class: "button", href: t.root ? "#/tree/" + t.id : `#/start/root/${t.id}` }, t.root ? "View" : "Choose the starting person"),
-        menu("More", t.root && h("a", { class: "button", href: `#/start/root/${t.id}` }, "Change the starting person"), act("Rename", async () => { const name = prompt("Name of the tree", t.name); if (name?.trim()) await change(t, { name }); }),
+      h("div", { class: "row" }, h("a", { class: "button", href: t.root ? "#/tree/" + t.treeId : `#/start/root/${t.treeId}` }, t.root ? "View" : "Choose the starting person"),
+        menu("More", t.root && h("a", { class: "button", href: `#/start/root/${t.treeId}` }, "Change the starting person"), act("Rename", async () => { const name = prompt("Name of the tree", t.name); if (name?.trim()) await change(t, { name }); }),
         act("Delete", async () => {
           if (!confirm(`Delete ${t.name}? Its people and records stay under People and Records.`)) return;
-          await api("tree/" + t.id, { method: "DELETE" });
+          await api("tree/" + t.treeId, { method: "DELETE" });
           pick();
           draw();
         }, { class: "danger" }))),
-      t.root && h("details", { class: "gap" }, h("summary", {}, "Export"), exportForm(t.id)))),
+      t.root && h("details", { class: "gap" }, h("summary", {}, "Export"), exportForm(t.treeId)))),
     all.length ? null : h("p", { class: "soft" }, "No trees yet.")];
 }
 

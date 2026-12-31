@@ -225,4 +225,4 @@ def shown(found: list[Candidate]) -> list[dict[str, Any]]:
     if len(found) < 2:
         return []
     return [{"ours": c.ours, "summary": c.summary if c.mentions else "no record fits yet",
-             "records": [{"id": m.artifact_id, "title": m.title} for m in c.mentions]} for c in found]
+             "records": [{"artifact_id": m.artifact_id, "title": m.title} for m in c.mentions]} for c in found]

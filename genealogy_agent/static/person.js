@@ -41,13 +41,11 @@ async function change(work, done, box) {
 
 export async function person(key, tab = "facts") {
   const p = await api("person/" + encodeURIComponent(key));
-  // A link from before personIds were used in addresses still opens, and the address is put right.
-  if (key !== p.personId && location.hash === "#/person/" + key) history.replaceState(null, "", "#/person/" + p.personId);
   const here = ["records", "research"].includes(tab) ? tab : "facts", at = `#/person/${p.personId}`;
   const body = here === "records" ? records(p) : here === "research" ? await research(p) : facts(p);
   return [header(p), tabs("Profile", [[at, "Facts", here === "facts"], [`${at}/records`, `Records (${p.artifacts.length})`, here === "records"], [`${at}/research`, "Research", here === "research"]]),
-    p.claims ? h("p", { class: "note" }, "The agent suggests who their parents were. ", h("a", { href: `#/case/${p.id}` }, "Review the suggestion")) : null,
-    p.conflicts.map((c) => h("p", { class: "note" }, `${c.title} `, h("a", { href: c.key ? `#/conflicts/item/${encodeURIComponent(c.key)}` : `#/case/${c.case}` }, "Settle this conflict"))), body];
+    p.claims ? h("p", { class: "note" }, "The agent suggests who their parents were. ", h("a", { href: `#/case/${p.personId}` }, "Review the suggestion")) : null,
+    p.conflicts.map((c) => h("p", { class: "note" }, `${c.title} `, h("a", { href: c.key ? `#/conflicts/item/${encodeURIComponent(c.key)}` : `#/case/${c.caseId}` }, "Settle this conflict"))), body];
 }
 
 function header(p) {
@@ -55,17 +53,17 @@ function header(p) {
   const born = best("birth", "baptism"), died = best("death", "burial");
   const line = (word, f) => f && h("p", {}, h("span", { class: "soft" }, word), " ", said(f.date, f.place));
   return h("div", { class: "profile-top" }, h("span", { class: "portrait" }, icon("person")), h("div", { class: "profile-name" }, heading(p.name || "No name", { back: ["#/people", "People"],
-    actions: [act("Edit facts", () => editFacts(p), { class: "main" }), p.trees.length ? h("a", { class: "button", href: `#/tree/${p.trees[0].id}/${p.id}` }, "See in the tree") : null, more(p)],
+    actions: [act("Edit facts", () => editFacts(p), { class: "main" }), p.trees.length ? h("a", { class: "button", href: `#/tree/${p.trees[0].treeId}/${p.personId}` }, "See in the tree") : null, more(p)],
     about: [line("Born", born), p.living === "yes" ? h("p", {}, "Living") : line("Died", died) || (p.living === "no" ? h("p", {}, "Has died") : null),
       h("p", { class: "small" }, meta([p.is_root && "Starting person", p.off_limits ? "May be living, so not searched for online" : p.maybe_living && "May be living. You allowed research"]))] })));
 }
 
-const more = (p) => menu("More", h("a", { class: "button", href: `#/leads/person/${p.id}` }, "To look up"), h("a", { class: "button", href: `#/artifacts/paste/person/${p.id}` }, "Paste a link or record"),
-  p.trees.slice(1).map((t) => h("a", { class: "button", href: `#/tree/${t.id}/${p.id}` }, `See in ${t.name}`)),
-  act("Start a tree from here", async () => { const t = await api("trees", { method: "POST", json: { person_id: p.id } }); window.dispatchEvent(new Event("trees-changed")); location.hash = "#/tree/" + t.id; }),
+const more = (p) => menu("More", h("a", { class: "button", href: `#/leads/person/${p.personId}` }, "To look up"), h("a", { class: "button", href: `#/artifacts/paste/person/${p.personId}` }, "Paste a link or record"),
+  p.trees.slice(1).map((t) => h("a", { class: "button", href: `#/tree/${t.treeId}/${p.personId}` }, `See in ${t.name}`)),
+  act("Start a tree from here", async () => { const t = await api("trees", { method: "POST", json: { person_id: p.id } }); window.dispatchEvent(new Event("trees-changed")); location.hash = "#/tree/" + t.treeId; }),
   act("Delete", async () => {
     if (!confirm(`Delete ${p.name} from every tree? You can undo this in History.`)) return;
-    await api("person/" + p.id, { method: "DELETE" });
+    await api("person/" + p.personId, { method: "DELETE" });
     location.hash = "#/people";
   }, { class: "danger" }));
 
@@ -97,7 +95,7 @@ function facts(p) {
     family(p, single));
 }
 
-const from = (f) => f.artifact_id ? h("a", { href: `#/artifacts/item/${f.artifact_id}` }, f.source || "Record") : f.source || "No source given";
+const from = (f) => f.artifact_id ? h("a", { href: `#/artifacts/item/${f.assetId}` }, f.source || "Record") : f.source || "No source given";
 
 function entry(p, { f, s, year }, born) {
   const age = year && born && year > born ? `About age ${year - born}` : "";
@@ -108,7 +106,7 @@ function entry(p, { f, s, year }, born) {
   }
   const title = event(f.type)[1], suggested = f.status === "provisional";
   return h("li", {}, when, h("div", { class: "timeline-card" }, h("div", { class: "row between nowrap" }, h("h3", {}, title, " ", suggested && h("span", { class: "tag warn" }, "Suggested")),
-    h("div", { class: "row nowrap" }, suggested ? h("a", { href: `#/case/${p.id}` }, "Review") : [act("Edit", () => editFact(f), { class: "link", "aria-label": `Edit ${title.toLowerCase()}` }),
+    h("div", { class: "row nowrap" }, suggested ? h("a", { href: `#/case/${p.personId}` }, "Review") : [act("Edit", () => editFact(f), { class: "link", "aria-label": `Edit ${title.toLowerCase()}` }),
       act("Remove", () => change(() => api("fact/" + f.id, { method: "DELETE" }), "Removed."), { class: "link quiet", "aria-label": `Remove ${title.toLowerCase()}` })])),
   f.value && h("p", {}, f.value), said(f.date, f.place) && h("p", {}, said(f.date, f.place)), h("p", { class: "soft small" }, from(f), f.quote && ` “${f.quote}”`)));
 }
@@ -134,7 +132,7 @@ function family(p, single) {
   const parent = (role) => {
     const k = p.parents.find((x) => x.role === role);
     if (!k) return h("li", { class: "kin" }, h("span", { class: "face" }, icon("person")), act(`Add the ${role}`, () => addParent(p, role), { class: "link" }));
-    return one(cap(role), k, h("div", {}, standing(k)), k.status === "provisional" ? h("a", { href: `#/case/${p.id}` }, "Review") : act("Remove", async () => {
+    return one(cap(role), k, h("div", {}, standing(k)), k.status === "provisional" ? h("a", { href: `#/case/${p.personId}` }, "Review") : act("Remove", async () => {
       if (confirm(`Remove ${k.name} as the ${role}? You can undo this in History.`)) await change(() => api("link/" + k.id, { method: "DELETE" }), "Removed.");
     }, { class: "link quiet", "aria-label": `Remove the link to ${k.name}` }));
   };
@@ -147,7 +145,7 @@ function family(p, single) {
   const child = (c) => one("Child", c), theirs = (s) => p.children.filter((c) => c.with.includes(s.id));
   const rest = p.children.filter((c) => !p.spouses.some((s) => c.with.includes(s.id)));
   const list = (items) => h("ul", { class: "list" }, items);
-  return h("section", { class: "family" }, h("div", { class: "row between column-head" }, h("h2", {}, "Family"), p.trees.length ? h("a", { class: "button", href: `#/tree/${p.trees[0].id}/${p.id}` }, "Add in the tree") : null),
+  return h("section", { class: "family" }, h("div", { class: "row between column-head" }, h("h2", {}, "Family"), p.trees.length ? h("a", { class: "button", href: `#/tree/${p.trees[0].treeId}/${p.personId}` }, "Add in the tree") : null),
     h("h3", {}, "Parents"), list([parent("father"), parent("mother")]),
     h("h3", {}, "Brothers and sisters"), siblings.length ? list(siblings.map(kinOf)) : h("p", { class: "soft" }, told(p, "siblings") === "no brothers or sisters" ? "None" : "None known"),
     h("h3", {}, "Marriage and children"), told(p, "marriage") && h("p", {}, inWords(p, "marriage")), p.spouses.map((s) => list([one(!(s.date || s.place) && (single || theirs(s).length) ? "Partner" : "Married", s), theirs(s).map(child)])), rest.length ? list(rest.map(child)) : null,
@@ -158,10 +156,10 @@ function family(p, single) {
 // The other pages of the profile -------------------------------------------------------------
 
 const records = (p) => h("section", {}, p.artifacts.length ? h("div", { class: "thumbs" }, p.artifacts.map(thumb)) : h("p", { class: "nothing" }, "None linked yet. Open a record to link it to this person."),
-  h("p", { class: "gap" }, h("a", { class: "button", href: `#/artifacts/paste/person/${p.id}` }, "Paste a link or record")));
+  h("p", { class: "gap" }, h("a", { class: "button", href: `#/artifacts/paste/person/${p.personId}` }, "Paste a link or record")));
 
 async function research(p) {
-  return h("div", { class: "stack-wide" }, p.research?.reason && h("p", { class: "note" }, p.research.reason), p.maybe_living && living(p), await questionsOf(p.id, p.parents),
+  return h("div", { class: "stack-wide" }, p.research?.reason && h("p", { class: "note" }, p.research.reason), p.maybe_living && living(p), await questionsOf(p.personId, p.parents),
     p.estimates.length ? h("section", {}, h("h2", {}, "Estimated dates"), h("p", { class: "soft" }, "Worked out from their family. An estimate is not a fact and is never used as evidence."), p.estimates.map(estimate)) : null,
     h("section", {}, h("h2", {}, "Notes"), p.notes ? h("p", { class: "words-plain" }, p.notes) : h("p", { class: "soft" }, "None. Add some under Edit facts."), h("p", { class: "soft small gap" }, "Person ID ", h("code", {}, p.personId))));
 }
@@ -170,12 +168,12 @@ const living = (p) => h("section", { class: "sheet" }, h("h2", {}, "Research on 
   h("p", {}, p.off_limits ? "This person is not known to have died, so the agent leaves them out of every search."
     : p.living === "yes" ? "You allowed this. The agent searches for them in the sources that can hold a record of someone living. Graves, death records, obituaries and wills are left out."
       : "You allowed this. The agent searches for them as it does for someone who has died, graves and death records included, because you have not said whether they are living."),
-  !p.off_limits && p.living === "unknown" && h("div", { class: "row gap" }, act("They are living", () => change(() => api("person/" + p.id, { method: "PATCH", json: { living: "yes" } }), "Saved. Graves and death records are left out from now on."))),
+  !p.off_limits && p.living === "unknown" && h("div", { class: "row gap" }, act("They are living", () => change(() => api("person/" + p.personId, { method: "PATCH", json: { living: "yes" } }), "Saved. Graves and death records are left out from now on."))),
   h("p", { class: "soft small" }, "Their name, years and places go to those sources. What is found is kept from hosted models unless you change that in Settings, so it waits for a local model."),
   check("Research this person anyway", "research_living", !p.off_limits, async (e) => {
     const on = e.target.checked;
     try {
-      await api("person/" + p.id, { method: "PATCH", json: { research_living: on } });
+      await api("person/" + p.personId, { method: "PATCH", json: { research_living: on } });
       toast(on ? "The agent may now research this person." : "Searches for this person have stopped.");
     } catch (error) { toast(error.message); }
     redraw();
@@ -190,7 +188,7 @@ function editFacts(p, general = false) {
   const vital = (type) => p.facts.filter((f) => f.type === type && !f.set_aside).sort((a, b) => ["confirmed", "imported", "provisional"].indexOf(a.status) - ["confirmed", "imported", "provisional"].indexOf(b.status) || a.id - b.id)[0];
   const pair = (type, on, at) => {
     const f = vital(type);
-    if (f?.status === "provisional") return h("p", { class: "soft small wide" }, `${on} ${said(f.date, f.place)}, suggested by ${f.source || "a record"}. `, h("a", { href: `#/case/${p.id}` }, "Review it"));
+    if (f?.status === "provisional") return h("p", { class: "soft small wide" }, `${on} ${said(f.date, f.place)}, suggested by ${f.source || "a record"}. `, h("a", { href: `#/case/${p.personId}` }, "Review it"));
     return [field(on, `${type}_date`, { ...DATE, value: f?.date || "" }), field(at, `${type}_place`, { ...PLACE, value: f?.place || "" })];
   };
   const menus = p.stated.filter((t) => t.held || !(t.after_death && p.living === "yes")).map((t) => {
@@ -214,7 +212,7 @@ function editFacts(p, general = false) {
     }
     if (Object.keys(chosen).length) json.stated = chosen;
     if (!Object.keys(json).length) return box.close();
-    await change(() => api("person/" + p.id, { method: "PATCH", json }), "Saved. The agent goes by this from now on.", box);
+    await change(() => api("person/" + p.personId, { method: "PATCH", json }), "Saved. The agent goes by this from now on.", box);
   }, h("fieldset", {}, h("legend", {}, "Name"), h("div", { class: "fields" }, field("First and middle names", "given", { value: p.given }), field("Surname at birth", "surname", { value: p.surname }),
     field("Sex", "sex", { value: p.sex, options: [["", "Not given"], ["M", "Male"], ["F", "Female"]] })), otherNames(p, () => box)),
   h("fieldset", {}, h("legend", {}, "Birth and death"), h("div", { class: "fields two" }, pair("birth", "Born", "Born at"), field("Living", "living", { value: p.living, wide: true, options: [["unknown", "Not sure"], ["yes", "Yes"], ["no", "No, has died"]] }), pair("death", "Died", "Died at"))),
@@ -257,9 +255,9 @@ function addFact(p) {
   };
   const foot = buttons("Save", () => box), save = foot.querySelector("[type=submit]");
   const el = form({ class: "stack" }, async (el) => {
-    const { type, spouse: whom, given, surname, sex, living, q, ...rest } = values(el), post = (path, json) => () => api(`person/${p.id}/${path}`, { method: "POST", json });
+    const { type, spouse: whom, given, surname, sex, living, q, ...rest } = values(el), post = (path, json) => () => api(`person/${p.personId}/${path}`, { method: "POST", json });
     const saved = (work) => change(work, "Saved. The agent goes by this from now on.", box);
-    if (choices.has(type)) return saved(() => api("person/" + p.id, { method: "PATCH", json: { stated: { [type]: true } } }));
+    if (choices.has(type)) return saved(() => api("person/" + p.personId, { method: "PATCH", json: { stated: { [type]: true } } }));
     if (type === "name") return saved(post("names", { given, surname, kind: rest.kind }));
     if (type !== "marriage") return saved(post("facts", { type, ...rest }));
     if (whom === "here" && !spouse) throw new Error("Choose who they married.");
@@ -284,6 +282,6 @@ function editMarriage(p, s) {
 }
 
 function addParent(p, role) {
-  const box = dialog(`Add the ${role} of ${p.name}`, form({ class: "stack" }, (el) => change(() => api(`person/${p.id}/parent`, { method: "POST", json: { ...values(el), role } }), "Added.", box),
+  const box = dialog(`Add the ${role} of ${p.name}`, form({ class: "stack" }, (el) => change(() => api(`person/${p.personId}/parent`, { method: "POST", json: { ...values(el), role } }), "Added.", box),
     personFields({}, "parent"), buttons(`Add the ${role}`, () => box)));
 }

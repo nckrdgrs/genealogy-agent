@@ -33,7 +33,7 @@ export async function results() {
 // What a week brought, written by the agent on the Monday after it.
 export function weekly(d) {
   const began = new Date(d.week + "T12:00"), day = (x) => x.toLocaleDateString(undefined, { day: "numeric", month: "long" });
-  const people = (list, count, text) => h("ul", { class: "list" }, list.map((x) => h("li", {}, h("a", { href: `#/case/${x.person_id}` }, x.name), text(x))), count > list.length ? h("li", { class: "soft" }, `And ${count - list.length} more.`) : null);
+  const people = (list, count, text) => h("ul", { class: "list" }, list.map((x) => h("li", {}, h("a", { href: `#/case/${x.personId}` }, x.name), text(x))), count > list.length ? h("li", { class: "soft" }, `And ${count - list.length} more.`) : null);
   return h("section", { class: "sheet" }, h("h3", {}, `${day(began)} to ${day(new Date(began.getTime() + 6 * 864e5))}`),
     h("p", {}, `${plural(d.done.searches, "search", "searches")}, ${plural(d.done.records, "record")} found, ${plural(d.done.readings, "record")} read, ${plural(d.done.rulings, "answer")} and ${plural(d.done.ruled_out, "wrong match", "wrong matches")} ruled out. ${plural(d.requests, "model request")}, $${d.dollars.toFixed(2)}.`),
     d.proven_count ? [h("p", {}, h("strong", {}, `Parents well supported for ${plural(d.proven_count, "person", "people")}`)), people(d.proven, d.proven_count, (x) => `: ${x.parents}`)] : h("p", { class: "soft" }, "No parents were well supported."),
@@ -71,7 +71,7 @@ function spent(c) {
     c.other.requests && `${plural(c.other.requests, "request")} (${money(c.other.dollars)}) went to tests and to records that fit nobody.`].filter(Boolean);
   return [h("p", {}, c.per_link ? [h("strong", {}, `${money(c.per_link.dollars)} for each of ${plural(c.proven, "proven link")}`), `, with ${c.per_link.requests} model requests and ${c.per_link.searches} requests to sources.`]
     : `No link is proven yet. So far: ${plural(c.requests, "model request")}, ${plural(c.searches, "request")} to sources, ${money(c.dollars)}.`),
-    c.people.length ? h("details", {}, h("summary", {}, "By person"), table(["Person", "Proven links", "Model requests", "Requests to sources", "Cost"], c.people.map((p) => [h("a", { href: `#/case/${p.person_id}` }, p.name), p.proven, p.requests, p.searches, money(p.dollars)])),
+    c.people.length ? h("details", {}, h("summary", {}, "By person"), table(["Person", "Proven links", "Model requests", "Requests to sources", "Cost"], c.people.map((p) => [h("a", { href: `#/case/${p.personId}` }, p.name), p.proven, p.requests, p.searches, money(p.dollars)])),
       c.more ? h("p", { class: "soft small" }, `And ${plural(c.more, "other")}.`) : null) : null,
     c.sources.length ? h("details", {}, h("summary", {}, "By source"), table(["Source", "Links it helped prove", "Records", "Requests", "Cost of reading"], c.sources.map((s) => [s.name, s.links, s.artifacts, s.searches, money(s.dollars)]))) : null,
     aside.length ? h("p", { class: "soft small" }, aside.join(" ")) : null];
