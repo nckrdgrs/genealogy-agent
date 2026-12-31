@@ -1,7 +1,7 @@
 // Records: every piece of evidence, what was read in it, and the people it is linked to.
 import { act, api, check, field, form, h, heading, highlighted, line, menu, meta, outside, plural, scan, tabs, toast, values, when } from "./core.js";
 import { readingForm } from "./reading.js";
-import { paste } from "./paste.js";
+import { paste, readAgain } from "./paste.js";
 import { ocrReading } from "./ocr.js";
 import { namedPeople } from "./relatives.js";
 
@@ -13,6 +13,7 @@ export async function artifacts(view = "all", id, which) {
   if (view === "item") return artifact(id);
   if (view === "add") return add(id);
   if (view === "paste") return paste(id, which);
+  if (view === "again") return readAgain(id);
   const show = ["check", "waiting", "failed"].includes(view) ? view : "all";
   const [docs, dropped, older] = await Promise.all([api("artifacts?show=" + show), api("inbox"), api("artifacts/older")]);
   return [heading("Records", { about: h("p", {}, "Every scan, page and typed record, with what each one says."),
@@ -58,7 +59,8 @@ async function artifact(id) {
   actions: [d.older ? act("Read again for what was left out", async () => {
     await api(`artifacts/older?did=${id}`, { method: "POST" });
     after("The agent will add what was left out. Nothing you have is changed.");
-  }) : null, d.ai_allowed ? act(d.readings.length ? "Read it again from scratch" : "Read it now", async () => {
+  }) : null, !d.ai_allowed && d.readings.length === 1 && ["application/pdf", "text/plain"].includes(d.mime)
+    ? h("a", { class: "button", href: `#/artifacts/again/${id}` }, "Read the file again") : null, d.ai_allowed ? act(d.readings.length ? "Read it again from scratch" : "Read it now", async () => {
     if (d.readings.length && !confirm("This discards what was read so far, including your corrections. Continue?")) return;
     await api(`artifact/${id}/read`, { method: "POST" });
     after("The agent will read it shortly.");

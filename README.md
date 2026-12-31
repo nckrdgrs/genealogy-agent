@@ -279,6 +279,10 @@ Open a prepared search under To look up, find the record, then choose **Paste wh
 
 Plain code fills in the form, never a model, so this fits FamilySearch's rules on AI. Nothing is saved until you press **Save record**, which also links the record to the person and finishes the search. A scan or photo has no text for plain code to read. It is linked and the search finished all the same, and the agent reads it. If the site you searched bars models, you type in what it says instead.
 
+A FamilySearch page is taken down whole: every label with its value, the citation, and the relatives listed below the record. Before you print or copy one, open the arrow beside each relative. Their own ages, birthplaces, jobs and other answers are then on the page and come along, each kept with the right person. A relative left closed still gives a name, relationship, sex, age and birthplace.
+
+If an update reads such pages better than before, open a page you already saved and press **Read the file again**. It fills in the form anew, and nothing changes until you save it.
+
 If a linked page is not laid out as a record, the part that names the person is kept as a secondhand source instead.
 
 ### Web search

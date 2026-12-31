@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 from .names import fold, full, split_full
-from .reading import ReadDetail, Reading, ReadPerson, ReadRelation
+from .reading import DETAILS, ReadDetail, Reading, ReadPerson, ReadRelation
 
 MAX_PASTE = 200_000
 
@@ -32,13 +32,41 @@ FIELDS = {
     "relation to head of household": "role", "relation to head": "role", "relation to head of house": "role",
     "collection": "collection", "record collection": "collection", "collection name": "collection",
 }
-# Known labels without a field of their own. What they say is kept as other details of the record.
-IGNORED = {"race", "marital status", "event place", "affiliate name", "affiliate publication title", "line number",
-           "sheet number", "sheet letter", "page number", "household id", "household identifier", "family number",
-           "digital folder number", "image number", "film number", "gs film number", "microfilm number",
-           "reference id", "indexing batch", "certificate number", "registration district", "enumeration district"}
-# Of these, the ones that say something of a person. The rest are about the record.
-PERSONAL = {"race": "Race", "marital status": "Marital status"}
+# Known labels without a field of their own, whose text is kept as other details. These say something of a person, given
+# with the kind of detail each is.
+PERSONAL = {
+    "race": "other", "color": "other", "marital status": "other", "line number": "reference",
+    "titles and terms": "other",
+    "attended school": "education", "attending school": "education", "grade completed": "education",
+    "highest grade completed": "education", "education": "education", "can read": "education", "can write": "education",
+    "can read and write": "education", "speaks english": "other", "native language": "other", "mother tongue": "other",
+    "language": "other", "hours worked": "other", "weeks worked": "other", "worker class": "other",
+    "class of worker": "other", "occupation industry": "other", "industry": "other", "seeking work": "other",
+    "employed": "other", "employment status": "other", "employer": "other", "income": "other", "wages": "other",
+    "other income": "other", "years married": "marriage", "age at first marriage": "marriage",
+    "number of marriages": "marriage", "number of children": "other", "number of living children": "other",
+    "immigration year": "immigration", "year of immigration": "immigration", "citizenship": "naturalization",
+    "citizenship status": "naturalization", "nationality": "other", "ethnicity": "other", "religion": "religion",
+    "military service": "military", "veteran": "military", "war": "military", "military rank": "military",
+    "rank": "military", "regiment": "military", "cause of death": "health", "height": "appearance",
+    "weight": "appearance", "complexion": "appearance", "hair color": "appearance", "eye color": "appearance",
+    "residence 5 years ago": "other", "same house": "other", "legitimacy": "other", "social security number": "other"}
+# And these something of the record, or of the house and its household.
+IGNORED = {"event place", "affiliate name", "affiliate publication title", "affiliate publication number",
+           "sheet number", "sheet letter", "page number", "page", "household id", "household identifier",
+           "familysearch household identifier number", "familysearch household identifier", "family number",
+           "dwelling number", "house number", "apartment number", "street", "street address", "ward", "district",
+           "farm", "home ownership", "owned or rented", "home value", "digital folder number", "image number",
+           "film number", "gs film number", "microfilm number", "reference id", "indexing batch", "certificate number",
+           "registration district", "enumeration district", "volume", "entry number", "cemetery"}
+KNOWN = {*FIELDS, *PERSONAL, *IGNORED}
+# Labels of something that happened, with its date and its place one after the other as the value.
+EVENTS = {"census": "census", "birth": "birth", "death": "death", "marriage": "marriage", "burial": "burial",
+          "christening": "baptism", "baptism": "baptism", "residence": "residence", "divorce": "divorce",
+          "immigration": "immigration", "naturalization": "naturalization"}
+DATE = re.compile(r"(?:(?:abt|about|before|after|bef|aft|from)\.? )?(?:\d{1,2} )?(?:[a-z]{3,9}\.? )?(?:\d{1,2},? )?"
+                  r"\d{4}(?: ?[-–] ?\d{4})?", re.I)
+AGE = re.compile(r"\d{1,3}(?: (?:years?|months?|weeks?|days?)(?: old)?)?", re.I)
 OWNERS = "father|mother|spouse|husband|wife|bride|groom|child"
 OWNED = re.compile(rf"({OWNERS})s? (.+)")
 COLUMNS = {"household": "name", "name": "name", "full name": "name", "role": "role", "relationship": "role",
@@ -49,6 +77,9 @@ COLUMNS = {"household": "name", "name": "name", "full name": "name", "role": "ro
            "race": "race", "marital status": "marital status", "occupation": "occupation"}
 SECTIONS = {"household", "household members", "parents and siblings", "spouse and children", "spouses and children",
             "family members", "other people on this record", "others on this record", "people on this record"}
+# Lists where everyone is named by what they are to the person of the record, not to the head of the household.
+KIN = {"parents and siblings", "spouse and children", "spouses and children"}
+CITE = {"cite this record", "citing this record"}
 STOP = {"similar records", "similar historical records", "more records like this"}
 
 # What someone listed with a role is to the head of the household, or to the person the record is about.
@@ -84,6 +115,7 @@ KINDS = [("obituar", "obituary"), ("census", "census"), ("burial", "burial"), ("
          ("newspaper", "newspaper")]
 
 ARK = re.compile(r"https?://(?:www\.)?familysearch\.org/(?:[a-z]{2}/)?ark:/\d+/[\w:-]+", re.I)
+HEADING = re.compile(r"([A-Z][A-Za-z ]{2,40}) • (.{3,150})")  # the kind of record and its collection
 CITED = re.compile(r"[\"“]([^\"“”\n]{4,150}?),?[\"”],?\s*(?:,|database|index|•|FamilySearch)", re.I)
 
 
@@ -96,7 +128,9 @@ class Someone:
     values: dict[str, str] = field(default_factory=dict)
     role: str = ""
     lines: list[str] = field(default_factory=list)
-    more: list[tuple[str, str, str]] = field(default_factory=list)  # label, value and the line it was on
+    more: list[ReadDetail] = field(default_factory=list)
+    plain: list[ReadDetail] = field(default_factory=list)  # what the values were made from, for one never named
+    kin: str = ""  # what they are to the person of the record, where role says what they are to the head
 
     @property
     def name(self) -> str:
@@ -112,28 +146,45 @@ class Draft:
     details: int  # how many labelled details or listed people it was made from
 
 
-def _label(text: str) -> tuple[tuple[str, ...], str, bool] | None:
-    """Whose detail a label names, which detail, and whether it is the wording of the original."""
+def _add(into: list[ReadDetail], *details: ReadDetail) -> None:
+    """Add details, but nothing that was said before."""
+    for d in details:
+        if not any((fold(x.label), x.value, x.date, x.place) == (fold(d.label), d.value, d.date, d.place)
+                   for x in into):
+            into.append(d)
+
+
+def _label(text: str) -> tuple[tuple[str, ...], str, bool, str] | None:
+    """Whose detail a label names, which field it fills, whether it is the wording of the original, and its words."""
     words = fold(text)
     original = words.endswith(" original")
     words = words.removesuffix(" original")
     owners: list[str] = []
-    while words not in FIELDS and words not in IGNORED:
+    while words not in KNOWN:
         found = OWNED.fullmatch(words)
         if not found or len(owners) == 2:
             return None
         owners.append(found[1])
         words = found[2]
-    return tuple(owners), FIELDS.get(words, ""), original
+    return tuple(owners), FIELDS.get(words, ""), original, words
 
 
 def starts_label(text: str) -> bool:
     """Whether some words are a label, or the start of one that goes on below."""
     words = fold(text)
-    return bool(words) and (_label(text) is not None or any(x.startswith(words + " ") for x in {*FIELDS, *IGNORED}))
+    return bool(words) and (_label(text) is not None or any(x.startswith(words + " ") for x in KNOWN))
 
 
-def _role(text: str) -> str:
+def is_section(text: str) -> str:
+    """The heading of a list of people, without the name in front as in "Ann Pell's Parents and Siblings"."""
+    words = fold(text)
+    if words in SECTIONS:
+        return words
+    owned = re.search(r"['’]s? ", text) and len(text) < 150
+    return next((x for x in sorted(SECTIONS) if owned and words.endswith(" " + x)), "")
+
+
+def is_role(text: str) -> str:
     words = fold(text)
     return words if words in ROLES or words in HEADS or words in OTHERS else ""
 
@@ -153,18 +204,40 @@ class _Page:
     def __init__(self, text: str) -> None:
         self.rows = _rows(text)
         self.found: dict[tuple[str, ...], Someone] = {}
+        self.into = self.found  # whom the details being read are about: the main person, or one described below them
+        self.described: list[dict[tuple[str, ...], Someone]] = []
         self.originals: list[tuple[Someone, str, str]] = []
         self.listed: list[Someone] = []
-        self.kept: list[str] = []
-        self.extra: list[str] = []  # lines that say something, but by themselves do not make a record
-        self.more: list[tuple[str, str, str]] = []  # what they say of the record itself
-        self.section = False
+        self.lines: list[str] = []  # everything that was taken down, in the order of the page
+        self.details = 0  # how many of the lines make this a record
+        self.more: list[ReadDetail] = []  # what is said of the record itself
+        self.heading = ("", "")
+        self.section = ""  # the list of people being read
+        self.family = ""  # the last such list, which goes on after a description of someone in it
+        self.running = False  # whether the row before was a label with its value
         at = 0
         while at < len(self.rows):
-            if len(self.rows[at]) == 1 and fold(self.rows[at][0]) in STOP:
-                break
-            at = (self._table(at) or self._stacked_table(at) or self._side_by_side(at) or self._detail(at)
-                  or self._listed(at) or at + 1)
+            text = self._single(at)
+            if len(self.rows[at]) == 1 and fold(text) in STOP:
+                at += 1
+                while at < len(self.rows) and is_section(self._single(at)) not in KIN:  # the family may come after them
+                    at += 1
+                continue
+            if (named := HEADING.fullmatch(text)) and not self.heading[0]:
+                self.heading = (named[1], named[2])
+            if fold(text) in CITE and (cited := self._single(at + 1)) and not self._known(at + 1):
+                _add(self.more, ReadDetail(type="reference", label="Citation", value=cited, quote=cited))
+                self.lines.append(cited)
+                at += 2
+                continue
+            after = (self._table(at) or self._stacked_table(at) or self._side_by_side(at) or self._event(at)
+                     or self._detail(at))
+            if not after:
+                after = self._listed(at) or self._unknown(at)
+                self.running = self.running and bool(after)
+            else:
+                self.running = True
+            at = after or at + 1
         for who, key, value in self.originals:
             who.values.setdefault(key, value)
 
@@ -175,9 +248,17 @@ class _Page:
 
     def _known(self, at: int) -> bool:
         text = self._single(at)
-        return fold(text) in SECTIONS or fold(text) in STOP or _label(text.split(":", 1)[0]) is not None
+        return bool(is_section(text)) or fold(text) in STOP | CITE or _label(text.split(":", 1)[0]) is not None
 
-    def _list(self, columns: list[str], cells: list[str]) -> None:
+    def _starts(self, at: int) -> bool:
+        """Whether something new starts at a row: a label, an event, a heading or the end of the page."""
+        if at >= len(self.rows) or self._known(at):
+            return True
+        first = self.rows[at][0]
+        return _label(first) is not None or fold(first) in EVENTS and (
+            len(self.rows[at]) > 1 or bool(DATE.fullmatch(self._single(at + 1))))
+
+    def _list(self, columns: list[str], cells: list[str], section: str = "") -> None:
         values: dict[str, str] = {}
         for column, cell in zip(columns, cells, strict=False):
             if column and cell:
@@ -185,9 +266,12 @@ class _Page:
         role = fold(values.pop("role", ""))
         if values.get("name"):
             line = " | ".join(c for c in cells if c)
-            more = [(label, values.pop(key), line) for key, label in PERSONAL.items() if key in values]
-            self.listed.append(Someone(values, role, [line], more))
-            self.kept.append(line)
+            more = [ReadDetail(type=kind, label=key.capitalize(), value=values.pop(key), quote=line)
+                    for key, kind in PERSONAL.items() if key in values]
+            kin = role if section in KIN else ""
+            self.listed.append(Someone(values, "" if kin else role, [line], more, kin=kin))
+            self.lines.append(line)
+            self.details += 1
 
     def _table(self, at: int) -> int:
         """People in a table with a row of headings."""
@@ -221,7 +305,7 @@ class _Page:
         while end + len(columns) <= len(self.rows):
             cells = [self._single(end + n) for n in range(len(columns))]
             row = dict(zip(columns, cells, strict=True))
-            if "sex" in row and fold(row["sex"]) not in SEXES or "role" in row and not _role(row["role"]):
+            if "sex" in row and fold(row["sex"]) not in SEXES or "role" in row and not is_role(row["role"]):
                 break
             self._list(columns, cells)
             end += len(columns)
@@ -237,26 +321,117 @@ class _Page:
                 self._keep(name, value)
         return at + 2
 
+    def _whose(self, owners: tuple[str, ...] = ()) -> Someone:
+        return self.into.setdefault(owners, Someone())
+
+    def _describe(self, name: str) -> bool:
+        """Turn to someone of the list whose own details follow, as on a page with every relative opened."""
+        main = self.found.get((), Someone())
+        if not self.family or not main.name:
+            return False
+        done = [x[()] for x in self.described]
+        who = next((x for x in reversed(self.listed) if fold(x.name) == fold(name)
+                    and not any(x is y for y in done)), None)
+        if who is None and fold(name) == fold(main.name):
+            self.into = self.found
+            return True
+        if who is None:
+            who = Someone({"name": name})
+            self.listed.append(who)
+        self.into = {(): who}
+        self.described.append(self.into)
+        return True
+
     def _keep(self, name: str, value: str) -> None:
         label = _label(name)
         if not label:
             return
-        owners, key, original = label
+        owners, key, original, words = label
+        name = name.rstrip(":")
+        line = f"{name}: {value}"
+        self.lines.append(line)
         if not key:
-            line = f"{name.rstrip(':')}: {value}"
-            self.extra.append(line)
-            words = fold(name).removesuffix(" original")
-            what = next((said for word, said in PERSONAL.items() if words.endswith(word)), "")
-            into = self.found.setdefault(owners, Someone()).more if what else self.more
-            into.append((what or name.rstrip(":"), value, line))
+            personal = words in PERSONAL
+            shown = words.capitalize() if personal else name
+            into = self._whose(owners).more if personal else self.more
+            _add(into, ReadDetail(type=PERSONAL.get(words, "reference"), label=shown, value=value, quote=line))
             return
-        self.kept.append(f"{name.rstrip(':')}: {value}")
-        who = self.found.setdefault(owners, Someone())
-        who.lines.append(self.kept[-1])
+        self.details += 1
+        if key == "name" and not owners and not original and self._describe(value):
+            return
+        who = self._whose(owners)
+        who.lines.append(line)
+        who.plain.append(ReadDetail(label=name, value=value, quote=line))
         if original:
             self.originals.append((who, key, value))
         else:
             who.values.setdefault(key, value)
+
+    def _event(self, at: int) -> int:
+        """Something that happened, with its date and place below each other beside or under one label."""
+        cells = self.rows[at]
+        name = cells[0].rstrip(":")
+        kind = EVENTS.get(fold(name), "")
+        if not kind:
+            return 0
+        parts, after = [c for c in cells[1:] if c], at + 1
+        if not parts and (dated := re.fullmatch(r"(.+) (Estimated)", self._single(after))):
+            parts, after = [dated[1], dated[2]], after + 1
+        if any(_label(c) or fold(c) in EVENTS for c in parts):
+            return 0
+        if not parts and DATE.fullmatch(self._single(after)):
+            parts, after = [self._single(after)], after + 1
+        if parts and all(DATE.fullmatch(c) or fold(c) == "estimated" for c in parts):
+            if fold(self._single(after)) == "estimated":
+                parts.append("Estimated")
+                after += 1
+            place = self._single(after)
+            if place and not self._starts(after) and not re.search(r"\d", place) and ("," in place
+                                                                                    or self._starts(after + 1)):
+                parts.append(place)
+                after += 1
+        date = next((c for c in parts if DATE.fullmatch(c)), "")
+        guessed = any(fold(c) == "estimated" for c in parts)
+        place = ", ".join(c for c in parts if c != date and fold(c) != "estimated")
+        if not date and (not place or kind == "residence" or kind != "birth" and "," not in place):
+            return 0
+        self.section = ""
+        line = f"{name}: {', '.join(dict.fromkeys(parts))}"
+        self.lines.append(line)
+        self.details += 1
+        who = self._whose()
+        if guessed and not date.lower().startswith("abt"):
+            date = f"abt {date}"
+        elif kind == "birth" and re.fullmatch(r"\d{4}", date):
+            date = f"abt {date}"
+        said = ReadDetail(type=kind if kind in DETAILS and (place or kind != "residence") else "other", label=name,
+                          date=date, place=place, quote=line)
+        if kind == "residence":  # where they lived at another time than that of the record
+            _add(who.more, said)
+            return after
+        same = True
+        for key, value in ((f"{kind}_date", date), (f"{kind}_place", place)):
+            if value:
+                same = who.values.setdefault(key, value) == value and same
+        if not same:
+            _add(who.more, said)
+        who.values.setdefault("event", kind)
+        return after
+
+    def _unknown(self, at: int) -> int:
+        """A label nobody told this program about, going by the labels it stands among."""
+        cells, after = self.rows[at], at + 1
+        if self.running and len(cells) == 2 and not cells[1] and self._single(after) and not self._starts(after):
+            cells, after = [cells[0], self._single(after)], after + 1  # a cell that began with an empty line
+        if len(cells) != 2 or not all(cells) or not re.fullmatch(r"[A-Z][\w'’ ()/&.-]{1,59}:?", cells[0]):
+            return 0
+        if not self.running and (at + 1 >= len(self.rows) or _label(self.rows[at + 1][0]) is None):
+            return 0
+        name = cells[0].rstrip(":")
+        line = f"{name}: {cells[1]}"
+        self.lines.append(line)
+        _add(self._whose().more, ReadDetail(label=name, value=cells[1], quote=line))
+        return after
 
     def _detail(self, at: int) -> int:
         """One label with its value."""
@@ -268,7 +443,7 @@ class _Page:
             return 0
         if value and _label(value):
             return after  # two labels side by side, with no telling which value is whose
-        self.section = False
+        self.section = ""
         if not value:
             value = self._single(at + 1)
             if not value or self._known(at + 1):
@@ -278,23 +453,42 @@ class _Page:
         return after
 
     def _listed(self, at: int) -> int:
-        """Someone listed under a heading such as "Household": a name, their role, then perhaps sex and age."""
+        """Someone listed under a heading such as "Household": a name, their role, then perhaps sex, age and birthplace,
+        in one row or each on a line of its own."""
         text = self._single(at)
-        if fold(text) in SECTIONS:
-            self.section = True
+        if section := is_section(text):
+            self.section = self.family = section
             return at + 1
-        if not self.section or not text or _role(text):
+        if not self.family or self._known(at):
             return 0
-        role = self._single(at + 1)
-        if not _role(role):
-            return 0
-        cells, columns, end = [text, role], ["name", "role"], at + 2
-        for column, fits in (("sex", lambda t: fold(t) in SEXES), ("age", lambda t: re.fullmatch(r"\d{1,3}", t))):
-            if fits(self._single(end)):
-                cells.append(self._single(end))
-                columns.append(column)
+        filled = [c for c in self.rows[at] if c]
+        if len(filled) > 1:
+            if not is_role(filled[1]) or _label(filled[0]) or not self.section and len(filled) < 3:
+                return 0
+            told, end = filled, at + 1
+        else:
+            if not text or is_role(text) or not is_role(self._single(at + 1)):
+                return 0
+            told, end = [text, self._single(at + 1)], at + 2
+            if fold(self._single(end)) in SEXES:
+                told.append(self._single(end))
                 end += 1
-        self._list(columns, cells)
+            elif not self.section and not AGE.fullmatch(self._single(end)):
+                return 0
+            if AGE.fullmatch(self._single(end)):
+                told.append(self._single(end))
+                end += 1
+                place = self._single(end)
+                if (place and not re.search(r"\d", place) and not self._starts(end) and not is_role(place)
+                        and not is_role(self._single(end + 1))):
+                    told.append(place)
+                    end += 1
+        columns = ["name", "role"]
+        for cell in told[2:]:
+            column = ("sex" if fold(cell) in SEXES else "birth_year" if re.fullmatch(r"\d{4}", cell)
+                      else "age" if AGE.fullmatch(cell) else "birth_place")
+            columns.append(column if column not in columns else "")
+        self._list(columns, told, self.section or self.family)
         return end
 
 
@@ -340,7 +534,8 @@ def _owned(found: dict[tuple[str, ...], Someone]) -> dict[tuple[str, ...], Someo
         for key, value in who.values.items():
             into.values.setdefault(key, value)
         into.lines += who.lines
-        into.more += who.more
+        into.plain += who.plain
+        _add(into.more, *who.more)
         if owners[-1] in ("bride", "wife"):
             into.values.setdefault("sex", "F")
         if owners[-1] in ("groom", "husband"):
@@ -351,8 +546,16 @@ def _owned(found: dict[tuple[str, ...], Someone]) -> dict[tuple[str, ...], Someo
 
 def _agrees(a: Someone, b: Someone) -> bool:
     """Whether a listed person can be the one already described: the same name, and no different age or sex."""
-    ages = [x.values.get("age", "") for x in (a, b)]
+    ages = [fold(x.values.get("age", "")).removesuffix(" years") for x in (a, b)]
     return fold(a.name) == fold(b.name) and (not all(ages) or ages[0] == ages[1])
+
+
+def _nameless(people: dict[tuple[str, ...], Someone]) -> None:
+    """Keep what is said of a relative without a name, such as a father's birthplace, with whom they belong to."""
+    for path, who in people.items():
+        if path and not who.name:
+            _add(people[()].more, *who.plain,
+                 *(d.model_copy(update={"label": d.quote.split(":")[0]}) for d in who.more))
 
 
 def read_page(text: str, url: str = "", page_title: str = "", source: str = "") -> Draft:
@@ -391,20 +594,25 @@ def read_page(text: str, url: str = "", page_title: str = "", source: str = "") 
             if parent and parent.name:
                 relate(who, ROLES[path[-1]][0], parent)
 
+    for who in page.listed:
+        if who.values.get("role"):  # said in their own details
+            who.role = fold(who.values["role"])
+
     # Named in a table. The one described above is usually in it too.
     said = fold(main.values.get("role", ""))
     free = [x for x in order if x.name]
     members: list[Someone] = []
     for row in page.listed:
-        known = next((x for x in free if _agrees(x, row) and (x is not main or not said or not row.role
-                                                              or said == row.role)), None)
+        known = next((x for x in free if _agrees(x, row) and (x is not main or not row.kin and (
+            not said or not row.role or said == row.role))), None)
         if known:
             free = [x for x in free if x is not known]
             for key, value in row.values.items():
                 known.values.setdefault(key, value)
             known.lines += row.lines
-            known.more += [x for x in row.more if x[:2] not in {y[:2] for y in known.more}]
+            _add(known.more, *row.more)
             known.role = row.role or known.role
+            known.kin = row.kin or known.kin
         members.append(known or row)
     if not main.role and said:
         main.role = said
@@ -414,37 +622,70 @@ def read_page(text: str, url: str = "", page_title: str = "", source: str = "") 
     if head and main not in members and main is not head:
         members.append(main)
     for who in members:
+        if who.kin in ROLES:
+            relate(who, ROLES[who.kin][0], main)
+    for who in members:
         if subject and who is not subject and who.role in ROLES:
             relate(who, ROLES[who.role][0], subject)
         else:
             number(who)
     # The spouse of the head is probably the other parent of the children, but the record does not say so.
     if subject:
-        partners = [x for x in members if x.role in ("wife", "husband", "spouse") and x is not subject]
-        for child in members:
-            if len(partners) == 1 and ROLES.get(child.role, ("",))[0] == "child_of" and child is not subject:
+        roles = [(x, x.role or (x.kin if subject is main else "")) for x in members if x is not subject]
+        partners = [x for x, role in roles if role in ("wife", "husband", "spouse")]
+        for child, role in roles:
+            if len(partners) == 1 and ROLES.get(role, ("",))[0] == "child_of":
                 relate(partners[0], "parent_of", child, stated=False)
+    # Whom the details of someone else on the page name, such as their father.
+    for described in page.described:
+        whose = _owned(described)
+        whose[()] = next((x for x in order if x is described[()]), None) or next(
+            (x for x in order if _agrees(x, described[()])), described[()])
+        for path, who in sorted(whose.items(), key=lambda x: len(x[0])):
+            if path and who.name and path[:-1] in whose and whose[path[:-1]].name:
+                parent = whose[path[:-1]]
+                others = [x for x in order if x is not parent and x is not whose[()]]
+                whose[path] = next((x for x in others if _agrees(x, who)), who)
+                relate(whose[path], ROLES[path[-1]][0], parent)
+        _nameless(whose)
+    _nameless(people)
 
     v = main.values
     everything = f"{text[:MAX_PASTE]}\n{page_title}"
     cited = CITED.search(everything)
-    collection = v.get("collection") or (cited[1].strip() if cited else "")
-    kind = _kind(v.get("event_type", ""), collection)
+    named = re.fullmatch(r"[^\"“]+, [\"“]([^\"“”]{4,150})[\"”]", page_title.strip())
+    collection = v.get("collection") or (cited[1].strip() if cited else "") or page.heading[1] or (
+        named[1] if named else "")
+    kind = _kind(v.get("event_type", ""), page.heading[0], collection, v.get("event", ""))
     if _kind(collection) in ("obituary", "census"):
         kind = _kind(collection)
     elif kind == "other" and len(page.listed) > 1 and household:
         kind = "census"
-    day, place = v.get("event_date", ""), v.get("event_place", "")
-    if kind in ("burial", "baptism"):
-        day, place = day or v.get(f"{kind}_date", ""), place or v.get(f"{kind}_place", "")
+    day = v.get("event_date", "") or v.get(f"{kind}_date", "")
+    place = v.get("event_place", "") or v.get(f"{kind}_place", "")
     if kind in ("birth", "death"):
         if day:
             v.setdefault(f"{kind}_date", day)
         if place:
             v.setdefault(f"{kind}_place", place)
-        day, place = day or v.get(f"{kind}_date", ""), place or v.get(f"{kind}_place", "")
     if kind == "census" and place:
         v.setdefault("residence", place)
+    for who in order:
+        w = who.values
+        if w.get("census_place"):
+            w.setdefault("residence", w["census_place"])
+        # What is not a field of a person is a detail of theirs, unless it is the date and place of the record itself.
+        for what in ("census", "marriage", "burial", "baptism", "divorce", "immigration", "naturalization"):
+            when, where = w.get(f"{what}_date", ""), w.get(f"{what}_place", "")
+            if (when or where) and (when, where) != (day, place):
+                quote = next((x for x in page.lines if (when or where).removeprefix("abt ") in x
+                              and fold(x).startswith(("christening", what))), "")
+                _add(who.more, ReadDetail(type=what if what in DETAILS else "residence", label=what.capitalize(),
+                                          date=when, place=where, quote=quote))
+        role = w.get("role", "")
+        if role and fold(role) not in ROLES and fold(role) not in HEADS:
+            _add(who.more, ReadDetail(label="Relationship to head", value=role,
+                                      quote=next((x for x in page.lines if x.endswith(f": {role}")), "")))
 
     arks = [m[0].rstrip(":-") for m in ARK.finditer(f"{url}\n{everything}")]
     address = next((a for a in arks if "/1:1:" in a), "") or url.strip() or (arks[0] if arks else "")
@@ -454,16 +695,15 @@ def read_page(text: str, url: str = "", page_title: str = "", source: str = "") 
     source = source or host
 
     reading = Reading(
-        transcription="\n".join([*([f"Collection: {collection}"] if collection else []), *page.kept, *page.extra]),
+        transcription="\n".join([*([f"Collection: {collection}"] if collection else []), *page.lines]),
         record_type=kind, record_date=day, record_place=place,
         people=[_person(who, f"p{n + 1}") for n, who in enumerate(order) if who.name][:400],
         relations=[ReadRelation.model_validate({"a": f"p{a + 1}", "type": t, "b": f"p{b + 1}", "stated": stated,
                                                 "quote": quote}) for a, t, b, stated, quote in relations][:1000],
-        details=[ReadDetail(about=about, type="reference" if not about else "other", label=label[:300], value=value,
-                            quote=line)
+        details=[d.model_copy(update={"about": about, "label": d.label[:300]})
                  for about, found in [*((f"p{n + 1}", who.more) for n, who in enumerate(order) if who.name),
-                                      ("", page.more)] for label, value, line in found])
+                                      ("", page.more)] for d in found])
     name = full(*split_full(main.name))
     what = f"{kind[0].upper()}{kind[1:]} record" if kind != "other" else "Record"
     title = f"{what} of {name}" + (f", {collection}" if collection else "")
-    return Draft(title[:200], source[:200], address[:1000], reading, len(page.kept))
+    return Draft(title[:200], source[:200], address[:1000], reading, page.details)
