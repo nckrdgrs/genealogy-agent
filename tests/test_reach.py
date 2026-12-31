@@ -396,7 +396,7 @@ def test_allowing_one_person_allows_no_one_else(world: World) -> None:
 
 
 def test_the_switch_and_the_override_in_the_app(tmp_path: Path) -> None:
-    from fastapi.testclient import TestClient
+    from numbers_client import TestClient
 
     from genealogy_agent.app import create_app
 

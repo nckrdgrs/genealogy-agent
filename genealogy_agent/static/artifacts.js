@@ -23,9 +23,9 @@ export async function artifacts(view = "all", id, which) {
     show === "all" && again(older),
     docs.length ? h("ul", { class: "list boxed" }, docs.map((d) => {
       const [text, tone] = DOC[d.status];
-      const item = line(`#/artifacts/item/${d.id}`, d.title, meta([d.source, plural(d.people, "person", "people") + " named", `Linked to ${d.linked}`, when(d.created_at)]),
+      const item = line(`#/artifacts/item/${d.assetId}`, d.title, meta([d.source, plural(d.people, "person", "people") + " named", `Linked to ${d.linked}`, when(d.created_at)]),
         d.kind === "clue" && h("span", { class: "tag warn" }, "Secondhand"), h("span", { class: `tag ${tone}` }, text), d.unchecked && d.kind === "record" ? h("span", { class: "tag" }, "Not checked") : null);
-      item.prepend(d.mime === "text/plain" ? h("span", { class: "mini thumb-text" }, "Text") : h("img", { class: "mini", src: `/api/artifact/${d.id}/thumbnail`, alt: "", loading: "lazy" }));
+      item.prepend(d.mime === "text/plain" ? h("span", { class: "mini thumb-text" }, "Text") : h("img", { class: "mini", src: `/api/artifact/${d.assetId}/thumbnail`, alt: "", loading: "lazy" }));
       return item;
     })) : h("p", { class: "soft" }, show === "all" ? "No records yet. Certificates, Bible pages, letters and census pages are the best place to start." : "None.")];
 }
@@ -47,7 +47,7 @@ function inbox(files) {
   return h("section", { class: "block" }, h("h2", {}, "Still in the inbox folder"),
     waiting ? h("p", { class: "soft" }, `${plural(waiting, "file")} arriving.`) : null,
     left.length ? h("ul", { class: "list" }, left.map((f) => h("li", {}, h("span", { class: `tag ${LEFT[f.state][1]}` }, LEFT[f.state][0]), " ",
-      f.state === "stuck" ? h("a", { href: `#/artifacts/item/${f.artifact_id}` }, f.name) : f.name, h("div", { class: "soft small" }, f.problem)))) : null);
+      f.state === "stuck" ? h("a", { href: `#/artifacts/item/${f.assetId}` }, f.name) : f.name, h("div", { class: "soft small" }, f.problem)))) : null);
 }
 
 async function artifact(id) {
@@ -92,7 +92,7 @@ async function artifact(id) {
         h("ul", { class: "gap" }, r.compared.map((c) => h("li", {}, `${c.name}: `, c.outcome === "match" ? "a match" : c.detail)))) : null)),
     d.status === "new" ? h("p", { class: "gap soft" }, "Waiting to be read.") : null,
     d.status === "new" && !d.readings.length ? (scan(d) || highlighted(d.text, [])) : null,
-    d.readings.some((r) => r.people.length) ? namedPeople(d.id, true) : null,
+    d.readings.some((r) => r.people.length) ? namedPeople(id, true) : null,
     people(d),
     h("p", { class: "soft small" }, meta([h("span", {}, "Record ID ", h("code", {}, d.assetId)), d.original_name !== d.title && d.original_name]))];
 }
@@ -103,13 +103,13 @@ function people(d) {
   const search = async (q) => {
     const list = q.trim() ? (await api("people?limit=8&q=" + encodeURIComponent(q))).people : [];
     found.replaceChildren(...list.map((p) => h("li", { class: "row between" }, h("span", {}, p.name, " ", h("span", { class: "soft" }, p.life)), act("Link", async () => {
-      await api(`artifact/${d.id}/person`, { method: "POST", json: { person_id: p.id } });
+      await api(`artifact/${d.assetId}/person`, { method: "POST", json: { person_id: p.id } });
       redraw();
     }))));
   };
   return h("section", { class: "block" }, h("h2", {}, "Linked to"), d.people.length ? h("ul", { class: "list" }, d.people.map((p) => h("li", { class: "row between" },
     h("a", { href: `#/person/${p.personId}` }, p.name), p.roles.includes("linked") ? act("Unlink", async () => {
-      await api(`artifact/${d.id}/person/${p.id}`, { method: "DELETE" });
+      await api(`artifact/${d.assetId}/person/${p.personId}`, { method: "DELETE" });
       redraw();
     }, { class: "link" }) : h("span", { class: "soft small" }, "Linked by what it says")))) : h("p", { class: "soft" }, "Not linked to anyone yet."),
   h("details", { class: "gap" }, h("summary", {}, "Link to someone"), field("Search by name", "q", { type: "search", oninput: (e) => search(e.target.value).catch((x) => toast(x.message)) }), found));

@@ -53,6 +53,17 @@ from . import (
     tree,
 )
 from .actions import ActionLog
+from .addresses import (
+    ArtifactPath,
+    ArtifactQuery,
+    PersonPath,
+    PersonQuery,
+    RequestPath,
+    RequestQuery,
+    TreePath,
+    TreeQuery,
+    answers,
+)
 from .agent import Agent
 from .artifacts import CHOSEN_PAGE, MAX_BYTES, ArtifactError, Library, passages
 from .backup import Backups
@@ -436,7 +447,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         s.close()
 
     app = FastAPI(title="Genealogy agent", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None,
-                  openapi_url=None)
+                  openapi_url=None, default_response_class=answers(db))
     app.state.services = s
     allowed = hosts or [h.strip() for h in os.environ.get("GENEALOGY_HOSTS", "").split(",") if h.strip()]
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "[::1]", *allowed])
@@ -504,6 +515,19 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     def public_id(person_id: int | None) -> str:
         return db.value("SELECT uid FROM person WHERE id = ?", person_id) or "" if person_id else ""
 
+    def tree_uid(tree_id: int) -> str:
+        return str(db.value("SELECT uid FROM tree WHERE id = ?", tree_id))
+
+    def asset_id(artifact_id: int) -> str:
+        return str(db.value("SELECT asset_id FROM artifact WHERE id = ?", artifact_id))
+
+    def shown_tree(t: Any) -> dict[str, Any] | None:
+        return {**dict(t), "treeId": t["uid"]} if t else None
+
+    def stored(artifact_id: int) -> dict[str, Any]:
+        """The answer once a record is saved, which leads to its page."""
+        return {"id": artifact_id, "assetId": asset_id(artifact_id)}
+
     review = s.agent.review
 
     # Start-up and login -----------------------------------------------------------------
@@ -519,7 +543,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         result: dict[str, Any] = {"version": __version__, "has_login": bool(db.get("password")), "signed_in": inside}
         if inside:
             current = tree.active(db)
-            result |= {"has_root": tree.root_id(db) is not None, "tree": dict(current) if current else None,
+            result |= {"has_root": tree.root_id(db) is not None, "tree": shown_tree(current),
                        "people": db.value("SELECT count(*) FROM person"),
                        "has_model": bool(s.settings.get().reading_endpoint)}
         return result
@@ -592,7 +616,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         if not config.reading_endpoint:
             warnings.append("No model is set to read records, so new ones wait. Choose one in Settings.")
         return {
-            "tree": dict(current) if (current := tree.active(db)) else None,
+            "tree": shown_tree(tree.active(db)),
             "activity": {**s.agent.activity, "person": person_name(s.agent.activity["person_id"])},
             "paused": db.get("paused", False), "blockers": list(s.agent.blockers.values()), "warnings": warnings,
             "alarms": s.agent.alarms(), "digest": next(iter(digest.recent(db, 1)), None),
@@ -638,10 +662,10 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return {"ok": True}
 
     @app.get("/api/actions", dependencies=private)
-    def actions(status: Literal["", "running", "failed", "success"] = "", phase: str = "", person_id: int = 0,
-                q: str = Query("", max_length=200), before: int = 0,
+    def actions(status: Literal["", "running", "failed", "success"] = "", phase: str = "",
+                person_id: PersonQuery = None, q: str = Query("", max_length=200), before: int = 0,
                 limit: int = Query(60, ge=1, le=200)) -> dict[str, Any]:
-        page = s.actions.page(status=status, phase=phase, person_id=person_id, text=q, before=before, limit=limit)
+        page = s.actions.page(status=status, phase=phase, person_id=person_id or 0, text=q, before=before, limit=limit)
         return {**page, "activity": s.agent.activity["text"], "paused": db.get("paused", False),
                 "blockers": list(s.agent.blockers.values())}
 
@@ -658,7 +682,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return found
 
     @app.get("/api/queue", dependencies=private)
-    def queue(person_id: int = 0, q: str = Query("", max_length=200),
+    def queue(person_id: PersonQuery = None, q: str = Query("", max_length=200),
               limit: int = Query(5, ge=1, le=1000)) -> dict[str, Any]:
         """The searches and leads the agent has yet to run, soonest first."""
         words = q.strip().casefold()
@@ -702,12 +726,13 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         for t in db.all("SELECT * FROM tree ORDER BY active DESC, name"):
             config = s.settings.get()
             found = tree.slots(db, config.generations, t["root_id"], config.check_known)[1:] if t["root_id"] else []
-            result.append({**dict(t), "root": person_name(t["root_id"]), "people": len(tree.members(db, t["root_id"])),
+            result.append({**dict(t), "treeId": t["uid"], "root": person_name(t["root_id"]),
+                           "people": len(tree.members(db, t["root_id"])),
                            "slots": {k: sum(x.state == k for x in found) for k in ("settled", "open", "missing")}})
         return result
 
     @app.post("/api/trees", dependencies=private)
-    def new_tree(body: TreeIn) -> dict[str, int]:
+    def new_tree(body: TreeIn) -> dict[str, Any]:
         """Start a tree with someone new, or with someone already in the registry."""
         if (body.person_id is None) == (body.person is None):
             raise HTTPException(422, "Choose one starting person.")
@@ -720,12 +745,13 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             c.conn.execute("UPDATE event SET message = ?, person_id = ? WHERE id = ?",
                            (f"Started the tree “{name}” with {person_name(pid)}", pid, c.event_id))
         s.agent.wake()
-        return {"id": tid, "person_id": pid}
+        return {"id": tid, "treeId": tree_uid(tid), "person_id": pid}
 
     def load_file(content: bytes, label: str, name: str) -> dict[str, Any]:
         with db.change("you", "tree", f"Imported {label}") as c:
             result = gedcom.import_file(db, c, content)
             result["id"] = tree.create(c, name, None)
+            result["treeId"] = tree_uid(result["id"])
         ids = result.pop("ids")
         return result | {"first": [{"id": i, "name": person_name(i), "life": life(i)} for i in ids[:50]]}
 
@@ -738,17 +764,17 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return load_file(content, path.name, name or path.stem)
 
     @app.post("/api/trees/sample", dependencies=private)
-    def sample() -> dict[str, int]:
+    def sample() -> dict[str, Any]:
         data = (HERE / "samples" / "kennedy.ged").read_bytes()
         made = load_file(data, "the Kennedy sample family", "Kennedy sample")
         pid = next(p["id"] for p in made["first"] if p["name"] == "John Fitzgerald Kennedy")
         with db.tx() as conn:
             conn.execute("UPDATE tree SET root_id = ? WHERE id = ?", (pid, made["id"]))
         s.agent.wake()
-        return {"id": made["id"], "person_id": pid}
+        return {"id": made["id"], "treeId": made["treeId"], "person_id": pid}
 
     @app.patch("/api/tree/{tid}", dependencies=private)
-    def edit_tree(tid: int, body: TreeEdit) -> dict[str, bool]:
+    def edit_tree(tid: TreePath, body: TreeEdit) -> dict[str, bool]:
         t = row("SELECT * FROM tree WHERE id = ?", tid)
         name = (body.name or t["name"]).strip()
         if body.root_id is not None:
@@ -768,7 +794,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return {"ok": True}
 
     @app.delete("/api/tree/{tid}", dependencies=private)
-    def delete_tree(tid: int) -> dict[str, bool]:
+    def delete_tree(tid: TreePath) -> dict[str, bool]:
         """Remove a tree. Its people and artifacts stay in the registry for other trees to use."""
         t = row("SELECT * FROM tree WHERE id = ?", tid)
         with db.change("you", "tree", f"Deleted the tree “{t['name']}”. Its people and records were kept") as c:
@@ -790,7 +816,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return f"{born}–{died}" if born and died else f"b. {born}" if born else f"d. {died}" if died else ""
 
     @app.get("/api/tree/{tid}", dependencies=private)
-    def get_tree(tid: int, person_id: int = 0) -> dict[str, Any]:
+    def get_tree(tid: TreePath, person_id: PersonQuery = None) -> dict[str, Any]:
         """Everyone around a tree's starting person, or around anyone else the user is looking from: ancestors, the
         relatives beside and below them, and what ties them together. The screen decides how to draw them."""
         t = row("SELECT * FROM tree WHERE id = ?", tid)
@@ -821,7 +847,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                     "research": states.get(p["id"], ""),
                     "beyond": p["id"] in beyond}))  # has parents who are drawn only when looking from them
         root = {"id": t["root_id"], "name": person_name(t["root_id"])} if t["root_id"] else None
-        return {"tree": dict(t), "root": root,
+        return {"tree": shown_tree(t), "root": root,
                 "base": base, "generations": s.settings.get().generations,
                 "people": [x[2] for x in sorted(found, key=lambda x: x[:2])],  # eldest first
                 "links": ties(links), "couples": ties(db.all("SELECT a_id AS a, b_id AS b FROM couple ORDER BY id")),
@@ -907,12 +933,9 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                  "choices": [{"type": c.type, "label": c.label, "text": c.text, "effect": c.effect,
                               "against": against(c, t.id)} for c in t.choices]} for t in stated.TOPICS]
 
-    @app.get("/api/person/{key}", dependencies=private)
-    def person(key: str) -> dict[str, Any]:
-        """One person, by personId. Their number in this database works too, as in links from before version 3.3."""
-        p = row("SELECT * FROM person WHERE id = ?", int(key)) if key.isdecimal() and len(key) < 19 else \
-            row("SELECT * FROM person WHERE uid = ?", key)
-        pid = p["id"]
+    @app.get("/api/person/{pid}", dependencies=private)
+    def person(pid: PersonPath) -> dict[str, Any]:
+        p = row("SELECT * FROM person WHERE id = ?", pid)
         facts = [dict(f) for f in db.all(
             "SELECT f.*, r.artifact_id, rp.quote FROM fact f LEFT JOIN record_person rp ON rp.id = f.record_person_id "
             "LEFT JOIN reading r ON r.id = rp.reading_id WHERE f.person_id = ? ORDER BY f.id", pid)]
@@ -928,8 +951,8 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                     "SELECT a.id, a.asset_id, a.title, a.source, a.mime, a.kind, group_concat(x.role) AS roles "
                     "FROM artifact_person x JOIN artifact a ON a.id = x.artifact_id WHERE x.person_id = ? "
                     "GROUP BY a.id ORDER BY a.id", pid)],
-                "trees": [{"id": t["id"], "name": t["name"], "active": t["active"]} for t in db.all(
-                    "SELECT * FROM tree ORDER BY name") if pid in tree.members(db, t["root_id"])],
+                "trees": [{"id": t["id"], "treeId": t["uid"], "name": t["name"], "active": t["active"]}
+                          for t in db.all("SELECT * FROM tree ORDER BY name") if pid in tree.members(db, t["root_id"])],
                 "names": [dict(n) for n in db.all("SELECT * FROM person_name WHERE person_id = ?", pid)],
                 "parents": links, "is_root": db.one("SELECT 1 FROM tree WHERE root_id = ?", pid) is not None,
                 "maybe_living": tree.maybe_living(db, pid),
@@ -953,7 +976,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                 "claims": len(proposals.open_claims(db, pid, check))}
 
     @app.delete("/api/person/{pid}", dependencies=private)
-    def delete_person(pid: int) -> dict[str, bool]:
+    def delete_person(pid: PersonPath) -> dict[str, bool]:
         row("SELECT 1 FROM person WHERE id = ?", pid)
         if t := db.one("SELECT name FROM tree WHERE root_id = ?", pid):
             raise HTTPException(422, f"They are the starting person of “{t['name']}”. Change that first.")
@@ -965,7 +988,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return {"ok": True}
 
     @app.patch("/api/person/{pid}", dependencies=private)
-    def edit_person(pid: int, body: PersonEdit) -> dict[str, bool]:
+    def edit_person(pid: PersonPath, body: PersonEdit) -> dict[str, bool]:
         row("SELECT 1 FROM person WHERE id = ?", pid)
         changes = {k: v.strip() if isinstance(v, str) else int(v)
                    for k, v in body.model_dump(exclude_none=True, exclude={"stated"}).items()}
@@ -1037,7 +1060,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return old["id"]
 
     @app.post("/api/person/{pid}/facts", dependencies=private)
-    def add_fact(pid: int, body: FactIn) -> dict[str, int]:
+    def add_fact(pid: PersonPath, body: FactIn) -> dict[str, int]:
         row("SELECT 1 FROM person WHERE id = ?", pid)
         if body.type not in FACT_TYPES:
             raise HTTPException(422, "Choose a kind of fact from the list.")
@@ -1088,7 +1111,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return {"ok": True}
 
     @app.post("/api/person/{pid}/marriage", dependencies=private)
-    def add_marriage(pid: int, body: MarriageIn) -> dict[str, int]:
+    def add_marriage(pid: PersonPath, body: MarriageIn) -> dict[str, int]:
         """Record a marriage, to someone in the tree or someone new."""
         row("SELECT 1 FROM person WHERE id = ?", pid)
         if (body.person is None) == (body.person_id is None):
@@ -1135,7 +1158,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return {"ok": True}
 
     @app.post("/api/person/{pid}/names", dependencies=private)
-    def add_name(pid: int, body: NameIn) -> dict[str, int]:
+    def add_name(pid: PersonPath, body: NameIn) -> dict[str, int]:
         """Another name they went by. Searches and comparisons with records use it."""
         p = row("SELECT * FROM person WHERE id = ?", pid)
         given, surname = body.given.strip() or p["given"], body.surname.strip() or p["surname"]
@@ -1157,7 +1180,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return {"ok": True}
 
     @app.post("/api/person/{pid}/parent", dependencies=private)
-    def add_parent(pid: int, body: ParentIn) -> dict[str, int]:
+    def add_parent(pid: PersonPath, body: ParentIn) -> dict[str, int]:
         row("SELECT 1 FROM person WHERE id = ?", pid)
         if body.role in tree.parents(db, pid):
             raise HTTPException(409, f"There is already a {body.role} here. Remove that link first.")
@@ -1217,7 +1240,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return sorted(result, key=lambda c: (not c["doubted"], not c["pending"], c["decided"], -c["person_id"]))
 
     @app.get("/api/case/{pid}", dependencies=private)
-    def case(pid: int) -> dict[str, Any]:
+    def case(pid: PersonPath) -> dict[str, Any]:
         p = row("SELECT * FROM person WHERE id = ?", pid)
         research = db.one("SELECT * FROM research WHERE person_id = ?", pid)
 
@@ -1238,7 +1261,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             "requests": every("SELECT id, source, title, status FROM request WHERE person_id = ? ORDER BY id"),
             "review": strategy.details(db, pid), "circle": circle.shown(db, tree.known(db, pid)),
             "candidates": candidates.shown(candidates.find(db, tree.known(db, pid))),
-            "examined": every("SELECT a.id, a.title, c.outcome, c.detail FROM comparison c JOIN reading r "
+            "examined": every("SELECT a.id, a.asset_id, a.title, c.outcome, c.detail FROM comparison c JOIN reading r "
                               "ON r.id = c.reading_id JOIN artifact a ON a.id = r.artifact_id WHERE c.person_id = ? "
                               "AND c.outcome != 'silent' ORDER BY a.id DESC LIMIT 200"),
             "claims": [{**proposals.details(db, x["id"]), "doubt": reopen.standing(db, x["id"]),
@@ -1323,7 +1346,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                                 if len(q.answers) == 1 else ""} for q in found]} for x, found in asked.items()]
 
     @app.get("/api/questions/{pid}", dependencies=private)
-    def person_questions(pid: int) -> dict[str, Any]:
+    def person_questions(pid: PersonPath) -> dict[str, Any]:
         """Every question about one person. Outside their tree's direct line, nobody works on them until asked to."""
         p = row("SELECT * FROM person WHERE id = ?", pid)
         found, working = questions.of(db, pid), pid in s.agent.questions()
@@ -1362,7 +1385,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                     "closed": {k: q.closed[k] for k in ("note", "created_at")} if q.closed else None} for q in found]}
 
     @app.post("/api/questions/{pid}", dependencies=private)
-    def open_cases(pid: int, body: CasesOpen) -> dict[str, bool]:
+    def open_cases(pid: PersonPath, body: CasesOpen) -> dict[str, bool]:
         """Research someone who is not a direct ancestor, or stop."""
         row("SELECT 1 FROM person WHERE id = ?", pid)
         if body.open and pid not in (tree_people() or set()):
@@ -1372,7 +1395,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return {"ok": True}
 
     @app.post("/api/questions/{pid}/{kind}", dependencies=private)
-    def decide_question(pid: int, kind: str, body: QuestionIn) -> dict[str, bool]:
+    def decide_question(pid: PersonPath, kind: str, body: QuestionIn) -> dict[str, bool]:
         row("SELECT 1 FROM person WHERE id = ?", pid)
         if body.action == "close":
             questions.close(db, pid, kind, body.note)
@@ -1488,7 +1511,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     def inbox_recent(limit: int = Query(6, ge=1, le=200)) -> dict[str, Any]:
         """The artifacts that came in through the inbox, latest first. One dropped in again counts as just come in."""
         found = db.all(
-            "SELECT a.id, a.title, a.original_name, a.mime, a.status, e.at, max(e.id) AS last FROM event e "
+            "SELECT a.id, a.asset_id, a.title, a.original_name, a.mime, a.status, e.at, max(e.id) AS last FROM event e "
             "JOIN artifact a ON a.id = e.artifact_id WHERE e.actor = 'app' AND e.kind = 'artifact' AND "
             "(e.message LIKE 'Added % from the inbox' OR e.message LIKE '% in the inbox was already here') "
             "GROUP BY a.id ORDER BY last DESC LIMIT ?", limit + 1)
@@ -1520,15 +1543,15 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             except ArtifactError as exc:
                 problems.append(f"{name}: {exc}")
         s.agent.wake()
-        return {"added": added, "problems": problems}
+        return {"added": added, "assetIds": [asset_id(x) for x in added], "problems": problems}
 
     @app.post("/api/artifacts/address", dependencies=private)
-    def from_address(body: Address) -> dict[str, int]:
+    def from_address(body: Address) -> dict[str, Any]:
         url = body.url.strip()
         return add_from(download(url), url, body.title.strip() or Path(urlsplit(url).path).stem or "Record")
 
     @app.post("/api/artifacts/census", dependencies=private)
-    def from_census(body: CensusPage) -> dict[str, int]:
+    def from_census(body: CensusPage) -> dict[str, Any]:
         """A 1940 census page, found by the district and sheet the user looked up."""
         try:
             title, url = page_1940(body.state, body.district, body.sheet)
@@ -1536,7 +1559,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             raise ArtifactError(str(exc)) from exc
         return add_from(download(url), url, title, "National Archives")
 
-    def add_from(content: bytes, url: str, title: str, source: str = "") -> dict[str, int]:
+    def add_from(content: bytes, url: str, title: str, source: str = "") -> dict[str, Any]:
         source = source or urlsplit(url).hostname or ""
         with db.change("you", "artifact", f"Added {title} from {source}", source=source) as c:
             doc, fresh = s.library.add(c, content, title, source=source, url=url)
@@ -1544,14 +1567,14 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                 raise ArtifactError("This record is already here.")
             c.conn.execute("UPDATE event SET artifact_id = ? WHERE id = ?", (doc, c.event_id))
         s.agent.wake()
-        return {"id": doc}
+        return stored(doc)
 
     @app.post("/api/artifacts/typed", dependencies=private)
-    def typed(body: Typed) -> dict[str, int]:
+    def typed(body: Typed) -> dict[str, Any]:
         return keep_typed(body)
 
     @app.post("/api/artifacts/printed/save", dependencies=private)
-    def typed_with_file(file: Annotated[UploadFile, File()], body: Annotated[str, Form()]) -> dict[str, int]:
+    def typed_with_file(file: Annotated[UploadFile, File()], body: Annotated[str, Form()]) -> dict[str, Any]:
         """A checked record together with the PDF it was printed to, which is kept as the artifact."""
         try:
             record = Typed.model_validate_json(body)
@@ -1562,7 +1585,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             raise ArtifactError("That is not a PDF.")
         return keep_typed(record, data, Path(file.filename or "record.pdf").name)
 
-    def keep_typed(body: Typed, file: bytes = b"", file_name: str = "") -> dict[str, int]:
+    def keep_typed(body: Typed, file: bytes = b"", file_name: str = "") -> dict[str, Any]:
         """A record the user typed in. It never goes to a model, unless the user overrode the rules of its source."""
         named_source = s.registry.named(body.source)
         if not body.reading.people:
@@ -1585,7 +1608,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             c.conn.execute("UPDATE event SET artifact_id = ? WHERE id = ?", (doc, c.event_id))
         found_for(doc, body.person_id, body.request_id)
         s.agent.wake()
-        return {"id": doc}
+        return stored(doc)
 
     def put_in_words(r: Reading) -> None:
         """Give a typed record without a transcription one made from its details."""
@@ -1625,7 +1648,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return draft
 
     @app.get("/api/artifact/{did}/draft", dependencies=private)
-    def stored_draft(did: int, request_id: int | None = None, fresh: bool = False) -> dict[str, Any]:
+    def stored_draft(did: ArtifactPath, request_id: RequestQuery = None, fresh: bool = False) -> dict[str, Any]:
         """The form for an artifact already stored, filled in from its deposition or, failing that, by plain code.
 
         ``reading`` is missing when neither can fill it in and a model may still depose it. With ``fresh``, plain code
@@ -1656,7 +1679,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return about
 
     @app.post("/api/artifact/{did}/found", dependencies=private)
-    def stored_found(did: int, body: Found) -> dict[str, int]:
+    def stored_found(did: ArtifactPath, body: Found) -> dict[str, Any]:
         """Save the checked form of a stored artifact, link it to a person, and finish the search it was found with."""
         d = row("SELECT * FROM artifact WHERE id = ?", did)
         check_found_for(body.person_id, body.request_id)
@@ -1693,7 +1716,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                 (title, body.source or d["source"], link or d["url"], status, int(not barred), int(living), did))
         found_for(did, body.person_id, body.request_id)
         s.agent.wake()
-        return {"id": did}
+        return stored(did)
 
     def check_found_for(person_id: int | None, request_id: int | None) -> None:
         if person_id is not None:
@@ -1766,7 +1789,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             c.conn.execute("UPDATE event SET artifact_id = ? WHERE id = ?", (doc, c.event_id))
         found_for(doc, body.person_id, body.request_id)
         s.agent.wake()
-        return {"id": doc}
+        return stored(doc)
 
     def shown(draft: Draft) -> dict[str, Any]:
         """A draft for the form, with the open searches it could belong to."""
@@ -1784,7 +1807,8 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             connector = s.registry.connectors.get(x["source"])
             looked_for = re.search(r"^Name: (.+)$", x["terms"], re.M)
             wanted = [split_full(looked_for[1])] if looked_for else []
-            searches.append({"id": x["id"], "person_id": x["person_id"], "person": person_name(x["person_id"]),
+            searches.append({"id": x["id"], "requestId": x["uid"], "person_id": x["person_id"],
+                             "person": person_name(x["person_id"]),
                              "title": x["title"], "source_name": connector.name if connector else x["source"],
                              "fits": any(same_name(a, b) for a in wanted for b in names)})
         return searches
@@ -1801,7 +1825,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return found
 
     @app.post("/api/artifact/{did}/detail/{detail}", dependencies=private)
-    def use_detail(did: int, detail: int) -> dict[str, str]:
+    def use_detail(did: ArtifactPath, detail: int) -> dict[str, str]:
         """Add a detail to the page of the person in the tree it is about."""
         x = row("SELECT d.*, r.record_date, a.title FROM record_detail d JOIN reading r ON r.id = d.reading_id "
                 "JOIN artifact a ON a.id = r.artifact_id WHERE d.id = ? AND a.id = ?", detail, did)
@@ -1832,7 +1856,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                 "waiting": len(extraction.wanted(db))}
 
     @app.post("/api/artifacts/older", dependencies=private)
-    def read_older(did: int | None = None) -> dict[str, int]:
+    def read_older(did: ArtifactQuery = None) -> dict[str, int]:
         """Have older depositions read again for what was left out. What they hold stays as it is."""
         found = older_readings(did)
         with db.tx() as conn:
@@ -1841,7 +1865,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return {"count": len(found)}
 
     @app.get("/api/artifact/{did}", dependencies=private)
-    def artifact(did: int) -> dict[str, Any]:
+    def artifact(did: ArtifactPath) -> dict[str, Any]:
         d = row("SELECT * FROM artifact WHERE id = ?", did)
         readings = []
         settled = relatives.identified(db, did)
@@ -1862,7 +1886,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                 "text": s.library.text(d) if d["mime"] == "text/plain" else ""}
 
     @app.get("/api/artifact/{did}/people", dependencies=private)
-    def named_people(did: int) -> list[dict[str, Any]]:
+    def named_people(did: ArtifactPath) -> list[dict[str, Any]]:
         """Everyone the artifact names, and how it relates them to people already here."""
         row("SELECT 1 FROM artifact WHERE id = ?", did)
         return [{**x, "personId": public_id(x["person_id"]), "tree_name": person_name(x["person_id"]),
@@ -1870,7 +1894,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                            for i in x["alike"]]} for x in relatives.named(db, did)]
 
     @app.post("/api/artifact/{did}/people/{rid}", dependencies=private)
-    def add_named_person(did: int, rid: int, body: NamedIn) -> dict[str, Any]:
+    def add_named_person(did: ArtifactPath, rid: int, body: NamedIn) -> dict[str, Any]:
         """Add someone the artifact names, or say who they are, with the relationships you accept."""
         rp = row("SELECT p.*, r.record_date, r.record_type, r.record_place, a.title FROM record_person p "
                  "JOIN reading r ON r.id = p.reading_id JOIN artifact a ON a.id = r.artifact_id "
@@ -1906,7 +1930,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return {"person_id": pid, "personId": public_id(pid), "name": person_name(pid)}
 
     @app.get("/api/artifact/{did}/page/{number}", dependencies=private)
-    def page(did: int, number: int) -> Response:
+    def page(did: ArtifactPath, number: int) -> Response:
         d = row("SELECT * FROM artifact WHERE id = ?", did)
         if d["mime"] == "text/plain" or not 1 <= number <= d["pages"]:
             raise HTTPException(404, "There is no such page.")
@@ -1914,7 +1938,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                         headers={"Cache-Control": "private, max-age=86400"})
 
     @app.get("/api/artifact/{did}/thumbnail", dependencies=private)
-    def thumbnail(did: int) -> Response:
+    def thumbnail(did: ArtifactPath) -> Response:
         d = row("SELECT * FROM artifact WHERE id = ?", did)
         if d["mime"] == "text/plain":
             raise HTTPException(404, "Text has no picture.")
@@ -1922,7 +1946,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                         headers={"Cache-Control": "private, max-age=86400"})
 
     @app.post("/api/artifact/{did}/person", dependencies=private)
-    def link_artifact(did: int, body: LinkIn) -> dict[str, bool]:
+    def link_artifact(did: ArtifactPath, body: LinkIn) -> dict[str, bool]:
         d = row("SELECT * FROM artifact WHERE id = ?", did)
         row("SELECT 1 FROM person WHERE id = ?", body.person_id)
         with db.change("you", "artifact", f"Linked {d['title']} to {person_name(body.person_id)}",
@@ -1932,7 +1956,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return {"ok": True}
 
     @app.delete("/api/artifact/{did}/person/{pid}", dependencies=private)
-    def unlink_artifact(did: int, pid: int) -> dict[str, bool]:
+    def unlink_artifact(did: ArtifactPath, pid: PersonPath) -> dict[str, bool]:
         row("SELECT 1 FROM artifact_link WHERE artifact_id = ? AND person_id = ?", did, pid)
         with db.change("you", "artifact", f"Unlinked {person_name(pid)} from a record", person_id=pid,
                        artifact_id=did) as c:
@@ -1940,13 +1964,13 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return {"ok": True}
 
     @app.get("/api/artifact/{did}/file", dependencies=private)
-    def original(did: int) -> FileResponse:
+    def original(did: ArtifactPath) -> FileResponse:
         d = row("SELECT * FROM artifact WHERE id = ?", did)
         path = s.library.folder / d["file"]
         return FileResponse(path, media_type=d["mime"], filename=f"{d['title'][:80]}{path.suffix}")
 
     @app.post("/api/artifact/{did}/read", dependencies=private)
-    def read_again(did: int) -> dict[str, bool]:
+    def read_again(did: ArtifactPath) -> dict[str, bool]:
         d = row("SELECT * FROM artifact WHERE id = ?", did)
         if not d["ai_allowed"]:
             raise HTTPException(422, "This record is kept away from models. Type in what it says instead.")
@@ -1960,7 +1984,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return {"ok": True}
 
     @app.post("/api/artifact/{did}/ocr", dependencies=private)
-    def ocr_again(did: int) -> dict[str, bool]:
+    def ocr_again(did: ArtifactPath) -> dict[str, bool]:
         row("SELECT 1 FROM artifact WHERE id = ?", did)
         with db.tx() as conn:
             conn.execute("UPDATE reading SET ocr_text = '', ocr_by = '', ocr_error = '' WHERE artifact_id = ?", (did,))
@@ -1968,7 +1992,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return {"ok": True}
 
     @app.delete("/api/artifact/{did}", dependencies=private)
-    def delete_artifact(did: int) -> dict[str, bool]:
+    def delete_artifact(did: ArtifactPath) -> dict[str, bool]:
         d = row("SELECT * FROM artifact WHERE id = ?", did)
         s.actions.forget(did)
         with db.change("you", "artifact", f"Deleted {d['title']}") as c:
@@ -1979,7 +2003,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return {"ok": True}
 
     @app.put("/api/artifact/{did}/reading/{rid}", dependencies=private)
-    def correct(did: int, rid: int, body: Reading) -> dict[str, bool]:
+    def correct(did: ArtifactPath, rid: int, body: Reading) -> dict[str, bool]:
         """Save a checked or corrected reading. Matches built on it are worked out again."""
         d = row("SELECT * FROM artifact WHERE id = ?", did)
         if rid:
@@ -2007,7 +2031,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return result
 
     @app.get("/api/trail", dependencies=private)
-    def trail(person_id: int = 0, source: str = "", kind: str = "", before: int = 0) -> dict[str, Any]:
+    def trail(person_id: PersonQuery = None, source: str = "", kind: str = "", before: int = 0) -> dict[str, Any]:
         where, args = ["1"], []
         for column, value in (("person_id", person_id), ("source", source), ("kind", kind)):
             if value:
@@ -2020,9 +2044,9 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return {"events": rows, "more": len(rows) == 100,
                 "sources": [r["source"] for r in db.all("SELECT DISTINCT source FROM event WHERE source != '' "
                                                         "ORDER BY source")],
-                "people": [{"id": r["person_id"], "name": person_name(r["person_id"])} for r in db.all(
-                    "SELECT DISTINCT e.person_id FROM event e JOIN person p ON p.id = e.person_id "
-                    "ORDER BY p.surname, p.given")]}
+                "people": [{"personId": public_id(r["person_id"]), "name": person_name(r["person_id"])}
+                           for r in db.all("SELECT DISTINCT e.person_id FROM event e JOIN person p "
+                                           "ON p.id = e.person_id ORDER BY p.surname, p.given")]}
 
     @app.post("/api/undo/{eid}", dependencies=private)
     def undo(eid: int) -> dict[str, bool]:
@@ -2053,13 +2077,14 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return sorted(people, key=lambda x: (not x["prepared"], not x["open"], not x["waiting"], x["name"]))
 
     @app.get("/api/leads/{pid}", dependencies=private)
-    def person_leads(pid: int) -> dict[str, Any]:
+    def person_leads(pid: PersonPath) -> dict[str, Any]:
         """Every lead and prepared search for one person."""
         p = row("SELECT * FROM person WHERE id = ?", pid)
         requests = []
         for r in db.all("SELECT * FROM request WHERE person_id = ? ORDER BY id DESC", pid):
             c = s.registry.connectors.get(r["source"])
-            requests.append({**dict(r), "source_name": c.name if c else r["source"], "limits": c.limits if c else "",
+            requests.append({**dict(r), "requestId": r["uid"], "source_name": c.name if c else r["source"],
+                             "limits": c.limits if c else "",
                              "ai_allowed": s.registry.ai_allowed(c) if c else True})
         found = []
         for x in db.all("SELECT l.id, l.source, l.title, l.url, l.detail, l.status, l.artifact_id, "
@@ -2071,13 +2096,13 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                 "requests": requests, "leads": found}
 
     @app.get("/api/request/{rid}", dependencies=private)
-    def one_request(rid: int) -> dict[str, Any]:
+    def one_request(rid: RequestPath) -> dict[str, Any]:
         r = row("SELECT * FROM request WHERE id = ?", rid)
         c = s.registry.connectors.get(r["source"])
-        return {**dict(r), "source_name": c.name if c else r["source"]}
+        return {**dict(r), "requestId": r["uid"], "source_name": c.name if c else r["source"]}
 
     @app.post("/api/request/{rid}", dependencies=private)
-    def close_request(rid: int, body: Closed) -> dict[str, bool]:
+    def close_request(rid: RequestPath, body: Closed) -> dict[str, bool]:
         r = row("SELECT * FROM request WHERE id = ?", rid)
         c = s.registry.connectors.get(r["source"])
         words = {"done": "Finished", "nothing": "Found nothing in", "open": "Reopened"}[body.status]
@@ -2448,7 +2473,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return {"ok": True}
 
     @app.get("/api/export", dependencies=private)
-    def export(provisional: bool = False, living: bool = False, tree_id: int = 0) -> Response:
+    def export(provisional: bool = False, living: bool = False, tree_id: TreeQuery = None) -> Response:
         only = tree.members(db, row("SELECT * FROM tree WHERE id = ?", tree_id)["root_id"]) if tree_id else None
         return Response(gedcom.export(db, provisional=provisional, living=living, only=only),
                         media_type="text/plain; charset=utf-8",

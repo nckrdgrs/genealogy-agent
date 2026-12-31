@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from conftest import World, certificate
-from fastapi.testclient import TestClient
+from numbers_client import TestClient
 
 from genealogy_agent import asking, fitting, questions, strategy
 from genealogy_agent.app import create_app
@@ -24,7 +24,7 @@ from genealogy_agent.connectors.census import Census1950
 from genealogy_agent.connectors.open_sources import Newspapers, WikiTree
 from genealogy_agent.connectors.world import OpenArchives
 from genealogy_agent.court import Wanted
-from genealogy_agent.db import now
+from genealogy_agent.db import insert, now
 from genealogy_agent.tree import Known, known
 
 THOMAS = Known(1, "Thomas", "Hawthorne", "M", [("Thomas", "Hawthorne")], (1842, 1842), True, (1910, 1910),
@@ -148,8 +148,7 @@ def test_searches_for_a_record_go_once_it_cannot_exist(world: World) -> None:
     edit(world, mother, research_living=1)
     with world.db.tx() as conn:
         for key in ("death|mother joan|1990-2000", "marriage|mother joan|1955-1960", "death|father carl|1990-2000"):
-            conn.execute("INSERT INTO request (person_id, source, key, title, why, created_at) VALUES (?,?,?,?,?,?)",
-                         (son, "familysearch", key, key, "", now()))
+            insert(conn, "request", person_id=son, source="familysearch", key=key, title=key, why="", created_at=now())
 
     def keys() -> set[str]:
         return {r["key"].split("|")[1] + " " + r["key"].split("|")[0] for r in world.db.all("SELECT * FROM request")}
@@ -215,8 +214,8 @@ def test_marking_someone_living_takes_effect_at_once(tmp_path: Path) -> None:
         c.patch(f"/api/person/{pid}", json={"research_living": True})
         for source in ("find-a-grave", "familysearch"):
             with db.tx() as conn:
-                conn.execute("INSERT INTO request (person_id, source, key, title, why, created_at) VALUES "
-                             "(?,?,'','Parents of Avery Hawthorne','',?)", (pid, source, now()))
+                insert(conn, "request", person_id=pid, source=source, key="", title="Parents of Avery Hawthorne",
+                       why="", created_at=now())
         assert len(c.get(f"/api/leads/{pid}").json()["requests"]) == 2
         assert c.patch(f"/api/person/{pid}", json={"living": "yes"}).status_code == 200  # the agent is not running
         assert [r["source"] for r in c.get(f"/api/leads/{pid}").json()["requests"]] == ["familysearch"]

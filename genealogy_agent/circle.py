@@ -125,5 +125,5 @@ def told(db: Database, person: Known) -> tuple[list[str], bool]:
 
 
 def shown(db: Database, person: Known) -> list[dict[str, Any]]:
-    return [{"name": full(*a.name), "records": [{"id": r["artifact_id"], "title": r["title"], "role": r["role"]}
-                                                for r in a.seen]} for a in recurring(db, person)]
+    return [{"name": full(*a.name), "records": [{"artifact_id": r["artifact_id"], "title": r["title"],
+                                                 "role": r["role"]} for r in a.seen]} for a in recurring(db, person)]

@@ -8,14 +8,14 @@ from typing import Any
 
 import pytest
 from conftest import World
-from fastapi.testclient import TestClient
+from numbers_client import TestClient
 
 from genealogy_agent import fitting, questions, stated, strategy
 from genealogy_agent.app import create_app
 from genealogy_agent.connectors.assisted import FamilySearch, FindAGrave, PassengerLists
 from genealogy_agent.connectors.open_sources import Newspapers
 from genealogy_agent.court import RECORDS, Wanted
-from genealogy_agent.db import now
+from genealogy_agent.db import insert, now
 from genealogy_agent.matching import _others
 from genealogy_agent.tree import add_couple, known
 
@@ -65,8 +65,8 @@ def test_a_prepared_search_goes_once_it_is_ruled_out(world: World) -> None:
     pid = world.person("Thomas", "Hawthorne", "M", "12 Mar 1842", "Millbrook, Ohio", death="1910", root=True)
     with world.db.tx() as conn:
         for record in ("marriage", "death"):
-            conn.execute("INSERT INTO request (person_id, source, key, title, why, created_at) VALUES (?,?,?,?,?,?)",
-                         (pid, "familysearch", f"{record}|person thomas|1860-1910", record, "", now()))
+            insert(conn, "request", person_id=pid, source="familysearch", title=record, why="", created_at=now(),
+                   key=f"{record}|person thomas|1860-1910")
     fitting.tidy(world.db, world.registry)
     assert world.db.value("SELECT count(*) FROM request") == 2
     say(world, pid, "never married")

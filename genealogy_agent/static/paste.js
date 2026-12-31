@@ -33,7 +33,7 @@ function upload(file, more = {}) {
 function review(d, { person, request, file, stored }) {
   const mine = d.searches.filter((s) => !person || s.person_id === person.person_id);
   const last = localStorage.getItem("searching");
-  const chosen = mine.find((s) => s.id === request)
+  const chosen = mine.find((s) => s.id === request?.id)
     || mine.find((s) => String(s.id) === last && (s.fits || !mine.some((x) => x.fits)))
     || mine.find((s) => s.fits && s.source_name === d.source);
   const which = mine.length ? field("Finishes this search", "search", { wide: true, value: chosen?.id ?? "",
@@ -55,7 +55,7 @@ function review(d, { person, request, file, stored }) {
         : "This has been read in several parts. You can check each on the record's own page."),
       person || mine.length ? form({ class: "stack" }, async (el) => {
         const saved = await api(`artifact/${stored}/found`, { method: "POST", json: whose({ search: el.elements.search?.value }) });
-        finish(saved.id, waiting ? "Saved. The agent will read it." : "Saved.");
+        finish(saved.assetId, waiting ? "Saved. The agent will read it." : "Saved.");
       }, which, h("div", { class: "row" }, h("button", { type: "submit", class: "main" }, person ? `Use it for ${person.name}` : "Use it for this search")))
         : h("p", {}, h("a", { href: `#/artifacts/item/${stored}` }, "Open the record")))];
   }
@@ -68,7 +68,7 @@ function review(d, { person, request, file, stored }) {
       const record = { title: v.title, source: v.source, url: v.url, reading, ...whose(v) };
       const saved = stored ? await api(`artifact/${stored}/found`, { method: "POST", json: record }) : file ? await api("artifacts/printed/save", { method: "POST", form: upload(file, { body: JSON.stringify(record) }) })
         : await api("artifacts/typed", { method: "POST", json: record });
-      finish(saved.id, "Saved. The agent will compare it with the tree.");
+      finish(saved.assetId, "Saved. The agent will compare it with the tree.");
     }, extra: h("div", { class: "fields" }, field("Title", "title", { required: true, wide: true, value: d.title, maxLength: 200 }),
       field("Source", "source", { value: d.source }), field("Web address", "url", { type: "url", value: d.url }),
       which) }))];
@@ -80,8 +80,8 @@ function fromInbox(choose) {
   const list = h("ul", { class: "list" }), notes = h("div", {});
   const more = h("button", { type: "button", class: "hide", onclick: () => { limit = Math.min(limit * 3, 200); refresh().catch((error) => toast(error.message)); } }, "Show older files");
   const item = (f) => h("li", { class: "row nowrap" },
-    f.mime === "text/plain" ? h("span", { class: "mini thumb-text" }, "Text") : h("img", { class: "mini", src: `/api/artifact/${f.id}/thumbnail`, alt: "", loading: "lazy" }),
-    h("div", {}, act(f.original_name, () => choose(f.id), { class: "link" }),
+    f.mime === "text/plain" ? h("span", { class: "mini thumb-text" }, "Text") : h("img", { class: "mini", src: `/api/artifact/${f.assetId}/thumbnail`, alt: "", loading: "lazy" }),
+    h("div", {}, act(f.original_name, () => choose(f.assetId), { class: "link" }),
       h("div", { class: "soft small" }, meta([`Came in ${when(f.at)}`, !f.original_name.includes(f.title) && f.title, f.people.length ? `Linked to ${f.people.join(", ")}` : ""]))));
   async function refresh() {
     const page = await api("inbox/recent?limit=" + limit);
@@ -105,13 +105,12 @@ function fromInbox(choose) {
 }
 
 export async function paste(kind = "", id = "") {
-  const request = kind === "search" ? Number(id) : null;
+  const request = kind === "search" ? await api("request/" + id) : null;
   let person = kind === "person" ? await api("leads/" + id) : null;
   let link = "", site = "";
   if (request) {
-    const search = await api("request/" + request);
-    person = await api("leads/" + search.person_id);
-    site = search.source_name;
+    person = await api("leads/" + request.personId);
+    site = request.source_name;
   }
   const out = h("div", {});
   const box = field("Link or copied page", "text", { type: "textarea", required: true, autofocus: true,
@@ -124,7 +123,7 @@ export async function paste(kind = "", id = "") {
     }));
     scrollTo(0, 0);
   };
-  const choose = async (id) => show(await api(`artifact/${id}/draft${request ? "?request_id=" + request : ""}`), null, id);
+  const choose = async (id) => show(await api(`artifact/${id}/draft${request ? "?request_id=" + request.requestId : ""}`), null, id);
   const inbox = fromInbox(choose);
   const take = async (file) => {
     if (!file) return;
@@ -137,11 +136,11 @@ export async function paste(kind = "", id = "") {
       // A scan or photo has no text to fill the form in from, so it is stored first, like one from the inbox.
       const data = new FormData();
       data.append("files", file);
-      if (request) data.append("request_id", request);
+      if (request) data.append("request_id", request.id);
       if (site) data.append("source", site);
       const result = await api("artifacts", { method: "POST", form: data });
       if (result.problems.length) throw new Error(result.problems.join(" "));
-      await choose(result.added[0]);
+      await choose(result.assetIds[0]);
     } catch (error) { toast(error.message); }
   };
   const el = form({ class: "sheet stack" }, async () => {
@@ -150,11 +149,11 @@ export async function paste(kind = "", id = "") {
       show(await api("artifacts/pasted", { method: "POST", json: { text, url: link, source: link ? "" : site } }));
       return;
     }
-    const result = await api("artifacts/link", { method: "POST", json: { url: text, person_id: person?.person_id ?? null, request_id: request } });
+    const result = await api("artifacts/link", { method: "POST", json: { url: text, person_id: person?.person_id ?? null, request_id: request?.id ?? null } });
     if (result.draft) return show(result.draft);
     if (result.id) {
       toast("Added. The agent will read it shortly.");
-      location.hash = `#/artifacts/item/${result.id}`;
+      location.hash = `#/artifacts/item/${result.assetId}`;
       return;
     }
     link = text;
@@ -175,7 +174,7 @@ export async function paste(kind = "", id = "") {
     take(e.dataTransfer.files[0]);
   });
   await inbox.refresh();
-  return [heading(person ? `Paste a record for ${person.name}` : "Paste a link or record", { back: person ? [`#/leads/person/${person.person_id}`, `To look up for ${person.name}`] : ["#/artifacts", "Records"] }),
+  return [heading(person ? `Paste a record for ${person.name}` : "Paste a link or record", { back: person ? [`#/leads/person/${person.personId}`, `To look up for ${person.name}`] : ["#/artifacts", "Records"] }),
     h("p", {}, "Paste a link to a record, paste the record's whole page, choose a file that came in through the inbox, or upload one. The app fills in the form for you to check. FamilySearch and other sites that need a sign-in work with the copied page, the PDF or the one-click button, not the link."),
     h("div", { class: "steps" }, el, inbox.el, out, setup())];
 }

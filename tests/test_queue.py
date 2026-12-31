@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 from conftest import World
-from fastapi.testclient import TestClient
+from numbers_client import TestClient
 from test_app import client, inside, start  # noqa: F401
 
 from genealogy_agent.connectors.base import Connector, Found, Lead, Query, SourceError
@@ -111,4 +111,5 @@ def test_the_queue_can_be_filtered(inside: TestClient) -> None:  # noqa: F811
     assert inside.get("/api/queue?q=thomas 1").json()["total"] == 1
     person = page["jobs"][0]["person_id"]
     assert inside.get(f"/api/queue?person_id={person}").json()["total"] == 2
-    assert inside.get(f"/api/queue?person_id={person + 1}").json()["total"] == 0
+    other = inside.post("/api/trees", json={"person": {"given": "Ada"}, "activate": False}).json()["person_id"]
+    assert inside.get(f"/api/queue?person_id={other}").json()["total"] == 0

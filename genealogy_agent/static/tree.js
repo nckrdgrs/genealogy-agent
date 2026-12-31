@@ -10,7 +10,7 @@ const STATE = { unresolved: "Stuck for now", waiting: "Waiting for you", searchi
 const opened = new Map(); // branches opened or closed by hand, kept while the app is open
 const kept = { key: "", at: null, select: null }; // so a change to the family leaves the tree where it was
 
-export async function drawTree(tid, personId) {
+export async function drawTree(tid, personId = "") {
   const data = await api(`tree/${tid}${personId ? `?person_id=${personId}` : ""}`);
   for (const p of data.people) if (!p.life && p.estimate) p.life = `est. b. ${p.estimate}`; // worked out from their family, not a fact
   const g = graph(data);
@@ -83,14 +83,14 @@ export async function drawTree(tid, personId) {
     const roles = one ? [key % 2 ? "mother" : "father"] : ["father", "mother"];
     return h("div", { class: "node missing" }, h("div", { class: "node-adds" }, roles.map((r) =>
       h("button", { type: "button", "aria-label": `Add the ${r} of ${child.name}`, onclick: () => choose(child.id, "add", r) }, `${one ? "+ Add" : "+"} ${r}`))),
-    h("a", { class: "node-case", href: `#/case/${child.id}`, "aria-label": `Question about the parents of ${child.name}` }, STATE[child.research] || "See the question"));
+    h("a", { class: "node-case", href: `#/case/${child.personId}`, "aria-label": `Question about the parents of ${child.name}` }, STATE[child.research] || "See the question"));
   }
 
   function fold(f) {
     const way = f.right ? (f.open ? "left" : "right") : f.up ? (f.open ? "down" : "up") : f.open ? "up" : "down";
     const label = `${f.open ? "Hide" : "Show"} ${f.what}`;
     const attrs = { class: "node-fold", title: label, "aria-label": label, style: { left: `${f.x}px`, top: `${f.y}px` } };
-    if (f.go) return h("a", { ...attrs, href: `#/tree/${tid}/${f.go}` }, icon(way));
+    if (f.go) return h("a", { ...attrs, href: `#/tree/${tid}/${g.people.get(f.go).personId}` }, icon(way));
     return h("button", { type: "button", ...attrs, "data-fold": f.key, "aria-expanded": String(f.open), onclick: () => {
       const before = drawn.place.get(f.at);
       opened.set(f.key, !f.open);
@@ -150,10 +150,10 @@ export async function drawTree(tid, personId) {
     reveal(nodes.get(keyOf(id)));
   }
   // Someone named in the panel. If they are not on the page as it stands, the tree is drawn around them.
-  function show(id) {
+  function show(id, who = g.people.get(id).personId) {
     if (!keyOf(id)) {
       kept.select = id;
-      location.hash = `#/tree/${tid}/${id}`;
+      location.hash = `#/tree/${tid}/${who}`;
       return;
     }
     choose(id);
@@ -228,7 +228,7 @@ export async function drawTree(tid, personId) {
     if (keyOf(chosen)) reveal(nodes.get(keyOf(chosen))); else if (chosen) close();
   }, "data-layout": k }, h("strong", {}, name), h("span", { class: "soft small" }, what))));
   const home = () => {
-    if (personId && personId !== g.data.root?.id) location.hash = `#/tree/${tid}`;
+    if (personId && g.data.base !== g.data.root?.id) location.hash = `#/tree/${tid}`;
     else { begin(); reveal(nodes.get(1), true); }
   };
   const tools = h("div", { class: "tree-tools", role: "toolbar", "aria-label": "Tree tools" }, views,

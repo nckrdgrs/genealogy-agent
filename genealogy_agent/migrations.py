@@ -474,6 +474,15 @@ def _case_reviews(conn: sqlite3.Connection) -> None:
         conn.execute(sql)
 
 
+def _addresses(conn: sqlite3.Connection) -> None:
+    """Permanent ids for trees and prepared searches, which have pages of their own."""
+    for table in ("tree", "request"):
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN uid TEXT NOT NULL DEFAULT ''")
+        conn.executemany(f"UPDATE {table} SET uid = ? WHERE id = ?",
+                         [(str(uuid4()), r[0]) for r in conn.execute(f"SELECT id FROM {table}").fetchall()])
+        conn.execute(f"CREATE UNIQUE INDEX idx_{table}_uid ON {table}(uid)")
+
+
 MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (2, _court), (3, _follow), (4, _siblings), (5, _appeals), (6, _living), (7, _kin),
     (8, _ocr), (9, _review), (10, _advice), (11, _questions),
@@ -482,4 +491,5 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (16, _runs(_PAGES)), (17, _runs(_SCREEN)), (18, _runs(_ORDER)), (19, _runs(_LOOKS)),
     (20, _runs(_CORRECTIONS)), (21, _runs(_THEORIES)), (22, _runs(_INFORMANTS)),
     (23, _second), (24, _runs(_DOUBTS)), (25, _runs(_DETAILS)),
-    (26, _runs(_EXCHANGES)), (27, _runs(_SOURCES))]
+    (26, _runs(_EXCHANGES)), (27, _runs(_SOURCES)),
+    (28, _addresses)]

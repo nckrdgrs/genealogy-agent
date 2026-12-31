@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 from conftest import World, certificate
-from fastapi.testclient import TestClient
+from numbers_client import TestClient
 
 from genealogy_agent import advice, conflicts, deductions, proposals, tree
 from genealogy_agent.app import create_app

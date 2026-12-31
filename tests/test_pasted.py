@@ -8,10 +8,11 @@ from typing import Any
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
+from numbers_client import TestClient
 from test_app import client, inside, start, work  # noqa: F401
 from test_reach import names, site  # noqa: F401
 
+from genealogy_agent.db import insert
 from genealogy_agent.pasted import PasteError, read_page
 from genealogy_agent.printed import read_print
 
@@ -118,9 +119,8 @@ def test_text_without_a_record_is_refused() -> None:
 
 def ask_familysearch(c: TestClient, person: int) -> int:
     with c.app.state.services.db.tx() as conn:  # type: ignore[attr-defined]
-        return conn.execute("INSERT INTO request (person_id, source, title, why, terms, created_at) VALUES "
-                            "(?, 'familysearch', 'Parents of Thomas', '', 'Name: Thomas Hawthorne', '')",
-                            (person,)).lastrowid
+        return insert(conn, "request", person_id=person, source="familysearch", title="Parents of Thomas", why="",
+                      terms="Name: Thomas Hawthorne", created_at="")
 
 
 def test_a_pasted_record_is_checked_saved_linked_and_finishes_the_search(inside: TestClient) -> None:  # noqa: F811

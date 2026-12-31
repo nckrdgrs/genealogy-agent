@@ -6,12 +6,12 @@ from typing import Any
 
 import pytest
 from conftest import World, certificate
-from fastapi.testclient import TestClient
+from numbers_client import TestClient
 from test_app import client, inside, start, work  # noqa: F401
 
 from genealogy_agent import asking, conflicts, proposals, questions
 from genealogy_agent.connectors.base import Connector, Lead, Query
-from genealogy_agent.db import now
+from genealogy_agent.db import insert, now
 from genealogy_agent.settings import Overrides
 from genealogy_agent.tree import known, origin, parents, slots, sought
 
@@ -147,8 +147,8 @@ def test_what_waits_goes_when_parents_are_entered(world: World) -> None:
     with world.db.tx() as conn:
         for key in ("death|father nathaniel|1870-1890", "sibling|x", "marriage|person thomas|1860-1880",
                     "birth|person thomas|1842-1842"):
-            conn.execute("INSERT INTO request (person_id, source, key, title, why, created_at) VALUES (?,?,?,?,?,?)",
-                         (child, "familysearch", key, key, "", now()))
+            insert(conn, "request", person_id=child, source="familysearch", key=key, title=key, why="",
+                   created_at=now())
         conn.execute("INSERT INTO search (person_id, source, key, description, results, searched_at) VALUES "
                      "(?, 'nara-catalog', 'sibling|x|k', 'd', 1, ?)", (child, now()))
         conn.execute("INSERT INTO lead (person_id, search_id, source, external_id, title, status, sibling) VALUES "

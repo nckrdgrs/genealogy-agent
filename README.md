@@ -125,6 +125,7 @@ The home page raises an alarm when something has been stuck for long, such as a 
 - **A married woman's card** shows her married name, with her maiden name smaller underneath when both are known.
 - **People** are shared by every tree. Each has a `personId`. When a second tree reaches someone already researched, it uses that person with everything known about them.
 - **Records** are the evidence: scans, pages and typed records. Each has an `assetId` and links to the people it concerns.
+- **Addresses** name everything by its full ID, such as `#/leads/person/<personId>`, `#/artifacts/item/<assetId>` and `#/tree/<treeId>`. A row number in an address opens nothing.
 
 **Add the relatives a record names.** An obituary often lists brothers, sisters, aunts and uncles. Open the record, or what it says in a question, and choose **People this names**. Anyone not in the tree can be added there, filled in from the record and tied to your family by the relationships it gives. Check the names and relationships first, because you are the one confirming them. This works for secondhand sources too, and it can be undone under History. An obituary read before version 3.3 may lack brothers, sisters and other relatives, so add those relationships yourself, or have it read again.
 

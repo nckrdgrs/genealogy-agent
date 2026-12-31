@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from conftest import World
-from fastapi.testclient import TestClient
+from numbers_client import TestClient
 from test_app import client, inside, start  # noqa: F401
 
 from genealogy_agent import limits, sourcebook

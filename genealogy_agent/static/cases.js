@@ -16,14 +16,14 @@ export async function cases(which = "active") {
   const trees = "?trees=" + (which === "all" ? "all" : "active");
   const [list, asked, appeals] = await Promise.all([api("cases" + trees), api("questions" + trees), api("appeals" + trees)]);
   const verdict = (c) => c.doubted ? h("span", { class: "tag warn" }, "New records speak against it") : c.on_appeal ? h("span", { class: "tag" }, "Taking a second look") : mark(VERDICTS[c.ruling]) || h("span", { class: "tag" }, "No answer yet");
-  const lives = new Map([...asked, ...list].map((p) => [p.person_id, p]));
-  const yours = [...list.filter((c) => c.pending || c.doubted).map((c) => ({ href: `#/case/${c.person_id}`, title: asks(c), cells: [someone(c.name, c.life), verdict(c)] })),
-    ...waitingFor(asked).map((q) => ({ href: `#/case/${q.person_id}/${q.kind}`, title: q.title, about: gist(q), cells: [someone(lives.get(q.person_id).name, lives.get(q.person_id).life), mark(VERDICTS[q.ruling]) || h("span", { class: "tag" }, q.answers.length > 1 ? `${q.answers.length} possible answers` : "No answer yet")] }))];
+  const lives = new Map([...asked, ...list].map((p) => [p.personId, p]));
+  const yours = [...list.filter((c) => c.pending || c.doubted).map((c) => ({ href: `#/case/${c.personId}`, title: asks(c), cells: [someone(c.name, c.life), verdict(c)] })),
+    ...waitingFor(asked).map((q) => ({ href: `#/case/${q.personId}/${q.kind}`, title: q.title, about: gist(q), cells: [someone(lives.get(q.personId).name, lives.get(q.personId).life), mark(VERDICTS[q.ruling]) || h("span", { class: "tag" }, q.answers.length > 1 ? `${q.answers.length} possible answers` : "No answer yet")] }))];
   // The rest take one row for each person, with the questions they are about side by side.
   const settled = (c) => c.settled;
   const group = (parents, others, look) => [...lives.keys()].flatMap((id) => {
-    const p = lives.get(id), c = list.find((x) => x.person_id === id && !x.pending && !x.doubted && parents(x));
-    const kinds = [c && ["", "Parents"], ...(asked.find((x) => x.person_id === id)?.questions || []).filter(others).map((q) => [q.kind, TAB[q.kind]])].filter(Boolean);
+    const p = lives.get(id), c = list.find((x) => x.personId === id && !x.pending && !x.doubted && parents(x));
+    const kinds = [c && ["", "Parents"], ...(asked.find((x) => x.personId === id)?.questions || []).filter(others).map((q) => [q.kind, TAB[q.kind]])].filter(Boolean);
     return kinds.length ? [{ href: `#/case/${id}${kinds[0][0] && "/" + kinds[0][0]}`, title: p.name, about: p.life, cells: [h("div", { class: "row above" }, kinds.map(([kind, name]) => h("a", { href: `#/case/${id}${kind && "/" + kind}` }, name))), look(c)] }] : [];
   });
   const open = group((c) => !settled(c), (q) => q.status === "open", (c) => [c ? mark(STATES[c.state]) || h("span", { class: "tag" }, "Waiting its turn") : h("span", { class: "tag" }, "Being researched"), c?.reason && h("div", { class: "soft small" }, c.reason)]);
@@ -87,17 +87,17 @@ function research(c, id) {
         c.review.searches.length ? h("ul", {}, c.review.searches.map((x) => h("li", {}, suggestion(x)))) : null,
         h("p", { class: "soft small" }, `${c.review.reviewer}, ${when(c.review.created_at)}. It only suggests where to look.`)),
       c.leads.length ? h("details", {}, h("summary", {}, plural(c.leads.length, "search result")), h("ul", { class: "list" }, c.leads.map((x) => h("li", { class: "row between" },
-        x.artifact_id ? h("a", { href: `#/artifacts/item/${x.artifact_id}` }, x.title) : outside(x.url, x.title) || h("span", {}, x.title), h("span", { class: "tag" }, LEAD[x.status]))))) : null,
+        x.artifact_id ? h("a", { href: `#/artifacts/item/${x.assetId}` }, x.title) : outside(x.url, x.title) || h("span", {}, x.title), h("span", { class: "tag" }, LEAD[x.status]))))) : null,
       c.searches.length ? h("details", {}, h("summary", {}, plural(c.searches.length, "search", "searches")), h("ul", { class: "list" }, c.searches.map((s) =>
         h("li", {}, `${s.description}: ${plural(s.results, "result")}`, h("div", { class: "soft small" }, `${s.source}, ${when(s.searched_at)}`))))) : null,
       c.requests.length ? h("p", { class: "gap" }, h("a", { href: `#/leads/person/${id}` }, `${plural(c.requests.length, "search", "searches")} for you to run`)) : null),
     c.circle.length ? part("People around them", "Each of these had a part in more than one of the family’s records without being named as family. They may be kin.",
-      h("ul", { class: "list" }, c.circle.map((x) => h("li", {}, x.name, h("div", { class: "soft small" }, x.records.flatMap((r, n) => [n ? ", " : "", `${r.role} in `, h("a", { href: `#/artifacts/item/${r.id}` }, r.title)])))))) : null,
+      h("ul", { class: "list" }, c.circle.map((x) => h("li", {}, x.name, h("div", { class: "soft small" }, x.records.flatMap((r, n) => [n ? ", " : "", `${r.role} in `, h("a", { href: `#/artifacts/item/${r.assetId}` }, r.title)])))))) : null,
     c.candidates.length ? part("People of this name", "The records seem to describe more than one person of this name. The app sorts each record to one of them by dates, places and relatives.",
       h("ul", { class: "list" }, c.candidates.map((x) => h("li", {}, h("div", { class: "row between" }, h("span", {}, cap(x.summary)), x.ours && h("span", { class: "tag good" }, "The one you are researching")),
-        x.records.length ? h("div", { class: "soft small" }, x.records.flatMap((r, n) => [n ? ", " : "", h("a", { href: `#/artifacts/item/${r.id}` }, r.title)])) : null)))) : null,
+        x.records.length ? h("div", { class: "soft small" }, x.records.flatMap((r, n) => [n ? ", " : "", h("a", { href: `#/artifacts/item/${r.assetId}` }, r.title)])) : null)))) : null,
     c.examined.length ? part("Records compared", "", h("ul", { class: "list" }, c.examined.map((x) =>
-      h("li", {}, h("div", { class: "row between" }, h("a", { href: `#/artifacts/item/${x.id}` }, x.title), h("span", { class: "tag" }, { match: "Used", different: "Someone else", weak: "Too vague", unnamed: "Names no parent" }[x.outcome] || x.outcome)),
+      h("li", {}, h("div", { class: "row between" }, h("a", { href: `#/artifacts/item/${x.assetId}` }, x.title), h("span", { class: "tag" }, { match: "Used", different: "Someone else", weak: "Too vague", unnamed: "Names no parent" }[x.outcome] || x.outcome)),
         x.detail && h("div", { class: "soft small" }, x.detail))))) : null));
 }
 
@@ -170,7 +170,7 @@ function claim(p, known, titled) {
         h("section", {}, h("h3", {}, "The agent’s answer"),
           current ? [h("p", {}, mark(VERDICTS[ruling.verdict])), h("p", {}, ruling.justification), ruling.missing && h("p", {}, h("strong", {}, "What would settle it: "), ruling.missing)]
             : [strength(p.strength) && h("p", {}, strength(p.strength)), h("p", {}, p.argument), pending && !p.moot && h("p", { class: "soft" }, ruling ? "The records have changed, so the agent will answer again." : "The agent has not weighed this yet.")],
-          h("a", { href: `#/log/${p.child_id}` }, "See how the agent got this")),
+          h("a", { href: `#/log/${p.childId}` }, "See how the agent got this")),
         p.moot ? h("details", {}, h("summary", {}, "Decide it anyway"), decide(p)) : pending ? decide(p) : h("section", {}, h("h3", {}, "Your decision"), h("p", {}, `${cap(p.status === "denied" ? "rejected" : p.status)}${p.decided_at ? ` ${when(p.decided_at)}` : ""}. You can undo this in `, h("a", { href: "#/trail" }, "History"), ".")),
         h("section", {}, h("details", {}, h("summary", {}, "The reasoning"), current ? reasons(ruling.deductive, ruling.inductive) : reasons(p.reasoning.filter((s) => s.kind === "deductive"), p.reasoning.filter((s) => s.kind === "inductive")),
           current && h("p", { class: "soft small" }, signed(ruling))),
@@ -227,7 +227,7 @@ function testify(e, name) {
   const image = scan(d, e.reading.page_from, e.reading.page_to);
   const words = highlighted(e.reading.transcription, [e.child, e.father, e.mother].filter(Boolean).flatMap((p) => [p.quote, p.relation]));
   const said = [e.father && ["father", e.father], e.mother && ["mother", e.mother]].filter(Boolean).map(([role, p]) => `${role} ${full(p)}`).join(", ");
-  return h("article", { class: "record" }, h("header", {}, h("h3", {}, h("a", { href: `#/artifacts/item/${d.id}` }, d.title)),
+  return h("article", { class: "record" }, h("header", {}, h("h3", {}, h("a", { href: `#/artifacts/item/${d.assetId}` }, d.title)),
     h("div", { class: "soft small" }, meta([d.source, e.reading.record_type && cap(e.reading.record_type), e.reading.record_date, e.reading.record_place, outside(d.url, "Open the source")])),
     h("div", { class: "row gap-small" }, d.kind === "clue" ? h("span", { class: "tag warn" }, "Secondhand") : mark(HELD[e.verdict]), e.sibling && h("span", { class: "tag" }, `About a sibling, ${e.sibling}`), h("span", { class: "tag" }, e.reading.checked ? "Checked by you" : "Reading not checked"))),
   h("div", { class: "record-body" }, h("p", {}, `Names ${said}.`), image, image ? h("details", {}, h("summary", {}, "What the agent read"), words) : words,
@@ -239,7 +239,7 @@ function testify(e, name) {
       e.interrogation.length || e.opinion ? [h("h4", {}, "The double-check"),
         e.interrogation.length ? h("dl", { class: "interrogation" }, e.interrogation.flatMap((q) => [h("dt", {}, q.question), h("dd", {}, q.answer, q.quote && h("span", { class: "soft" }, ` “${q.quote}”`))])) : null,
         e.opinion && h("p", {}, e.opinion)] : null),
-    namedPeople(d.id)));
+    namedPeople(d.assetId)));
 }
 
 function decide(p) {

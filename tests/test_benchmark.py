@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 from conftest import FakeModel, World, certificate
-from fastapi.testclient import TestClient
+from numbers_client import TestClient
 from test_agent import thomas
 
 from genealogy_agent import benchmark, proposals
