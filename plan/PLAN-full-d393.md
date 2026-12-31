@@ -3,7 +3,8 @@
 - **Tag:** full-d393
 - **Review:** [CODE_REVIEW-full-d393.md](CODE_REVIEW-full-d393.md)
 - **Base commit:** 42b9a29
-- **Status:** Not started
+- **Base branch:** main
+- **Status:** In progress
 - **Run with:** `/cleanup-apply full-d393 phase <n>`, one phase per session
 
 Rules for every phase:
@@ -187,7 +188,10 @@ Needs phase 4. It does not need phase 5. Every step moves code without changing 
 
 ## Confirm first
 
-- [ ] **P1** (affects the order of all phases after 1): Will you run the benchmark on the Results page with the model you intend to use, and share the score? If it reads or judges poorly, improving that is worth more than phases 3 to 7.
-- [ ] **O2** (affects phase 2): Do your OCR model and your main model fit in the graphics card's memory together? If they do, nothing is needed. If not, a step after 2.1 would let each model finish a batch before the other gets its turn.
+- [-] **P1** (affects no step): The owner does not want to run the benchmark for now (2026-12-31). It can be run at any time from the Results page.
+- [-] **O2** (affects phase 2): The owner's models are loaded at the same time, with enough graphics memory for both (2026-12-31). No step to let models take turns in batches is needed.
 
 ## Log
+
+- 2026-12-31, bb90263, phase 1: usable. Steps 1.1, 1.2 and 1.3 are all valid; no code has changed since the base commit.
+- 2026-12-31: O2 was answered. Step 2.1 is being reworked outside this phase, so that both models stay loaded together. Read its current text before starting phase 2.
