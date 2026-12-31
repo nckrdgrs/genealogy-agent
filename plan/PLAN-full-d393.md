@@ -203,3 +203,4 @@ Needs phase 4. It does not need phase 5. Every step moves code without changing 
 - 2026-12-31, 28de82e, phase 3: usable. Steps 3.1 to 3.4 are all valid. The only outside change since the base commit took Ollama out of `compose.yaml`, which no step touches.
 - 2026-12-31, phase 3: done. Steps 3.1 to 3.4 are complete and all checks pass (826 tests). Phase 4 can start once this is merged. Step 2.6 still waits for its manual check.
 - 2026-12-31, de196fb, phase 4: usable. Steps 4.1 and 4.2 are both valid; nothing outside this plan has touched the code they name.
+- 2026-12-31, phase 4: done. Steps 4.1 and 4.2 are complete and all checks pass (826 tests). mypy covers every module, with none excluded. "All checks" now also means `mypy genealogy_agent` and `npx eslint@10.16.0 genealogy_agent/static`. Phases 5 and 6 can start once this is merged. Step 2.6 still waits for its manual check.
