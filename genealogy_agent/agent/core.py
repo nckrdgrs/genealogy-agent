@@ -283,7 +283,7 @@ class Agent(PlanningMixin):  # which builds on all the other parts
                     error = self.db.value("SELECT error FROM source_state WHERE source = ?", source.id)
                     found.append(f"{source.name} has not answered for {length}. {error} Turn it off in Sources if it "
                                  "no longer works.")
-            elif waited > HELD_UP and key != "budget" and (why := self.blockers.get(key)):
+            elif waited > HELD_UP and key not in ("budget", "suggestions") and (why := self.blockers.get(key)):
                 found.append(f"Work has been held up for {length}. {why}")
         if (count := self.health.stubborn()) >= MANY:
             found.append(f"{count} pieces of work keep failing and are left alone for now. The Action log shows why.")

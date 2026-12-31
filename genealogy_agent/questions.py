@@ -248,7 +248,8 @@ def _seen(db: Database, person_id: int) -> list[Any]:
         "  AND NOT EXISTS (SELECT 1 FROM comparison c WHERE c.reading_id = r.id AND c.person_id = ?1 "
         "    AND c.outcome = 'different') "
         "  AND NOT EXISTS (SELECT 1 FROM evidence e JOIN proposal p ON p.id = e.proposal_id WHERE p.child_id = ?1 "
-        "    AND e.reading_id = r.id AND p.status = 'denied')) ORDER BY rp.id", person_id)
+        "    AND e.reading_id = r.id AND p.status = 'denied' AND p.reason != 'relationship')) "
+        "ORDER BY rp.id", person_id)
 
 
 # What they answer -----------------------------------------------------------------------

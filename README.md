@@ -73,9 +73,18 @@ The question of the parents is held to a stricter test, described next.
 | Second plan | When the searches run dry, a model looks at what was tried and suggests others |
 | The agent's answer | A model finds the parents well supported, not proven enough yet, or not supported, and writes why |
 | Records to look for next | It names up to three records that would settle the question, and the agent looks for those first |
-| Your decision | Approve, correct or reject. To approve only one parent, clear the first names of the other. Your word is final, and it can be undone |
+| Your decision | Approve, correct or reject both parents, or decide on one. Your word is final, and it can be undone |
 
 **What proves a parent.** It takes two independent records that agree. One must state the parents and be surely about this person: it shares at least two things with them that few others of the name would, such as the day of birth, a town, or a husband, wife or child. One such record alone makes the parents likely, not proven. A record that shares only a name, a year and a state could be about someone else, so its parents are shown on the question but not put in the tree. The rules set the most an answer can reach, and without a model to weigh the records nothing is proven. An index entry, the certificate it was made from and another copy of either count as one record. A death certificate whose informant was no relative, such as a hospital, cannot be the one that states the parents. The model can hold an answer back, but cannot lift one above what these rules allow.
+
+**Deciding.** Choose "Decide on one parent" to approve or reject the father or the mother alone. The other stays a question of its own. "Not sure yet" takes a suggestion off your lists until another record speaks to it, while the search goes on. If you reject, you can say what is wrong:
+
+- **The record is about someone else:** it is not used for this person again.
+- **Right person, but not their parents:** what else it says about them, such as a date of birth, can still be used.
+- **The record was misread:** the agent reads it again, and nothing is held against the parents.
+- **I know who the parents were:** add them on the person's page.
+
+When 20 suggested parents wait for you, the agent researches nobody new and looks for more about those people only. You can change the number in Settings.
 
 **A second look.** You can ask the agent to look at a question again, and say why if you like. The model weighs the same records afresh and writes a new answer, and the earlier one is kept with the question. Until then the earlier answer stands. Your own approvals and rejections stand whatever the model says. After an update that changes what the model is asked, the Questions page offers to take a second look at the older answers together. Each one is one more request to your model. A second look waits while no model can take it, such as when the spending limit is reached.
 
@@ -433,7 +442,7 @@ A file dropped into `inbox` is moved into `data/library` within about 10 seconds
 - It takes JPEG, PNG, TIFF, WebP, GIF, PDF and plain text, up to 60 MB each. Hidden and half-downloaded files are skipped.
 - The same file twice is kept once.
 - A page printed to PDF from FamilySearch is read without a model, because FamilySearch bars AI use of its records. A scan or photo does not say where it came from, so upload those from FamilySearch in the browser and tick **Keep it from every model**.
-- For a record that names someone who may be living, upload it in the browser too, where you can keep it from hosted models.
+- A record whose title, file name or own text names someone in your tree who may be living is kept from hosted models, however you add it. A scan can only be told by its name, so for one of those, upload it in the browser and tick the box. You can change either choice on the record's page, under More.
 
 ### Backups
 
@@ -506,6 +515,7 @@ cp .env.example .env
 | `UNTESTED_JUDGE` | Let a model decide that has not passed "Test deciding" | false |
 | `RECHECK_DAYS` | Days before an old search is repeated. One that keeps finding nothing new waits twice as long each time, up to a year | 30 |
 | `OPEN_REQUESTS` | Most prepared searches waiting for you | 5 |
+| `MOST_SUGGESTIONS` | Suggested parents waiting for you at which nobody new is researched, until you decide on some. 0 means no limit | 20 |
 | `READS_PER_SEARCH` | Records read for each new search while any are waiting. 0 lets searches run freely | 3 |
 | `UNREAD_LIMIT` | Records waiting to be read that stop new searches and downloads, until half of them are left. 0 means no limit | 50 |
 | `SOURCES_ON`, `SOURCES_OFF` | Source ids, separated by commas | see `.env.example` |

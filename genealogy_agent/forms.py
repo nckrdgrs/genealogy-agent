@@ -127,10 +127,17 @@ class Paused(BaseModel):
 class Approval(BaseModel):
     corrections: dict[str, str] = {}
     replace: bool = False
+    only: Literal["", "father", "mother"] = ""  # to decide on one of two parents
 
 
 class Denial(BaseModel):
     reason: str = Field("", max_length=1000)
+    code: Literal["", "person", "relationship", "reading", "known"] = ""
+    only: Literal["", "father", "mother"] = ""
+
+
+class Private(BaseModel):
+    private: bool
 
 
 class Appeal(BaseModel):

@@ -209,10 +209,21 @@ function testify(e, name) {
 // `brief` leaves out what the page for one decision says elsewhere.
 export function decide(p, finish = done, brief = false) {
   const reason = field("Reason, kept if you reject", "reason");
+  const code = field("What is wrong, if you reject", "code", { options: [["", "Choose, if you like"], ["person", "The record is about someone else"], ["relationship", "Right person, but not their parents"], ["reading", "The record was misread, so read it again"], ["known", "I know who the parents were"]] });
+  const why = () => ({ reason: reason.querySelector("input").value, code: code.querySelector("select").value });
+  const rejected = { reading: "The agent will read the records again.", known: "Rejected. Add the right parents on this person’s page." };
+  const reject = async (only = "") => {
+    const said = why();
+    await api(`proposal/${p.id}/deny`, { method: "POST", json: { ...said, only } });
+    finish(rejected[said.code] || "Rejected and remembered.");
+  };
+  const alone = (role, name) => h("div", { class: "row between" }, h("span", {}, `${name}, ${role}`), h("span", { class: "row nowrap" },
+    act("Approve", async () => { await api(`proposal/${p.id}/approve`, { method: "POST", json: { only: role } }); finish(`Approved ${name}. The other parent is a question of its own.`); }),
+    act("Reject", () => reject(role), { class: "danger" })));
   const secondhand = p.evidence.every((e) => e.artifact.kind === "clue");
   const verdict = p.rulings[0]?.standing && p.rulings[0].verdict;
   return form({ class: "stack decide" }, async (el) => {
-    const { replace = false, reason: _, ...corrections } = values(el);
+    const { replace = false, reason: _, code: __, ...corrections } = values(el);
     await api(`proposal/${p.id}/approve`, { method: "POST", json: { corrections, replace } });
     finish("Approved.");
   }, h("h3", {}, "Your decision"),
@@ -220,11 +231,10 @@ export function decide(p, finish = done, brief = false) {
     : verdict === "justified" ? "If you approve, they become part of your tree and the agent goes on to their parents." : verdict ? "The agent does not find this proven. You can still approve it." : "You can decide without waiting for the agent."),
   p.replaces && check("Replace the parent already in the tree", "replace", false),
   h("div", { class: "pair" }, h("button", { type: "submit", class: "main", ...keyed(brief && "a") }, "Approve", hint(brief && "a")),
-  act("Reject", async () => {
-    await api(`proposal/${p.id}/deny`, { method: "POST", json: { reason: reason.querySelector("input").value } });
-    finish("Rejected and remembered.");
-  }, { class: "danger", key: brief && "r" })),
-  h("details", {}, h("summary", {}, "Correct the names first"), h("p", { class: "soft small" }, "To approve only one parent, clear the first names of the other."), h("div", { class: "fields gap" }, [["father_given", "Father’s first names"], ["father_surname", "Father’s surname"], ["mother_given", "Mother’s first names"], ["mother_surname", "Mother’s maiden name"]]
+  act("Reject", () => reject(), { class: "danger", key: brief && "r" })),
+  act("Not sure yet", async () => { await api(`proposal/${p.id}/later`, { method: "POST" }); finish("Put off until another record speaks to it."); }, { class: "link" }),
+  p.father_given && p.mother_given && !p.replaces ? h("details", {}, h("summary", {}, "Decide on one parent"), h("div", { class: "stack gap-small" }, alone("father", `${p.father_given} ${p.father_surname}`.trim()), alone("mother", `${p.mother_given} ${p.mother_surname}`.trim()))) : null,
+  h("details", {}, h("summary", {}, "Correct the names first"), h("div", { class: "fields gap" }, [["father_given", "Father’s first names"], ["father_surname", "Father’s surname"], ["mother_given", "Mother’s first names"], ["mother_surname", "Mother’s maiden name"]]
     .map(([name, label]) => field(label, name, { value: p[name] })))),
-  h("details", {}, h("summary", {}, "Give a reason"), reason));
+  h("details", {}, h("summary", {}, "Give a reason"), h("div", { class: "stack gap" }, code, reason)));
 }
