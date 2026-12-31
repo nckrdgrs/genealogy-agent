@@ -38,12 +38,12 @@ Rules for every phase:
 
 ## Phase 2: The remaining fixes
 
-- [ ] **2.1** (F4) Send one request at a time to each local model server
-  - **Where:** `genealogy_agent/llm.py`, `ModelClient._send()`
-  - **Change:** Add a module-level `defaultdict` of `threading.Lock`, keyed by `endpoint.base_url` and guarded so that two threads cannot create the same lock twice. In `_send()`, hold the lock around `call(...)` only, when `endpoint.hosted` is false. It must be module-level because the benchmark builds its own client and agent. Keep `Agent._turns` as it is. It is always taken before this lock, never after, so the two cannot deadlock. Do not start the action log's timer until the lock is held, or show the wait as waiting.
+- [-] **2.1** (F4) Not wanted: one request at a time for each local model server
+  - **Where:** nowhere, no code changes
+  - **Change:** Dropped by the owner on 2026-12-31. Their server keeps several models loaded and has the memory for it, and the OCR model and the main model should run at the same time. The app already sends their requests side by side, and a lock per server would stop that.
   - **Depends on:** nothing
-  - **Verify:** Add a test with two threads, two models and one address, and a stand-in for `llm._openai` that records how many calls overlap: at most one for a local address, two for a hosted one. Then run all checks, in particular `tests/test_ocr.py` and `tests/test_benchmark.py`.
-  - **Effort:** M
+  - **Verify:** nothing to check
+  - **Effort:** S
 
 - [ ] **2.2** (F5) Count requests whose service reports no usage
   - **Where:** `genealogy_agent/llm.py`, `_openai()` and `ModelClient._send()`; the `Reply` class

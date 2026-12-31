@@ -225,13 +225,12 @@ The highlight sits on the page itself for a PDF that holds text. For a picture o
 
 | Provider | Address | Notes |
 |---|---|---|
-| Ollama on this computer | `http://host.docker.internal:11434/v1` | Ollama must accept connections from Docker. On Linux, set `OLLAMA_HOST=0.0.0.0` for Ollama and keep port 11434 closed to your network. |
-| Ollama in Docker | `http://ollama:11434/v1` | Start it with `docker compose --profile ollama up -d`, then `docker compose exec ollama ollama pull <model>`. It runs on the processor unless you add GPU access to `compose.yaml`. |
+| Ollama | `http://host.docker.internal:11434/v1` on this computer, or the address of another one | Ollama must accept connections from Docker. On Linux, set `OLLAMA_HOST=0.0.0.0` for Ollama and keep port 11434 closed to your network. |
 | OpenAI | filled in for you | Needs an API key. |
 | Anthropic | filled in for you | Needs an API key. |
 | Another endpoint | its `/v1` address | Anything that speaks the OpenAI chat format, such as LM Studio, vLLM or OpenRouter. |
 
-For Ollama outside Docker, set `OLLAMA_CONTEXT_LENGTH=16384`. The usual default is too short for a page of records.
+The app does not come with a model server, so run your own or use a hosted service. For Ollama, set `OLLAMA_CONTEXT_LENGTH=16384`. The usual default is too short for a page of records.
 
 **Reading scans needs a model that accepts images.** The app asks Ollama which of your models do, and marks the others "Text only" in Settings. Such a model still reads typed records, but scans, photos and PDFs go to the backup model for reading, or wait until you choose one that can. To check by hand, run `ollama show <model>` and look for `vision` under Capabilities. If a model that should have it does not, or Ollama answers "image input is not supported", its copy lacks the part that sees images (mmproj). Pull it from Ollama's own library, for example `ollama pull gemma4:12b-it-qat`.
 
@@ -257,7 +256,7 @@ Turn it on under Settings, OCR, and choose a model. **Nothing is downloaded unti
 The test was one handwritten 1950 census sheet, so small differences mean little. You accept a model's license when you choose it, and it binds you even though this app is MIT.
 
 - **It is slow without a graphics card.** Downloaded models run on the processor, and a census page can take a quarter of an hour or more. The agent carries on with its research meanwhile. OCR keeps to the working hours and stops while the agent is paused.
-- **To use your graphics card,** enable an OCR model on an endpoint of yours, such as `glm-ocr` in Ollama, and choose it from the same list. Nothing is downloaded by the app then. On a Mac this is the only way to use the graphics chip, because Docker cannot reach it.
+- **To use your graphics card,** enable an OCR model on an endpoint of yours, such as `glm-ocr` in Ollama, and choose it from the same list. Nothing is downloaded by the app then. On a Mac this is the only way to use the graphics chip, because Docker cannot reach it. OCR and the agent send their requests side by side, so a server that keeps both models loaded runs them at the same time.
 - **What it reads:** images whose reading you have not checked yet. Records kept away from models are left alone, and the privacy and spending rules apply to a hosted endpoint.
 - **To free the space,** turn OCR off or switch model, then choose **Delete its files**.
 
