@@ -1,0 +1,37 @@
+name = "Australia"
+forms = ["australia", "new south wales", "queensland", "tasmania", "south australia", "western australia"]
+birth = [1838, 1856]
+death = [1838, 1856]
+keeper = "the registry of births, deaths and marriages of the state"
+note = "Each state began to register births and deaths in its own year, from Tasmania in 1838 to New South Wales in 1856. Before that, look for church books."
+basis = ["https://aiatsis.gov.au/family-history/family-history-sources/official-records/birth-death-and-marriage-records", "https://wa.gov.au/organisation/state-records-office-of-western-australia/researching-vital-records-family-history", "https://www.slq.qld.gov.au/sites/default/files/State%20Library%20of%20Queensland%20research%20guide%20-%20BDMs%20-%202022%2007.pdf"]
+
+[[part]]
+name = "Tasmania"
+birth = [1838, 1838]
+death = [1838, 1838]
+
+[[part]]
+name = "Western Australia"
+birth = [1841, 1841]
+death = [1841, 1841]
+
+[[part]]
+name = "South Australia"
+birth = [1842, 1842]
+death = [1842, 1842]
+
+[[part]]
+name = "Victoria"
+birth = [1853, 1853]
+death = [1853, 1853]
+
+[[part]]
+name = "New South Wales"
+birth = [1856, 1856]
+death = [1856, 1856]
+
+[[part]]
+name = "Queensland"
+birth = [1856, 1856]
+death = [1856, 1856]

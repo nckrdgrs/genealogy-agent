@@ -17,9 +17,7 @@ def _expected(kind: str, low: int | None, high: int | None, places: Iterable[str
     if not low or not high:
         return False
     if kind == "census":
-        # Only a census year that is still there, in a country that took one every ten years.
-        years = [y for y in range(low, high + 1) if y % 10 == 0 and 1850 <= y <= 1950 and y != 1890]
-        return bool(years) and coverage.in_united_states(places)
+        return any(low <= y <= high for y in coverage.census_years(places))
     whole = coverage.regular_from(kind, places)
     return whole is not None and low >= whole
 

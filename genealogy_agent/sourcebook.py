@@ -11,10 +11,10 @@ from datetime import datetime
 from typing import Any
 
 from . import coverage, fitting, limits
+from .atlas import abroad
 from .connectors import Registry
 from .connectors.base import Connector
 from .connectors.policies import ALSO, Policy
-from .connectors.world import countries
 from .db import Database
 from .names import fold, full
 from .places import states
@@ -188,7 +188,7 @@ def _region(places: Iterable[str]) -> tuple[str, bool]:
     for place in places:
         if found := states([place]):
             return found[0].title(), True
-        if found := countries([place]):
+        if found := abroad([place]):
             return found[0].title(), False
         if last := place.split(",")[-1].strip():
             return last, False

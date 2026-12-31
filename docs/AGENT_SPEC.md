@@ -556,8 +556,8 @@ from_date = "1908-12-20"
 to_date = ""
 level = "state"
 names_parents = "usually"
-note = "Statewide registration. Counties kept some births from 1867."
-basis = "Citation required before release"
+note = "Statewide registration. Counties kept births from 1867, and a few from 1856."
+basis = "https://ohiohistory.libguides.com/vital"
 ```
 
 This lets the agent see that a birth in Ohio in 1842 calls for census, probate, land, church and newspaper records, while one in the Netherlands in 1842 calls for civil registration.

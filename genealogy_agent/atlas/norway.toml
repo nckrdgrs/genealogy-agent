@@ -1,0 +1,10 @@
+name = "Norway"
+forms = ["norway", "norge"]
+church_only = true
+keeper = "the National Archives of Norway, whose church books are on Digitalarkivet"
+note = "Births and deaths are found in the church books, as baptisms and burials."
+basis = ["https://www.digitalarkivet.no/en/", "https://www.digitalarkivet.no/en/content/1579/public-censuses"]
+
+[census]
+years = [1801, 1865, 1875, 1900, 1910, 1920]
+names_from = 1801

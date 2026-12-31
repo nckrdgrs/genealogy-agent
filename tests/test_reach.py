@@ -10,12 +10,13 @@ import httpx
 import pytest
 from conftest import World, certificate
 
+from genealogy_agent.atlas import abroad as countries
 from genealogy_agent.connectors import Registry, pages
 from genealogy_agent.connectors.assisted import Ancestry, FindAGrave, FreeReg
 from genealogy_agent.connectors.base import Http, Lead, SourceError
 from genealogy_agent.connectors.open_sources import NationalArchives
 from genealogy_agent.connectors.web import WebSearch
-from genealogy_agent.connectors.world import OpenArchives, PublicLibrary, Trove, UkArchives, Wikidata, countries
+from genealogy_agent.connectors.world import OpenArchives, PublicLibrary, Trove, UkArchives, Wikidata
 from genealogy_agent.db import SCHEMA, Database
 from genealogy_agent.migrations import MIGRATIONS
 from genealogy_agent.reading import Reading

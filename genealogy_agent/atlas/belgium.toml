@@ -1,0 +1,8 @@
+name = "Belgium"
+forms = ["belgium", "belgie", "belgique", "flanders"]
+birth = [1796, 1796]
+death = [1796, 1796]
+parents = "Birth records there usually name both parents."
+keeper = "the municipalities and the State Archives of Belgium"
+note = "Civil registration began in 1796. Before that, look for church books."
+basis = ["https://familysearch.org/search/collection/2138507", "https://familysearch.org/search/collection/4496123"]

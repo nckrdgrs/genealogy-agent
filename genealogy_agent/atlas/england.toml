@@ -1,0 +1,10 @@
+name = "England"
+forms = ["england", "united kingdom", "uk", "great britain"]
+birth = [1837, 1837]
+death = [1837, 1837]
+keeper = "the General Register Office"
+note = "Civil registration began on July 1, 1837. Before that, look for parish registers."
+basis = ["https://www.nationalarchives.gov.uk/help-with-your-research/research-guides/birth-marriage-and-death-certificates/"]
+
+[census]
+last = 1939

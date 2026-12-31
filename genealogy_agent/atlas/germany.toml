@@ -1,0 +1,8 @@
+name = "Germany"
+forms = ["germany", "deutschland", "prussia", "bavaria"]
+birth = [1790, 1876]
+death = [1790, 1876]
+church_beside = true
+keeper = "the local registry offices, town archives and parishes"
+note = "Civil registration began in 1876, in Prussia in 1874, and in areas once under French rule as early as the 1790s. Elsewhere, look for church books."
+basis = ["https://familytreemagazine.com/premium/heritage/german/german-civil-records/"]

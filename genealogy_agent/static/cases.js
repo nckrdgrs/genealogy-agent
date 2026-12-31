@@ -88,6 +88,9 @@ function research(c, id) {
       c.searches.length ? h("details", {}, h("summary", {}, plural(c.searches.length, "search", "searches")), h("ul", { class: "list" }, c.searches.map((s) =>
         h("li", {}, `${s.description}: ${s.outcome === "failed" ? "the search failed" : plural(s.results, "result")}`, h("div", { class: "soft small" }, `${s.source}, ${when(s.searched_at)}`))))) : null,
       c.requests.length ? h("p", { class: "gap" }, h("a", { href: `#/leads/person/${id}` }, `${plural(c.requests.length, "search", "searches")} for you to run`)) : null),
+    c.coverage.length ? part("Where the records are", "Records that should exist and may name the parents, going by where and when this person lived.",
+      h("ul", { class: "list" }, c.coverage.map((n) => h("li", {}, h("div", { class: "row between" }, h("span", {}, `${cap(n.record)}, ${n.low === n.high ? n.low : `${n.low}–${n.high}`}`), n.missing && h("span", { class: "tag warn" }, "Not searchable here")),
+        h("div", { class: "soft small" }, n.missing ? `No source that is on covers this.${n.keeper ? ` Ask ${n.keeper}.` : ""}` : [n.agent.length && `The agent searches ${n.agent.join(", ")}.`, n.you.length && `You can search ${n.you.join(", ")}.`].filter(Boolean).join(" ")))))) : null,
     c.circle.length ? part("People around them", "Each of these had a part in more than one of the family’s records without being named as family. They may be kin.",
       h("ul", { class: "list" }, c.circle.map((x) => h("li", {}, x.name, h("div", { class: "soft small" }, x.records.flatMap((r, n) => [n ? ", " : "", `${r.role} in `, h("a", { href: `#/artifacts/item/${r.assetId}` }, r.title)])))))) : null,
     c.candidates.length ? part("People of this name", "The records seem to describe more than one person of this name. The app sorts each record to one of them by dates, places and relatives.",

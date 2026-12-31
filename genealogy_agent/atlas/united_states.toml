@@ -1,0 +1,235 @@
+name = "United States"
+forms = ["united states", "usa", "us", "united states of america"]
+home = true  # places there are known by their state
+keeper = "the state's vital records office or archives, or the county"
+note = "Censuses before 1850 name only the head of the household, those from 1880 give each person's relationship to the head, and nearly all of 1890 is lost."
+# The first years are the earliest at which a town or county kept them, not when the state required them. Reference
+# works differ by some years, and the earlier is taken, because a search too many costs less than a record never looked
+# for. New England is left out: its towns kept such records from the start.
+basis = ["Carried over from version 4.17 and earlier, which named no source for each state", "https://ohiohistory.libguides.com/vital"]
+
+[census]
+years = [1850, 1860, 1870, 1880, 1900, 1910, 1920, 1930, 1940, 1950]
+lost = [1890]
+names_from = 1850
+last = 1950
+
+[[part]]
+name = "Alabama"
+birth = [1881, 1908]
+death = [1881, 1908]
+
+[[part]]
+name = "Alaska"
+birth = [1890, 1913]
+death = [1890, 1913]
+
+[[part]]
+name = "Arizona"
+birth = [1887, 1909]
+death = [1887, 1909]
+
+[[part]]
+name = "Arkansas"
+birth = [1881, 1914]
+death = [1881, 1914]
+
+[[part]]
+name = "California"
+birth = [1850, 1905]
+death = [1850, 1905]
+
+[[part]]
+name = "Colorado"
+birth = [1860, 1907]
+death = [1860, 1907]
+
+[[part]]
+name = "Delaware"
+birth = [1861, 1881]
+death = [1861, 1881]
+
+[[part]]
+name = "Florida"
+birth = [1865, 1917]
+death = [1865, 1917]
+
+[[part]]
+name = "Georgia"
+birth = [1823, 1919]
+death = [1823, 1919]
+
+[[part]]
+name = "Hawaii"
+birth = [1841, 1896]
+death = [1841, 1896]
+
+[[part]]
+name = "Idaho"
+birth = [1890, 1911]
+death = [1890, 1911]
+
+[[part]]
+name = "Illinois"
+birth = [1838, 1916]
+death = [1838, 1916]
+
+[[part]]
+name = "Indiana"
+birth = [1882, 1907]
+death = [1882, 1907]
+
+[[part]]
+name = "Iowa"
+birth = [1880, 1880]
+death = [1880, 1880]
+
+[[part]]
+name = "Kansas"
+birth = [1885, 1911]
+death = [1885, 1911]
+
+[[part]]
+name = "Kentucky"
+birth = [1852, 1911]
+death = [1852, 1911]
+
+[[part]]
+name = "Louisiana"
+birth = [1790, 1914]
+death = [1803, 1914]
+
+[[part]]
+name = "Maryland"
+birth = [1865, 1898]
+death = [1865, 1898]
+
+[[part]]
+name = "Michigan"
+birth = [1867, 1867]
+death = [1867, 1867]
+
+[[part]]
+name = "Minnesota"
+birth = [1870, 1908]
+death = [1870, 1908]
+
+[[part]]
+name = "Mississippi"
+birth = [1879, 1912]
+death = [1879, 1912]
+
+[[part]]
+name = "Missouri"
+birth = [1862, 1910]
+death = [1862, 1910]
+
+[[part]]
+name = "Montana"
+birth = [1864, 1907]
+death = [1864, 1907]
+
+[[part]]
+name = "Nebraska"
+birth = [1869, 1904]
+death = [1869, 1904]
+
+[[part]]
+name = "Nevada"
+birth = [1867, 1911]
+death = [1867, 1911]
+
+[[part]]
+name = "New Jersey"
+birth = [1848, 1848]
+death = [1848, 1848]
+
+[[part]]
+name = "New Mexico"
+birth = [1867, 1920]
+death = [1867, 1920]
+
+[[part]]
+name = "New York"
+birth = [1847, 1880]
+death = [1795, 1880]
+
+[[part]]
+name = "North Carolina"
+birth = [1877, 1913]
+death = [1877, 1913]
+
+[[part]]
+name = "North Dakota"
+birth = [1870, 1907]
+death = [1870, 1907]
+
+[[part]]
+name = "Ohio"
+birth = [1856, 1908]
+death = [1856, 1908]
+
+[[part]]
+name = "Oklahoma"
+birth = [1891, 1908]
+death = [1891, 1908]
+
+[[part]]
+name = "Oregon"
+birth = [1860, 1903]
+death = [1860, 1903]
+
+[[part]]
+name = "Pennsylvania"
+birth = [1852, 1906]
+death = [1803, 1906]
+
+[[part]]
+name = "South Carolina"
+birth = [1877, 1915]
+death = [1821, 1915]
+
+[[part]]
+name = "South Dakota"
+birth = [1870, 1905]
+death = [1870, 1905]
+
+[[part]]
+name = "Tennessee"
+birth = [1874, 1914]
+death = [1848, 1914]
+
+[[part]]
+name = "Texas"
+birth = [1863, 1903]
+death = [1863, 1903]
+
+[[part]]
+name = "Utah"
+birth = [1888, 1905]
+death = [1847, 1905]
+
+[[part]]
+name = "Virginia"
+birth = [1853, 1912]
+death = [1853, 1912]
+
+[[part]]
+name = "Washington"
+birth = [1870, 1907]
+death = [1870, 1907]
+
+[[part]]
+name = "West Virginia"
+birth = [1853, 1917]
+death = [1853, 1917]
+
+[[part]]
+name = "Wisconsin"
+birth = [1852, 1907]
+death = [1852, 1907]
+
+[[part]]
+name = "Wyoming"
+birth = [1868, 1909]
+death = [1868, 1909]

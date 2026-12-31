@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 
-from .. import fitting, leads, limits, proposals, siblings, spellings, strategy
+from .. import coverage, fitting, leads, limits, proposals, siblings, spellings, strategy
 from ..balance import Hold
 from ..connectors.base import Connector, Query
 from ..court import same_record
@@ -290,7 +290,8 @@ class PlanningMixin(RequestsMixin, SearchingMixin, ReadingMixin):
             count = self.db.value("SELECT count(*) FROM search WHERE person_id = ?", person_id)
             state, reason = "unresolved", (f"Nothing is left to try after {count} searches. It reopens when a new "
                                            f"record arrives, and searches are repeated after "
-                                           f"{s.recheck_days} days, then less often if they find nothing new.")
+                                           f"{s.recheck_days} days, then less often if they find nothing new. "
+                                           f"{coverage.not_here(coverage.needs(person, self.registry))}").strip()
         before = self.db.value("SELECT state FROM research WHERE person_id = ?", person_id)
         self._state(person_id, state, reason)
         if state == "unresolved" and before != "unresolved":

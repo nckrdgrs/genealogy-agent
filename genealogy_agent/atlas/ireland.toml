@@ -1,0 +1,11 @@
+name = "Ireland"
+forms = ["ireland", "northern ireland", "eire"]
+birth = [1864, 1864]
+death = [1864, 1864]
+keeper = "the General Register Office, on Irish Genealogy"
+note = "Births, deaths and Catholic marriages were registered from 1864, other marriages from 1845. Before that, look for church books."
+basis = ["https://www.irishgenealogy.ie/faq/", "https://www.familysearch.org/en/blog/ireland-marriage-records"]
+
+[census]
+years = [1901, 1911, 1926]
+names_from = 1901

@@ -12,7 +12,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from . import siblings, stated
+from . import atlas, coverage, siblings, stated
 from .court import RECORDS, Wanted, same_record
 from .db import Database
 from .names import fold, same_name
@@ -29,10 +29,6 @@ AFTER_DEATH = ("death", "burial", "obituary", "probate")
 OF_SIBLINGS = ("death", "marriage")  # what a prepared search for a brother or sister is after
 GROWN = 12  # the youngest anyone married or served
 SLACK = 2  # years a date may be off, or a notice may come late
-# The last census open to the public, by country. Each opens only after 72 to 100 years. The 1939 Register stands in
-# for the British censuses of 1931 and 1941, which were lost or never taken.
-OPEN_CENSUS = {"canada": 1931, "ireland": 1926, "england": 1939, "wales": 1939, "scotland": 1939}
-LAST_CENSUS = 1950
 
 
 def _this_year() -> int:
@@ -59,8 +55,6 @@ def lifetime(person: Known) -> tuple[int, int]:
 def span(record: str, person: Known, low: int | None = None, high: int | None = None,
          place: str = "") -> tuple[int, int] | None:
     """The years such a record of theirs can be from, within those asked for. None when there can be none."""
-    from .connectors.world import countries
-
     if record in AFTER_DEATH and person.living == "yes":
         return None
     if record in person.ruled_out:
@@ -75,16 +69,14 @@ def span(record: str, person: Known, low: int | None = None, high: int | None = 
     if record in (*AFTER_DEATH, "military", "bible"):
         end = _this_year()  # estates, pensions and stones can come long after
     if record == "census":
-        end = min(end, max((OPEN_CENSUS.get(x, LAST_CENSUS) for x in countries([place])), default=LAST_CENSUS))
+        end = min(end, coverage.last_census(place))
     begin, end = max(begin, low or 0), min(end, high or 9999)
     return (begin, end) if begin <= end else None
 
 
 def stayed_abroad(person: Known) -> bool:
     """Whether they died in another country, with no sign of a life in the United States."""
-    from .connectors.world import countries
-
-    return bool(countries([person.death_place])) and not states([*person.places, person.death_place])
+    return bool(atlas.abroad([person.death_place])) and not states([*person.places, person.death_place])
 
 
 def fits(source: Connector, person: Known, records: Iterable[str] = (), low: int | None = None,
