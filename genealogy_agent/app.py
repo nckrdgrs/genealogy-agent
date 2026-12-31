@@ -61,7 +61,7 @@ class Services:
         self.judge_test = JudgeTest(self.db, self.model, self.actions)
         self.benchmark = Benchmark(self.db, self.settings, self.model, self.actions, self.library.folder)
         self.agent = Agent(self.db, self.settings, self.library, self.registry, self.model, self.actions,
-                           self.backups)
+                           self.backups, self.judge_test)
         self.inbox = Inbox(self.db, self.library, self.registry, self.actions, inbox, self.agent.wake)
         self.ocr = SecondReader(self.db, self.settings, self.library, self.model, self.actions, models,
                                 self.agent.resting)

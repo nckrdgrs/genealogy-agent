@@ -15,11 +15,15 @@ from .comparing import ComparingMixin
 
 class RulingMixin(ComparingMixin):
     def _rule_one(self) -> bool:
+        if self.judges and self.judges.busy:
+            return False  # what the test shows decides who may answer
         check = self.settings.get().check_known
         for slot in self.targets():
             for claim in proposals.awaiting_judge(self.db, slot.person_id, check):  # type: ignore[arg-type]
                 if self._rule(claim):
                     return True
+            if self._distrust(slot.person_id, check):  # type: ignore[arg-type]
+                return True
         if self._model_ready("judge"):
             for slot in self.targets():
                 for claim in proposals.heard_by_rules(self.db, slot.person_id, check):  # type: ignore[arg-type]
@@ -28,6 +32,26 @@ class RulingMixin(ComparingMixin):
         self.blockers.pop("appeals", None)
         # The user asked for these by name, so they are heard whichever tree the person is in.
         return any(self._rule(claim) for claim in proposals.appealed(self.db))
+
+    def _to_decide(self) -> bool:
+        """Whether anything waits for a model that decides: parents, a conflict or another question."""
+        return proposals.any_open(self.db) or any(x.kind in advice.ADVISED for x in self.review.conflicts()) or any(
+            q.status == "decide" for asked in self.questions().values() for q in asked)
+
+    def _distrust(self, person_id: int, check: bool) -> bool:
+        """Take back what a model found well supported before it had shown that it can decide."""
+        if self.judges is None or self.settings.get().untested_judge:
+            return False
+        # Whoever may decide now is trusted, or an answer would be taken back and given again without end.
+        trusted = self.judges.passed() | {self.model.name("judge", x) for x in self._choices("judge")
+                                          if not self._barred("judge", x, False)}
+        for claim in proposals.judged_by_others(self.db, person_id, trusted, check):
+            heard = proposals.hearing(self.db, claim)
+            why = "The model that answered this before has not passed Test deciding, so the fixed rules decided."
+            if proposals.rule(self.db, claim["id"], heard, court.by_rules(
+                    heard["rows"], heard["strength"], heard["steps"], why), court.BY_RULES):
+                return True  # one that has passed hears it again after this
+        return False
 
     def _rule(self, claim: Any, *, again: bool = False) -> bool:
         """Put a claim before the judge. The rules of evidence rule alone when no model may hear it.
@@ -76,6 +100,7 @@ class RulingMixin(ComparingMixin):
             doing = "Taking a second look at" if appeal and not waits else "Weighing the evidence on"
             self._doing(f"{doing} the parents of {child.name}", child.id)
             try:
+                self._check("judge", private)
                 by = self._endpoint("judge", private)
                 name = self.model.name("judge", by)
                 with self.actions.run("Ruling", f"{heard['claim']} as the parents of {child.name}", child.id) as action:

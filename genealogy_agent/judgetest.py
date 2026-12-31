@@ -7,6 +7,7 @@ import json
 import logging
 import threading
 from dataclasses import dataclass, field
+from functools import cache
 from typing import Any
 
 from . import court
@@ -129,6 +130,7 @@ def prompt(case: Case) -> str:
     return court.prompt(case.child, case.claim, case.facts, case.rows, case.rivals, steps)
 
 
+@cache
 def fingerprint() -> str:
     """Changes when the judge's instructions or these cases do, so an old result can be marked as out of date."""
     return hashlib.sha256("\n".join([court.JUDGE_SYSTEM, *map(prompt, CASES)]).encode()).hexdigest()[:16]
@@ -156,6 +158,10 @@ class JudgeTest:
         self._lock = threading.Lock()
         self._running: tuple[str, int] | None = None  # model, rulings finished
         self._errors: dict[str, str] = {}
+
+    @property
+    def busy(self) -> bool:
+        return self._running is not None
 
     def start(self, endpoint: Chosen) -> threading.Thread:
         self.model.check("judge", endpoint_id=endpoint.id)  # says at once if it cannot be used
@@ -195,6 +201,23 @@ class JudgeTest:
             self._errors[endpoint.id] = f"The test failed ({type(exc).__name__}). Details are in the container log."
         finally:
             self._running = None
+
+    def why_not(self, endpoint: Chosen) -> str:
+        """Why a model may not decide, or nothing when it has passed the test as it is now."""
+        found = self.status(endpoint)["result"]
+        if found is None or found["stale"]:
+            return f"{endpoint.model} has yet to pass Test deciding, in Settings."
+        return "" if found["good"] else f"{endpoint.model} did not pass Test deciding, in Settings."
+
+    def due(self, endpoint: Chosen) -> bool:
+        """Whether a model has no result that counts. One that failed is tested again only when you ask."""
+        found = self.status(endpoint)["result"]
+        return found is None or found["stale"]
+
+    def passed(self) -> set[str]:
+        """The names of the models that passed when they were last tested."""
+        found = [self.db.get(r["key"]) for r in self.db.all("SELECT key FROM kv WHERE key LIKE 'judgetest:%'")]
+        return {x["model"] for x in found if x["good"]}
 
     def status(self, endpoint: Chosen) -> dict[str, Any]:
         running = self._running

@@ -20,7 +20,7 @@ Open <http://localhost:8080>, choose a password, then:
 1. **Choose who to start with.** Type in one person, import a GEDCOM file, or load the sample: John F. Kennedy and his parents.
 2. **Add an endpoint** in Settings and choose a model from its list. It must accept images.
 3. **Press "Test reading".** It shows the model two made-up records and scores 12 details. Look for 10 or more.
-4. **Press "Test deciding"** on the model that will decide the answers. It answers ten made-up questions, some of them about strangers with the right name. Do not let a model decide if it accepts one of those.
+4. **Press "Test deciding"** on the model that will decide the answers. It answers ten made-up questions, some of them about strangers with the right name. A model that accepts one of those, or gets more than two wrong, does not decide. If you skip this, the agent runs the test itself once there is something to decide.
 5. **Add records** you already have, in the browser or by dropping files into the `inbox` folder. Certificates, family Bible pages and obituaries are the best start.
 
 **Finding your way.** The bar at the top has one link for each part of the app, and it says on every screen what the agent is doing.
@@ -258,7 +258,7 @@ The app does not come with a model server, so run your own or use a hosted servi
 
 **Choose models** beside an endpoint lists what that endpoint offers. Tick a model to enable it, and it can then be given a job: reading records, double-checking matches or deciding the answer. If an endpoint does not list its models, type the name instead. Prices and the longest answer are set for each model.
 
-One model can read, another can double-check, and a third can decide. Deciding with a different model from the one that double-checks gives a more independent answer. Run "Test deciding" again after you change it. Hosted models have a monthly spending limit, which you set in Settings along with each model's prices. It is shared out over the days of the month, so that a busy first week does not use it all: once a day's share is spent, hosted models rest until midnight UTC while the searches go on, and what a day leaves over goes to the later ones. Tests you start yourself need only the monthly limit. You can turn the sharing out off.
+One model can read, another can double-check, and a third can decide. Deciding with a different model from the one that double-checks gives a more independent answer. A model decides only once it has passed "Test deciding". The agent tests a new one by itself, with ten requests, and again when an update changes the questions. Until one passes, fixed rules decide, and nothing is proven by them alone. One that failed is tested again only when you ask. You can let it decide anyway in Settings, Research. Hosted models have a monthly spending limit, which you set in Settings along with each model's prices. It is shared out over the days of the month, so that a busy first week does not use it all: once a day's share is spent, hosted models rest until midnight UTC while the searches go on, and what a day leaves over goes to the later ones. Tests you start yourself need only the monthly limit. You can turn the sharing out off.
 
 Each job can also have a backup model, which steps in when the first one is down, has spent its share, or may not be shown a private record. A local model as backup keeps the research going once a hosted one has reached its limit. A small, quick model can take the easy double-checks: those where the record states the parents, two or more things fit and nothing speaks against it. Any doubt it has goes to the main model. It also looks through long lists of search results, so that those clearly about someone else are opened last. None is dropped. OpenRouter's prices are filled in when you enable a model.
 
@@ -503,6 +503,7 @@ cp .env.example .env
 | `TZ`, `WORK_FROM`, `WORK_TO` | Time zone and working hours | UTC, 0, 24 |
 | `GENERATIONS` | Generations of ancestors to find | 4 |
 | `CHECK_KNOWN` | Look for proof of parents you entered, imported or approved as well | false |
+| `UNTESTED_JUDGE` | Let a model decide that has not passed "Test deciding" | false |
 | `RECHECK_DAYS` | Days before an old search is repeated. One that keeps finding nothing new waits twice as long each time, up to a year | 30 |
 | `OPEN_REQUESTS` | Most prepared searches waiting for you | 5 |
 | `READS_PER_SEARCH` | Records read for each new search while any are waiting. 0 lets searches run freely | 3 |

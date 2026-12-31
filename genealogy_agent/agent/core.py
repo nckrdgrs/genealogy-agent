@@ -21,6 +21,7 @@ from ..balance import Balance
 from ..connectors import Registry
 from ..db import Database, now
 from ..health import Health
+from ..judgetest import JudgeTest
 from ..llm import Model
 from ..payoff import Payoff
 from ..review import Review
@@ -46,10 +47,10 @@ def _whole_app(exc: Exception) -> bool:
 
 class Agent(PlanningMixin):  # which builds on all the other parts
     def __init__(self, db: Database, settings: SettingsFile, library: Library, registry: Registry, model: Model,
-                 actions: ActionLog | None = None, backups: Backups | None = None,
+                 actions: ActionLog | None = None, backups: Backups | None = None, judges: JudgeTest | None = None,
                  clock: Callable[[], datetime] = lambda: datetime.now(UTC)) -> None:
         self.db, self.settings, self.library = db, settings, library
-        self.registry, self.model, self.clock = registry, model, clock
+        self.registry, self.model, self.clock, self.judges = registry, model, clock, judges
         self.actions = actions or ActionLog(db)
         self.backups = backups or Backups(db, library)
         self._activities = {}
@@ -205,10 +206,12 @@ class Agent(PlanningMixin):  # which builds on all the other parts
 
     def _evidence_stages(self) -> list[Callable[[], bool]]:
         # What has been read is used before more is read, so that every deposition counts at once.
-        stages = [self._grade, self._look_one, self._compare_one, self._interrogate_one, self._rule_one,
-                  self._doubt_one, self._advise_one, self._answer_one, self._screen_leads, self._extend_one]
+        stages = [self._grade, self._look_one, self._compare_one, self._interrogate_one, self._test_judges,
+                  self._rule_one, self._doubt_one, self._advise_one, self._answer_one, self._screen_leads,
+                  self._extend_one]
         # A large pile of records must not hold up everything else.
-        stages.insert(2 if self._reads < READS_IN_A_ROW else len(stages), self._read_one)
+        after = stages.index(self._compare_one) + 1
+        stages.insert(after if self._reads < READS_IN_A_ROW else len(stages), self._read_one)
         return stages
 
     def _step(self, stages: list[Callable[[], bool]]) -> bool:

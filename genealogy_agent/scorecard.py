@@ -91,4 +91,7 @@ def warning(db: Database, settings: Settings, test: JudgeTest) -> str:
     line = next((x for x in lines(db, settings, test) if x.job.startswith("Decides")), None)
     if line is None or line.state == "good":
         return ""
-    return f"The model that decides, {line.model}, has not passed its test. {line.text}"
+    return f"The model that decides, {line.model}, has not passed its test" + (
+        f", but you let it decide. {line.text}" if settings.untested_judge else
+        ", so the fixed rules decide and no parents are proven yet. " + (
+            line.text if line.state else f"{line.text} Otherwise the agent does so once there is something to decide."))
