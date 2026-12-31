@@ -162,6 +162,7 @@ class WikiTree(Connector):
     about = "A shared family tree written by volunteers. Good for clues, never proof."
     limits = "Public profiles only"
     website = "https://www.wikitree.com/"
+    holds = ("family tree",)
     kind = "clue"
     shows_living = False
     order = 50
@@ -258,6 +259,7 @@ class InternetArchive(Connector):
     about = "Published family histories and town histories. Treated as clues, because authors make mistakes."
     limits = "Finds books by title and description, then looks inside them"
     website = "https://archive.org/"
+    holds = ("book", "birth", "marriage", "death")
     kind = "clue"
     order = 60
     interval = 5.0
@@ -329,6 +331,7 @@ class NationalArchives(Connector):
     rules = "Its terms ask programs not to store its content, so only links are kept"
     unlocks = "The agent downloads the scans of the files it finds and reads them"
     website = "https://catalog.archives.gov/"
+    holds = ("military", "immigration", "naturalization", "land", "court")
     american = True
     order = 45
     interval = 5.0

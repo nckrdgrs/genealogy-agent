@@ -4,11 +4,12 @@ import { asks, cases, oneCase } from "./cases.js";
 import { act, api, check, chooser, field, form, h, heading, linked, listing, menu, personFields, plural, toast, values, when } from "./core.js";
 import { icon } from "./icons.js";
 import { agentStatus, log } from "./log.js";
-import { leads, settings, sources, trail } from "./manage.js";
+import { leads, settings, trail } from "./manage.js";
 import { person } from "./person.js";
 import { waitingFor } from "./questions.js";
 import { results } from "./results.js";
 import { conflicts, deductions } from "./review.js";
+import { sources } from "./sources.js";
 import { drawTree } from "./tree.js";
 
 const app = document.getElementById("app");

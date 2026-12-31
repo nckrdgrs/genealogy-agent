@@ -30,6 +30,7 @@ from . import (
     fitting,
     households,
     leads,
+    limits,
     look,
     proposals,
     questions,
@@ -1201,12 +1202,18 @@ class Agent:
     def _research(self, person_id: int, s: Any) -> bool:
         person = known(self.db, person_id)
         living = off_limits(self.db, person_id)
-        later = False
+        later = held = False
+        waiting: dict[str, bool] = {}
         if not living:
             person.hints = self._hints(person_id)
             if strategy.outdated(self.db, person) and self._review_case(person):
                 return True  # what was found may change what is worth looking for next
             for job in self._jobs(person, s):
+                if job.connector.id not in waiting:
+                    waiting[job.connector.id] = self._held(job.connector) is not None
+                if waiting[job.connector.id]:
+                    held = True
+                    continue
                 if not self._source_ready(job.connector):
                     later = True
                     continue
@@ -1230,6 +1237,8 @@ class Agent:
             state, reason = "waiting", "More searches will be prepared once you finish some of the open ones."
         elif later:
             state, reason = "searching", "A source is not answering, so its searches will be tried again later."
+        elif held or any(self._held(c) for c in self._allowed("assisted", person)):
+            state, reason = "searching", "A source has reached the limits you set for it, so it goes on later."
         elif unread:
             state, reason = "waiting", "Records are waiting to be read."
         else:
@@ -1303,7 +1312,7 @@ class Agent:
             return False
         person = replace(known(self.db, person_id), seeking=False)
         for job in self._jobs(person, s, errand=True):
-            if self._source_ready(job.connector):
+            if self._source_ready(job.connector) and not self._held(job.connector):
                 self._work(person, job)
                 return True
         return self._ask_for_records(person, False, s.open_requests, errand=True)
@@ -1314,7 +1323,7 @@ class Agent:
                 if not self.health.resting(("job", person.id, job.key)))
 
     def _all_jobs(self, person: Known, s: Any, errand: bool) -> Iterator[Job]:
-        sources = self.payoff.order(self.registry.ready("automatic"), person)
+        sources = self._sources("automatic", person)
         by_id = {c.id: c for c in sources}
 
         def tries(source: str, *key: str) -> int:
@@ -1407,6 +1416,9 @@ class Agent:
         s = self.settings.get()
         resting = {r["source"]: r for r in self.db.all("SELECT * FROM source_state")
                    if r["next_at"] and datetime.fromisoformat(r["next_at"]) > self.clock() + PACING}
+        for c in self.registry.ready("automatic"):
+            if over := self._held(c):
+                resting[c.id] = {"next_at": over[0].isoformat(), "error": over[1]}
         turns = []
         lines = self._lines()[0]
         errands = self._side_work(lines)
@@ -1448,6 +1460,25 @@ class Agent:
         return list(dict.fromkeys((r["given"], s, years(r["death_date"])[0])
                                   for r in rows for s in (r["married"], r["surname"]) if s))
 
+    def _allowed(self, mode: str, person: Known) -> list[Connector]:
+        """Sources that are on, and that the user lets be used for this person."""
+        chosen = self.settings.get().sources
+        return [c for c in self.registry.ready(mode) if limits.for_whom(self.db, chosen.get(c.id), person.id)]
+
+    def _open(self, mode: str, person: Known) -> list[Connector]:
+        """The same without prepared searches past the limits the user set. The agent's own wait their turn instead."""
+        return [c for c in self._allowed(mode, person) if mode == "automatic" or not self._held(c)]
+
+    def _sources(self, mode: str, person: Known, record: str = "") -> list[Connector]:
+        """The same in the order to try them: the user's own, or by what has paid off."""
+        found = self._open(mode, person)
+        mine = self.settings.get().source_order == "mine"
+        return found if mine else self.payoff.order(found, person, record)
+
+    def _held(self, connector: Connector) -> tuple[datetime, str] | None:
+        """Until when the user's own limits keep this source waiting, and why."""
+        return limits.held(self.db, self.settings.get(), connector.id, self.clock())
+
     def _source_ready(self, connector: Connector) -> bool:
         next_at = self.db.value("SELECT next_at FROM source_state WHERE source = ?", connector.id)
         return not next_at or datetime.fromisoformat(next_at) <= self.clock()
@@ -1460,12 +1491,20 @@ class Agent:
         month = self.clock().strftime("%Y-%m")
         row = self.db.one("SELECT * FROM source_state WHERE source = ?", connector.id)
         calls = (row["calls"] if row and row["month"] == month else 0) + 1
-        failures, wait, error = 0, connector.interval, ""
+        failures, wait, error, code = 0, connector.interval, "", 0
+        worked, seconds = (row["worked_at"], row["seconds"]) if row else ("", 0.0)
+        began = time.monotonic()
         try:
             self.registry.load_secrets(connector)
             connector.http.watch = lambda label: self.actions.run("Request", _hide(label, connector.secrets.values()))
-            return work()
+            result = work()
+            took = time.monotonic() - began
+            seconds = (seconds + took) / 2 if worked else took  # so that one slow answer does not decide it
+            worked = self.clock().isoformat(timespec="seconds")
+            return result
         except SourceError as exc:
+            # A page of the open web that refuses says nothing of the search itself.
+            code = exc.status if not exc.permanent or connector.mode == "assisted" else 0
             if not exc.permanent:
                 failures = (row["failures"] if row else 0) + 1
                 wait = exc.retry_after or min(60 * 4**failures, 6 * 3600)
@@ -1482,8 +1521,9 @@ class Agent:
         finally:
             next_at = (self.clock() + timedelta(seconds=wait)).isoformat()
             with self.db.tx() as conn:
-                conn.execute("INSERT OR REPLACE INTO source_state VALUES (?,?,?,?,?,?)",
-                             (connector.id, next_at, failures, error, month, calls))
+                conn.execute("INSERT OR REPLACE INTO source_state (source, next_at, failures, error, month, calls, "
+                             "code, seconds, worked_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                             (connector.id, next_at, failures, error, month, calls, code, seconds, worked))
                 conn.execute("INSERT INTO visit (at, source, person_id) VALUES (?,?,?)",
                              (self.clock().isoformat(timespec="seconds"), connector.id, self.actions.about()[0]))
 
@@ -1622,7 +1662,7 @@ class Agent:
             tried = {source: status for (source, key), status in asked.items() if key and same_record(key, w.key)}
             if any(status != "nothing" for status in tried.values()):
                 continue  # already found, or still being looked for in one source
-            connector = next((c for c in self.payoff.order(self.registry.ready("assisted"), person, w.record)
+            connector = next((c for c in self._sources("assisted", person, w.record)
                               if w.record in c.records and c.id not in tried and self._holds(c, person, w)), None)
             if connector:
                 span = "" if not w.low else str(w.low) if w.low == w.high else f"{w.low}–{w.high}"
@@ -1638,7 +1678,7 @@ class Agent:
         if errand:
             return self._ask_about(person, asked)
         missing = self._missing(person.id)
-        assisted = self.payoff.order(self.registry.ready("assisted"), person)
+        assisted = self._sources("assisted", person)
         choices = [(connector, names[n]) for n in range(len(person.by_surname())) for connector in assisted
                    if n < len(names := _named(connector, person))]
         for connector, subject in choices:
@@ -1661,7 +1701,7 @@ class Agent:
             key = f"sibling|{sibling.key}"
             if sibling.off_limits or any(status != "nothing" for (_, k), status in asked.items() if k == key):
                 continue
-            connector = next((c for c in self.registry.ready("assisted") if c.id != "own-papers"
+            connector = next((c for c in self._open("assisted", person) if c.id != "own-papers"
                               and "death" in c.records and (c.id, key) not in asked and c.covers(sibling.known)
                               and fitting.fits(c, sibling.known, fitting.OF_SIBLINGS)), None)
             if connector:
@@ -1688,7 +1728,7 @@ class Agent:
             if len(tried) > 1 or any(status != "nothing" for status in tried.values()):
                 continue
             subject = _subject(person, w)
-            connector = next((c for c in self.registry.ready("assisted") if w.record in c.records
+            connector = next((c for c in self._open("assisted", person) if w.record in c.records
                               and c.id not in tried and (c.id not in general or w.key in told)
                               and self._holds(c, person, w)), None)
             if connector:

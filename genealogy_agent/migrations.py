@@ -341,6 +341,11 @@ ALTER TABLE reading ADD COLUMN extent TEXT NOT NULL DEFAULT '';
 """
 
 
+_SOURCES = """
+ALTER TABLE source_state ADD COLUMN code INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE source_state ADD COLUMN seconds REAL NOT NULL DEFAULT 0;
+ALTER TABLE source_state ADD COLUMN worked_at TEXT NOT NULL DEFAULT '';
+"""
 _EXCHANGES = """
 -- What one request in the action log sent to a model, and what came back. "images" is how many pictures went along.
 CREATE TABLE exchange (
@@ -477,4 +482,4 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (16, _runs(_PAGES)), (17, _runs(_SCREEN)), (18, _runs(_ORDER)), (19, _runs(_LOOKS)),
     (20, _runs(_CORRECTIONS)), (21, _runs(_THEORIES)), (22, _runs(_INFORMANTS)),
     (23, _second), (24, _runs(_DOUBTS)), (25, _runs(_DETAILS)),
-    (26, _runs(_EXCHANGES))]
+    (26, _runs(_EXCHANGES)), (27, _runs(_SOURCES))]

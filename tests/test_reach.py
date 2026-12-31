@@ -295,7 +295,8 @@ def test_a_country_source_is_not_asked_for_a_record_from_elsewhere(world: World)
 
 def test_every_source_with_rules_says_what_overriding_them_does(world: World) -> None:
     ruled = {c.id for c in world.registry.connectors.values() if c.rules}
-    assert ruled == {"familysearch", "find-a-grave", "ancestry", "newspapers-com", "myheritage", "nara-catalog"}
+    assert ruled == {"familysearch", "find-a-grave", "ancestry", "newspapers-com", "myheritage", "nara-catalog",
+                     "matricula"}
     assert all(c.unlocks for c in world.registry.connectors.values() if c.rules)
     assert {c.id for c in world.registry.connectors.values() if not c.ai_allowed} <= ruled
 

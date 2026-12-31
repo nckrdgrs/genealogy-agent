@@ -100,62 +100,6 @@ async function personLeads(id) {
     p.requests.length || p.leads.length ? null : h("p", { class: "soft" }, "Nothing to look up for this person yet.")];
 }
 
-// Sources -------------------------------------------------------------------------------------
-
-const unfolded = new Set(); // sources whose details are open, kept while the list is redrawn
-
-export async function sources() {
-  const all = await api("sources");
-  const row = (s) => {
-    const refresh = async (focus = "") => {
-      const fresh = row((await api("sources")).find((x) => x.id === s.id));
-      el.replaceWith(fresh);
-      if (focus) fresh.querySelector(focus)?.focus();
-    };
-    const set = (json) => api("source/" + s.id, { method: "POST", json });
-    const state = !s.enabled ? null : s.missing.length ? ["Needs a key", "warn"] : s.error ? ["Having trouble", "bad"] : null;
-    const facts = meta([{ open: "Free and open", free: "Free with an account or key", paid: "Paid" }[s.cost], s.kind === "clue" && "Secondhand only", !s.ai_allowed && "Kept away from models",
-      (s.mode === "automatic" || s.overridden) && s.calls && `${plural(s.calls, "request")} this month`]);
-    const el = h("li", { class: `source ${s.enabled ? "" : "off"}` },
-      h("input", { type: "checkbox", role: "switch", class: "switch", checked: s.enabled, disabled: Boolean(s.fixed), "aria-label": s.name, title: s.fixed ? `${s.fixed} in .env decides this.` : "", onchange: async (e) => {
-        e.target.disabled = true;
-        try { await set({ enabled: e.target.checked }); } catch (error) { toast(error.message); }
-        await refresh(".switch").catch((error) => toast(error.message));
-      } }),
-      h("details", { open: unfolded.has(s.id), ontoggle: (e) => { if (e.target.open) unfolded.add(s.id); else unfolded.delete(s.id); } },
-        h("summary", {}, h("span", { class: "source-name" }, h("span", { class: "name" }, s.name), h("span", { class: "soft small" }, facts)),
-          s.overridden && h("span", { class: "tag warn" }, "Rules overridden"), state && h("span", { class: `tag ${state[1]}` }, state[0])),
-        h("div", { class: "source-body stack" }, h("p", {}, s.about), s.limits && h("p", { class: "soft small" }, s.limits + "."),
-          s.error && h("p", { class: "note" }, s.error),
-          usageRules(s, set, refresh),
-          s.id === "web-search" ? h("p", {}, h("a", { href: "#/settings/web" }, "Set it up in Settings")) : s.credentials.length ? form({ class: "stack" }, async (f) => { await set({ credentials: values(f) }); toast("Saved."); await refresh(); },
-            s.credentials.map((c) => h("div", {}, field(c.label, c.name, { type: "password", required: true, disabled: Boolean(c.fixed), hint: c.fixed && `Set by ${c.fixed} in .env.`, autocomplete: "off", placeholder: c.saved ? "Saved. Enter a new one to replace it." : "" }),
-              outside(c.help_url, "How to get one", { class: "small" }))), h("button", { type: "submit" }, "Save key")) : null,
-          s.fixed && h("p", { class: "soft small" }, `${s.fixed} in .env decides whether this is on.`),
-          h("div", { class: "row" }, s.mode === "automatic" && !s.missing.length ? act("Test", async () => {
-            const r = await api(`source/${s.id}/test`, { method: "POST" });
-            toast(r.message);
-          }, { busy: "Testing…" }) : null, outside(s.website, "Website")))));
-    return el;
-  };
-  // Off unless the user reads what the source asks and decides otherwise. Kept apart for each source.
-  const usageRules = (s, set, refresh) => s.rules && h("div", { class: s.overridden ? "note" : "rules" },
-    h("p", { class: "small" }, h("strong", {}, s.overridden ? "Usage rules overridden. " : "Usage rules. "), s.rules + "."),
-    s.override_fixed ? h("p", { class: "soft small" }, `${s.override_fixed} in .env decides this.`)
-      : check("Override this source’s usage rules", "override", s.overridden, async (e) => {
-        const on = e.target.checked;
-        if (on && !confirm(`${s.name}\n\n${s.rules}.\n\nIf you override this: ${s.unlocks}.\n\nAnything the site does about it falls on you. Continue?`)) { e.target.checked = false; return; }
-        try { await set({ override: on }); } catch (error) { toast(error.message); }
-        await refresh("[name=override]").catch((error) => toast(error.message));
-      }));
-  const group = (mode) => h("ul", { class: "list boxed sources" }, all.filter((s) => s.mode === mode).map(row));
-  return [heading("Sources", { about: h("p", {}, "Switch a source on or off, or select its name for keys, usage rules and details. The most useful come first.") }),
-    h("section", { class: "block" }, h("h2", {}, "Searched by the agent"), group("automatic")),
-    h("section", { class: "block" }, h("h2", {}, "Searched by you, prepared by the agent"),
-      h("p", { class: "soft" }, "These sites do not permit programs or offer no connection for them. Turn one on and the agent prepares searches for it under ", h("a", { href: "#/leads" }, "To look up"), ". Sites for one country are only used for people with a place there."),
-      group("assisted"))];
-}
-
 // Settings ------------------------------------------------------------------------------------
 
 const SECTIONS = [["models", "Models"], ["research", "Research"], ["privacy", "Privacy and spending"], ["web", "Web search"], ["ocr", "OCR"], ["app", "App"]];

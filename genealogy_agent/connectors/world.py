@@ -66,6 +66,7 @@ class OpenArchives(Connector):
     about = "Birth, marriage and death records of Dutch and Belgian archives, which name both parents."
     limits = "Used for people with a place in the Netherlands or Belgium"
     website = "https://www.openarchieven.nl/"
+    places = ("netherlands", "belgium")
     order = 25
     birth_name = True
     interval = 2.0
@@ -219,6 +220,7 @@ class Trove(Connector):
     about = "Australian newspapers from 1803, with family notices and obituaries."
     limits = "Used for people with a place in Australia. The key is free for private use"
     website = "https://trove.nla.gov.au/"
+    places = ("australia",)
     kind = "newspaper"
     order = 42
     interval = 2.0
@@ -290,6 +292,8 @@ class UkArchives(Connector):
     about = "The Discovery catalog: wills, military service and records of 2,500 archives. The agent finds items."
     limits = "Used for people with a place in the UK or Ireland. Most items are paid downloads or a visit"
     website = "https://discovery.nationalarchives.gov.uk/"
+    places = ("england", "wales", "scotland", "ireland")
+    holds = ("probate", "military", "immigration", "naturalization", "divorce", "court")
     order = 46
     interval = 3.0
 
@@ -348,6 +352,8 @@ class PublicLibrary(Connector):
     about = "Family Bibles, funeral programs and yearbooks from US libraries. The agent finds items; you open them."
     limits = "The key is free and arrives by email"
     website = "https://dp.la/"
+    places = ("united states",)
+    holds = ("bible", "obituary", "yearbook")
     kind = "clue"
     order = 55
     interval = 3.0
@@ -397,6 +403,7 @@ class Wikidata(Connector):
     name = "Wikidata"
     about = "Open facts on people who are written about somewhere, with links to their parents. Clues, never proof."
     website = "https://www.wikidata.org/"
+    holds = ("family tree",)
     kind = "clue"
     order = 52
     interval = 3.0

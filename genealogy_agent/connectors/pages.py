@@ -30,7 +30,7 @@ class TurnedAway(SourceError):
     """The site asked for a sign-in or a puzzle, or refused outright. The agent never tries to get past that."""
 
     def __init__(self, host: str) -> None:
-        super().__init__(f"{host} turned the agent away or asked for a sign-in.", permanent=True)
+        super().__init__(f"{host} turned the agent away or asked for a sign-in.", permanent=True, status=403)
 
 
 @dataclass

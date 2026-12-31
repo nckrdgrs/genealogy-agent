@@ -58,6 +58,8 @@ def household_score(names: list[str], given: str, surname: str) -> int:
 class Census1950(Connector):
     id = "census-1950"
     name = "1950 census"
+    holds = ("census",)
+    years = (1950, 1950)
     about = "National Archives census pages. The agent searches the names and downloads the pages that fit."
     limits = "The names were read by a computer, so some families cannot be found by name"
     website = "https://1950census.archives.gov/search/"
@@ -116,6 +118,8 @@ class Census1950(Connector):
 class Census1940(Assisted):
     id = "census-1940"
     name = "1940 census"
+    holds = ("census",)
+    years = (1940, 1940)
     about = "National Archives census pages. You look up where the family is listed and the agent downloads the page."
     limits = ("The National Archives has no name index for 1940, so the search opens on FamilySearch, which is free. "
               "Note the enumeration district and the sheet number")

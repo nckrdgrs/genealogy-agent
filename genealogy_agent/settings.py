@@ -121,6 +121,54 @@ ROLES = (*JOBS, *BACKUPS, "small_endpoint", "second_judge_endpoint")
 class SourceConfig(BaseModel):
     enabled: bool | None = None  # empty means the source's own default
     override: bool = False  # set this source's own usage rules aside
+    account: bool = False  # the user has an account or subscription there
+    order: int | None = None  # its place in the user's own order
+    # Limits the user sets. Empty hours mean the same as the rest of the research.
+    per_day: int = Field(0, ge=0, le=100_000)  # requests and prepared searches; 0 means no limit
+    work_from: int | None = Field(None, ge=0, le=23)
+    work_to: int | None = Field(None, ge=1, le=24)
+    who: Literal["everyone", "branch", "person"] = "everyone"  # a branch is someone and all their ancestors
+    who_id: int = 0
+
+
+class OwnSource(BaseModel):
+    """A site the user added. The agent prepares searches there."""
+
+    id: str = Field(pattern=r"^own-site-[a-z0-9-]{1,60}$")
+    name: str = Field(min_length=1, max_length=80)
+    website: str = Field(max_length=2000)
+    search: str = Field("", max_length=2000, description="A search address with places for {surname} and the like")
+    about: str = Field("", max_length=400)
+    records: list[str] = []
+    places: list[str] = []
+    first: int | None = Field(None, ge=1000, le=2200)
+    last: int | None = Field(None, ge=1000, le=2200)
+    cost: Literal["open", "free", "paid"] = "open"
+    ai: Literal["allowed", "training", "barred", "silent", "unchecked"] = "unchecked"
+    programs: Literal["allowed", "barred", "silent", "unchecked"] = "unchecked"
+    bulk: Literal["allowed", "barred", "silent", "unchecked"] = "unchecked"
+    terms: str = Field("", max_length=2000)
+
+    @field_validator("name", "about")
+    @classmethod
+    def _tidy(cls, value: str) -> str:
+        return " ".join(value.split())
+
+    @field_validator("website", "search", "terms")
+    @classmethod
+    def _address(cls, value: str) -> str:
+        value = value.strip()
+        if value and (urlsplit(value).scheme not in ("http", "https") or not urlsplit(value).hostname):
+            raise ValueError("The address must start with http:// or https://")
+        return value
+
+    @model_validator(mode="after")
+    def _whole(self) -> OwnSource:
+        if not self.website:
+            raise ValueError("Give the address of the site")
+        if self.first and self.last and self.first > self.last:
+            raise ValueError("The first year must come before the last")
+        return self
 
 
 class Settings(BaseModel):
@@ -149,6 +197,8 @@ class Settings(BaseModel):
     web_provider: Literal["searxng", "brave"] = "searxng"
     web_address: str = Field("", description="Where SearXNG answers")
     sources: dict[str, SourceConfig] = {}
+    source_order: Literal["track record", "mine"] = "track record"
+    own_sources: list[OwnSource] = []
 
     @field_validator("web_address")
     @classmethod

@@ -1,5 +1,7 @@
 # Add a source
 
+If you only want searches prepared on a site, use **Add a source** on the Sources page. It needs no code.
+
 A source is one Python class. Put it in a file in `data/connectors/`, restart the app, and it appears under Sources. A connector is ordinary code with full access to your data, so only add ones you trust.
 
 There are two kinds:
@@ -48,6 +50,12 @@ The agent leaves a source out when it can hold nothing on a person, so tell it w
 - `years = (1890, 1950)`: the first and last year its records are from.
 - `american = True`: it is only about the United States, so it is skipped for people who lived and died elsewhere.
 - `shows_living = False`: it hides everyone who is living.
+
+These fill in its tags on the Sources page:
+
+- `holds = ("death", "burial")`: the kinds of record it has, if that is more than `records`, which also decides what is searched there.
+- `places = ("ohio", "ireland")`: the states or countries it covers, in lower case. Leave it out if it covers anywhere.
+- `policy = Policy(ai="barred", programs="silent", bulk="unchecked", note="What the terms say", url="https://…", read="2026-12-31")`, from `genealogy_agent.connectors.policies`: what the site's terms say about AI, programs and bulk download. Each is `allowed`, `approval`, `training` (no AI training), `barred`, `silent` or `unchecked`. Without it the source is tagged "Terms not checked". It only informs: to keep records from models, also set `ai_allowed = False`.
 
 Set `cost` to `"open"`, `"free"` (needs an account or key) or `"paid"`. Paid sources come after all others.
 
