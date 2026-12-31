@@ -164,7 +164,7 @@ Needs phase 4. It does not need phase 5. Every step moves code without changing 
   - **Verify:** mypy and all checks pass. `from genealogy_agent.agent import Agent` still works in `app.py`, `benchmark.py` and the tests.
   - **Effort:** M
 
-- [ ] **6.2** (G2, second part) Move ruling, planning, searching and requests
+- [x] **6.2** (G2, second part) Move ruling, planning, searching and requests
   - **Where:** `genealogy_agent/agent/core.py`; new `agent/ruling.py`, `agent/planning.py`, `agent/searching.py`, `agent/requests.py`
   - **Change:** Move "Ruling", "Advising" and "Answering" to `ruling.py`. Move what chooses the person and the next search, from `_research_one()` to `_open()`, `_sources()` and `_hints()`, to `planning.py`. Move `call_source()`, `_search()`, `keep()`, `_fetch()` and the methods around them to `searching.py`. Move `_wanted()`, `_ask_for()`, `_next_request()`, `_ask_about()` and `_ask_for_records()` to `requests.py`. Workers, steps, alarms, backup and summary stay in `core.py`.
   - **Depends on:** 6.1
