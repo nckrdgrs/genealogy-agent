@@ -74,11 +74,12 @@ Rules for every phase:
   - **Verify:** Add a test to `tests/test_backup.py`: both are copied, and a broken `config.yaml` does not replace the good copy. Then run all checks.
   - **Effort:** S
 
-- [ ] **2.6** (F9) Check the address that is actually connected to
+- [ ] **2.6** (F9) Check the address that is actually connected to (needs manual check)
   - **Where:** `genealogy_agent/connectors/pages.py`, `public()`, `_open()`, `Robots._read()`
   - **Change:** Split the address test out of `public()`. Build a transport on `httpcore`'s network backend that looks the host up, tests every address, connects to one that passed, and leaves the host name in place for the certificate check. Use it in `_open()` and `Robots._read()` when no test transport is given and no proxy is set. Keep `public()` as the first check. Read `robots.txt` as a stream and stop after 500 KB, treating what was read as the rules.
   - **Depends on:** nothing
   - **Verify:** Add tests: a lookup that answers with a public address first and `127.0.0.1` second is refused, and a 5 MB `robots.txt` is cut off. Then run all checks, and open one real `https` page through "Paste a link".
+  - **Pending:** The tests pass, and a real `https` page opened from here, but only through a proxy, where this check does not apply. The new connection was tried over TLS with a local server: the right host name works and a wrong one is refused. Still to do: open one real `https` page with "Paste a link" on a computer without a proxy.
   - **Effort:** M
 
 ## Phase 3: Small clean-ups and speed

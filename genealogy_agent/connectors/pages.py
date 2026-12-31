@@ -5,13 +5,16 @@ from __future__ import annotations
 import ipaddress
 import re
 import socket
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
+from typing import Any
 from urllib.parse import urldefrag, urljoin, urlsplit
+from urllib.request import getproxies
 from urllib.robotparser import RobotFileParser
 
+import httpcore
 import httpx
 import pypdfium2 as pdfium
 
@@ -24,6 +27,7 @@ _LOGIN = re.compile(r"/(log-?in|sign-?in|auth|sso|oauth2?|account/login|captcha)
 _CHALLENGE = re.compile(r"cf-challenge|cf_chl_|captcha-delivery|<title>\s*(just a moment|access denied"
                         r"|attention required|are you a robot)", re.I)
 PDF_PAGES = 400
+ROBOTS_BYTES = 500 * 1024  # as much of a robots.txt as is read
 
 
 class TurnedAway(SourceError):
@@ -127,8 +131,13 @@ def public(url: str) -> None:
         raise SourceError("That is not a web address.", permanent=True) from exc
     if parts.scheme not in ("http", "https") or not host or port not in (80, 443):
         raise SourceError("That is not an ordinary web address.", permanent=True)
+    _addresses(host, port)
+
+
+def _addresses(host: str, port: int) -> list[str]:
+    """Every address a host has now, or a refusal if any of them is on this computer or the home network."""
     try:
-        found = {str(x[4][0]) for x in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)}
+        found = list(dict.fromkeys(str(x[4][0]) for x in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)))
     except (OSError, UnicodeError) as exc:
         raise SourceError(f"{host} could not be found.", permanent=True) from exc
     for address in found:
@@ -136,6 +145,41 @@ def public(url: str) -> None:
         ip = getattr(ip, "ipv4_mapped", None) or ip
         if not ip.is_global or ip.is_multicast:
             raise SourceError(f"{host} is on a private network, so it was not opened.", permanent=True)
+    return found
+
+
+class _PublicNetwork(httpcore.NetworkBackend):
+    """Connects only to an address it has just checked. A site may give another answer than it gave ``public``."""
+
+    def __init__(self) -> None:
+        self._real = httpcore.SyncBackend()
+
+    def connect_tcp(self, host: str, port: int, timeout: float | None = None, local_address: str | None = None,
+                    socket_options: Iterable[Any] | None = None) -> httpcore.NetworkStream:
+        failed: Exception = httpcore.ConnectError(f"{host} has no address")
+        for address in _addresses(host, port):
+            try:
+                return self._real.connect_tcp(address, port, timeout, local_address, socket_options)
+            except (httpcore.ConnectError, httpcore.ConnectTimeout) as exc:
+                failed = exc
+        raise failed
+
+
+class _PublicTransport(httpx.HTTPTransport):
+    """The usual transport on that network. The certificate is still checked against the name of the host."""
+
+    def __init__(self) -> None:
+        context = httpx.create_ssl_context()
+        super().__init__(verify=context)
+        self._pool = httpcore.ConnectionPool(ssl_context=context, network_backend=_PublicNetwork())
+
+
+def _transport(http: Http, url: str) -> httpx.BaseTransport | None:
+    """What to open an address with. A proxy looks hosts up itself, so there only ``public`` can check."""
+    proxies = getproxies()
+    if http.transport or proxies.get(urlsplit(url).scheme) or proxies.get("all"):
+        return http.transport
+    return _PublicTransport()
 
 
 def open_page(http: Http, url: str, allowed: Callable[[str], None]) -> Page:
@@ -155,7 +199,7 @@ def _open(http: Http, url: str, allowed: Callable[[str], None]) -> Page:
         allowed(url)
         host = urlsplit(url).hostname or ""
         try:
-            with (httpx.Client(timeout=45, follow_redirects=False, transport=http.transport,
+            with (httpx.Client(timeout=45, follow_redirects=False, transport=_transport(http, url),
                                headers={"User-Agent": USER_AGENT, "Accept": "text/html,application/pdf,text/plain"})
                   as client, client.stream("GET", url) as r):
                 if r.is_redirect:
@@ -222,9 +266,14 @@ class Robots:
             address = f"{site}/robots.txt"
             for _ in range(4):
                 public(address)
-                with httpx.Client(timeout=20, transport=self.http.transport,
-                                  headers={"User-Agent": USER_AGENT}) as client:
-                    r = client.get(address)
+                body = bytearray()
+                with (httpx.Client(timeout=20, transport=_transport(self.http, address),
+                                   headers={"User-Agent": USER_AGENT}) as client, client.stream("GET", address) as r):
+                    for chunk in r.iter_bytes():
+                        body += chunk
+                        if len(body) > ROBOTS_BYTES:
+                            del body[body.rfind(b"\n", 0, ROBOTS_BYTES) + 1:]  # half a rule could bar the whole site
+                            break
                 if not r.is_redirect:
                     break
                 address = urljoin(address, r.headers["location"])
@@ -232,6 +281,7 @@ class Robots:
             raise SourceError(f"{urlsplit(site).hostname} could not be reached.", permanent=True) from exc
         if r.status_code >= 500 or r.status_code == 429:
             raise SourceError(f"{urlsplit(site).hostname} is not answering properly.", permanent=True)
-        html = r.text.lstrip()[:1] == "<"
-        rules.parse(r.text.splitlines() if r.status_code == 200 and not html else [])
+        text = body.decode(r.encoding or "utf-8", "replace")
+        html = text.lstrip()[:1] == "<"
+        rules.parse(text.splitlines() if r.status_code == 200 and not html else [])
         return rules

@@ -450,3 +450,53 @@ def test_a_page_that_fails_does_not_stop_the_source() -> None:
         pages.open_page(Http("Web"), "https://family.example/", lambda url: (_ for _ in ()).throw(
             SourceError("no", permanent=True)))
     assert problem.value.permanent
+
+
+def test_the_address_connected_to_is_checked_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A site may answer the first lookup with a public address and the next with one on this computer."""
+    answers: list[str] = []
+    monkeypatch.setattr(pages.socket, "getaddrinfo", lambda host, port, **kw: [(2, 1, 6, "", (answers.pop(0), port))])
+    monkeypatch.setattr(pages, "getproxies", dict)
+    monkeypatch.setattr(pages.httpcore.SyncBackend, "connect_tcp",
+                        lambda self, host, *a: pytest.fail(f"connected to {host}"))
+    for read in (lambda: pages.open_page(Http("Web"), "http://family.example/", pages.public),
+                 lambda: pages.Robots(Http("Web")).check("http://family.example/")):
+        answers[:] = ["93.184.216.34", "127.0.0.1"]
+        with pytest.raises(SourceError, match="private network"):
+            read()
+        assert not answers
+
+
+def test_a_connection_goes_to_the_address_that_was_checked(monkeypatch: pytest.MonkeyPatch) -> None:
+    tried: list[str] = []
+
+    def connect(self: Any, host: str, *_: Any) -> Any:
+        tried.append(host)
+        if len(tried) == 1:
+            raise pages.httpcore.ConnectError("unreachable")
+        return pages.httpcore.MockStream([b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\n",
+                                          b"hello"])
+
+    monkeypatch.setattr(pages.socket, "getaddrinfo", lambda host, port, **kw: [
+        (10, 1, 6, "", ("2606:2800:220:1::1", port, 0, 0)), (2, 1, 6, "", ("93.184.216.34", port))])
+    monkeypatch.setattr(pages, "getproxies", dict)
+    monkeypatch.setattr(pages.httpcore.SyncBackend, "connect_tcp", connect)
+    assert pages.open_page(Http("Web"), "http://family.example/", pages.public).text == "hello"
+    assert tried == ["2606:2800:220:1::1", "93.184.216.34"]
+
+
+def test_a_huge_robots_file_is_cut_off() -> None:
+    sent = 0
+
+    def endless() -> Any:
+        nonlocal sent
+        yield b"User-agent: *\nDisallow: /private\n"
+        for _ in range(5 * 1024):
+            sent += 1024
+            yield b"Disallow: /" + b"x" * 1012 + b"\n"
+
+    robots = pages.Robots(Http("Web", httpx.MockTransport(lambda r: httpx.Response(200, content=endless()))))
+    robots.check("https://family.example/open")  # the rule cut in half is not read as one that bars everything
+    with pytest.raises(SourceError, match="asks programs not to"):
+        robots.check("https://family.example/private/a")
+    assert sent < 600 * 1024
