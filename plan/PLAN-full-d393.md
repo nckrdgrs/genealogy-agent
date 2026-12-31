@@ -98,7 +98,7 @@ Rules for every phase:
   - **Verify:** Add a test to `tests/test_extraction.py` that counts calls to `extraction.begin`: one for a reading that is interrupted and then goes on. Then run all checks.
   - **Effort:** S
 
-- [ ] **3.3** (O1) Work out the settings once for each change
+- [x] **3.3** (O1) Work out the settings once for each change
   - **Where:** `genealogy_agent/settings.py`, `SettingsFile.get()`, `saved()`, `save()`; `genealogy_agent/connectors/__init__.py`, `Registry`
   - **Change:** Keep the result of `self.env.over(...)` under the lock, and drop it whenever `_saved` changes. `get()` still checks the time of the file and returns a deep copy of the kept result. In `Registry`, give `enabled()`, `overridden()`, `refresh()`, `missing()` and `place()` an optional settings argument, and let `ready()` fetch the settings once and pass them to all of them.
   - **Depends on:** nothing. Step 1.3 changes the same class, so start from the merged phase 1.

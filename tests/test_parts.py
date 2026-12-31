@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
@@ -29,7 +30,7 @@ from genealogy_agent.db import Database
 from genealogy_agent.llm import ModelClient, NotAvailable, parse_json
 from genealogy_agent.names import same_given, same_name, search_forms, split_full
 from genealogy_agent.reading import Reading, ReadPerson, flags
-from genealogy_agent.settings import Endpoint, Settings, SettingsFile, looks_local
+from genealogy_agent.settings import Endpoint, Settings, SettingsFile, SourceConfig, looks_local
 from genealogy_agent.tree import Known, known, maybe_living
 
 
@@ -195,6 +196,32 @@ def test_a_settings_file_that_cannot_be_read_is_kept(tmp_path: Path) -> None:
     settings.update({"generations": 4})
     assert broken() == ["recheck_days: [later"]
     assert (settings.get().recheck_days, settings.get().generations, settings.error) == (13, 4, "")
+
+
+def test_settings_are_worked_out_once_until_they_change(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "config.yaml"
+    settings = SettingsFile(path, env={"GENERATIONS": "5"})
+    worked_out, over = [], settings.env.over
+    monkeypatch.setattr(settings.env, "over", lambda saved: worked_out.append(saved) or over(saved))
+    first = settings.get()
+    first.recheck_days = 99
+    first.sources["wikitree"] = SourceConfig(enabled=False)
+    assert settings.get().recheck_days == Settings().recheck_days and "wikitree" not in settings.get().sources
+    assert len(worked_out) == 1
+
+    path.write_text("recheck_days: 21\ngenerations: 3")
+    os.utime(path, ns=(1, 1))  # a time of its own, however fast this runs
+    assert (settings.get().recheck_days, settings.get().generations) == (21, 5) and len(worked_out) == 2
+    assert settings.update({"recheck_days": 22}).recheck_days == settings.get().recheck_days == 22
+    assert len(worked_out) == 3
+
+
+def test_finding_the_usable_sources_fetches_the_settings_once(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    for c in world.registry.connectors.values():
+        c.enabled_by_default = True
+    fetched, get = [], world.settings.get
+    monkeypatch.setattr(world.settings, "get", lambda: fetched.append(1) or get())
+    assert len(world.registry.ready("assisted")) > 1 and len(fetched) == 1
 
 
 def test_keys_are_encrypted_and_kept_out_of_the_settings_file(world: World) -> None:
