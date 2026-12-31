@@ -2620,7 +2620,13 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
 
     @app.post("/api/endpoint/{eid}/test", dependencies=private)
     def test_endpoint(eid: str, model: str = "") -> dict[str, Any]:
+        s.model.forget()
         return modeltest.run(s.model, endpoint(eid, model).id)
+
+    @app.get("/api/sight", dependencies=private)
+    def sight() -> dict[str, bool | None]:
+        """Which enabled models accept images. Asked for by itself, because an endpoint that is down answers slowly."""
+        return {c.id: s.model.sees(c) for e in s.settings.get().endpoints for c in map(e.choose, e.models)}
 
     @app.post("/api/endpoint/{eid}/judge-test", dependencies=private)
     def start_judge_test(eid: str, model: str = "") -> dict[str, Any]:

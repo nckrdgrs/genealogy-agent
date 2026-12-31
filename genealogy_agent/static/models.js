@@ -20,11 +20,21 @@ export function modelSection(data, setting, save) {
   let { settings: s, judging } = data;
   const result = h("div", {});
   const jobs = h("div", {});
+  let sight = {}; // model: whether it accepts images, where that is known
   const enabled = {}; // endpoint id: the box listing its enabled models
   const at = (e, m, what) => `endpoint/${e.id}/${what}?model=${encodeURIComponent(m.name)}`;
 
   const refresh = async () => {
     ({ settings: s, judging } = await api("settings"));
+    draw();
+    look();
+  };
+  const look = () => api("sight").then((found) => {
+    const news = JSON.stringify(found) !== JSON.stringify(sight) && [found, sight].some((x) => Object.values(x).includes(false));
+    sight = found;
+    if (news) draw(); // only then, because drawing closes what is open
+  }, () => {});
+  const draw = () => {
     for (const e of s.endpoints) enabled[e.id]?.replaceChildren(...models(e));
     jobs.replaceChildren(...chooseJobs());
   };
@@ -63,9 +73,12 @@ export function modelSection(data, setting, save) {
     if (BACKUPS.some(([job]) => s[job] === ref)) does.push("steps in for another");
     if (s.small_endpoint === ref) does.push("does the easy work");
     if (s.second_judge_endpoint === ref) does.push("gives a second opinion");
+    const blind = sight[ref] === false, reads = ["reading_endpoint", "reading_backup", "ocr_model"].some((job) => s[job] === ref);
     const unpriced = e.hosted && s.monthly_limit && !m.price_in && !m.price_out;
     return h("li", {}, h("div", { class: "row between" }, h("div", {}, h("span", { class: "name" }, m.name), " ", judged(test), unpriced && h("span", { class: "tag warn" }, "Needs prices"),
-      h("div", { class: "soft small" }, does.length ? does.join(", ").replace(/^./, (c) => c.toUpperCase()) : "No job yet")),
+      blind && h("span", { class: `tag ${reads ? "bad" : ""}` }, "Text only"),
+      h("div", { class: "soft small" }, does.length ? does.join(", ").replace(/^./, (c) => c.toUpperCase()) : "No job yet"),
+      blind && reads && h("p", { class: "note" }, "This model does not accept images, so it cannot read scans or photos. Choose another for that job.")),
     h("span", { class: "row" }, act("Test reading", () => testReading(e, m), { busy: "Testing…" }),
       act("Test deciding", async () => { await api(at(e, m, "judge-test"), { method: "POST" }); await showJudging(e, m); }, { busy: "Starting…" }),
       test.running || test.result || test.error ? act("Last test of deciding", () => showJudging(e, m)) : null,
@@ -151,6 +164,7 @@ export function modelSection(data, setting, save) {
     e.id === "env" ? h("span", { class: "tag" }, "From .env") : h("span", { class: "row" }, picker(e), h("a", { class: "button", href: "#/settings/endpoint/" + e.id }, "Edit"))),
   enabled[e.id] = h("div", {}, models(e))));
   jobs.append(...chooseJobs());
+  look();
   return h("section", {}, h("h2", {}, "Models"),
     h("p", { class: "soft" }, "Add an endpoint, enable the models you want from its list, then give each job a model. Reading records needs one that accepts images. Deciding with a different model from the one that double-checks gives a more independent answer."),
     endpoints.length ? endpoints : h("p", { class: "note" }, "No endpoint yet. Records cannot be read until you add one and enable a model."),
