@@ -233,7 +233,7 @@ The review also found places where the specification should give way:
 | 4. Require a passed test. **Done** in 4.16.0 | Block untested and failed models from deciding | 9 | A failed model cannot lead to a proven answer |
 | 5. Improve review. **Done** in 4.17.0 | Separate parents, queue limit, reasons that steer research, imports private at first | 5 | Each parent can be decided alone |
 | 6. Describe coverage. **Done** in 4.18.0 | Shared places, records that should exist, "not searchable here" | None | Two countries are routed from data alone |
-| 7. Try Guided mode | The model picks from the planner's list | None | It beats the current planner on the test set with no more wrong answers |
+| 7. Try Guided mode. **Built** in 4.19.0 and off by default. Still to be tried with a real model | The model picks from the planner's list | None | It beats the current planner on the test set with no more wrong answers |
 | 8. Consider Full mode | Tools and a case file | None | Only if step 7 shows a clear gain |
 
 **After step 3,** the benchmark with scripted answers finds 8 of the 10 hidden parents instead of 10, with none wrong and no stranger let in. The two it loses are named only in one census that states no relationship. Not built yet: proof from three indirect records, the check for a reasonable search, and lowering a match because someone else of the name fits as well. The rules for the other questions, such as when someone was born, are unchanged.

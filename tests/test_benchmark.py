@@ -74,7 +74,7 @@ def test_it_runs_in_the_background_and_keeps_earlier_results(world: World) -> No
     test = Benchmark(world.db, world.settings, Clerk(PAPERS + STRANGERS), world.agent.actions, world.library.folder)
     test.start("made-up").join()
     test.start("made-up").join()
-    made, own = (test.status()[x] for x in benchmark.FAMILIES)
+    made, _, own = (test.status()[x] for x in benchmark.FAMILIES)
     assert [x["right"] for x in made["results"]] == [8, 8] and not made["running"] and not own["results"]
     test.model.error = ModelError("not reachable", temporary=True)
     test.model.papers = ()

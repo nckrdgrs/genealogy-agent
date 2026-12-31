@@ -135,7 +135,7 @@ def routes(ctx: Context) -> APIRouter:
         return s.judge_test.status(endpoint(eid, model))
 
     @router.post("/api/benchmark/{family}")
-    def start_benchmark(family: Literal["made-up", "own"]) -> dict[str, Any]:
+    def start_benchmark(family: Literal["made-up", "searching", "own"]) -> dict[str, Any]:
         s.benchmark.start(family)
         return s.benchmark.status()
 

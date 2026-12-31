@@ -123,6 +123,8 @@ Records read before version 3.23 were not read this way. The Records page says h
 
 **How it reads.** The reader is told what to mind in each kind of record, such as the ditto marks of a census. A file of seven pages or more is leafed through first, in its own text or with the small model, so that the pages naming the family are read before the rest. All pages are read in the end. Words the reader was unsure of are read again from an enlarged part of the page, and so are the names and dates that OCR read differently, if you use it. The first reading is kept in a note beside the new one. When you correct what was read, the app remembers which letters were confused and tells the reader next time. It keeps no names, and nothing from records about living people. A date or age that is not in the text it copied is shown with a note, and does not count until you have checked it.
 
+**Letting the model choose (off by default).** The agent plans its searches by fixed rules and works through them in order. If you turn on "Let the model choose what to search next" in Settings, the model picks up to three steps from that list, and is asked again when they are done or something new is found. It cannot write searches of its own, so every limit and rule still holds. If it fails or gives no usable answer, the usual order goes on. Whether this helps depends on your model, and it takes more requests. Run the benchmark "Choosing searches" first, which tries both ways.
+
 **It knows which records should exist.** For each country the app holds when births and deaths were registered, which censuses can be searched and who keeps the records. It looks for a baptism where there were no birth records yet. A question's page lists the records that should exist under "Where the records are", with the sources that cover each one. If no source you have turned on covers one, it says "Not searchable here" and whom to ask, which is not the same as having looked and found nothing. So far it knows the United States, Canada, Australia, Ireland, England, Wales, Scotland, the Netherlands, Belgium, Germany, Austria, Poland, Italy and Norway.
 
 **Women are searched for under their married name first,** then under their maiden name. The married name comes from the husband in the tree, the latest one if there were several. Censuses of children at home and Dutch, Belgian and Italian registers list women by their maiden name, so only that is used there. For a search you run yourself, the maiden name is prepared once you report that the married name found nothing.
@@ -132,7 +134,7 @@ Records read before version 3.23 were not read this way. The Records page says h
 The Results page tells how well the agent does its work:
 
 - **The models you use now.** For each job, whether its model passed its last test. A model that decides must not accept a stranger even once, and Home warns you while yours has not shown that.
-- **Benchmark.** Parents that are already known are hidden, and a separate agent has to find them, from the first search to the last answer. It runs on a made-up family with look-alikes planted beside it, or on a copy of your own tree with the records already read. Your tree is not touched. Run it before and after changing a model. It uses your models, so a hosted one costs what it usually does.
+- **Benchmark.** Parents that are already known are hidden, and a separate agent has to find them, from the first search to the last answer. It runs on a made-up family with look-alikes planted beside it, on that family with few searches allowed, to see whether your model chooses them well, or on a copy of your own tree with the records already read. Your tree is not touched. Run it before and after changing a model. It uses your models, so a hosted one costs what it usually does.
 - **Your decisions and the agent's.** How often you agreed with each model that decides, by kind of record. One you often overrule is marked.
 - **Cost of a proven link,** in model requests, requests to sources and dollars, by person and by source.
 - **Week by week.** Each Monday the agent sums up the last week: what was well supported, what is stuck, what it cost and what waits for you.
@@ -514,6 +516,7 @@ cp .env.example .env
 | `TZ`, `WORK_FROM`, `WORK_TO` | Time zone and working hours | UTC, 0, 24 |
 | `GENERATIONS` | Generations of ancestors to find | 4 |
 | `CHECK_KNOWN` | Look for proof of parents you entered, imported or approved as well | false |
+| `GUIDED` | Let the model choose what to search next, among the searches the agent has planned | false |
 | `UNTESTED_JUDGE` | Let a model decide that has not passed "Test deciding" | false |
 | `RECHECK_DAYS` | Days before an old search is repeated. One that keeps finding nothing new waits twice as long each time, up to a year | 30 |
 | `OPEN_REQUESTS` | Most prepared searches waiting for you | 5 |

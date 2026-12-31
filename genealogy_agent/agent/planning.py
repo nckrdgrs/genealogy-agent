@@ -5,9 +5,10 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
+from itertools import islice
 from typing import Any
 
-from .. import coverage, fitting, leads, limits, proposals, siblings, spellings, strategy
+from .. import coverage, fitting, guided, leads, limits, proposals, siblings, spellings, strategy
 from ..balance import Hold
 from ..connectors.base import Connector, Query
 from ..court import same_record
@@ -245,7 +246,7 @@ class PlanningMixin(RequestsMixin, SearchingMixin, ReadingMixin):
             person.hints = self._hints(person_id)
             if strategy.outdated(self.db, person) and self._review_case(person):
                 return True  # what was found may change what is worth looking for next
-            for job in self._jobs(person, s):
+            for job in self._guided(person, s):
                 if job.connector.id not in waiting:
                     waiting[job.connector.id] = self._held(job.connector) is not None
                 if waiting[job.connector.id]:
@@ -300,6 +301,55 @@ class PlanningMixin(RequestsMixin, SearchingMixin, ReadingMixin):
             self.db.log("agent", "unresolved", f"The {missing} of {person.name} {verb} unresolved for now. {reason}",
                         person_id=person_id)
         return False
+
+    def _guided(self, person: Known, s: Any, *, ask: bool = True) -> Iterator[Job]:
+        """The jobs for someone, with those a model chose first when the user lets it choose.
+
+        Whatever goes wrong with the model, the usual order is kept, so it can only change what comes first.
+        """
+        usual = self._jobs(person, s)
+        if not s.guided:
+            yield from usual
+            return
+        first = list(islice(usual, guided.LOOKED_AT))
+        basis = strategy.basis(self.db, person)
+        made, chosen = self._chosen.get(person.id, ("", []))
+        left = [k for k in chosen if any(j.key == k for j in first)] if made == basis else []
+        if not left and ask and (picked := self._pick(person, first)):
+            left = picked
+            self._chosen[person.id] = basis, picked
+        yield from (j for k in left for j in first if j.key == k)
+        yield from (j for j in first if j.key not in left)
+        yield from usual
+
+    def _pick(self, person: Known, jobs: list[Job]) -> list[tuple[str, str, str]]:
+        """Have a model choose among the next jobs. Empty when it need not, may not or cannot."""
+        item = "guide", person.id
+        options = guided.offered(j for j in jobs if self._source_ready(j.connector) and not self._held(j.connector))
+        if len(options) < 2 or self._hold() is not Hold.NONE or self.health.resting(item):
+            return []
+        needs = coverage.needs(person, self.registry)
+        asked, private = guided.prompt(self.db, person, self._facts(person), options, needs,
+                                       {c.id: c.name for c in self.registry.connectors.values()})
+        private |= maybe_living(self.db, person.id)
+        try:
+            self._check("plan", private)
+            if not self._model_ready("plan", private):
+                return []
+            self._doing(f"Choosing what to look for next about {person.name}", person.id)
+            by = self._endpoint("plan", private)
+            with self.actions.run("Review", guided.title(person), person.id) as action:
+                chosen, why = guided.parse(self._consult(by, item, lambda: self.model.ask(
+                    "plan", guided.SYSTEM, asked, private=private, endpoint_id=by)), len(options))
+                action.detail = f"{options[chosen[0]].label}. {why}" if chosen else "It chose none of them"
+        except (Later, NotAvailable):
+            return []
+        except ModelError:
+            self.health.set_aside(item)
+            return []
+        if not chosen:
+            self.health.set_aside(item)  # an answer that is no choice would be the same again
+        return [options[n].key for n in chosen]
 
     def _missing(self, person_id: int) -> str:
         """What is looked for: both parents, or the one the tree lacks."""
@@ -497,7 +547,8 @@ class PlanningMixin(RequestsMixin, SearchingMixin, ReadingMixin):
                 continue
             errand = person_id in errands
             person = self._subject_of(person_id, errand)
-            for n, job in enumerate(self._jobs(person, s, errand=errand)):
+            for n, job in enumerate(self._jobs(person, s, errand=True) if errand else
+                                    self._guided(person, s, ask=False)):
                 if self._working == (person_id, job.key):
                     continue
                 rest = resting.get(job.connector.id)

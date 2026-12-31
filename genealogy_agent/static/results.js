@@ -5,6 +5,7 @@ const redraw = () => window.dispatchEvent(new Event("redraw"));
 const OUTCOME = { right: ["Right", "good"], wrong: ["Wrong", "bad"], missed: ["Missed", "warn"] };
 const STRANGER = { "turned away": ["Turned away", "good"], "held back": ["Held back", "warn"], "let in": ["Let in", "bad"], "not met": ["Not met", ""] };
 const FAMILY = { "made-up": ["A made-up family", "Ten hidden parents in three generations, with the records that name them. It needs a model for every job, and hosted models charge for it as usual."],
+  searching: ["Choosing searches", "The made-up family again, with its records spread over ten archives and only 25 searches allowed. It runs twice: in the agent’s usual order, and with your model choosing each step. Use it to decide whether to turn that on."],
   own: ["Your own family", "The parents you approved are hidden in a copy of your tree, and sought again in the records already read. Your tree is not touched."] };
 
 export const table = (heads, rows) => h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, heads.map((t) => h("th", {}, t)))), h("tbody", {}, rows.map((row) => h("tr", {}, row.map((x) => h("td", {}, x)))))));
@@ -59,6 +60,7 @@ function oneBenchmark(family, b, status, show) {
     b.running ? h("p", {}, `Running: ${plural(b.steps, "step")} so far. You can leave this page.`) : null,
     last && [h("p", {}, h("strong", {}, `${last.right} of ${last.total} parents found`), `, ${last.proven} of them well supported. ${last.wrong} wrong, ${last.missed} missed. ${plural(last.requests, "model request")}.`),
       earlier.length ? h("p", {}, since(last, earlier[0])) : null,
+      last.usual ? h("p", { class: "note" }, `That was with the model choosing. In the usual order: ${last.usual.right} of ${last.usual.total} found, ${last.usual.wrong} wrong, with ${plural(last.usual.requests, "model request")}. `, last.better ? "Letting the model choose found more, with no more mistakes. Run it again to see whether that holds, then turn it on in Settings, Research." : "Letting the model choose was no better here, so leave it off.") : null,
       strangers(last.strangers),
       h("p", { class: "soft small" }, `Version ${last.version}, ${when(last.at)}. Read by ${last.models.read}, double-checked by ${last.models.check}, decided by ${last.models.judge}.`),
       h("details", {}, h("summary", {}, "Each parent"), table(["Child", "Parent sought", "Found", "Outcome"], last.links.map((x) => [x.child, `${x.wanted}, ${x.role}`, x.found || "No one",

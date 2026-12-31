@@ -161,7 +161,7 @@ export async function settings(view = "models", id = "") {
       h("button", { type: "submit" }, "Save"))),
     research: () => h("section", {}, h("h2", {}, "Research"), form({ class: "stack" }, async (el) => {
       const v = values(el);
-      await save({ timezone: v.timezone, check_known: v.check_known ?? s.check_known, untested_judge: v.untested_judge ?? s.untested_judge, ...Object.fromEntries(["work_from", "work_to", "generations", "recheck_days", "open_requests", "most_suggestions", "reads_per_search", "unread_limit"].map((k) => [k, Number(v[k])])) });
+      await save({ timezone: v.timezone, check_known: v.check_known ?? s.check_known, untested_judge: v.untested_judge ?? s.untested_judge, guided: v.guided ?? s.guided, ...Object.fromEntries(["work_from", "work_to", "generations", "recheck_days", "open_requests", "most_suggestions", "reads_per_search", "unread_limit"].map((k) => [k, Number(v[k])])) });
       redraw();
     }, h("div", { class: "fields" },
       setting("Work from", "work_from", { value: s.work_from, options: [...Array(24).keys()].map((n) => [n, `${String(n).padStart(2, "0")}:00`]) }),
@@ -175,6 +175,8 @@ export async function settings(view = "models", id = "") {
       setting("Most records waiting to be read", "unread_limit", { type: "number", min: 0, max: 10000, value: s.unread_limit, hint: "At this many, searches and downloads stop until half are left. 0 means no limit." })),
     fixed.check_known ? h("p", { class: "soft" }, `Proof of parents already in the tree is ${s.check_known ? "" : "not "}looked for. Set by ${fixed.check_known} in .env.`)
       : [check("Also look for proof of parents already in the tree", "check_known", s.check_known), h("p", { class: "soft" }, "Off, the agent takes the parents you entered, imported or approved as known and looks only for what is missing.")],
+    fixed.guided ? h("p", { class: "soft" }, `The model ${s.guided ? "chooses" : "does not choose"} what to search next. Set by ${fixed.guided} in .env.`)
+      : [check("Let the model choose what to search next", "guided", s.guided), h("p", { class: "soft" }, "Off, the agent works through its searches in a fixed order. On, the model picks from that list, which takes more requests. First run “Choosing searches” under Agent, Results, to see whether your model does it better.")],
     fixed.untested_judge ? h("p", { class: "soft" }, `A model that has not passed Test deciding may ${s.untested_judge ? "" : "not "}decide. Set by ${fixed.untested_judge} in .env.`)
       : [check("Let a model decide that has not passed Test deciding", "untested_judge", s.untested_judge), h("p", { class: "soft" }, "Off, fixed rules decide until a model passes, and no parents are proven by them alone. The agent tests a new model by itself. On, a model that is easily fooled can put strangers forward as well supported.")],
     h("button", { type: "submit" }, "Save"))),

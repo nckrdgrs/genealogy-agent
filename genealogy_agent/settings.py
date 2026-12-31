@@ -198,6 +198,7 @@ class Settings(BaseModel):
     most_suggestions: int = Field(20, ge=0, le=500, description="Suggested parents waiting for you; 0 means no limit")
     reads_per_search: int = Field(3, ge=0, le=50, description="While records wait to be read; 0 means no balance")
     unread_limit: int = Field(50, ge=0, le=10_000, description="Unread records that stop searching; 0 means no limit")
+    guided: bool = False  # let a model choose the next search among those planned
     untested_judge: bool = False  # let a model decide that has not passed the test of deciding
     check_known: bool = False  # look for proof of parents the user entered, imported or approved as well
     web_provider: Literal["searxng", "brave"] = "searxng"
@@ -264,7 +265,7 @@ ENV_SETTINGS = {"MONTHLY_LIMIT": "monthly_limit", "SPREAD_BUDGET": "spread_budge
                 "RECHECK_DAYS": "recheck_days", "OPEN_REQUESTS": "open_requests",
                 "MOST_SUGGESTIONS": "most_suggestions",
                 "READS_PER_SEARCH": "reads_per_search", "UNREAD_LIMIT": "unread_limit",
-                "CHECK_KNOWN": "check_known", "UNTESTED_JUDGE": "untested_judge",
+                "CHECK_KNOWN": "check_known", "UNTESTED_JUDGE": "untested_judge", "GUIDED": "guided",
                 "OCR": "ocr", "OCR_MODEL": "ocr_model",
                 "WEB_SEARCH_PROVIDER": "web_provider", "SEARXNG_URL": "web_address"}
 ENV_SECRETS = {"endpoint:env": "MODEL_API_KEY", "source:nara-catalog:api_key": "NARA_API_KEY",
