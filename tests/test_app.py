@@ -82,6 +82,23 @@ def test_login_rules(inside: TestClient) -> None:
     assert codes[-1] == 429
 
 
+def test_changing_the_password_needs_the_current_one(inside: TestClient) -> None:
+    def change(current: str, new: str = "battery staple") -> int:
+        return inside.post("/api/password", json={"current": current, "password": new}).status_code
+
+    def sign_in(password: str) -> int:
+        return inside.post("/api/login", json={"password": password}).status_code
+
+    assert inside.post("/api/password", json={"password": "battery staple"}).status_code == 422
+    assert change("wrong password") == 422
+    assert sign_in("battery staple") == 401 and sign_in("correct horse") == 200
+    assert change("correct horse") == 200
+    assert inside.get("/api/home").status_code == 200  # this browser stays signed in
+    assert sign_in("correct horse") == 401 and sign_in("battery staple") == 200
+    assert [change("wrong password") for _ in range(10)] == [422] * 10
+    assert change("battery staple") == 429 and sign_in("battery staple") == 429
+
+
 def test_forged_and_misdirected_requests_are_refused(inside: TestClient) -> None:
     assert inside.post("/api/agent", json={"paused": True}, headers={"x-genealogy": ""}).status_code == 403
     assert inside.get("/api/state", headers={"host": "evil.example"}).status_code == 400

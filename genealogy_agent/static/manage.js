@@ -190,7 +190,8 @@ export async function settings(view = "models", id = "") {
       await api("password", { method: "POST", json: values(el) });
       el.reset();
       toast("Password changed. Other devices are signed out.");
-    }, field("New password", "password", { type: "password", minLength: 8, required: true, autocomplete: "new-password" }),
+    }, field("Current password", "current", { type: "password", required: true, autocomplete: "current-password" }),
+    field("New password", "password", { type: "password", minLength: 8, required: true, autocomplete: "new-password" }),
     h("div", { class: "row" }, h("button", { type: "submit" }, "Change password"), act("Sign out", async () => { await api("logout", { method: "POST" }); location.reload(); }))))],
   };
   return [heading("Settings"), tabs("Settings", SECTIONS.map(([key, name]) => ["#/settings/" + key, name, key === here])), h("div", { class: "steps" }, parts[here]())];

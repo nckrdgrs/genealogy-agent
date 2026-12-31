@@ -53,7 +53,7 @@ Rules for every phase:
   - **Verify:** Add a test to `tests/test_costs.py`: a hosted reply without `usage` adds a cost above zero and counts towards `monthly_limit`, and one with `usage` is unchanged. Then run all checks.
   - **Effort:** S
 
-- [ ] **2.3** (F6) Ask for the current password before changing it
+- [x] **2.3** (F6) Ask for the current password before changing it
   - **Where:** `genealogy_agent/app.py`, `change_password()`, `sign_in()` and `class Password`; `genealogy_agent/static/manage.js`, the "Change password" form
   - **Change:** Add a form class with `current` and `password`. Check `current` with `check_password()`. Move the check on too many attempts out of `sign_in()` into a small helper, and use it in both places. Answer a wrong password with 422, not 401, because the browser code treats 401 as signed out. Add a "Current password" field with `autocomplete="current-password"`.
   - **Depends on:** nothing

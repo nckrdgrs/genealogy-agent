@@ -165,6 +165,10 @@ class Password(BaseModel):
     password: str = Field(min_length=8, max_length=200)
 
 
+class NewPassword(Password):
+    current: str = Field(max_length=200)
+
+
 class PersonIn(BaseModel):
     given: str = Field("", max_length=120)
     surname: str = Field("", max_length=120)
@@ -579,15 +583,19 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         new_session(response, request)
         return {"ok": True}
 
-    @app.post("/api/login")
-    def sign_in(body: Password, request: Request, response: Response) -> dict[str, bool]:
+    def require_password(password: str, status: int, wrong: str) -> None:
+        """Refuse a wrong password, and everything for a while after too many of them."""
         if len(failures) == failures.maxlen and time.monotonic() - failures[0] < 300:
             raise HTTPException(429, "Too many attempts. Wait five minutes.")
         stored = db.get("password")
-        if not stored or not check_password(body.password, stored):
+        if not stored or not check_password(password, stored):
             failures.append(time.monotonic())
-            raise HTTPException(401, "That password is not right.")
+            raise HTTPException(status, wrong)
         failures.clear()
+
+    @app.post("/api/login")
+    def sign_in(body: Password, request: Request, response: Response) -> dict[str, bool]:
+        require_password(body.password, 401, "That password is not right.")
         new_session(response, request)
         return {"ok": True}
 
@@ -2700,7 +2708,9 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return s.ocr.status()
 
     @app.post("/api/password", dependencies=private)
-    def change_password(body: Password, request: Request, response: Response) -> dict[str, bool]:
+    def change_password(body: NewPassword, request: Request, response: Response) -> dict[str, bool]:
+        # Not 401, which the pages take to mean that the user is signed out.
+        require_password(body.current, 422, "The current password is not right.")
         db.set("password", hash_password(body.password))
         with db.tx() as conn:
             conn.execute("DELETE FROM session")
