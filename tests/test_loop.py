@@ -495,7 +495,7 @@ def test_a_backup_model_takes_over_when_the_first_is_down(world: World, monkeypa
 def test_a_backup_model_takes_what_the_first_may_not_see(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     asked = two_models(world, monkeypatch)
 
-    def check(purpose: str, *, private: bool = False, endpoint_id: str = "") -> None:
+    def check(purpose: str, *, private: bool = False, endpoint_id: str = "", pictures: bool = False) -> None:
         if private and endpoint_id == "m/main":
             raise NotAvailable("It is about living people.")
 

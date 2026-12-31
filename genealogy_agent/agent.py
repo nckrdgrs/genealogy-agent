@@ -53,7 +53,7 @@ from .dates import years
 from .db import Change, Database, insert, now
 from .extraction import read
 from .health import MAX_ATTEMPTS, Health
-from .llm import Model, ModelError, NotAvailable
+from .llm import Model, ModelError, NoPictures, NotAvailable
 from .matching import Match, Outcome, compare
 from .names import fold, full
 from .payoff import Payoff
@@ -165,6 +165,11 @@ Say "no" if a date, age, place or relative contradicts the person above. Say "un
 name agrees. Leave "against" empty if nothing in the record counts against the claim."""
 
 
+def _pictured(doc: Any) -> bool:
+    """Whether reading a file means looking at it. A page of a PDF is shown as well, even when it holds text."""
+    return doc["mime"] != "text/plain"
+
+
 class _Here(threading.local):
     """What the worker in this thread is on."""
 
@@ -194,6 +199,9 @@ class Agent:
         self._threads: dict[str, threading.Thread] = {}
         self._wakes: dict[str, threading.Event] = {}
         self.health = Health(clock, db)
+        with db.tx() as conn:  # up to 4.11.0 records were given up because a model without eyes was asked
+            conn.execute("UPDATE artifact SET status = 'new', attempts = 0, error = '' WHERE status = 'failed' "
+                         "AND error LIKE '%image input is not supported%'")
         self._here = _Here()
         self._turns: defaultdict[str, threading.RLock] = defaultdict(threading.RLock)  # one request at a time per model
         self._doubted: int | None = None  # the last change looked at for doubts about what the user approved
@@ -229,6 +237,7 @@ class Agent:
     def retry_model(self) -> None:
         """Forget earlier model failures, because the settings have changed."""
         self.health.reset()
+        self.model.forget()
         self.blockers.clear()
         self.wake()
 
@@ -418,29 +427,30 @@ class Agent:
         s = self.settings.get()
         return {s.reading_backup, s.reasoning_backup, s.judge_backup} - {""}
 
-    def _barred(self, purpose: str, endpoint: str, private: bool) -> NotAvailable | None:
-        """Why a model may not do some work: privacy, prices, the monthly limit, or because there is none."""
+    def _barred(self, purpose: str, endpoint: str, private: bool, pictures: bool = False) -> NotAvailable | None:
+        """Why a model may not do some work: privacy, prices, the monthly limit, images, or because there is none."""
         try:
-            self.model.check(purpose, private=private, endpoint_id=endpoint)
+            self.model.check(purpose, private=private, endpoint_id=endpoint, pictures=pictures)
         except NotAvailable as exc:
             return exc
         return None
 
-    def _check(self, purpose: str, private: bool) -> None:
+    def _check(self, purpose: str, private: bool, pictures: bool = False) -> None:
         """Raise NotAvailable when no model may do this, with the reason of the first choice."""
-        reasons = [self._barred(purpose, x, private) for x in self._choices(purpose)]
+        reasons = [self._barred(purpose, x, private, pictures) for x in self._choices(purpose)]
         if all(reasons):
             raise reasons[0]  # type: ignore[misc]
 
-    def _endpoint(self, purpose: str, private: bool = False) -> str:
+    def _endpoint(self, purpose: str, private: bool = False, pictures: bool = False) -> str:
         """The model to do a job now: the first that is allowed to and is up. Each one rests by itself when it fails."""
         choices = self._choices(purpose)
-        allowed = [x for x in choices if not self._barred(purpose, x, private)] if len(choices) > 1 else choices
+        allowed = [x for x in choices if not self._barred(purpose, x, private, pictures)] if len(
+            choices) > 1 else choices
         return next((x for x in allowed if self.health.ready(x) and not self.model.share_spent(x)),
                     (allowed or choices)[0])
 
-    def _model_ready(self, purpose: str, private: bool = False) -> bool:
-        endpoint = self._endpoint(purpose, private)
+    def _model_ready(self, purpose: str, private: bool = False, pictures: bool = False) -> bool:
+        endpoint = self._endpoint(purpose, private, pictures)
         if spent := self.model.share_spent(endpoint):
             self.blockers["budget"] = spent
             return False
@@ -474,7 +484,7 @@ class Agent:
     def _aside(self, endpoint: str, item: Hashable, purpose: str, system: str, asked: str, private: bool,
                images: list[bytes] | None = None) -> dict[str, Any]:
         """Ask a model the work can do without. Its trouble is noted, and the answer is then empty."""
-        if (not endpoint or self._barred(purpose, endpoint, private) or not self.health.ready(endpoint)
+        if (not endpoint or self._barred(purpose, endpoint, private, bool(images)) or not self.health.ready(endpoint)
                 or self.model.share_spent(endpoint)):
             return {}
         try:
@@ -512,11 +522,11 @@ class Agent:
             if self.health.resting(("read", doc["id"])):
                 continue
             try:
-                self._check("read", bool(doc["mentions_living"]))
+                self._check("read", bool(doc["mentions_living"]), _pictured(doc))
             except NotAvailable as exc:
                 self.blockers["reading"] = f"{len(waiting)} records are waiting to be read. {exc}"
                 continue
-            if not self._model_ready("read", bool(doc["mentions_living"])):
+            if not self._model_ready("read", bool(doc["mentions_living"]), _pictured(doc)):
                 continue  # the one model that may see this is resting
             if doc["pages"] >= skim.LONG and not doc["pages_read"] and not doc["page_order"]:
                 self._leaf_through(doc)
@@ -528,13 +538,13 @@ class Agent:
         """Whether any waiting record could be read now. Unlike a real attempt, looking changes nothing."""
         if self.health.resting("_read_one"):
             return False
-        able: dict[bool, bool] = {}
-        for doc in self.db.all("SELECT id, mentions_living FROM artifact WHERE status = 'new'"):
-            private = bool(doc["mentions_living"])
-            if private not in able:
-                able[private] = any(self.health.ready(x) and not self._barred("read", x, private)
-                                    and not self.model.share_spent(x) for x in self._choices("read"))
-            if able[private] and not self.health.resting(("read", doc["id"])):
+        able: dict[tuple[bool, bool], bool] = {}
+        for doc in self.db.all("SELECT id, mentions_living, mime FROM artifact WHERE status = 'new'"):
+            needs = bool(doc["mentions_living"]), _pictured(doc)
+            if needs not in able:
+                able[needs] = any(self.health.ready(x) and not self._barred("read", x, *needs)
+                                  and not self.model.share_spent(x) for x in self._choices("read"))
+            if able[needs] and not self.health.resting(("read", doc["id"])):
                 return True
         return False
 
@@ -582,7 +592,7 @@ class Agent:
         self._doing(f"Reading {doc['title']}{pages}")
         attempts = doc["attempts"] + 1
         self._set_doc(doc["id"], attempts=attempts)
-        by = self._endpoint("read", bool(doc["mentions_living"]))
+        by = self._endpoint("read", bool(doc["mentions_living"]), _pictured(doc))
         lessons = corrections.lessons(self.db, guess(doc["title"]))
         try:
             with self.actions.run("Deposition", f"{doc['title']}{pages}", artifact_id=doc["id"]) as action:
@@ -593,6 +603,10 @@ class Agent:
                     work=work))
                 del self._begun[key]
                 action.detail = f"{len(reading.people)} people named, {len(reading.details)} other details"
+        except NoPictures:
+            # Now that it is known, the backup takes over, or the record waits and the reason is shown.
+            self._set_doc(doc["id"], attempts=doc["attempts"])
+            return True
         except (Later, NotAvailable) as exc:
             self._set_doc(doc["id"], attempts=doc["attempts"])
             if isinstance(exc, NotAvailable):
@@ -633,16 +647,17 @@ class Agent:
             item = "extend", r["id"]
             doc = self.db.one("SELECT * FROM artifact WHERE id = ?", r["artifact_id"])
             private = bool(doc["mentions_living"])
+            pictures = _pictured(doc)
             try:
-                self._check("read", private)
+                self._check("read", private, pictures)
             except NotAvailable:
                 continue
-            if self.health.resting(item) or not self._model_ready("read", private):
+            if self.health.resting(item) or not self._model_ready("read", private, pictures):
                 continue
             self._here.item = item
             self._doing(f"Reading {doc['title']} again for what was left out")
             before, rows = extraction.stored(self.db, r)
-            by, first, last = self._endpoint("read", private), r["page_from"], r["page_to"]
+            by, first, last = self._endpoint("read", private, pictures), r["page_from"], r["page_to"]
             key = "extend", r["id"], r["version"]
             try:
                 with self.actions.run("Deposition", f"Read {doc['title']} again", artifact_id=doc["id"]) as action:
@@ -684,15 +699,15 @@ class Agent:
             item = "look", r["id"]
             doc = self.db.one("SELECT * FROM artifact WHERE id = ?", r["artifact_id"])
             private = bool(doc["mentions_living"])
-            if self.health.resting(item) or not self._model_ready("read", private):
+            if self.health.resting(item) or not self._model_ready("read", private, True):
                 continue
             self._here.item = item
 
             def ask(asked: str, images: list[bytes], doc: Any = doc, item: Any = item,
                     private: bool = private) -> dict[str, Any]:
                 self._doing(f"Looking again at {doc['title']}")
-                self._check("read", private)
-                by = self._endpoint("read", private)
+                self._check("read", private, True)
+                by = self._endpoint("read", private, True)
                 with self.actions.run("Deposition", f"Look again at {doc['title']}", artifact_id=doc["id"]):
                     return self._consult(by, item, lambda: self.model.ask(
                         "read", look.SYSTEM, asked, images, private=private, endpoint_id=by))

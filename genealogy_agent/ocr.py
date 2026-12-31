@@ -32,7 +32,7 @@ from PIL import Image
 from .actions import ActionLog
 from .artifacts import Library
 from .db import Database
-from .llm import ModelClient, ModelError, NotAvailable
+from .llm import ModelClient, ModelError, NoPictures, NotAvailable
 from .ocrmodels import ENGINES, MODELS, File, OcrModel, prompt_for
 from .ocrtext import compare
 from .settings import SettingsFile
@@ -336,6 +336,8 @@ class SecondReader:
                 text = plain("\n".join(found))
                 action.detail = f"{len(text.split())} words" if text else "No text found"
             self._keep(doc, ocr_text=text, ocr_by=name)
+        except NoPictures:  # no record can be read with it, so the user is told
+            raise
         except NotAvailable:  # this record may not go to that model, or not now; it stays waiting
             return
         except ModelError as exc:

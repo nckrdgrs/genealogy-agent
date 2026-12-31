@@ -12,7 +12,8 @@ from genealogy_agent.artifacts import Library
 from genealogy_agent.connectors import Registry
 from genealogy_agent.db import Database, now
 from genealogy_agent.inbox import Inbox
-from genealogy_agent.settings import Secrets, SettingsFile
+from genealogy_agent.llm import NoPictures
+from genealogy_agent.settings import EnabledModel, Endpoint, Secrets, SettingsFile
 from genealogy_agent.tree import create, link_parent
 
 
@@ -32,9 +33,14 @@ class FakeModel:
         self.screen: dict[str, Any] = {"unlikely": []}
         self.prompts: list[tuple[str, str, bool]] = []
         self.error: Exception | None = None
+        self.blind: set[str] = set()  # models that read only text
 
-    def check(self, purpose: str, *, private: bool = False, endpoint_id: str = "") -> None:
-        pass
+    def check(self, purpose: str, *, private: bool = False, endpoint_id: str = "", pictures: bool = False) -> None:
+        if pictures and endpoint_id in self.blind:
+            raise NoPictures(Endpoint(id="e", name="Home", base_url="http://x/v1").choose(EnabledModel(name="words")))
+
+    def forget(self) -> None:
+        self.blind.clear()
 
     def name(self, purpose: str, endpoint_id: str = "") -> str:
         return "fake-judge"

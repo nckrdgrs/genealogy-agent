@@ -226,6 +226,8 @@ The highlight sits on the page itself for a PDF that holds text. For a picture o
 
 For Ollama outside Docker, set `OLLAMA_CONTEXT_LENGTH=16384`. The usual default is too short for a page of records.
 
+**Reading scans needs a model that accepts images.** The app asks Ollama which of your models do, and marks the others "Text only" in Settings. Such a model still reads typed records, but scans, photos and PDFs go to the backup model for reading, or wait until you choose one that can. To check by hand, run `ollama show <model>` and look for `vision` under Capabilities. If a model that should have it does not, or Ollama answers "image input is not supported", its copy lacks the part that sees images (mmproj). Pull it from Ollama's own library, for example `ollama pull gemma4:12b-it-qat`.
+
 **Choose models** beside an endpoint lists what that endpoint offers. Tick a model to enable it, and it can then be given a job: reading records, double-checking matches or deciding the answer. If an endpoint does not list its models, type the name instead. Prices and the longest answer are set for each model.
 
 One model can read, another can double-check, and a third can decide. Deciding with a different model from the one that double-checks gives a more independent answer. Run "Test deciding" again after you change it. Hosted models have a monthly spending limit, which you set in Settings along with each model's prices. It is shared out over the days of the month, so that a busy first week does not use it all: once a day's share is spent, hosted models rest until midnight UTC while the searches go on, and what a day leaves over goes to the later ones. Tests you start yourself need only the monthly limit. You can turn the sharing out off.

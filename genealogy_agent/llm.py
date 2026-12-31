@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+import time
 from calendar import monthrange
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -35,6 +36,20 @@ class NotAvailable(ModelError):
     """No call was made: nothing is configured, or a limit or privacy rule prevents it."""
 
 
+class NoPictures(NotAvailable):
+    """The model reads only text, and the work has an image."""
+
+    def __init__(self, endpoint: Chosen, more: str = "") -> None:
+        super().__init__(f"{endpoint.model} on {endpoint.name} does not accept images, so it cannot read scans or "
+                         f"photos. Give that job to a model that does, in Settings.{more}")
+
+
+# How servers say that a model has no eyes. llama.cpp, and so Ollama, says it with error 500, as if it were down.
+NO_PICTURES = re.compile(r"image input is not supported|mmproj|not support (?:image|vision)|support image input|"
+                         r"image_url is only supported|at most 0 image", re.I)
+SIGHT = 3600  # seconds for which it is remembered whether a model accepts images
+
+
 @dataclass
 class Reply:
     text: str
@@ -43,8 +58,11 @@ class Reply:
     truncated: bool = False
 
 
-def _explain(status: int, body: str, endpoint: Chosen) -> ModelError:
+def _explain(status: int, body: str, endpoint: Chosen, *, pictures: bool = False) -> ModelError:
     detail = " ".join(re.sub(r"<[^>]+>", " ", body).split())[:300]
+    if pictures and NO_PICTURES.search(detail):
+        return NoPictures(endpoint, " If it should accept them, its copy there may lack the part that sees images "
+                                    "(mmproj).")
     if status == 403 and re.search(r"moderation|flagged", detail, re.I):
         return ModelError(f"{endpoint.name} declined to answer this request.")
     if status in (401, 403):
@@ -86,7 +104,7 @@ def _openai(endpoint: Chosen, key: str, system: str, prompt: str, images: list[b
         raise ModelError(f"{endpoint.name} could not be reached at {endpoint.base_url} ({type(exc).__name__}).",
                          temporary=True) from exc
     if r.status_code != 200:
-        raise _explain(r.status_code, r.text, endpoint)
+        raise _explain(r.status_code, r.text, endpoint, pictures=bool(images))
     try:
         data = r.json()
         choice = data["choices"][0]
@@ -115,7 +133,7 @@ def _anthropic(endpoint: Chosen, key: str, system: str, prompt: str, images: lis
                                     messages=[{"role": "user", "content": content}]) as stream:
             message = stream.get_final_message()
     except anthropic.APIStatusError as exc:
-        raise _explain(exc.status_code, exc.message, endpoint) from exc
+        raise _explain(exc.status_code, exc.message, endpoint, pictures=bool(images)) from exc
     except anthropic.APIConnectionError as exc:
         raise ModelError(f"{endpoint.name} could not be reached.", temporary=True) from exc
     if message.stop_reason == "refusal":
@@ -162,6 +180,19 @@ def list_models(endpoint: Endpoint, key: str) -> list[dict[str, Any]]:
     return sorted(found.values(), key=lambda m: m["name"].lower())
 
 
+def _asks_ollama(endpoint: Chosen, key: str) -> tuple[bool | None, float]:
+    """Whether Ollama says a model accepts images, and for how many seconds to go by that. None when nobody says."""
+    try:
+        r = httpx.post(f"{endpoint.base_url.removesuffix('/v1')}/api/show", json={"model": endpoint.model},
+                       headers={"Authorization": f"Bearer {key}"} if key else {}, timeout=5)
+        able = r.json().get("capabilities") if r.status_code == 200 else None
+    except httpx.HTTPError:
+        return None, 60
+    except (ValueError, AttributeError):
+        able = None  # another kind of server
+    return ("vision" in able if isinstance(able, list) and able else None), SIGHT
+
+
 def _price(per_token: Any) -> float:
     """OpenRouter gives dollars per token, as text. It uses -1 where the price varies."""
     try:
@@ -191,7 +222,9 @@ def parse_json(text: str) -> dict[str, Any]:
 
 
 class Model(Protocol):
-    def check(self, purpose: str, *, private: bool = False, endpoint_id: str = "") -> Any: ...
+    def check(self, purpose: str, *, private: bool = False, endpoint_id: str = "", pictures: bool = False) -> Any: ...
+
+    def forget(self) -> None: ...
 
     def name(self, purpose: str, endpoint_id: str = "") -> str: ...
 
@@ -208,6 +241,7 @@ class ModelClient:
                  actions: ActionLog | None = None) -> None:
         self.db, self.settings, self.secrets = db, settings, secrets
         self.actions = actions or ActionLog(db)
+        self._sight: dict[str, tuple[bool | None, float]] = {}  # model: whether it accepts images, and until when
 
     def spent(self) -> float:
         month = datetime.now(UTC).strftime("%Y-%m")
@@ -231,7 +265,22 @@ class ModelClient:
         return (f"Today’s share of the monthly limit, ${share:.2f}, is spent, so hosted models rest until midnight "
                 "UTC. Searches go on.")
 
-    def check(self, purpose: str, *, private: bool = False, endpoint_id: str = "") -> Chosen:
+    def sees(self, endpoint: Chosen) -> bool | None:
+        """Whether a model accepts images, or None while that is not known."""
+        known = self._sight.get(endpoint.id)
+        if known and time.monotonic() < known[1]:
+            return known[0]
+        if endpoint.provider == "anthropic" or endpoint.hosted:
+            return None
+        able, lasts = _asks_ollama(endpoint, self.secrets.get(f"endpoint:{endpoint.endpoint_id}"))
+        self._sight[endpoint.id] = able, time.monotonic() + lasts
+        return able
+
+    def forget(self) -> None:
+        """Find out afresh which models accept images, because one may have been changed or downloaded again."""
+        self._sight.clear()
+
+    def check(self, purpose: str, *, private: bool = False, endpoint_id: str = "", pictures: bool = False) -> Chosen:
         """The model that would be used, or NotAvailable with the reason."""
         s = self.settings.get()
         chosen = endpoint_id or {"read": s.reading_endpoint, "judge": s.judge_endpoint}.get(purpose) or (
@@ -250,6 +299,8 @@ class ModelClient:
                                        "limit can work, or set the limit to 0.")
                 if self.spent() >= s.monthly_limit:
                     raise NotAvailable(f"The monthly spending limit of ${s.monthly_limit:.2f} has been reached.")
+        if pictures and self.sees(endpoint) is False:
+            raise NoPictures(endpoint)
         return endpoint
 
     def name(self, purpose: str, endpoint_id: str = "") -> str:
@@ -264,7 +315,11 @@ class ModelClient:
         address = endpoint.base_url or "https://api.anthropic.com"
         with self.actions.run("Request", f"POST {address} · {endpoint.model}") as action:
             self.actions.sent(action, purpose, endpoint.model, system, prompt, len(images))
-            reply = call(endpoint, key, system, prompt, images, as_json=as_json)
+            try:
+                reply = call(endpoint, key, system, prompt, images, as_json=as_json)
+            except NoPictures:
+                self._sight[endpoint.id] = False, time.monotonic() + SIGHT
+                raise
             self.actions.answered(action, reply.text, reply.tokens_in, reply.tokens_out)
             action.detail = f"{reply.tokens_in:,} tokens in, {reply.tokens_out:,} out"
         cost = (reply.tokens_in * endpoint.price_in + reply.tokens_out * endpoint.price_out) / 1e6
@@ -277,12 +332,12 @@ class ModelClient:
 
     def transcribe(self, prompt: str, image: bytes, *, private: bool = False, endpoint_id: str = "") -> str:
         """The text a model reads in an image. An answer cut short is kept, because it is one piece of a page."""
-        endpoint = self.check("ocr", private=private, endpoint_id=endpoint_id)
+        endpoint = self.check("ocr", private=private, endpoint_id=endpoint_id, pictures=True)
         return self._send(endpoint, "ocr", "", prompt, [image], as_json=False).text
 
     def ask(self, purpose: str, system: str, prompt: str, images: list[bytes] | None = None,
             *, private: bool = False, endpoint_id: str = "") -> dict[str, Any]:
-        endpoint = self.check(purpose, private=private, endpoint_id=endpoint_id)
+        endpoint = self.check(purpose, private=private, endpoint_id=endpoint_id, pictures=bool(images))
         for attempt in range(2):
             reply = self._send(endpoint, purpose, system, prompt, images or [])
             if reply.truncated:
