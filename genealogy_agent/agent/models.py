@@ -7,6 +7,7 @@ from collections.abc import Callable, Hashable
 from typing import Any
 
 from .. import leads
+from ..judgetest import fingerprint
 from ..llm import ModelError, NotAvailable
 from ..tree import Known, known, maybe_living
 from .base import AgentBase, Later
@@ -34,7 +35,36 @@ class ModelsMixin(AgentBase):
             self.model.check(purpose, private=private, endpoint_id=endpoint, pictures=pictures)
         except NotAvailable as exc:
             return exc
+        if purpose == "judge" and (why := self._unfit(endpoint)):
+            return NotAvailable(why)
         return None
+
+    def _unfit(self, endpoint: str) -> str:
+        """Why a model may not decide yet: it has not shown in a test that it can tell people of one name apart."""
+        s = self.settings.get()
+        chosen = s.chosen(endpoint) if endpoint else None
+        return "" if self.judges is None or s.untested_judge or chosen is None else self.judges.why_not(chosen)
+
+    def _test_judges(self) -> bool:
+        """Test the models that are to decide, once there is something to decide. One that failed is left alone."""
+        s = self.settings.get()
+        if self.judges is None or s.untested_judge or not self._to_decide():
+            return False
+        for ref in dict.fromkeys([*self._choices("judge"), s.second_judge_endpoint]):
+            chosen = s.chosen(ref) if ref else None
+            item = "judge test", ref, fingerprint()
+            if chosen is None or not self.judges.due(chosen) or self.health.resting(item) or (
+                    self.model.share_spent(ref)) or self.judges.busy:
+                continue
+            self.health.set_aside(item)  # a test that breaks off is tried again later
+            try:
+                self.judges.start(chosen)
+            except ModelError as exc:
+                log.info("%s cannot be tested now: %s", ref, exc)
+                continue
+            self.db.log("agent", "ruling", f"Testing whether {chosen.model} can decide, before it does")
+            return True
+        return False
 
     def _check(self, purpose: str, private: bool, pictures: bool = False) -> None:
         """Raise NotAvailable when no model may do this, with the reason of the first choice."""
@@ -107,6 +137,9 @@ class ModelsMixin(AgentBase):
             count = leads.screened(self.db, rows, answer)
             action.detail = f"{count} look like someone else" if answer else "The small model gave no answer"
         return True
+
+    def _to_decide(self) -> bool:
+        raise NotImplementedError  # in RulingMixin
 
     def _facts(self, person: Known) -> list[str]:
         raise NotImplementedError  # in ComparingMixin

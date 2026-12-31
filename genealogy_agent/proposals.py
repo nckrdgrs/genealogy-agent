@@ -322,6 +322,16 @@ def awaiting_judge(db: Database, child_id: int, check: bool = False) -> list[Any
     return [p for p in open_claims(db, child_id, check) if standing_ruling(db, p) is None]
 
 
+def any_open(db: Database) -> bool:
+    return bool(db.one("SELECT 1 FROM proposal WHERE status = 'pending'"))
+
+
+def judged_by_others(db: Database, child_id: int, trusted: set[str], check: bool = False) -> list[Any]:
+    """Open claims found well supported by a model that is not among those trusted to decide."""
+    return [p for p in open_claims(db, child_id, check) if (ruling := standing_ruling(db, p))
+            and ruling["verdict"] == "justified" and ruling["judge"] not in trusted | {court.BY_RULES}]
+
+
 def heard_by_rules(db: Database, child_id: int, check: bool = False) -> list[Any]:
     """Open claims the rules of evidence decided alone, although a judge could hear them."""
     found = []

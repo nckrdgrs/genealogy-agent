@@ -16,6 +16,7 @@ from ..balance import Balance
 from ..connectors import Registry
 from ..db import Database, now
 from ..health import Health
+from ..judgetest import JudgeTest
 from ..llm import Model
 from ..payoff import Payoff
 from ..review import Review
@@ -42,6 +43,7 @@ class AgentBase:
     library: Library
     registry: Registry
     model: Model
+    judges: JudgeTest | None  # without it, as in the benchmark, any model may decide
     clock: Callable[[], datetime]
     actions: ActionLog
     backups: Backups

@@ -230,7 +230,7 @@ The review also found places where the specification should give way:
 | 1. Write the failing cases. **Done:** `tests/test_known_gaps.py` | Tests and benchmark cases for the findings below | 1 to 8, 10 | They fail for the reasons given here |
 | 2. Fix clear defects. **Done** in 4.14.0 | Failed searches, cleared parent, flagged values, redirects | 3, 5, 6, 10 | Those tests pass |
 | 3. Tighten the evidence. **Done** in 4.15.0 | Match levels, approved facts only, rules for proven, copies after rejection, cap without a judge | 1, 2, 4, 7, 8 | No trap is marked proven, and the loss of right answers is known |
-| 4. Require a passed test | Block untested and failed models from deciding | 9 | A failed model cannot lead to a proven answer |
+| 4. Require a passed test. **Done** in 4.16.0 | Block untested and failed models from deciding | 9 | A failed model cannot lead to a proven answer |
 | 5. Improve review | Separate parents, queue limit, reasons that steer research, imports private at first | 5 | Each parent can be decided alone |
 | 6. Describe coverage | Shared places, records that should exist, "not searchable here" | None | Two countries are routed from data alone |
 | 7. Try Guided mode | The model picks from the planner's list | None | It beats the current planner on the test set with no more wrong answers |
