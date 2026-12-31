@@ -32,7 +32,7 @@ Every Python module starts with a line that says what it is for. In `genealogy_a
 | Starting, sign-in, static files | `__main__.py`, `app.py`, `sign_in.py` |
 | The API, one module per area | `routes/`, with shared helpers in `Context` in `routes/__init__.py` and request bodies in `forms.py` |
 | The agent | `agent/`: `core.py` runs the loop, and the other modules are mixins that each hold one part of the work |
-| Sources | `connectors/`. `docs/CONNECTORS.md` explains how to add one, and `policies.py` holds what each site's terms say |
+| Sources | `connectors/`. `docs/CONNECTORS.md` explains how to add one, and `policies.py` holds what each site's terms say. `atlas/` has a file for each country's records, and `coverage.py` matches them with the sources |
 | Database, undo and format changes | `db.py`, `migrations.py` |
 | Trees and people | `tree.py`, `relatives.py`, `suggestions.py`, `stated.py`, `families.py` (further parents), `merging.py`, `photos.py` |
 | Family files and the report | `gedcom.py`, `report.py` |

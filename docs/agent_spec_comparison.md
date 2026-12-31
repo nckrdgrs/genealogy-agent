@@ -219,7 +219,7 @@ The review also found places where the specification should give way:
 3. **Keep the finer record of site terms.** Three values for AI are too few: the app also separates training, approval and silence.
 4. **Keep the current undo,** which refuses when something depends on the change.
 5. **Allow the wider scope.** Questions about births, deaths and marriages exist and supply facts that help to match people.
-6. **Check the Ohio example.** The specification says that counties kept some births from 1867. The app uses 1856 as the earliest. One needs a source.
+6. **Correct the Ohio example.** Done. A law of 1856 and 1857 came first but was little followed, so both years were right in part.
 7. **Update the source list.** The app has connectors for the Library of Congress and others that the specification treats as still to be built.
 8. **Reconsider "one record never proves".** A birth record that names the exact date and town may deserve proven by itself. If so, make it a written exception that needs a strong match, not the general rule.
 
@@ -232,7 +232,7 @@ The review also found places where the specification should give way:
 | 3. Tighten the evidence. **Done** in 4.15.0 | Match levels, approved facts only, rules for proven, copies after rejection, cap without a judge | 1, 2, 4, 7, 8 | No trap is marked proven, and the loss of right answers is known |
 | 4. Require a passed test. **Done** in 4.16.0 | Block untested and failed models from deciding | 9 | A failed model cannot lead to a proven answer |
 | 5. Improve review. **Done** in 4.17.0 | Separate parents, queue limit, reasons that steer research, imports private at first | 5 | Each parent can be decided alone |
-| 6. Describe coverage | Shared places, records that should exist, "not searchable here" | None | Two countries are routed from data alone |
+| 6. Describe coverage. **Done** in 4.18.0 | Shared places, records that should exist, "not searchable here" | None | Two countries are routed from data alone |
 | 7. Try Guided mode | The model picks from the planner's list | None | It beats the current planner on the test set with no more wrong answers |
 | 8. Consider Full mode | Tools and a case file | None | Only if step 7 shows a clear gain |
 

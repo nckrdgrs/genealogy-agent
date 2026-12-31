@@ -61,6 +61,10 @@ Set `cost` to `"open"`, `"free"` (needs an account or key) or `"paid"`. Paid sou
 
 If the site's terms keep the agent out, say so in `rules`, say in `unlocks` what changes when they are set aside, and list the site's names in `sites`, such as `sites = ("ancestry",)`. The user then gets a switch to override the rules, and web search leaves the site's pages alone until they do. While it is on, `self.overridden` is true and the agent opens `link` by itself.
 
+## Countries
+
+A source is matched with people by its `places`, `years` and `records`, so write down only what it really covers. What each country kept, and from when, is in a file of its own in `genealogy_agent/atlas/`. To add a country, copy one of those files. No code needs to change. `birth` and `death` hold the earliest year anywhere there and the year from which every place kept such records, or 0 if you do not know it. Say in `basis` where each fact comes from, and leave out what you could not confirm.
+
 ## Automatic
 
 ```python

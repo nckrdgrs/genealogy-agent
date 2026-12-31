@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
+from .atlas import wide
 from .names import fold
 
 _WORDS = """alabama alaska arizona arkansas california colorado connecticut delaware florida georgia hawaii idaho
@@ -60,14 +61,6 @@ def states(places: Iterable[str]) -> list[str]:
     return found
 
 
-# What a place names by itself when it is wider than a town, besides the states.
-_WIDE = frozenset("""usa us united states of america united kingdom great britain england wales scotland ireland
-northern ireland canada ontario quebec nova scotia new brunswick manitoba saskatchewan alberta british columbia
-newfoundland australia new south wales queensland tasmania victoria netherlands holland belgium france germany prussia
-bavaria saxony hanover austria hungary bohemia moravia galicia poland russia norway sweden denmark finland iceland
-italy sicily switzerland spain portugal""".split())
-
-
 def town(place: str) -> str:
     """The part of a place that is narrower than a county, or nothing when it gives no such part.
 
@@ -78,7 +71,7 @@ def town(place: str) -> str:
     if len(parts) > 1:
         parts = parts[:-2] if len(parts) > 2 else parts[:1]
     return " ".join(p for p in parts if not re.search(r"\b(county|co|province|parish of)\b", p)
-                    and p not in STATES and not set(p.split()) <= _WIDE)
+                    and p not in STATES and p not in wide())
 
 
 def joined(text: str) -> str:

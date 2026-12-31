@@ -1,0 +1,8 @@
+name = "Poland"
+forms = ["poland", "polska"]
+birth = [1808, 0]
+death = [1808, 0]
+church_beside = true
+keeper = "the Polish State Archives, or the town's registry office for the last 100 years"
+note = "Civil registration began in 1808 in the Duchy of Warsaw. The parts under Prussia and Austria differed, so look for church books as well."
+basis = ["https://www.jri-poland.org/?p=3899", "https://jewishgen.org/InfoFiles/polandv.html"]

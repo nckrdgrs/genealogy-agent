@@ -11,6 +11,7 @@ from typing import Any
 from urllib.parse import urlencode, urlsplit
 
 from ..artifacts import WHOLE_PAGE, passages
+from ..atlas import abroad
 from ..names import fold, same_name, split_full
 from ..tree import Known
 from .base import Connector, Found, Lead, Query, SourceError
@@ -228,9 +229,7 @@ class Abroad(Assisted):
         return self.why if self.covers(person) and (born is None or first <= born <= last) else ""
 
     def covers(self, person: Known) -> bool:
-        from .world import countries
-
-        return bool(person.given and person.surname and set(self.places) & set(countries(person.places)))
+        return bool(person.given and person.surname and set(self.places) & set(abroad(person.places)))
 
 
 class IrishGenealogy(Abroad):

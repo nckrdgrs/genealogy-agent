@@ -12,6 +12,7 @@ from .. import (
     candidates,
     circle,
     conflicts,
+    coverage,
     deductions,
     proposals,
     questions,
@@ -94,6 +95,7 @@ def routes(ctx: Context) -> APIRouter:
             "leads": every("SELECT id, title, url, source, status, artifact_id FROM lead WHERE person_id = ? "
                            "ORDER BY id DESC LIMIT 100"),
             "requests": every("SELECT id, source, title, status FROM request WHERE person_id = ? ORDER BY id"),
+            "coverage": coverage.shown(tree.known(db, pid), s.registry),
             "review": strategy.details(db, pid), "circle": circle.shown(db, tree.known(db, pid)),
             "candidates": candidates.shown(candidates.find(db, tree.known(db, pid, apart=True))),
             "examined": every("SELECT a.id, a.asset_id, a.title, c.outcome, c.detail FROM comparison c JOIN reading r "

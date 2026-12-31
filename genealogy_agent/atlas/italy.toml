@@ -1,0 +1,8 @@
+name = "Italy"
+forms = ["italy", "italia", "sicily"]
+birth = [1804, 1866]
+death = [1804, 1866]
+church_beside = true
+keeper = "the State Archives, many of whose registers are on Antenati, and the towns"
+note = "Civil registration began in all of Italy in 1866. The south has it from 1809 and Sicily from 1820, and some places from the time of Napoleon. Otherwise, look for church books."
+basis = ["https://antenati.cultura.gov.it/tools/genealogic-research/the-marital-status/?lang=en", "https://www.familysearch.org/en/blog/italian-records-genealogy-research"]

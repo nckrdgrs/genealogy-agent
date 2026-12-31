@@ -11,6 +11,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from ..artifacts import WHOLE_PAGE, passages
+from ..atlas import abroad
 from ..court import Wanted
 from ..names import fold, full, same_name, search_forms, split_full
 from ..places import states
@@ -18,30 +19,6 @@ from ..tree import Known
 from .base import Attached, Connector, Credential, Found, Lead, Query, SourceError
 from .files import address, gather, manifest_images
 from .pages import Robots, open_page, public
-
-_COUNTRIES = {
-    "netherlands": ("netherlands", "the netherlands", "holland", "nederland"),
-    "belgium": ("belgium", "belgie", "belgique", "flanders"),
-    "australia": ("australia", "new south wales", "queensland", "tasmania", "south australia", "western australia"),
-    "england": ("england", "united kingdom", "uk", "great britain"),
-    "wales": ("wales",), "scotland": ("scotland",),
-    "ireland": ("ireland", "northern ireland", "eire"),
-    "canada": ("canada", "ontario", "quebec", "nova scotia", "new brunswick", "manitoba", "saskatchewan", "alberta",
-               "british columbia", "prince edward island", "newfoundland"),
-    "italy": ("italy", "italia", "sicily"),
-    "germany": ("germany", "deutschland", "prussia", "bavaria"), "austria": ("austria", "osterreich"),
-    "poland": ("poland", "polska"), "norway": ("norway", "norge")}
-
-
-def countries(places: list[str]) -> list[str]:
-    """Countries named at the end of some places, in order. "New Holland, Pennsylvania" is not in Holland."""
-    found = []
-    for place in places:
-        last = fold(place.split(",")[-1])
-        for country, forms in _COUNTRIES.items():
-            if last in forms and country not in found:
-                found.append(country)
-    return found
 
 
 def _lived(person: Known) -> tuple[int, int] | None:
@@ -94,7 +71,7 @@ class OpenArchives(Connector):
     def plan(self, person: Known) -> list[Query]:
         span = _lived(person)
         if not (person.given and person.surname and span and _public(person)) or not {"netherlands", "belgium"} & set(
-                countries(person.places)):
+                abroad(person.places)):
             return []
         name = f"{person.given.split()[0]} {person.surname}"
         return [Query(f"{fold(name)}|{span[0]}-{span[1]}", f"“{name}”, {span[0]}–{span[1]}",
@@ -103,7 +80,7 @@ class OpenArchives(Connector):
 
     def follow(self, person: Known, wanted: Wanted) -> list[Query]:
         if wanted.record not in self.records or not wanted.low or not wanted.high or not {
-                "netherlands", "belgium"} & set(countries([wanted.place, *person.places])):
+                "netherlands", "belgium"} & set(abroad([wanted.place, *person.places])):
             return []
         name = f"{wanted.given.split()[0]} {wanted.surname}"
         return [Query(f"{fold(name)}|{wanted.low}-{wanted.high}|{wanted.record}",
@@ -246,7 +223,7 @@ class Trove(Connector):
                      {"q": f'"{form}"', "from": low, "to": high, "names": names})
 
     def plan(self, person: Known) -> list[Query]:
-        if "australia" not in countries(person.places):
+        if "australia" not in abroad(person.places):
             return []
         spans = []
         if person.death_year and "obituary" not in person.ruled_out:
@@ -259,7 +236,7 @@ class Trove(Connector):
                 for form in search_forms(person.given, person.surname)[:2]]
 
     def follow(self, person: Known, wanted: Wanted) -> list[Query]:
-        if wanted.record not in self.records or not wanted.low or not wanted.high or "australia" not in countries(
+        if wanted.record not in self.records or not wanted.low or not wanted.high or "australia" not in abroad(
                 [wanted.place, *person.places]):
             return []
         return [self._query(form, wanted.low, wanted.high + 1, [[wanted.given, wanted.surname]],
@@ -306,7 +283,7 @@ class UkArchives(Connector):
 
     def plan(self, person: Known) -> list[Query]:
         span = _lived(person)
-        if not span or not {"england", "wales", "scotland", "ireland"} & set(countries(person.places)):
+        if not span or not {"england", "wales", "scotland", "ireland"} & set(abroad(person.places)):
             return []
         return [Query(f"{fold(f)}|{span[0]}-{span[1]}", f"“{f}”, {span[0]}–{span[1]}",
                       {"q": f'"{f}"', "from": span[0], "to": span[1], "surname": person.surname})
@@ -317,7 +294,7 @@ class UkArchives(Connector):
                  "immigration": "(naturalisation OR passenger)", "naturalization": "naturalisation",
                  "divorce": "divorce"}.get(wanted.record)
         if not words or not wanted.low or not wanted.high or not {"england", "wales", "scotland", "ireland"} & set(
-                countries([wanted.place, *person.places])):
+                abroad([wanted.place, *person.places])):
             return []
         return [Query(f"{fold(f)}|{wanted.low}-{wanted.high}|{wanted.record}",
                       f"“{f}”, {wanted.record} {wanted.low}–{wanted.high} (to settle a question)",
@@ -387,15 +364,15 @@ class PublicLibrary(Connector):
         self.barred: Callable[[str], bool] = lambda url: False  # set by the registry, as for web search
 
     def plan(self, person: Known) -> list[Query]:
-        abroad = countries(person.places) and not states(person.places)
-        return [] if abroad else [Query(fold(f), f"“{f}”", {"q": f'"{f}"', "surname": person.surname})
+        elsewhere = abroad(person.places) and not states(person.places)
+        return [] if elsewhere else [Query(fold(f), f"“{f}”", {"q": f'"{f}"', "surname": person.surname})
                                   for f in search_forms(person.given, person.surname)[:2]]
 
     def follow(self, person: Known, wanted: Wanted) -> list[Query]:
         words = {"obituary": "(obituary OR funeral)", "bible": "bible", "burial": "(cemetery OR funeral)",
                  "military": "(military OR pension)", "probate": "(will OR estate)"}.get(wanted.record)
         places = [wanted.place, *person.places]
-        if not words or (countries(places) and not states(places)):
+        if not words or (abroad(places) and not states(places)):
             return []
         return [Query(f"{fold(f)}|{wanted.record}", f"“{f}”, {wanted.record} (to settle a question)",
                       {"q": f'"{f}" AND {words}', "surname": wanted.surname})

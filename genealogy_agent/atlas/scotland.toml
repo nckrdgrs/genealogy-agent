@@ -1,0 +1,10 @@
+name = "Scotland"
+forms = ["scotland"]
+birth = [1855, 1855]
+death = [1855, 1855]
+keeper = "National Records of Scotland, on ScotlandsPeople"
+note = "Civil registration began on January 1, 1855. Before that, look for parish registers."
+basis = ["https://www.scotlandspeople.gov.uk/guides/statutory-registers"]
+
+[census]
+last = 1939

@@ -1,0 +1,26 @@
+name = "Canada"
+forms = ["canada", "ontario", "quebec", "nova scotia", "new brunswick", "manitoba", "saskatchewan", "alberta", "british columbia", "prince edward island", "newfoundland"]
+keeper = "the archives of the province"
+note = "Each province began to register births and deaths in its own year. Before that, look for church books."
+basis = ["https://library-archives.canada.ca/eng/collection/research-help/genealogy-family-history/birth-marriage-death-records/pages/birth-marriage-death-records.aspx"]
+
+[census]
+last = 1931
+
+[[part]]
+name = "Ontario"
+birth = [1869, 1869]
+death = [1869, 1869]
+basis = ["https://www.archives.gov.on.ca/en/tracing/vsmain.aspx"]
+
+[[part]]
+name = "Nova Scotia"
+birth = [1864, 1908]
+death = [1864, 1908]
+basis = ["https://archives.novascotia.ca/vital-statistics/background"]
+
+[[part]]
+name = "British Columbia"
+birth = [1872, 1872]
+death = [1872, 1872]
+basis = ["https://vpl.ca/guide/genealogy-and-family-history/civil-registration"]

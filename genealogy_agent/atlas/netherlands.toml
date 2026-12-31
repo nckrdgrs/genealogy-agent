@@ -1,0 +1,8 @@
+name = "Netherlands"
+forms = ["netherlands", "the netherlands", "holland", "nederland"]
+birth = [1795, 1811]
+death = [1795, 1811]
+parents = "Birth, marriage and death records there usually name both parents."
+keeper = "the regional and city archives"
+note = "Civil registration began in the south, such as Limburg, from 1795 and everywhere in 1811. Before that, look for church books."
+basis = ["https://script.byu.edu/dutch-handwriting/documents/civil-records", "https://www.dutchgenealogy.nl/civil-registration/"]
