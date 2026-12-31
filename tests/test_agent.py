@@ -389,3 +389,13 @@ def test_a_father_may_be_named_in_a_marriage_after_his_death(world: World) -> No
     world.record(*certificate(kind="marriage", made="1868"))
     world.run()
     assert world.db.value("SELECT outcome FROM comparison WHERE person_id = ?", father) != "different"
+
+
+@pytest.mark.parametrize(("made", "strength"), [("13 January 1842", "proven"), ("20 March 1842", "proven")])
+def test_a_baptism_weeks_before_the_birth_counts_against_it(world: World, made: str, strength: str) -> None:
+    world.person("Thomas", "Hawthorne", "M", "12 March 1842", "Millbrook, Ohio", root=True)
+    world.record(*certificate(kind="baptism", made=made))
+    world.run()
+    [claim] = world.proposals()
+    early = "before the day" in world.db.value("SELECT against FROM evidence")
+    assert early is (made.startswith("13")) and (claim["strength"] == strength) is not early
