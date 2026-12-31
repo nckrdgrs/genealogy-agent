@@ -148,9 +148,9 @@ CREATE INDEX idx_proposal_child ON proposal(child_id);
 """
 
 TRACKED = {"person", "person_name", "fact", "parent_link", "couple", "proposal", "evidence", "ruling", "appeal", "kin",
-           "record_link", "deduction", "settled", "question", "refusal", "passed_over"}
+           "record_link", "deduction", "settled", "question", "refusal", "passed_over", "other_parent", "photo"}
 # Ids that outlive any one database. Addresses use these, never row numbers.
-PUBLIC_ID = {"person": "uid", "artifact": "asset_id", "tree": "uid", "request": "uid"}
+PUBLIC_ID = {"person": "uid", "artifact": "asset_id", "tree": "uid", "request": "uid", "photo": "uid"}
 
 UNDOABLE = {"approve", "deny", "edit", "conflict", "deduction", "answer", "question", "reopen"}
 
@@ -205,6 +205,9 @@ class Change:
         """Delete a person and everything hanging off them, journalling each row."""
         for table, where in (
             ("parent_link", "child_id = :p OR parent_id = :p"),
+            ("other_parent", "child_id = :p OR parent_id = :p"),
+            ("photo", "person_id = :p"),
+            ("passed_over", "person_id = :p"),
             ("couple", "a_id = :p OR b_id = :p"),
             ("kin", "a_id = :p OR b_id = :p"),
             ("deduction", "a_id = :p OR b_id = :p"),
@@ -220,7 +223,7 @@ class Change:
             ).fetchall():
                 if table == "proposal":
                     # Facts elsewhere may cite this proposal.
-                    for t in ("fact", "parent_link"):
+                    for t in ("fact", "parent_link", "other_parent"):
                         for ref in self.conn.execute(
                             f"SELECT id FROM {t} WHERE proposal_id = ?", (row["id"],)
                         ).fetchall():
@@ -370,6 +373,8 @@ class Database:
     def _person_in_use(self, person_id: int) -> bool:
         return bool(self.value(
             "SELECT (SELECT count(*) FROM parent_link WHERE child_id = ?1 OR parent_id = ?1)"
+            " + (SELECT count(*) FROM other_parent WHERE child_id = ?1 OR parent_id = ?1)"
+            " + (SELECT count(*) FROM photo WHERE person_id = ?1)"
             " + (SELECT count(*) FROM fact WHERE person_id = ?1)"
             " + (SELECT count(*) FROM couple WHERE a_id = ?1 OR b_id = ?1)"
             " + (SELECT count(*) FROM kin WHERE a_id = ?1 OR b_id = ?1)"

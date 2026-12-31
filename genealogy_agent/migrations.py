@@ -418,6 +418,34 @@ UPDATE lead SET status = 'new', attempts = 0 WHERE source = 'dpla' AND status = 
 """
 
 
+_FAMILIES = """
+-- Notes on an event and the source of a marriage, which family files have and the app dropped before.
+ALTER TABLE fact ADD COLUMN note TEXT NOT NULL DEFAULT '';
+ALTER TABLE couple ADD COLUMN source TEXT NOT NULL DEFAULT '';
+ALTER TABLE couple ADD COLUMN note TEXT NOT NULL DEFAULT '';
+-- What kind of parent this is: empty for a parent by birth, or where nobody said.
+ALTER TABLE parent_link ADD COLUMN kind TEXT NOT NULL DEFAULT ''
+  CHECK (kind IN ('', 'adoptive', 'foster', 'step', 'other'));
+-- Further parents, such as adoptive ones, beside the father and mother whose line is researched.
+CREATE TABLE other_parent (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, child_id INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+  parent_id INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK (role IN ('father', 'mother')),
+  kind TEXT NOT NULL DEFAULT '' CHECK (kind IN ('', 'adoptive', 'foster', 'step', 'other')),
+  status TEXT NOT NULL CHECK (status IN ('confirmed', 'imported')),
+  strength TEXT NOT NULL DEFAULT '' CHECK (strength IN ('', 'possible', 'probable', 'proven')),
+  proposal_id INTEGER REFERENCES proposal(id), UNIQUE (child_id, parent_id));
+CREATE INDEX idx_other_parent_parent ON other_parent(parent_id);
+-- Pictures of people. Models never see them.
+CREATE TABLE photo (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT NOT NULL UNIQUE,
+  person_id INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+  title TEXT NOT NULL DEFAULT '', file TEXT NOT NULL, sha256 TEXT NOT NULL, portrait INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL);
+CREATE INDEX idx_photo_person ON photo(person_id);
+"""
+
+
 def _remember(conn: sqlite3.Connection, table: str, extra: dict[str, Any]) -> None:
     """Undo compares whole rows, so remembered rows need the new columns too."""
     for change_id, *sides in conn.execute("SELECT id, before, after FROM change WHERE tbl = ?", (table,)).fetchall():
@@ -490,6 +518,14 @@ def _runs(script: str) -> Callable[[sqlite3.Connection], None]:
     return upgrade
 
 
+def _families(conn: sqlite3.Connection) -> None:
+    for sql in _statements(_FAMILIES):
+        conn.execute(sql)
+    _remember(conn, "fact", {"note": ""})
+    _remember(conn, "couple", {"source": "", "note": ""})
+    _remember(conn, "parent_link", {"kind": ""})
+
+
 def _case_reviews(conn: sqlite3.Connection) -> None:
     for sql in _statements(_CASE_REVIEWS):
         conn.execute(sql)
@@ -514,4 +550,4 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (23, _second), (24, _runs(_DOUBTS)), (25, _runs(_DETAILS)),
     (26, _runs(_EXCHANGES)), (27, _runs(_SOURCES)),
     (28, _addresses), (29, _runs(_PASSED_OVER)),
-    (30, _runs(_ATTACHED))]
+    (30, _runs(_ATTACHED)), (31, _families)]

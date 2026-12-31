@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import zipfile
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from itertools import zip_longest
+from typing import IO, Any
 
 from . import __version__, stated
+from .artifacts import MAX_BYTES
 from .dates import DateParseError, parse_date
 from .db import Change, Database
 from .names import fold, split_full
@@ -21,9 +25,21 @@ EVENTS = {"BIRT": "birth", "BAPM": "baptism", "CHR": "baptism", "DEAT": "death",
 TAGS = {"birth": "BIRT", "baptism": "BAPM", "death": "DEAT", "burial": "BURI", "residence": "RESI",
         "occupation": "OCCU", "immigration": "IMMI", "naturalization": "NATU", "probate": "PROB",
         "education": "EDUC", "religion": "RELI"}
+# Events the app has no type for. They come in under "other", with these words.
+OTHER = {"ADOP": "Adoption", "BARM": "Bar mitzvah", "BASM": "Bat mitzvah", "BLES": "Blessing", "CHRA": "Baptism as an "
+         "adult", "CONF": "Confirmation", "DSCR": "Description", "FCOM": "First communion", "GRAD": "Graduation",
+         "NATI": "Nationality", "ORDN": "Ordination", "PROP": "Property", "RETI": "Retirement", "TITL": "Title",
+         "EVEN": "", "FACT": ""}
+ALIKE = {"CREM": ("burial", "Cremated"), "EMIG": ("immigration", "Left"), "WILL": ("probate", "Will"),
+         "MILI": ("military", ""), "_MILT": ("military", ""), "_MILI": ("military", "")}
+VALUED = {"OCCU", "EDUC", "RELI"}  # their own text is the fact
 UNTAGGED = {"divorce", "military", "other", *stated.KINDS}  # the app's types that GEDCOM has no tag for
 _LINE = re.compile(r"^\s*(\d+) +(?:(@[^@]+@) +)?([A-Za-z0-9_]+)(?: (.*))?$")
-_QUIET = {"CHAN", "RIN", "_UID", "UID", "OBJE", "_APID", "GIVN", "SURN", "REFN", "_TREE", "EXID", "FAMC", "FAMS"}
+_QUIET = {"CHAN", "RIN", "_UID", "UID", "_APID", "GIVN", "SURN", "REFN", "_TREE", "EXID", "FAMC", "FAMS", "SUBM",
+          "HUSB", "WIFE", "CHIL", "RESN"}
+_PERSON = {"NAME", "SEX", "NOTE", "SNOTE", "SOUR", "OBJE", "ASSO"}  # dealt with by themselves
+PEDIGREE = {"adopted": "adoptive", "adoptive": "adoptive", "foster": "foster", "step": "step", "guardian": "other",
+            "sealing": "other", "related": "other", "private": "", "natural": "", "birth": ""}
 
 
 class GedcomError(ValueError):
@@ -52,6 +68,55 @@ def decode(data: bytes) -> str:
         return data.decode("utf-8-sig")
     except UnicodeDecodeError:
         return data.decode("cp1252", "replace")
+
+
+@dataclass
+class Media:
+    """A picture or paper the file lists for someone."""
+
+    person_id: int
+    path: str
+    title: str
+    first: bool  # marked as the one to show
+
+
+def unpack(file: IO[bytes]) -> tuple[bytes, Callable[[str], bytes | None]]:
+    """A family file out of a zip that also holds its pictures, and how to get at those by the name the file gives."""
+    try:
+        with zipfile.ZipFile(file) as archive:
+            inside = [x for x in archive.infolist() if not x.is_dir() and "__MACOSX" not in x.filename]
+            trees = [x for x in inside if x.filename.lower().endswith((".ged", ".gedcom"))]
+            if len(trees) != 1:
+                raise GedcomError("Put one family file in the zip, together with its pictures."
+                                  if trees else "There is no family file (.ged) in this zip.")
+            if trees[0].file_size > MAX_BYTES:
+                raise GedcomError("The family file in this zip is too large.")
+            text = archive.read(trees[0])
+    except (zipfile.BadZipFile, RuntimeError, NotImplementedError) as exc:
+        raise GedcomError("This zip is damaged or locked with a password.") from exc
+    whole = {_plain(x.filename): x for x in inside}
+    short: dict[str, list[zipfile.ZipInfo]] = {}
+    for x in inside:
+        short.setdefault(_plain(x.filename).rpartition("/")[2], []).append(x)
+
+    def get(path: str) -> bytes | None:
+        """The file, wherever in the zip it is. A name that fits several is left alone."""
+        wanted = _plain(path)
+        same = short.get(wanted.rpartition("/")[2], [])
+        found = whole.get(wanted) or (same[0] if len(same) == 1 else None)
+        if found is None or found.file_size > MAX_BYTES:
+            return None
+        try:
+            with zipfile.ZipFile(file) as archive:
+                return archive.read(found)
+        except (zipfile.BadZipFile, RuntimeError, NotImplementedError):
+            return None
+
+    return text, get
+
+
+def _plain(path: str) -> str:
+    return path.replace("\\", "/").strip().lower().removeprefix("./")
 
 
 def parse(text: str) -> list[Node]:
@@ -93,12 +158,25 @@ def _name(value: str) -> tuple[str, str]:
     return split_full(value)
 
 
+@dataclass(frozen=True)
+class Claim:
+    """One parent a family names for a child, and in what way they are a parent."""
+
+    role: str
+    parent: int
+    kind: str
+    family: str
+    main: bool
+
+
 def import_file(db: Database, c: Change, data: bytes) -> dict[str, Any]:
     """Add every person in a family file to the registry.
 
     Someone already here under the same full name and the same exact day of birth is reused, not added twice.
     """
     records = parse(decode(data))
+    listed = {r.xref: r for r in records if r.tag == "OBJE"}
+    media: list[Media] = []
     titles = {r.xref: r.get("TITL") or r.get("ABBR") for r in records if r.tag == "SOUR"}
     notes = {r.xref: r.value for r in records if r.tag in ("NOTE", "SNOTE")}
     skipped: Counter[str] = Counter()
@@ -115,7 +193,43 @@ def import_file(db: Database, c: Change, data: bytes) -> dict[str, Any]:
         for s in node.every("SOUR"):
             title = titles.get(s.value, "" if s.value.startswith("@") else s.value)
             cited.append(", ".join(x for x in (title, s.get("PAGE")) if x))
-        return "; ".join(x for x in cited if x)
+        return "; ".join(dict.fromkeys(x for x in cited if x))
+
+    def noted(node: Node) -> str:
+        return "\n".join(x for n in node.every("NOTE", "SNOTE") if (x := notes.get(n.value, n.value).strip()))
+
+    def pictured(node: Node, pid: int) -> None:
+        for o in node.every("OBJE"):
+            whole = listed.get(o.value, o)
+            for f in whole.every("FILE"):
+                if f.value.strip():
+                    media.append(Media(pid, f.value.strip(), whole.get("TITL") or f.get("TITL"),
+                                       "Y" in (o.get("_PRIM").upper()[:1], whole.get("_PRIM").upper()[:1])))
+
+    def event(pid: int, node: Node) -> bool:
+        """Enter one event with all it says. False when it is of a kind the app does not know."""
+        said = "" if node.value.strip().upper() == "Y" else node.value.strip()
+        named = node.get("TYPE").strip()
+        if node.tag in EVENTS:
+            kind, said = EVENTS[node.tag], "; ".join(x for x in (said, named) if x)
+        elif node.tag in ALIKE:
+            kind, word = ALIKE[node.tag]
+            said = ": ".join(x for x in (word or named, said) if x)
+        elif node.tag == "EVEN" and named.lower() in UNTAGGED:
+            kind = named.lower()
+        elif node.tag in OTHER:
+            kind, said = "other", ": ".join(x for x in (OTHER[node.tag] or named, said) if x)
+        else:
+            return False
+        address = next((" ".join(", ".join(x for x in (a.value, *(c.value for c in a.children)) if x).split())
+                        for a in node.every("ADDR")), "")
+        said = "; ".join(dict.fromkeys(x for x in (said, node.get("CAUS").strip(), address) if x))
+        date, place, note = node.get("DATE").strip(), node.get("PLAC").strip(), noted(node)
+        pictured(node, pid)
+        if date or place or said or note or kind in stated.KINDS:
+            c.insert("fact", person_id=pid, type=kind, date=date, place=place, value=said, note=note,
+                     source=source(node), status="imported")
+        return True
 
     for r in (r for r in records if r.tag == "INDI"):
         name_nodes = r.every("NAME")
@@ -129,59 +243,84 @@ def import_file(db: Database, c: Change, data: bytes) -> dict[str, Any]:
             continue
         sex = r.get("SEX").strip().upper()[:1]
         living = "no" if r.every("DEAT", "BURI", "PROB") else "unknown"
-        text = "\n".join(notes.get(n.value, n.value) for n in r.every("NOTE", "SNOTE"))
+        cited = "; ".join(dict.fromkeys(x for x in (source(r), *(source(n) for n in name_nodes)) if x))
+        text = "\n".join(x for x in (noted(r), f"Sources: {cited}" if cited else "") if x)
         pid = ids[r.xref] = c.insert(
             "person", given=given, surname=surname, sex=sex if sex in ("M", "F") else "", living=living,
             status="confirmed", origin="import", notes=text, xref=r.xref, created_at=_now())
         for n in name_nodes[1:]:
             g, s = _name(n.value)
             c.insert("person_name", person_id=pid, given=g, surname=s, kind=(n.get("TYPE") or "other").lower())
+        pictured(r, pid)
         for node in r.children:
-            if node.tag in EVENTS:
-                value = node.value if node.tag in ("OCCU", "EDUC", "RELI") else ""
-                date, place = node.get("DATE").strip(), node.get("PLAC").strip()
-                if date or place or value:
-                    c.insert("fact", person_id=pid, type=EVENTS[node.tag], date=date, place=place, value=value,
-                             source=source(node), status="imported")
-            elif node.tag == "EVEN" and (kind := node.get("TYPE").strip().lower()) in UNTAGGED:
-                c.insert("fact", person_id=pid, type=kind, date=node.get("DATE").strip(),
-                         place=node.get("PLAC").strip(), value=node.value, source=source(node), status="imported")
-            elif node.tag not in {"NAME", "SEX", "NOTE", "SNOTE", "SOUR"} | _QUIET:
+            if node.tag not in _PERSON | _QUIET and not event(pid, node):
                 skipped[node.tag] += 1
 
-    loops = 0
+    ties = {text: kind for kind, text in KIN.items()}
+    for r in (r for r in records if r.tag == "INDI"):
+        for asso in r.every("ASSO"):
+            other, kind = ids.get(asso.value), ties.get((asso.get("RELA") or asso.get("ROLE")).strip().lower())
+            if other is None or kind is None:
+                skipped["ASSO"] += 1
+            elif other != ids[r.xref] and not db.one("SELECT 1 FROM kin WHERE a_id = ? AND type = ? AND b_id = ?",
+                                                     other, kind, ids[r.xref]):
+                c.insert("kin", a_id=other, type=kind, b_id=ids[r.xref])
+
+    claims: dict[int, list[Claim]] = {}
+    kinds = {(r.xref, f.value): f for r in records if r.tag == "INDI" for f in r.every("FAMC")}
     for r in (r for r in records if r.tag == "FAM"):
         husb, wife = ids.get(r.get("HUSB")), ids.get(r.get("WIFE"))
         if husb and wife and husb != wife and not db.one(
             "SELECT 1 FROM couple WHERE (a_id = ?1 AND b_id = ?2) OR (a_id = ?2 AND b_id = ?1)", husb, wife
         ):
             marr = next(iter(r.every("MARR")), Node(1, "", "MARR", ""))
-            c.insert("couple", a_id=husb, b_id=wife, date=marr.get("DATE"), place=marr.get("PLAC"))
+            c.insert("couple", a_id=husb, b_id=wife, date=marr.get("DATE").strip(), place=marr.get("PLAC").strip(),
+                     source="; ".join(dict.fromkeys(x for x in (source(marr), source(r)) if x)),
+                     note="\n".join(x for x in (noted(marr), noted(r)) if x))
             for div in r.every("DIV")[:1]:
                 for pid in (husb, wife):
                     c.insert("fact", person_id=pid, type="divorce", date=div.get("DATE").strip(),
-                             place=div.get("PLAC").strip(), source=source(div), status="imported")
+                             place=div.get("PLAC").strip(), source=source(div), note=noted(div), status="imported")
+        for tag in (n.tag for n in r.children):
+            if tag not in {"MARR", "DIV", "NOTE", "SNOTE", "SOUR", "OBJE"} | _QUIET:
+                skipped[f"{tag} of a couple"] += 1
+        for node in (r, *r.every("MARR")):
+            if husb or wife:
+                pictured(node, husb or wife or 0)
         for child in r.every("CHIL"):
-            cid = ids.get(child.value)
-            for role, parent in (("father", husb), ("mother", wife)):
-                if not cid or not parent:
-                    continue
-                link = db.one("SELECT parent_id FROM parent_link WHERE child_id = ? AND role = ?", cid, role)
-                if link and link["parent_id"] == parent:
-                    continue
-                if link:
-                    skipped["second set of parents"] += 1
-                    continue
-                if is_ancestor(db, cid, parent):
-                    loops += 1
-                    continue
-                c.insert("parent_link", child_id=cid, parent_id=parent, role=role, status="imported")
+            tie = kinds.get((child.value, r.xref), Node(1, "", "FAMC", ""))
+            for role, parent, tag in (("father", husb, "_FREL"), ("mother", wife, "_MREL")):
+                if (cid := ids.get(child.value)) and parent:
+                    said = (child.get(tag) or tie.get("PEDI")).strip().lower()
+                    claims.setdefault(cid, []).append(Claim(role, parent, PEDIGREE.get(said, "other" if said else ""),
+                                                            r.xref, bool(tie.get("_PRIMARY"))))
+    loops = beside = 0
+    for cid, found in claims.items():
+        # The line that is researched: the one marked so, or else the parents by birth, or else the first named.
+        marked = [k for k in found if k.main]
+        birth = [k for k in found if not k.kind]
+        for k in sorted(found, key=lambda k: k not in marked):
+            if any(p["parent_id"] == k.parent for p in db.all(
+                    "SELECT parent_id FROM parent_link WHERE child_id = ?1 UNION SELECT parent_id FROM other_parent "
+                    "WHERE child_id = ?1", cid)):
+                continue
+            if is_ancestor(db, cid, k.parent):
+                loops += 1
+                continue
+            first = k in marked if marked else k in birth if birth else k.family == found[0].family
+            table = "parent_link" if first and not db.one(
+                "SELECT 1 FROM parent_link WHERE child_id = ? AND role = ?", cid, k.role) else "other_parent"
+            c.insert(table, child_id=cid, parent_id=k.parent, role=k.role, kind=k.kind, status="imported")
+            beside += table == "other_parent"
     if not ids:
         raise GedcomError("The file has no people in it.")
     warnings = [f"{tag}: {n} not imported" for tag, n in sorted(skipped.items())]
     if loops:
         warnings.append(f"{loops} links left out because they made someone their own ancestor")
-    return {"people": len(ids), "reused": reused, "ids": list(ids.values()), "warnings": warnings}
+    if beside:
+        warnings.append(f"{beside} adoptive, step or second parent{'s were' if beside > 1 else ' was'} kept beside the "
+                        "ones whose line is researched. Open a person to choose another line")
+    return {"people": len(ids), "reused": reused, "ids": list(ids.values()), "warnings": warnings, "media": media}
 
 
 def _identity(given: str, surname: str, born: str) -> tuple[str, str, str] | None:
@@ -245,12 +384,25 @@ def export(db: Database, *, provisional: bool = False, living: bool = False, onl
     links = [k for k in db.all("SELECT * FROM parent_link")
              if k["child_id"] in people and k["parent_id"] in people
              and (provisional or k["status"] != "provisional")]
+    further = [k for k in db.all("SELECT * FROM other_parent ORDER BY id")
+               if k["child_id"] in people and k["parent_id"] in people]
     families: dict[tuple[int | None, int | None], list[int]] = {}
     pairs: dict[int, dict[str, int]] = {}
     for k in links:
         pairs.setdefault(k["child_id"], {})[k["role"]] = k["parent_id"]
     for child, pair in pairs.items():
         families.setdefault((pair.get("father"), pair.get("mother")), []).append(child)
+    kinds = {(k["child_id"], k["parent_id"]): k["kind"] for k in (*links, *further)}
+    second = {k["child_id"] for k in further}
+    main = {child: (pair.get("father"), pair.get("mother")) for child, pair in pairs.items()}
+    sets: dict[tuple[int, str], dict[str, list[int]]] = {}
+    for k in further:
+        sets.setdefault((k["child_id"], k["kind"]), {}).setdefault(k["role"], []).append(k["parent_id"])
+    for (child, _), named in sets.items():
+        both = zip_longest(named.get("father", []), named.get("mother", []))
+        for pair_of in both:
+            if child not in families.setdefault(pair_of, []):
+                families[pair_of].append(child)
     marriages = {}
     for m in db.all("SELECT * FROM couple"):
         if m["a_id"] in people and m["b_id"] in people:
@@ -265,7 +417,13 @@ def export(db: Database, *, provisional: bool = False, living: bool = False, onl
             if who:
                 member_of.setdefault(who, []).append(f"1 FAMS @F{i}@")
         for child in children:
-            member_of.setdefault(child, []).append(f"1 FAMC @F{i}@")
+            lines = member_of.setdefault(child, [])
+            lines.append(f"1 FAMC @F{i}@")
+            pedigree = {kinds.get((child, who), "") for who in key if who}
+            if len(pedigree) == 1 and (word := {"adoptive": "adopted", "foster": "foster"}.get(*pedigree)):
+                lines.append(f"2 PEDI {word}")
+            if child in second and main.get(child) == key:
+                lines.append("2 _PRIMARY Y")
 
     out = ["0 HEAD", "1 SOUR genealogy-agent", f"2 VERS {__version__}", "1 GEDC", "2 VERS 5.5.1",
            "2 FORM LINEAGE-LINKED", "1 CHAR UTF-8", "1 SUBM @U1@", "0 @U1@ SUBM", "1 NAME Not given"]
@@ -296,7 +454,11 @@ def export(db: Database, *, provisional: bool = False, living: bool = False, onl
                 if f["status"] == "provisional" and not provisional:
                     continue
                 tag = TAGS.get(f["type"])
-                if tag:
+                if tag and tag not in VALUED:
+                    out.append(f"1 {tag}")
+                    if f["value"]:
+                        text(2, "CAUS" if tag == "DEAT" else "TYPE", f["value"])
+                elif tag:
                     text(1, tag, f["value"])
                 else:
                     text(1, "EVEN", f["value"])
@@ -307,6 +469,8 @@ def export(db: Database, *, provisional: bool = False, living: bool = False, onl
                     text(2, "PLAC", f["place"])
                 if f["source"]:
                     text(2, "SOUR", f["source"])
+                if f["note"]:
+                    text(2, "NOTE", f["note"])
             if p["notes"]:
                 text(1, "NOTE", p["notes"])
             if p["status"] == "provisional":
@@ -318,11 +482,20 @@ def export(db: Database, *, provisional: bool = False, living: bool = False, onl
         out.append(f"0 @F{i}@ FAM")
         out += [f"1 {tag} @I{who}@" for tag, who in zip(("HUSB", "WIFE"), key, strict=True) if who]
         wed = marriages.get(key)
-        if wed and (wed["date"] or wed["place"]) and not private & set(key):
+        if wed and any(wed[x] for x in ("date", "place", "source", "note")) and not private & set(key):
             out.append("1 MARR")
             if wed["date"]:
                 out.append(f"2 DATE {_date(wed['date'])}")
             if wed["place"]:
                 text(2, "PLAC", wed["place"])
-        out += [f"1 CHIL @I{child}@" for child in children]
+            if wed["source"]:
+                text(2, "SOUR", wed["source"])
+            if wed["note"]:
+                text(2, "NOTE", wed["note"])
+        for child in children:
+            out.append(f"1 CHIL @I{child}@")
+            for tag, who in zip(("_FREL", "_MREL"), key, strict=True):
+                if word := {"adoptive": "Adopted", "foster": "Foster", "step": "Step", "other": "Guardian"}.get(
+                        kinds.get((child, who), "") if who else ""):
+                    out.append(f"2 {tag} {word}")
     return "\n".join([*out, "0 TRLR", ""])

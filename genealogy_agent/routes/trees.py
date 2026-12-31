@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from importlib.resources import files
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 
-from .. import gedcom, suggestions, tree
+from .. import gedcom, photos, report, suggestions, tree
 from ..addresses import PersonQuery, TreePath
-from ..artifacts import MAX_BYTES
+from ..artifacts import MAX_BYTES, ArtifactError
+from ..db import Change
 from ..forms import TreeEdit, TreeIn
 from ..names import full
 from . import Context
@@ -51,20 +53,47 @@ def routes(ctx: Context) -> APIRouter:
         s.agent.wake()
         return {"id": tid, "treeId": tree_uid(tid), "person_id": pid}
 
-    def load_file(content: bytes, label: str, name: str) -> dict[str, Any]:
+    def load_file(content: bytes, label: str, name: str,
+                  get: Callable[[str], bytes | None] = lambda path: None) -> dict[str, Any]:
+        """Take in a family file. ``get`` finds a picture it lists, where one came along."""
         with db.change("you", "tree", f"Imported {label}") as c:
             result = gedcom.import_file(db, c, content)
+            result["photos"] = add_photos(c, result, get)
             result["id"] = tree.create(c, name, None)
             result["treeId"] = tree_uid(result["id"])
         ids = result.pop("ids")
         return result | {"first": [{"id": i, "name": person_name(i), "life": life(i)} for i in ids[:50]]}
 
+    def add_photos(c: Change, result: dict[str, Any], get: Callable[[str], bytes | None]) -> int:
+        added = missing = papers = 0
+        for m in sorted(result.pop("media"), key=lambda m: not m.first):
+            data = get(m.path)
+            if data is None:
+                missing += 1
+                continue
+            try:
+                added += photos.add(s.library, c, m.person_id, data, m.title)
+            except ArtifactError:
+                papers += 1
+        if missing:
+            result["warnings"].append(
+                f"{missing} picture{'s or papers are' if missing > 1 else ' or paper is'} named in the file but did "
+                "not come with it. Import a zip that holds the family file and its pictures to bring them along")
+        if papers:
+            result["warnings"].append(f"{papers} file{'s are' if papers > 1 else ' is'} not a picture. Add papers "
+                                      "under Records, where the agent reads them")
+        return added
+
     @router.post("/api/trees/import")
     def import_file(file: Annotated[UploadFile, File()], name: Annotated[str, Form()] = "") -> dict[str, Any]:
+        path = Path(file.filename or "a family file")
+        if file.file.read(4) == b"PK\x03\x04":
+            content, get = gedcom.unpack(file.file)
+            return load_file(content, path.name, name or path.stem, get)
+        file.file.seek(0)
         content = file.file.read(MAX_BYTES + 1)
         if len(content) > MAX_BYTES:
             raise HTTPException(413, "That file is too large.")
-        path = Path(file.filename or "a family file")
         return load_file(content, path.name, name or path.stem)
 
     @router.post("/api/trees/sample")
@@ -128,7 +157,7 @@ def routes(ctx: Context) -> APIRouter:
         def ties(rows: list[Any]) -> list[dict[str, Any]]:
             return [dict(r) for r in rows if r["a"] in everyone and r["b"] in everyone]
 
-        found, guesses = [], review.estimates()
+        found, guesses, pictures = [], review.estimates(), photos.portraits(db)
         for p in db.all("SELECT id, uid, given, surname, sex, status FROM person ORDER BY id"):
             if p["id"] in everyone:
                 info = tree.known(db, p["id"])
@@ -138,14 +167,26 @@ def routes(ctx: Context) -> APIRouter:
                     "married": full(p["given"], info.married[0]) if p["surname"] and info.married else "",
                     "surname": p["surname"], "life": years_lived(info), "status": p["status"],
                     "estimate": next((x.text for x in guesses.get(p["id"], []) if x.type == "birth"), ""),
-                    "research": states.get(p["id"], ""),
+                    "research": states.get(p["id"], ""), "photo": pictures.get(p["id"], ""),
                     "beyond": p["id"] in beyond}))  # has parents who are drawn only when looking from them
         root = {"id": t["root_id"], "name": person_name(t["root_id"])} if t["root_id"] else None
         return {"tree": shown_tree(t), "root": root,
                 "base": base, "generations": s.settings.get().generations,
                 "people": [x[2] for x in sorted(found, key=lambda x: x[:2])],  # eldest first
                 "links": ties(links), "couples": ties(db.all("SELECT a_id AS a, b_id AS b FROM couple ORDER BY id")),
-                "kin": ties(db.all("SELECT a_id AS a, type, b_id AS b FROM kin ORDER BY id"))}
+                "kin": ties([*db.all("SELECT a_id AS a, type, b_id AS b FROM kin ORDER BY id"), *db.all(
+                    "SELECT parent_id AS a, CASE kind WHEN 'step' THEN 'step_parent_of' WHEN '' THEN 'other_parent_of' "
+                    "ELSE kind || '_parent_of' END AS type, child_id AS b FROM other_parent ORDER BY id")])}
+
+    @router.get("/api/tree/{tid}/report")
+    def family_report(tid: TreePath, person_id: PersonQuery = None, generations: int = Query(5, ge=1, le=12),
+                      living: bool = False) -> dict[str, Any]:
+        """The starting person, or anyone else, and their ancestors, to read or print."""
+        t = row("SELECT * FROM tree WHERE id = ?", tid)
+        who = person_id or t["root_id"]
+        if who is None:
+            raise HTTPException(422, "This tree has no starting person yet.")
+        return {"tree": shown_tree(t), **report.build(db, who, generations=generations, living=living)}
 
     @router.get("/api/tree/{tid}/suggestions")
     def suggested(tid: TreePath, person_id: PersonQuery = None) -> list[dict[str, Any]]:

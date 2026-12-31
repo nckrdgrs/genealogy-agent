@@ -109,13 +109,22 @@ def members(db: Database, root: int | None) -> set[int]:
         "family(id) AS (SELECT id FROM up "
         "UNION SELECT l.child_id FROM parent_link l JOIN family f ON l.parent_id = f.id "
         "UNION SELECT k.b_id FROM kin k JOIN family f ON k.a_id = f.id "
-        "UNION SELECT k.a_id FROM kin k JOIN family f ON k.b_id = f.id) "
+        "UNION SELECT k.a_id FROM kin k JOIN family f ON k.b_id = f.id "
+        "UNION SELECT o.child_id FROM other_parent o JOIN family f ON o.parent_id = f.id "
+        "UNION SELECT o.parent_id FROM other_parent o JOIN family f ON o.child_id = f.id) "
         "SELECT id FROM family UNION SELECT c.b_id FROM couple c JOIN family f ON f.id = c.a_id "
         "UNION SELECT c.a_id FROM couple c JOIN family f ON f.id = c.b_id", root)}
 
 
 def parents(db: Database, person_id: int) -> dict[str, Any]:
     return {r["role"]: r for r in db.all("SELECT * FROM parent_link WHERE child_id = ?", person_id)}
+
+
+def known_beside(db: Database, child_id: int, role: str) -> list[tuple[str, str]]:
+    """The names of the further parents of this role. A record that names one of them contradicts nothing."""
+    return [(r["given"], r["surname"]) for r in db.all(
+        "SELECT p.given, p.surname FROM other_parent o JOIN person p ON p.id = o.parent_id WHERE o.child_id = ? AND "
+        "o.role = ?", child_id, role)]
 
 
 def is_settled(link: Any, check: bool = False) -> bool:
@@ -224,7 +233,8 @@ def _guess_birth(db: Database, person_id: int, depth: int = 0) -> int | None:
     if depth > 6:
         return None
     guesses = []
-    for row in db.all("SELECT child_id FROM parent_link WHERE parent_id = ?", person_id):
+    for row in db.all("SELECT child_id FROM parent_link WHERE parent_id = ?1 UNION SELECT child_id FROM other_parent "
+                      "WHERE parent_id = ?1", person_id):
         for f in db.all("SELECT date FROM fact WHERE person_id = ? AND type IN ('birth','baptism') AND set_aside = 0",
                         row["child_id"]):
             if years(f["date"])[0]:

@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from .. import asking, corrections, costs, digest, proposals, reopen, track, tree
+from .. import asking, corrections, costs, digest, proposals, reopen, scorecard, track, tree
 from ..addresses import PersonQuery
 from ..db import UNDOABLE
 from ..forms import Paused, SkipIn
@@ -88,6 +88,8 @@ def routes(ctx: Context) -> APIRouter:
                             "app. The Records page says why.")
         if not config.reading_endpoint:
             warnings.append("No model is set to read records, so new ones wait. Choose one in Settings.")
+        if untested := scorecard.warning(db, config, s.judge_test):
+            warnings.append(untested)
         return {
             "tree": shown_tree(tree.active(db)),
             "activity": {**s.agent.activity, "person": person_name(s.agent.activity["person_id"])},
@@ -207,6 +209,7 @@ def routes(ctx: Context) -> APIRouter:
     def results() -> dict[str, Any]:
         """How well the agent does its work."""
         return {"digests": digest.recent(db), "benchmark": s.benchmark.status(), "track": track.summary(db),
+                "scorecard": scorecard.summary(db, s.settings.get(), s.judge_test),
                 "reader": corrections.count(db),
                 "costs": costs.summary(db, {c.id: c.name for c in s.registry.connectors.values()})}
 

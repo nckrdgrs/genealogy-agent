@@ -8,8 +8,9 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 
-from .. import gedcom, modeltest, tree
+from .. import gedcom, modeltest, scorecard, tree
 from ..addresses import TreeQuery
+from ..db import now
 from ..forms import ModelIn, NewPassword, OcrIn, SettingsIn
 from ..llm import list_models
 from ..ocrmodels import MODELS as OCR_MODELS
@@ -114,7 +115,10 @@ def routes(ctx: Context) -> APIRouter:
     @router.post("/api/endpoint/{eid}/test")
     def test_endpoint(eid: str, model: str = "") -> dict[str, Any]:
         s.model.forget()
-        return modeltest.run(s.model, endpoint(eid, model).id)
+        chosen = endpoint(eid, model)
+        found = modeltest.run(s.model, chosen.id)
+        db.set(scorecard.reading_key(chosen), {**{k: found[k] for k in ("passed", "total", "good")}, "at": now()})
+        return found
 
     @router.get("/api/sight")
     def sight() -> dict[str, bool | None]:

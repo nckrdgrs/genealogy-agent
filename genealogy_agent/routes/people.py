@@ -2,14 +2,28 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse
 
-from .. import conflicts, deductions, proposals, relatives, stated, tree
-from ..addresses import PersonPath
+from .. import conflicts, deductions, families, merging, photos, proposals, relatives, stated, tree
+from ..addresses import PersonPath, PhotoPath
+from ..artifacts import MAX_BYTES
 from ..dates import years
-from ..forms import FactEdit, FactIn, MarriageEdit, MarriageIn, NameIn, ParentIn, PersonEdit, RelativeIn
+from ..forms import (
+    FactEdit,
+    FactIn,
+    MarriageEdit,
+    MarriageIn,
+    MergeIn,
+    NameIn,
+    OtherParentIn,
+    ParentIn,
+    ParentKind,
+    PersonEdit,
+    RelativeIn,
+)
 from ..names import full, same_name
 from . import Context
 
@@ -111,6 +125,7 @@ def routes(ctx: Context) -> APIRouter:
             "LEFT JOIN reading r ON r.id = rp.reading_id WHERE f.person_id = ? ORDER BY f.id", pid)]
         check = s.settings.get().check_known
         links = [{**dict(k), "settled": tree.is_settled(k, check), "origin": tree.origin(db, k),
+                  "word": families.word(k["kind"], k["role"]),
                   "name": person_name(k["parent_id"]), "personId": public_id(k["parent_id"]),
                   "life": life(k["parent_id"])}
                  for k in db.all("SELECT * FROM parent_link WHERE child_id = ? ORDER BY role", pid)]
@@ -123,6 +138,14 @@ def routes(ctx: Context) -> APIRouter:
                     "GROUP BY a.id ORDER BY a.id", pid)],
                 "trees": [{"id": t["id"], "treeId": t["uid"], "name": t["name"], "active": t["active"]}
                           for t in db.all("SELECT * FROM tree ORDER BY name") if pid in tree.members(db, t["root_id"])],
+                "photos": [dict(x) for x in db.all(
+                    "SELECT uid, title, portrait FROM photo WHERE person_id = ? ORDER BY portrait DESC, id", pid)],
+                "other_parents": [{**dict(k), "word": families.word(k["kind"], k["role"]),
+                                   "name": person_name(k["parent_id"]), "personId": public_id(k["parent_id"]),
+                                   "life": life(k["parent_id"])} for k in families.others(db, pid)],
+                "other_children": [{"word": families.word(k["kind"], k["role"]), "name": person_name(k["child_id"]),
+                                    "personId": public_id(k["child_id"]), "life": life(k["child_id"])}
+                                   for k in db.all("SELECT * FROM other_parent WHERE parent_id = ? ORDER BY id", pid)],
                 "names": [dict(n) for n in db.all("SELECT * FROM person_name WHERE person_id = ?", pid)],
                 "parents": links, "is_root": db.one("SELECT 1 FROM tree WHERE root_id = ?", pid) is not None,
                 "maybe_living": tree.maybe_living(db, pid),
@@ -139,9 +162,10 @@ def routes(ctx: Context) -> APIRouter:
                                        if k["parent_id"] != pid]} for r in db.all(
                     "SELECT child_id FROM parent_link WHERE parent_id = ?", pid)],
                 "spouses": [{"id": r["o"], "personId": public_id(r["o"]), "name": person_name(r["o"]),
-                             "life": life(r["o"]), "couple": r["id"], "date": r["date"], "place": r["place"]}
-                            for r in db.all("SELECT id, date, place, CASE WHEN a_id = ?1 THEN b_id ELSE a_id END AS o "
-                                            "FROM couple WHERE a_id = ?1 OR b_id = ?1", pid)],
+                             "life": life(r["o"]), "couple": r["id"], "date": r["date"], "place": r["place"],
+                             "source": r["source"], "note": r["note"]}
+                            for r in db.all("SELECT id, date, place, source, note, CASE WHEN a_id = ?1 THEN b_id ELSE "
+                                            "a_id END AS o FROM couple WHERE a_id = ?1 OR b_id = ?1", pid)],
                 "research": dict(research) if research else None,
                 "claims": len(proposals.open_claims(db, pid, check))}
 
@@ -215,14 +239,17 @@ def routes(ctx: Context) -> APIRouter:
         if old["status"] == "provisional":
             raise HTTPException(422, f"The {old['type']} is only suggested, by {old['source'] or 'a record'}. Approve "
                                      "or reject the suggestion first.")
-        told = {k: old[k] for k in ("date", "place", "value")} | {k: v for k, v in new.items() if k != "source"}
+        told = {k: new.get(k, old[k]) for k in ("date", "place", "value")}
         given = any(told.values())
+        note = new.get("note", old["note"])
         if old["record_person_id"] or old["proposal_id"]:
             if told == {k: old[k] for k in told}:
+                if note != old["note"]:
+                    c.update("fact", old["id"], note=note)
                 return old["id"]
             c.update("fact", old["id"], set_aside=1)
             source = new.get("source", "")
-            return c.insert("fact", person_id=old["person_id"], type=old["type"], status="confirmed", **told,
+            return c.insert("fact", person_id=old["person_id"], type=old["type"], status="confirmed", **told, note=note,
                             source=source if source and source != old["source"] else "Entered by you") if given else 0
         if not given:
             c.delete("fact", old["id"])
@@ -313,7 +340,8 @@ def routes(ctx: Context) -> APIRouter:
             check_date(body.date.strip())
         with db.change("you", "edit", f"Changed the marriage of {person_name(k['a_id'])} and {person_name(k['b_id'])}",
                        person_id=k["a_id"]) as c:
-            c.update("couple", kid, date=body.date.strip(), place=body.place.strip())
+            c.update("couple", kid, date=body.date.strip(), place=body.place.strip(),
+                     **{k: v.strip() for k in ("source", "note") if (v := getattr(body, k)) is not None})
         for x in (k["a_id"], k["b_id"]):
             recheck(x)
         return {"ok": True}
@@ -364,6 +392,122 @@ def routes(ctx: Context) -> APIRouter:
                 proposals.refresh(db, c, p["id"])
         recheck(pid)
         return {"person_id": parent}
+
+    @router.post("/api/person/{pid}/other-parent")
+    def add_other_parent(pid: PersonPath, body: OtherParentIn) -> dict[str, int]:
+        """Add an adoptive, foster, step or other parent beside the two whose line is researched."""
+        row("SELECT 1 FROM person WHERE id = ?", pid)
+        if (body.person_id is None) == (body.person is None):
+            raise HTTPException(422, "Choose someone already here, or add someone new.")
+        if body.person_id is not None:
+            row("SELECT 1 FROM person WHERE id = ?", body.person_id)
+        with db.change("you", "edit", "", person_id=pid) as c:
+            if body.person:
+                body.person.sex = "M" if body.role == "father" else "F"
+            other: int = add_person(c, body.person) if body.person else body.person_id  # type: ignore[assignment]
+            families.add(db, c, pid, other, body.role, body.kind)
+            c.conn.execute("UPDATE event SET message = ? WHERE id = ?", (
+                f"Added {person_name(other)} as the {families.word(body.kind, body.role)} of {person_name(pid)}",
+                c.event_id))
+        recheck(pid)
+        return {"person_id": other}
+
+    @router.post("/api/other-parent/{oid}/follow")
+    def follow_parents(oid: int) -> dict[str, bool]:
+        """Research the line of these parents instead."""
+        k = row("SELECT * FROM other_parent WHERE id = ?", oid)
+        with db.change("you", "edit", "", person_id=k["child_id"]) as c:
+            chosen = families.follow(db, c, oid)
+            names = " and ".join(person_name(x["parent_id"]) for x in chosen)
+            c.conn.execute("UPDATE event SET message = ? WHERE id = ?",
+                           (f"Research on {person_name(k['child_id'])} now follows the line of {names}", c.event_id))
+        recheck(k["child_id"])
+        return {"ok": True}
+
+    @router.patch("/api/link/{lid}")
+    def edit_link(lid: int, body: ParentKind) -> dict[str, bool]:
+        """Say whether a parent is one by birth, by adoption or otherwise."""
+        k = row("SELECT * FROM parent_link WHERE id = ?", lid)
+        with db.change("you", "edit", f"Made {person_name(k['parent_id'])} the "
+                                      f"{families.word(body.kind, k['role'])} of {person_name(k['child_id'])}",
+                       person_id=k["child_id"]) as c:
+            c.update("parent_link", lid, kind=body.kind)
+        return {"ok": True}
+
+    @router.delete("/api/other-parent/{oid}")
+    def delete_other_parent(oid: int) -> dict[str, bool]:
+        k = row("SELECT * FROM other_parent WHERE id = ?", oid)
+        with db.change("you", "edit", f"Removed {person_name(k['parent_id'])} as the "
+                                      f"{families.word(k['kind'], k['role'])} of {person_name(k['child_id'])}",
+                       person_id=k["child_id"]) as c:
+            c.delete("other_parent", oid)
+        recheck(k["child_id"])
+        return {"ok": True}
+
+    # Two entries for one person -------------------------------------------------------------
+
+    def entry(pid: int) -> dict[str, Any]:
+        info = tree.known(db, pid)
+        return {"id": pid, "personId": public_id(pid), "name": info.name or "No name", "life": life(pid),
+                "places": info.places[:2], "facts": db.value("SELECT count(*) FROM fact WHERE person_id = ?", pid),
+                "relatives": sorted({full(*n) for n in (*info.spouses, *info.children)} | {
+                    person_name(k["parent_id"]) for k in tree.parents(db, pid).values()})[:6]}
+
+    @router.get("/api/people/twins")
+    def twins() -> list[dict[str, Any]]:
+        """Entries that may be one person."""
+        return [{"a": entry(a), "b": entry(b), "problem": merging.problem(db, a, b)} for a, b in merging.alike(db)[:50]]
+
+    @router.post("/api/person/{pid}/merge")
+    def merge(pid: PersonPath, body: MergeIn) -> dict[str, Any]:
+        """Make one person of two. The one in the address stays."""
+        row("SELECT 1 FROM person WHERE id = ?", pid)
+        row("SELECT 1 FROM person WHERE id = ?", body.person_id)
+        other = person_name(body.person_id)
+        with db.change("you", "edit", f"Merged {other} into {person_name(pid)}", person_id=pid) as c:
+            merging.merge(db, c, pid, body.person_id)
+        recheck(pid)
+        return {"personId": public_id(pid), "conflicts": sum(pid in x.people for x in review.conflicts("all"))}
+
+    @router.post("/api/person/{pid}/apart")
+    def two_people(pid: PersonPath, body: MergeIn) -> dict[str, bool]:
+        row("SELECT 1 FROM person WHERE id = ?", body.person_id)
+        with db.change("you", "conflict", f"Said that {person_name(pid)} and {person_name(body.person_id)} are two "
+                                          "people", person_id=pid) as c:
+            merging.tell_apart(db, c, pid, body.person_id)
+        return {"ok": True}
+
+    # Photos -----------------------------------------------------------------------------------
+
+    @router.post("/api/person/{pid}/photos")
+    def add_photos(pid: PersonPath, files: Annotated[list[UploadFile], File()]) -> dict[str, int]:
+        row("SELECT 1 FROM person WHERE id = ?", pid)
+        with db.change("you", "edit", f"Added a photo of {person_name(pid)}", person_id=pid) as c:
+            added = sum(photos.add(s.library, c, pid, f.file.read(MAX_BYTES + 1)) for f in files[:20])
+        return {"added": added}
+
+    @router.get("/api/photo/{uid}")
+    def photo(uid: PhotoPath, small: bool = False) -> FileResponse:
+        path = photos.file(s.library, row("SELECT * FROM photo WHERE id = ?", uid), little=small)
+        if not path.is_file():
+            raise HTTPException(404, "This photo is missing from the library.")
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+    @router.post("/api/photo/{uid}/portrait")
+    def choose_portrait(uid: PhotoPath) -> dict[str, bool]:
+        x = row("SELECT * FROM photo WHERE id = ?", uid)
+        with db.change("you", "edit", f"Chose the portrait of {person_name(x['person_id'])}",
+                       person_id=x["person_id"]) as c:
+            photos.choose(db, c, x)
+        return {"ok": True}
+
+    @router.delete("/api/photo/{uid}")
+    def delete_photo(uid: PhotoPath) -> dict[str, bool]:
+        x = row("SELECT * FROM photo WHERE id = ?", uid)
+        with db.change("you", "edit", f"Removed a photo of {person_name(x['person_id'])}",
+                       person_id=x["person_id"]) as c:
+            photos.remove(db, c, x)
+        return {"ok": True}
 
     @router.delete("/api/link/{lid}")
     def delete_link(lid: int) -> dict[str, bool]:

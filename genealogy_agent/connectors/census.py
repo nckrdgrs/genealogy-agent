@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from typing import Any
 from urllib.parse import urlencode
 
@@ -26,6 +27,23 @@ ABBREVIATIONS = {
     "virginia": "VA", "washington": "WA", "west virginia": "WV", "wisconsin": "WI", "wyoming": "WY"}
 
 
+HOUSEHOLD = 12  # the most entries that are taken for one family
+OLDEST = 100  # no older than this in a census that is searched for someone
+
+
+def _counted_in(person: Known, year: int) -> bool:
+    """Whether they were probably alive in a census year, going by when they were born and died."""
+    if person.death[1] and person.death[1] < year:
+        return False
+    born = person.birth_year or person.birth_guess
+    return bool(born and year - OLDEST <= born <= year)
+
+
+def _listed_as(person: Known, year: int) -> list[str]:
+    """The surnames to look under. A grown woman was usually counted under her husband's."""
+    return [person.surname] if _child_in(person, year) else list(dict.fromkeys([*person.married, person.surname]))
+
+
 def _child_in(person: Known, year: int) -> bool:
     """Whether they were probably a child at home in a census year."""
     if person.death[1] and person.death[1] < year:
@@ -36,11 +54,25 @@ def _child_in(person: Known, year: int) -> bool:
     return bool(guess and guess - 15 <= year and guess + 15 >= year - 20)
 
 
-def household_score(names: list[str], given: str, surname: str) -> int:
+def household_score(names: list[str], given: str, surname: str, kin: Sequence[str] = ()) -> int:
     """How well a page's rough name list fits: 2 for the full name, 1 for the first name listed under the surname.
 
-    The census writes a surname once for the head of a household and leaves it off for the children.
+    The census writes a surname once for the head of a household and leaves it off for the others. ``kin`` has the first
+    names of a husband, wife or children. One of them listed close by counts for 2 more, because it tells the right
+    household from others of the name.
     """
+    score = _score(names, given, surname)
+    if not score or not kin:
+        return score
+    for i, entry in enumerate(names):
+        if any(len(w) > 2 and same_surname(w, surname) for w in words(entry)):
+            near = names[max(0, i - HOUSEHOLD):i + HOUSEHOLD]
+            if _score(near, given, surname) and any(_score(near, k, surname) for k in kin):
+                return score + 2
+    return score
+
+
+def _score(names: Sequence[str], given: str, surname: str) -> int:
     first = (words(given) or [""])[0]
     best, family_ends = 0, -1
     for i, entry in enumerate(names):
@@ -48,7 +80,7 @@ def household_score(names: list[str], given: str, surname: str) -> int:
         family = [w for w in parts if len(w) > 2 and same_surname(w, surname)]
         named = any(len(w) > 2 and w not in family[:1] and same_given(first, w) for w in parts)
         if family:
-            family_ends = i + 12
+            family_ends = i + HOUSEHOLD
             best = max(best, 2 if named else 0)
         elif named and i <= family_ends and len([w for w in parts if len(w) > 2]) == 1:
             best = max(best, 1)
@@ -73,13 +105,18 @@ class Census1950(Connector):
     MOST = 3  # pages kept from one search, because each has to be read
 
     def plan(self, person: Known) -> list[Query]:
-        if not person.given or not person.surname or not _child_in(person, 1950):
+        if not person.given or not person.surname or not _counted_in(person, 1950):
             return []
-        name = f"{person.surname} {person.given.split()[0]}"
-        return [Query(f"{fold(name)}|{state}", f"“{name}”{', ' + state.title() if state else ''}",
-                      {"name": name, "given": person.given, "surname": person.surname,
-                       "state": ABBREVIATIONS.get(state, "")})
-                for state in states(person.places)[:3] or [""]]
+        kin = [] if _child_in(person, 1950) else [given.split()[0] for given, _ in (*person.spouses, *person.children)
+                                                  if given.split()]
+        found = []
+        for surname in _listed_as(person, 1950):
+            name = f"{surname} {person.given.split()[0]}"
+            found += [Query(f"{fold(name)}|{state}", f"“{name}”{', ' + state.title() if state else ''}",
+                            {"name": name, "given": person.given, "surname": surname,
+                             "state": ABBREVIATIONS.get(state, ""), **({"kin": kin} if kin else {})})
+                      for state in states(person.places)[:3] or [""]]
+        return found
 
     def _pages(self, params: dict[str, Any]) -> list[dict[str, Any]]:
         data = self.http.json(self.API, params)
@@ -97,7 +134,7 @@ class Census1950(Connector):
                 continue
             # The computer's reading and any names volunteers typed in.
             score = max(household_score([str(x.get("name") or "") for x in page.get(key) or []],
-                                        p["given"], p["surname"]) for key in ("names", "transcribe"))
+                                        p["given"], p["surname"], p.get("kin", ())) for key in ("names", "transcribe"))
             if score:
                 fits.append((score, page, image, number))
         fits.sort(key=lambda x: -x[0])  # keeps the site's own order among equals
@@ -129,7 +166,8 @@ class Census1940(Assisted):
     american = True
 
     def link(self, person: Known) -> str:
-        q: dict[str, object] = {"q.givenName": person.given, "q.surname": person.surname}
+        surname = next(iter(_listed_as(person, 1940)), person.surname)
+        q: dict[str, object] = {"q.givenName": person.given, "q.surname": surname}
         year = person.birth_year
         if year:
             q |= {"q.birthLikeDate.from": year - 3, "q.birthLikeDate.to": year + 3}
@@ -137,9 +175,10 @@ class Census1940(Assisted):
             {**q, "f.collectionId": 2000219})
 
     def applies(self, person: Known) -> str:
-        if person.given and person.surname and _child_in(person, 1940):
-            return "They were probably a child living with their parents in 1940."
-        return ""
+        if not person.given or not person.surname or not _counted_in(person, 1940):
+            return ""
+        return "They were probably a child living with their parents in 1940." if _child_in(person, 1940) else \
+            "They were probably alive in 1940, so it would show where they lived, and with whom."
 
 
 ARCHIVE_1940 = "https://nara-1940-census.s3.us-east-2.amazonaws.com/"

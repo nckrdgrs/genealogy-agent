@@ -1,7 +1,7 @@
 // The Sources page: what each source is, what it allows, how it is doing, and who it is used for.
 
 import { act, api, check, chooser, field, form, h, heading, menu, meta, outside, plural, toast, values, when } from "./core.js";
-import { dialog } from "./person.js";
+import { dialog } from "./person-more.js";
 
 const GROUPS = [["access", "Access"], ["good_for", "Kind of record"], ["where", "Country"], ["usage", "Usage policy"], ["status", "Status"], ["order", "Order they are tried in"]];
 const HOURS = (from) => [["", "Any hour"], ...[...Array(24).keys()].map((n) => [n + from, `${String(n + from).padStart(2, "0")}:00`])];

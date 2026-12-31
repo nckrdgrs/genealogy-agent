@@ -242,6 +242,8 @@ main:has(.tree-stage) { padding: 0; min-height: 0; }
 .node-main:hover { background: var(--fill); }
 .face { display: grid; place-items: center; width: 42px; height: 42px; flex: none; border-radius: 50%; background: var(--fill); color: var(--soft); }
 .face .icon { width: 24px; height: 24px; }
+.face, .portrait { overflow: hidden; }
+.face img, .portrait img { width: 100%; height: 100%; object-fit: cover; }
 .node-words { min-width: 0; display: grid; gap: .1rem; }
 .node-name { font-size: .9rem; line-height: 1.2; font-weight: 600; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2;
   -webkit-box-orient: vertical; overflow-wrap: anywhere; }
@@ -327,6 +329,31 @@ main:has(.tree-stage) { padding: 0; min-height: 0; }
 .profile-name { flex: 1; min-width: 0; }
 .portrait { display: grid; place-items: center; width: 104px; height: 104px; flex: none; margin-top: .3rem; border-radius: 50%; border: 1px solid var(--rule); background: var(--card); color: var(--soft); }
 .portrait .icon { width: 56px; height: 56px; }
+.portrait-button { flex: none; padding: 0; border: 0; border-radius: 50%; background: none; min-height: 0; }
+.portrait-button .portrait { margin: 0; }
+.portrait-button:hover .portrait { border-color: var(--ink); }
+.photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 1rem; list-style: none; padding: 0; margin: 1rem 0; }
+.photos img { width: 100%; height: 190px; object-fit: contain; background: var(--bg); border-radius: 6px; }
+
+/* The family report, on the screen and on paper. */
+.report { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 2rem 2.2rem; max-width: 60rem; }
+.report-tools { align-items: end; margin-bottom: 1.6rem; gap: 1rem 1.6rem; }
+.report section { margin-top: 2rem; }
+.report section > h2 { border-bottom: 1px solid var(--rule); padding-bottom: .3rem; }
+.report article { margin: 1.2rem 0; break-inside: avoid; }
+.report article ul { margin: .3rem 0; }
+.report-person { display: flex; gap: 1rem; align-items: center; }
+.report-person p { margin: 0; }
+.report .portrait { width: 72px; height: 72px; margin: 0; }
+.report sup { margin-left: .15rem; line-height: 0; }
+.report-sources li { overflow-wrap: anywhere; }
+@media print {
+  :root, :root[data-theme=light] { color-scheme: light; --bg: #fff; --card: #fff; --ink: #000; --soft: #444; --rule: #999; --line: #999; --accent: #000; --fill: #eee; }
+  .bar, .second, .skip, .report-head, #toast { display: none !important; }
+  main { padding: 0; max-width: none; }
+  .report { border: 0; padding: 0; max-width: none; }
+  .report h2, .report h3 { break-after: avoid; }
+}
 .profile { display: grid; grid-template-columns: minmax(0, 1fr) 250px 270px; gap: 2.2rem; align-items: start; }
 .column-head { min-height: 40px; margin-bottom: .9rem; }
 .column-head h2 { margin: 0; }
@@ -630,10 +657,19 @@ pre.terms { white-space: pre-wrap; font: inherit; background: var(--fill); borde
   main { padding: 1.4rem 1rem 4rem; }
   .boxes, .records.two, .panes, .profile, .request, .compare { grid-template-columns: minmax(0, 1fr); }
   .profile > :first-child { grid-row: auto; }
-  .portrait { display: none; }
+  .portrait-button { display: none; }
   .pane + .pane { border-left: 0; border-top: 1px solid var(--rule); }
   .compare > .original { position: static; }
   .menu-list, .dropdown-panel { right: auto; left: 0; }
   .tree-panel { top: auto; bottom: 0; left: 0; right: 0; width: auto; max-height: 55%; border-radius: 10px 10px 0 0; }
+  .tree-tools { left: 50%; top: auto; bottom: max(.8rem, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; }
+  .tree-tools hr { width: 0; height: auto; margin: 0 .2rem; border: 0; border-left: 1px solid var(--line); }
+  .tool-list, .tree-tools > .tool-menu:last-child .tool-list { left: 0; top: auto; bottom: calc(100% + 10px); }
+  .tree-tools > .tool-menu:last-child .tool-list { left: auto; right: 0; }
 }
-@media (pointer: coarse) { button:not(.link), .button { min-height: 42px; } }
+@media (max-width: 400px) { .tool { width: 36px; } }
+@media (pointer: coarse) {
+  button:not(.link), .button { min-height: 42px; }
+  .node-fold.node-fold { min-height: 0; }
+  .node-fold::after { content: ""; position: absolute; inset: -9px; } /* small to look at, large enough to press */
+}

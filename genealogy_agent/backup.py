@@ -30,7 +30,9 @@ from .db import Database
 from .settings import Settings
 
 log = logging.getLogger(__name__)
-KEPT = "(SELECT file, sha256 FROM artifact UNION ALL SELECT file, sha256 FROM attachment)"  # every file to keep
+# Every file to keep
+KEPT = ("(SELECT file, sha256 FROM artifact UNION ALL SELECT file, sha256 FROM attachment "
+        "UNION ALL SELECT file, sha256 FROM photo)")
 SPARE = 1024**3  # copying stops before the disk has less than this left, because a full disk would stop the app
 
 
@@ -94,7 +96,9 @@ class Backups:
         lost: list[str] = []
         for a in self.db.all(
                 "SELECT id, title, file, sha256 FROM artifact UNION ALL SELECT a.id, a.title, x.file, x.sha256 "
-                "FROM attachment x JOIN artifact a ON a.id = x.artifact_id ORDER BY id"):
+                "FROM attachment x JOIN artifact a ON a.id = x.artifact_id UNION ALL SELECT -h.id, 'a photo of ' || "
+                "p.given || ' ' || p.surname, h.file, h.sha256 FROM photo h JOIN person p ON p.id = h.person_id "
+                "ORDER BY 1"):
             original, copy = self.library.folder / a["file"], self.folder / a["file"]
             if copy.is_file():
                 continue
@@ -106,7 +110,8 @@ class Backups:
             except FileNotFoundError:
                 good = False
             # It may have been deleted on purpose while this was running.
-            if not good and self.db.value("SELECT 1 FROM artifact WHERE id = ?", a["id"]):
+            if not good and self.db.value("SELECT 1 FROM artifact WHERE id = ?1 UNION SELECT 1 FROM photo "
+                                          "WHERE id = -?1", a["id"]):
                 lost.append(a["title"])
         if not lost:
             return ""

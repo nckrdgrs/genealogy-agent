@@ -54,10 +54,30 @@ class FactIn(BaseModel):
     place: str = Field("", max_length=200)
     value: str = Field("", max_length=200)
     source: str = Field("", max_length=400)
+    note: str = Field("", max_length=20000)
 
 
 class ParentIn(PersonIn):
     role: Literal["father", "mother"]
+
+
+class OtherParentIn(BaseModel):
+    """A further parent, such as an adoptive one: someone here, or someone new."""
+
+    role: Literal["father", "mother"]
+    kind: Literal["", "adoptive", "foster", "step", "other"]
+    person_id: int | None = None
+    person: PersonIn | None = None
+
+
+class ParentKind(BaseModel):
+    kind: Literal["", "adoptive", "foster", "step", "other"]
+
+
+class MergeIn(BaseModel):
+    """The entry whose facts move to the person in the address."""
+
+    person_id: int
 
 
 class RelationIn(BaseModel):
@@ -167,6 +187,7 @@ class FactEdit(BaseModel):
     place: str | None = Field(None, max_length=200)
     value: str | None = Field(None, max_length=200)
     source: str | None = Field(None, max_length=400)
+    note: str | None = Field(None, max_length=20000)
 
 
 class MarriageIn(BaseModel):
@@ -181,6 +202,8 @@ class MarriageIn(BaseModel):
 class MarriageEdit(BaseModel):
     date: str = Field("", max_length=80)
     place: str = Field("", max_length=200)
+    source: str | None = Field(None, max_length=400)
+    note: str | None = Field(None, max_length=20000)
 
 
 class NameIn(BaseModel):

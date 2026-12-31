@@ -6,7 +6,9 @@ import { deck } from "./deck.js";
 import { icon } from "./icons.js";
 import { agentStatus, log } from "./log.js";
 import { leads, settings, trail } from "./manage.js";
+import { twins } from "./person-more.js";
 import { person } from "./person.js";
+import { report } from "./report.js";
 import { results } from "./results.js";
 import { conflicts, deductions } from "./review.js";
 import { address, arrange, load } from "./run.js";
@@ -18,8 +20,8 @@ const app = document.getElementById("app");
 const NAV = [["home", "Home"], ["cases", "Review"], ["tree", "Tree"], ["people", "People"], ["artifacts", "Records"], ["log", "Agent"], ["settings", "Settings"]];
 const PAGES = { cases: [["cases", "Questions"], ["conflicts", "Conflicts"], ["deductions", "Relationships"], ["leads", "To look up"]],
   log: [["log", "Activity"], ["trail", "History"], ["results", "Results"], ["sources", "Sources"]] };
-const SCREENS = { home, tree, trees, case: oneCase, cases, conflicts, deductions, leads, log, artifacts, people, person, review: deck, trail, results, sources, settings, start, bring };
-const UNDER = { person: "people", case: "cases", trees: "tree", start: "tree", bring: "artifacts" }; // which page a screen belongs to
+const SCREENS = { home, tree, trees, case: oneCase, cases, conflicts, deductions, leads, log, artifacts, people, person, review: deck, trail, results, sources, settings, start, bring, report };
+const UNDER = { person: "people", report: "tree", case: "cases", trees: "tree", start: "tree", bring: "artifacts" }; // which page a screen belongs to
 let main, links, poll, picker, second, waiting = {}, drawing = 0;
 
 function go(route) {
@@ -245,14 +247,14 @@ async function start(step, tid) {
       state.people ? h("section", { class: "sheet" }, h("h2", {}, "Start with someone already here"), chooser((p) => create({ person_id: p.id }))) : null,
       h("section", { class: "sheet" }, h("h2", {}, "Import a family file"),
         h("p", { class: "soft" }, "Export a GEDCOM (.ged) file from Ancestry, FamilySearch, MyHeritage or your family tree program. " +
-          "What it says is taken as known. The agent looks for what is missing."),
+          "What it says is taken as known. The agent looks for what is missing. To bring photos along, put the file and the photos in one zip."),
         form({ class: "stack" }, async (el) => {
           const data = new FormData();
           data.append("file", el.elements.file.files[0]);
           const result = await api("trees/import", { method: "POST", form: data });
           pick();
           main.replaceChildren(...(await chooseRoot(result.treeId, result)).filter(Boolean));
-        }, h("label", {}, "Family file", h("div", {}, h("input", { type: "file", name: "file", accept: ".ged,.gedcom", required: true }))),
+        }, h("label", {}, "Family file", h("div", {}, h("input", { type: "file", name: "file", accept: ".ged,.gedcom,.zip", required: true }))),
         h("button", { type: "submit" }, "Import"))),
       h("section", { class: "sheet" }, h("h2", {}, "Try it with the Kennedy family"),
         h("p", { class: "soft" }, "Loads John F. Kennedy and his parents. The agent then looks for his grandparents."),
@@ -261,8 +263,8 @@ async function start(step, tid) {
 
 function chooseRoot(tid, result) {
   return [heading("Choose the starting person"),
-    result && h("p", {}, `${plural(result.people, "person", "people")} imported.` + (result.reused ? ` ${result.reused} of them were already here, so they were linked rather than added again.` : "")),
-    result?.warnings.length ? h("details", { class: "block" }, h("summary", {}, "Some parts of the file were left out"),
+    result && h("p", {}, `${plural(result.people, "person", "people")} imported.` + (result.reused ? ` ${result.reused} of them were already here, so they were linked rather than added again.` : "") + (result.photos ? ` ${plural(result.photos, "photo")} came along.` : "")),
+    result?.warnings.length ? h("details", { class: "block" }, h("summary", {}, "What to know about this file"),
       h("ul", {}, result.warnings.map((w) => h("li", {}, w)))) : null,
     h("section", { class: "sheet" }, chooser(async (p) => {
       await api("tree/" + tid, { method: "PATCH", json: { root_id: p.id } });
@@ -298,7 +300,7 @@ async function trees() {
           pick();
           draw();
         }, { class: "danger" }))),
-      t.root && h("details", { class: "gap" }, h("summary", {}, "Export"), exportForm(t.treeId)))),
+      t.root && h("details", { class: "gap" }, h("summary", {}, "Export or print"), exportForm(t.treeId)))),
     all.length ? null : h("p", { class: "soft" }, "No trees yet.")];
 }
 
@@ -311,7 +313,8 @@ function exportForm(tid) {
   };
   box.append(h("p", { class: "soft" }, "Saves a GEDCOM file that other family tree programs open."),
     check("Include people you have not approved yet", "provisional", false, update),
-    check("Include details of people who may be living", "living", false, update), link);
+    check("Include details of people who may be living", "living", false, update), h("div", { class: "row" }, link, h("a", { class: "button", href: `#/report/${tid}` }, "Family report")),
+    h("p", { class: "soft small" }, "The family report is a page with every ancestor, their photo and numbered sources, to print or save as a PDF."));
   update();
   return box;
 }
@@ -327,8 +330,8 @@ async function people() {
       cells: [[p.trees.join(", ") || h("span", { class: "soft" }, "In no tree"), p.status === "provisional" && h("div", {}, h("span", { class: "tag warn" }, "Suggested"))], p.artifacts] })), { label: "People" }),
     found.people.length < found.total && !q ? h("p", { class: "soft gap" }, `Showing ${found.people.length} of ${found.total}. Search to find others.`) : "");
   };
-  await search("");
-  return [heading("People", { about: h("p", {}, "Everyone gathered so far, for every tree.") }),
+  const [same] = await Promise.all([twins(), search("")]);
+  return [heading("People", { about: h("p", {}, "Everyone gathered so far, for every tree.") }), same,
     h("div", { class: "find" }, field("Search by name", "q", { type: "search", oninput: (e) => search(e.target.value).catch((x) => toast(x.message)) })), list];
 }
 

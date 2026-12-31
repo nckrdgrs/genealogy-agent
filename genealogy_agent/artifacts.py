@@ -159,6 +159,10 @@ class Library:
             os.fsync(file.fileno())  # the inbox deletes its copy next, so this one must outlast a power cut
         partial.replace(path)
 
+    def write(self, name: str, data: bytes) -> None:
+        """Store a file under a name of its own."""
+        self._write(self.folder / name, data)
+
     def attach(self, c: Change, artifact_id: int, name: str, data: bytes, url: str = "") -> bool:
         """Keep a file beside an artifact. Returns whether it is new there."""
         mime, digest = sniff(data), hashlib.sha256(data).hexdigest()

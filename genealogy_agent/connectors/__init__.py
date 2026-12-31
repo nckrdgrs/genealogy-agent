@@ -9,7 +9,7 @@ from typing import Any
 
 from ..names import fold
 from ..settings import Secrets, Settings, SettingsFile
-from . import assisted, census, open_sources, own, web, world
+from . import assisted, census, library, open_sources, own, web, world
 from .base import Connector, Lead
 from .policies import POLICIES, Policy
 
@@ -17,7 +17,7 @@ log = logging.getLogger(__name__)
 
 BUILT_IN: tuple[type[Connector], ...] = (
     assisted.OwnPapers, assisted.FamilySearch, census.Census1950, census.Census1940,
-    assisted.FindAGrave, open_sources.Newspapers,
+    assisted.FindAGrave, open_sources.Newspapers, library.Directories, library.FamilyHistories,
     open_sources.NationalArchives, open_sources.WikiTree, open_sources.InternetArchive, assisted.Ancestry,
     assisted.NewspapersCom, assisted.MyHeritage, *assisted.FREE, world.OpenArchives, world.Trove, world.UkArchives,
     world.Wikidata, world.PublicLibrary, web.WebSearch)

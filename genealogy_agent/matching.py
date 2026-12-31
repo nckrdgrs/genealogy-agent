@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 from difflib import SequenceMatcher
 from typing import Any
 
 from . import stated
-from .dates import years
+from .dates import DateParseError, parse_date, years
 from .db import Database
 from .names import fold, full, same_given, same_name, same_surname
 from .places import explain, joined
@@ -16,6 +17,8 @@ from .tree import Known
 
 # Record types made close to the event by someone who should have known the parents.
 NAMES_PARENTS = {"birth", "baptism", "marriage", "death", "bible", "probate"}
+# Made only of someone living. Births were registered late, and pensions paid to a widow, so those are not here.
+WHILE_ALIVE = {"census", "marriage", "baptism", "immigration", "naturalization"}
 _PLACE_NOISE = {"county", "co", "usa", "us", "united", "states", "city", "town", "township", "of", "the", "st"}
 
 
@@ -74,12 +77,33 @@ def compare(db: Database, reading: Any, person: Known) -> Outcome:
         if rp["sex"] and person.sex and rp["sex"] != person.sex:
             continue
         outcome = _judge(reading, person, rp, people, relations)
+        if outcome.match and outcome.match.child is rp and (early := _too_early(db, reading, person)):
+            outcome.match.against.append(early)
         outcome.person = rp
         better = rank.index(outcome.kind) - rank.index(best.kind)
         if better > 0 or (better == 0 and outcome.match and best.match
                           and len(outcome.match.supports) > len(best.match.supports)):
             best = outcome
     return best
+
+
+def _day(text: str) -> date | None:
+    """The day a date gives, or None when it is any less exact."""
+    try:
+        parsed = parse_date(text)
+    except DateParseError:
+        return None
+    return parsed.start if parsed.start and parsed.start == parsed.end else None
+
+
+def _too_early(db: Database, reading: Any, person: Known) -> str:
+    """Whether the record was made weeks before the day this person was born, though in about the same year."""
+    made = _day(reading["record_date"])
+    born = [_day(f["date"]) for f in db.all(
+        "SELECT date FROM fact WHERE person_id = ? AND type = 'birth' AND set_aside = 0", person.id)]
+    if not made or not born or any(b is None or made > b - timedelta(days=30) for b in born):
+        return ""
+    return f"The record was made on {reading['record_date']}, before the day this person was born."
 
 
 def _judge(reading: Any, person: Known, rp: Any, people: dict[int, Any], relations: list[Any]) -> Outcome:
@@ -108,6 +132,11 @@ def _judge(reading: Any, person: Known, rp: Any, people: dict[int, Any], relatio
     made = years(reading["record_date"])[1]
     if made and person.birth[0] and made < person.birth[0] - 1:
         return Outcome("different", f"The record was made in {made}, before this person was born.")
+    began, ends = years(reading["record_date"])[0], [d[1] or 9999 for d in person.deaths or [person.death]]
+    a_parent = any(r["type"] == "parent_of" and r["a_id"] == rp["id"] for r in relations)
+    if began and began > max(ends, default=9999) + 1 and reading["record_type"] in WHILE_ALIVE and not (
+            a_parent and reading["record_type"] != "census"):  # the parents a record names may have died before
+        return Outcome("different", f"The record was made in {began}, but this person died in {max(ends)}.")
 
     ours_places = set().union(*(place_words(p) for p in person.places)) if person.places else set()
     theirs = place_words(" ".join((reading["record_place"], rp["birth_place"], rp["death_place"], rp["residence"])))

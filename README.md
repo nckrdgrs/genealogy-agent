@@ -120,6 +120,7 @@ Records read before version 3.23 were not read this way. The Records page says h
 
 The Results page tells how well the agent does its work:
 
+- **The models you use now.** For each job, whether its model passed its last test. A model that decides must not accept a stranger even once, and Home warns you while yours has not shown that.
 - **Benchmark.** Parents that are already known are hidden, and a separate agent has to find them, from the first search to the last answer. It runs on a made-up family with look-alikes planted beside it, or on a copy of your own tree with the records already read. Your tree is not touched. Run it before and after changing a model. It uses your models, so a hosted one costs what it usually does.
 - **Your decisions and the agent's.** How often you agreed with each model that decides, by kind of record. One you often overrule is marked.
 - **Cost of a proven link,** in model requests, requests to sources and dollars, by person and by source.
@@ -135,6 +136,26 @@ The home page raises an alarm when something has been stuck for long, such as a 
 - **People** are shared by every tree. Each has a `personId`. When a second tree reaches someone already researched, it uses that person with everything known about them.
 - **Records** are the evidence: scans, pages and typed records. Each has an `assetId` and links to the people it concerns.
 - **Addresses** name everything by its full ID, such as `#/leads/person/<personId>`, `#/artifacts/item/<assetId>` and `#/tree/<treeId>`. A row number in an address opens nothing.
+
+### Family files
+
+Import a GEDCOM (`.ged`) file when you start a tree, and export or print a tree under **Trees**.
+
+- **What comes in:** people, names, events with their sources and notes, causes of death, marriages with their source and notes, relationships such as cousins, and every set of parents. An event the app has no type for becomes "Something else", with its name. Whatever is left out is listed after the import.
+- **Photos:** a family file only names them. Put the file and the photos together in one zip and import that. Papers such as certificates are not photos, so add those under Records, where the agent reads them.
+- **The family report** is a page with someone's ancestors, generation by generation, with photos and numbered sources. Print it, or save it as a PDF from your browser. People who may be living are left out unless you tick them.
+
+### One person entered twice
+
+**People** lists pairs that may be one person: names that fit, and births within three years of each other. Choose **Merge them**, or **Two people** and the pair is not offered again. For any other pair, use **More, Merge with another entry** on a profile.
+
+- Facts, names, records, photos and relatives of both are kept. Where the two disagree, both facts stay and become a conflict for you to settle.
+- If they have different parents in the tree, merge the parents first, or remove the wrong one.
+- It can be undone under History. The searches already made then stay with the one who was kept, so the other is searched for again.
+
+### More than one set of parents
+
+Under **Family** on a profile, add an adoptive, foster, step or other parent beside the father and mother. All are shown on the tree and exported, but only one line is researched. **Research this line** changes which. From a family file, the parents by birth are the ones researched. A record that names a parent you already have beside that line is not a conflict.
 
 **Add the relatives a record names.** An obituary often lists brothers, sisters, aunts and uncles. Open the record, or what it says in a question, and choose **People this names**. Anyone not in the tree can be added there, filled in from the record and tied to your family by the relationships it gives. Check the names and relationships first, because you are the one confirming them. This works for secondhand sources too, and it can be undone under History. An obituary read before version 3.3 may lack brothers, sisters and other relatives, so add those relationships yourself, or have it read again.
 
@@ -152,6 +173,7 @@ Each person has a profile with three tabs. **Facts** has their life in order of 
 
 What you save here decides what the agent looks for:
 
+- **The round picture** opens their photos. Add some and choose the portrait, which also shows on the tree. Photos are saved again without the data a camera adds, such as the place, and no model ever sees them.
 - **Edit facts** changes the name, sex, birth, death and notes, and has a menu for each of these:
 
   | Menu | Choices besides "Not known" |
@@ -283,11 +305,13 @@ Select any tag to see only the sources that have it, and group the list by acces
 | Source | How it works |
 |---|---|
 | Library of Congress newspapers | The agent searches it, copies the text and downloads the scan of each page that names the person |
+| US town directories | The agent finds the city, county and telephone directories of the towns a person lived in, and keeps the pages that name them. They give a home, and often a job, between two censuses |
+| Library of Congress histories | The agent looks inside published family, town and county histories for clues, which never count as proof |
 | National Archives Catalog | The agent searches it with your free key, and you open what it finds |
 | WikiTree, Wikidata, Internet Archive books | The agent searches them for clues, which never count as proof |
 | Digital Public Library of America | The agent searches it with your free key and [copies what it finds](#copies-from-the-library-of-congress-and-the-dpla) |
 | Web search | The agent searches the web and reads what it finds, for clues. [Off until you turn it on](#web-search) |
-| 1950 census | The agent searches the names and downloads the pages that fit |
+| 1950 census | The agent searches the names, of children and grown people alike, and downloads the pages that fit. A wife is looked for under her married name |
 | 1940 census | You look up where the family is listed, and the agent downloads the page |
 | Your own papers, FamilySearch, Find a Grave | The agent prepares the search and you bring back the result |
 | Old Fulton New York Postcards | The same, for people who died in New York |
@@ -370,6 +394,7 @@ To add a source the agent searches by itself, see [docs/CONNECTORS.md](docs/CONN
 
 ## What it will and will not do
 
+- A census, marriage, baptism or arrival from after someone's death is never taken for theirs, whatever a model says.
 - It looks only for what can exist. Nobody living is looked for on Find a Grave or in death records, obituaries or wills. Records must be from years the person lived in, someone who died as a child has no marriage to find, and no census after 1950 is open. A source is used only if it covers their years and, for some sources, their country.
 - Prepared searches that no longer fit are removed when you change what is known, such as marking someone as living or adding their parents. History says which and why. They come back if they fit again.
 - Each link is marked possible, probable or well supported, with the record, what it says and the agent's answer.
@@ -415,7 +440,7 @@ A file dropped into `inbox` is moved into `data/library` within about 10 seconds
 Once a day the app backs up to `data/backups`:
 
 - **Trees and research:** a full copy each day. The last 14 daily copies are kept.
-- **Original records:** one copy of each, made once and checked against the original, so the records take up twice their size on disk. Previews are left out because the app makes them again.
+- **Original records and photos:** one copy of each, made once and checked against the original, so the records take up twice their size on disk. Previews are left out because the app makes them again.
 - **Settings and added sources:** the newest `data/config.yaml` and the files in `data/connectors`, in `data/backups/settings`. A `config.yaml` with a mistake in it does not replace the last good copy. Keys are not in it. They are stored encrypted with your trees and research.
 
 A record you delete stays in the backups until every kept backup that mentions it is gone. Backups you make with **Back up now** are kept until you delete them from the folder.

@@ -1,6 +1,7 @@
 // The family tree: a canvas to drag and zoom, a toolbar down its left side, and a panel for whoever is selected.
 import { api, h, plural } from "./core.js";
 import { icon } from "./icons.js";
+import { face } from "./person-more.js";
 import { FAN, fan } from "./tree-fan.js";
 import { branches, graph, H, horizontal, kinship, maiden, shown, vertical, W } from "./tree-graph.js";
 import { adding, editing, finding, profile } from "./tree-person.js";
@@ -78,7 +79,7 @@ export async function drawTree(tid, personId = "") {
     const look = id === g.data.base ? "root" : claim ? "claim" : link?.settled ? "justified" : "";
     const says = [shown(p), maiden(p), p.life, claim && "suggested, waiting for you", link && !claim && !link.settled && "still looking for proof", tie].filter(Boolean).join(", ");
     return h("div", { class: `node ${look} ${typeof key === "string" ? "relative" : ""} ${chosen === id ? "chosen" : ""}` },
-      h("button", { type: "button", class: "node-main", title: says, "aria-label": says, onclick: () => choose(id) }, h("span", { class: "face" }, icon("person")),
+      h("button", { type: "button", class: "node-main", title: says, "aria-label": says, onclick: () => choose(id) }, face(p.photo),
         h("span", { class: "node-words" }, h("span", { class: "node-name" }, shown(p)), maiden(p) && h("span", { class: "node-maiden" }, maiden(p)), h("span", { class: "node-life" }, [p.life, claim ? "Suggested" : tie].filter(Boolean).join(", ")))));
   }
 
@@ -122,26 +123,29 @@ export async function drawTree(tid, personId = "") {
     const k = Math.min(2, Math.max(0.1, at.k * factor));
     move(px - (px - at.x) * (k / at.k), py - (py - at.y) * (k / at.k), k);
   }
+  // On a narrow screen the toolbar lies along the bottom instead of down the left side. style.css has the same width.
+  const narrow = () => window.matchMedia("(max-width: 860px)").matches;
+  const left = () => narrow() ? 8 : 66, foot = () => narrow() ? 72 : 0; // what the toolbar takes up
   function fit(least = 0.1) {
-    const b = drawn.box, w = view.clientWidth - 76, tall = view.clientHeight - 70; // clear of the toolbar and the title
+    const from = left() + 4, w = view.clientWidth - from - 6, tall = view.clientHeight - 70 - foot(); // clear of the toolbar and the title
     if (w <= 0) return;
-    const k = Math.max(Math.min(w / b.w, tall / b.h, 1), least);
-    const x = b.w * k <= w ? 70 + (w - b.w * k) / 2 - b.x * k : layout === "horizontal" ? 90 : 70 + w / 2 - (layout === "fan" ? 0 : W / 2) * k;
+    const b = drawn.box, k = Math.max(Math.min(w / b.w, tall / b.h, 1), least);
+    const x = b.w * k <= w ? from + (w - b.w * k) / 2 - b.x * k : layout === "horizontal" ? from + 20 : from + w / 2 - (layout === "fan" ? 0 : W / 2) * k;
     const below = b.y + b.h > H + 60; // room for children
-    const y = b.h * k <= tall ? 64 + (tall - b.h * k) / 2 - b.y * k : layout === "horizontal" ? 64 + tall / 2 - H / 2 * k : view.clientHeight - (H + (below ? 200 : 50)) * k;
+    const y = b.h * k <= tall ? 64 + (tall - b.h * k) / 2 - b.y * k : layout === "horizontal" ? 64 + tall / 2 - H / 2 * k : view.clientHeight - foot() - (H + (below ? 200 : 50)) * k;
     move(x, y, k);
   }
-  const begin = () => fit(0.75); // readable at first, with the rest a drag away
+  const begin = () => fit(narrow() ? 0.55 : 0.75); // readable at first, with the rest a drag away
   // Bring someone fully into view, moving the tree no further than needed.
   function reveal(el, middle) {
     if (!el) return;
     const a = el.getBoundingClientRect(), b = view.getBoundingClientRect();
     const right = panel.classList.contains("hide") || panel.offsetWidth > b.width * 0.6 ? b.right : panel.getBoundingClientRect().left;
-    const bottom = !panel.classList.contains("hide") && panel.offsetWidth > b.width * 0.6 ? panel.getBoundingClientRect().top : b.bottom;
-    const inside = a.left >= b.left + 66 && a.right <= right - 12 && a.top >= b.top + 60 && a.bottom <= bottom - 12;
+    const bottom = !panel.classList.contains("hide") && panel.offsetWidth > b.width * 0.6 ? panel.getBoundingClientRect().top : b.bottom - foot();
+    const inside = a.left >= b.left + left() && a.right <= right - 12 && a.top >= b.top + 60 && a.bottom <= bottom - 12;
     if (inside) return;
-    if (middle) return move(at.x + (b.left + 66 + right) / 2 - (a.left + a.right) / 2, at.y + (b.top + bottom) / 2 - (a.top + a.bottom) / 2, at.k);
-    move(at.x + Math.max(0, b.left + 66 - a.left) - Math.max(0, a.right - right + 12), at.y + Math.max(0, b.top + 60 - a.top) - Math.max(0, a.bottom - bottom + 12), at.k);
+    if (middle) return move(at.x + (b.left + left() + right) / 2 - (a.left + a.right) / 2, at.y + (b.top + bottom) / 2 - (a.top + a.bottom) / 2, at.k);
+    move(at.x + Math.max(0, b.left + left() - a.left) - Math.max(0, a.right - right + 12), at.y + Math.max(0, b.top + 60 - a.top) - Math.max(0, a.bottom - bottom + 12), at.k);
   }
 
   const close = () => { chosen = null; panel.classList.add("hide"); paint(); };
@@ -267,12 +271,19 @@ export async function drawTree(tid, personId = "") {
       .map(([c, t]) => h("span", {}, h("i", { class: c }), t)))));
 
   paint();
-  const key = `${tid}/${personId}/${layout}`, back = kept.key === key && kept.at, select = kept.select, list = kept.list;
+  const key = `${tid}/${personId}/${layout}`, back = kept.key === key && kept.at, select = kept.select, list = kept.list, was = kept.size;
   Object.assign(kept, { key, select: null, list: false });
-  new ResizeObserver((_, watcher) => {
-    if (!view.clientWidth) return;
-    watcher.disconnect();
-    if (back) move(back.x, back.y, back.k); else { begin(); reveal(nodes.get(1)); }
+  let size = null; // as the tree was last placed in it
+  new ResizeObserver(() => {
+    const now = { w: view.clientWidth, h: view.clientHeight, narrow: narrow() }, before = size;
+    if (!now.w) return;
+    kept.size = size = now;
+    if (before) { // a phone that was turned starts afresh, and in a window made a little smaller the middle stays there
+      if (before.narrow !== now.narrow || Math.abs(now.w - before.w) > before.w / 4 || Math.abs(now.h - before.h) > before.h / 4) { begin(); reveal(nodes.get(keyOf(chosen) || 1)); }
+      else move(at.x + (now.w - before.w) / 2, at.y + (now.h - before.h) / 2, at.k);
+      return;
+    }
+    if (back && was?.w === now.w && was.h === now.h) move(back.x, back.y, back.k); else { begin(); reveal(nodes.get(1)); }
     if (select && keyOf(select)) choose(select); else if (list) about.all();
   }).observe(view);
   const base = g.people.get(g.data.base), away = g.data.root && g.data.root.id !== g.data.base;
