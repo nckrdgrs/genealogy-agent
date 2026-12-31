@@ -207,6 +207,12 @@ No result from either is recorded yet. Run the benchmark again after every chang
 - Keep a private test set of your own confirmed links, and rerun it after every change to the model or its instructions.
 - Judge progress by parent links well supported, not by tests passed or features finished.
 
+**Small checks still open**
+
+- Open one real `https` page with "Paste a link" on a computer without a proxy. The check that refuses private addresses at the moment of connecting has only been tried against a local server.
+- Click the links to other sites in this plan. The ones to GitHub and the Library of Congress have been checked.
+- Known gap: importing a family file drops the text of a birth, death, residence and other events with a tag of their own, except occupation, education and religion. The export writes that text.
+
 ## Risks
 
 - **Handwriting may defeat the model.** One [open model built for historical documents](https://arxiv.org/abs/2509.19768) scored 70.1% text similarity on handwriting and 82.3% on print. That is why unclear words are flagged for you, and why a real reading test still matters.
