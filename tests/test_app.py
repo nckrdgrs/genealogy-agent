@@ -398,6 +398,28 @@ def test_home_charts_every_place_in_the_ancestry(inside: TestClient) -> None:
     assert mother["state"] == "missing" and mother["child_id"] == thomas["id"] and not mother["personId"]
 
 
+def test_the_menu_counts_are_those_of_the_home_page(inside: TestClient) -> None:
+    def same() -> dict[str, int]:
+        waiting = inside.get("/api/counts").json()["waiting"]
+        assert waiting == inside.get("/api/home").json()["waiting"]
+        return waiting
+
+    assert set(same().values()) == {0}  # before there is a tree
+    start(inside)
+    text, reading = certificate()
+    s = inside.app.state.services  # type: ignore[attr-defined]
+    s.agent.model = FakeModel()
+    with s.db.change("you", "artifact", "Added") as c:
+        doc, _ = s.library.add(c, text.encode(), "Death record", kind="record")
+        save(c.conn, doc, Reading.model_validate({"transcription": text, **reading}), "test")
+        c.conn.execute("UPDATE artifact SET status = 'read', pages_read = 1 WHERE id = ?", (doc,))
+    work(inside)
+    waiting = same()
+    assert waiting["claims"] == 1 and waiting["readings"] == 1
+    inside.post("/api/logout")
+    assert inside.get("/api/counts").status_code == 401
+
+
 def test_the_page_can_load_its_own_fonts(client: TestClient) -> None:
     css = client.get("/style.css").text
     fonts = re.findall(r"url\((fonts/[^)]+)\)", css)

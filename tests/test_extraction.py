@@ -185,14 +185,51 @@ def test_a_reading_goes_on_where_the_model_went_down(world: World, monkeypatch: 
             raise ModelError("down", temporary=True)
         return {"transcription": f"Answer {n}"}
 
+    started, begin = [], extraction.begin
+    monkeypatch.setattr(extraction, "begin", lambda *given: started.append(given) or begin(*given))
     seen = listen(world, monkeypatch, answer)
     for _ in range(40):
         world.agent.step()
         world.time += timedelta(minutes=10)
-    assert len(seen) == 4
+    assert len(seen) == 4 and len(started) == 1 and not world.agent._begun
     assert world.db.value("SELECT transcription FROM reading") == "Answer 1\n\nAnswer 2\n\nAnswer 4"
 
 
+
+
+def test_a_reading_begun_is_forgotten_with_its_record(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    def down(prompt: str, n: int) -> dict[str, Any]:
+        raise ModelError("down", temporary=True)
+
+    scan(world)
+    listen(world, monkeypatch, down)
+    world.agent.step()
+    assert [key[0] for key in world.agent._begun] == ["read"]
+    world.agent.tidy()
+    assert world.agent._begun  # it still waits to be read
+    with world.db.tx() as conn:
+        conn.execute("UPDATE artifact SET status = 'read'")
+    world.agent.tidy()
+    assert not world.agent._begun
+
+
+def test_a_second_reading_begun_is_forgotten_once_the_first_is_corrected(
+        world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    def down(prompt: str, n: int) -> dict[str, Any]:
+        raise ModelError("down", temporary=True)
+
+    older(world)
+    with world.db.tx() as conn:
+        conn.execute("UPDATE reading SET extent = 'wanted'")
+    listen(world, monkeypatch, down)
+    world.agent.step()
+    assert [key[0] for key in world.agent._begun] == ["extend"]
+    world.agent.tidy()
+    assert world.agent._begun
+    with world.db.tx() as conn:
+        conn.execute("UPDATE reading SET version = version + 1")
+    world.agent.tidy()
+    assert not world.agent._begun
 
 
 def test_the_text_and_tables_inside_a_pdf_are_used(world: World, monkeypatch: pytest.MonkeyPatch) -> None:

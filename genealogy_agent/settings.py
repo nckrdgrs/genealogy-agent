@@ -347,28 +347,39 @@ class SettingsFile:
         self._lock = threading.RLock()
         self._mtime = 0
         self._saved = Settings()
+        self._used: Settings | None = None  # the saved settings with the environment over them, until they change
         self._good = False  # whether what is in use was ever loaded from the file or saved to it
         self.error = ""
         if not path.exists():
             self.save(self._saved)
 
+    def _notice(self) -> None:
+        """Load the file again if it was edited by hand."""
+        try:
+            mtime = self.path.stat().st_mtime_ns
+            if mtime != self._mtime:
+                self._mtime = mtime
+                self._saved = Settings.model_validate(yaml.safe_load(self.path.read_text()) or {})
+                self._used = None
+                self._good = True
+                self.error = ""
+        except (OSError, ValueError, yaml.YAMLError) as exc:
+            used = "last good" if self._good else "default"
+            self.error = f"config.yaml could not be read, so the {used} settings are in use: {exc}"
+
     def saved(self) -> Settings:
         """What the file says, before the environment has its say."""
         with self._lock:
-            try:
-                mtime = self.path.stat().st_mtime_ns
-                if mtime != self._mtime:
-                    self._mtime = mtime
-                    self._saved = Settings.model_validate(yaml.safe_load(self.path.read_text()) or {})
-                    self._good = True
-                    self.error = ""
-            except (OSError, ValueError, yaml.YAMLError) as exc:
-                used = "last good" if self._good else "default"
-                self.error = f"config.yaml could not be read, so the {used} settings are in use: {exc}"
+            self._notice()
             return self._saved.model_copy(deep=True)
 
     def get(self) -> Settings:
-        return self.env.over(self.saved())
+        """The settings in use. Each caller gets a copy of their own."""
+        with self._lock:
+            self._notice()
+            if self._used is None:
+                self._used = self.env.over(self._saved)
+            return self._used.model_copy(deep=True)
 
     def save(self, settings: Settings) -> None:
         with self._lock:
@@ -379,6 +390,7 @@ class SettingsFile:
             partial.replace(self.path)
             self._mtime = self.path.stat().st_mtime_ns
             self._saved = settings.model_copy(deep=True)
+            self._used = None
             self._good = True
             self.error = ""
 

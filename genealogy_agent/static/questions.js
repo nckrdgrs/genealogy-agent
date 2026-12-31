@@ -100,5 +100,3 @@ export async function questionsOf(id, parents = []) {
 // One question in a list.
 export const caseLine = (href, title, about, ...side) => h("li", { class: "line" }, h("div", { class: "line-main" }, h("a", { class: "line-title question", href }, title), about && h("div", { class: "soft small" }, about)), h("div", { class: "line-side" }, side));
 export const questionLine = (id, q) => caseLine(`#/case/${id}/${q.kind}`, q.title, gist(q), state(q));
-
-export const waitingFor = (list) => list.flatMap((p) => p.questions.filter((q) => q.status === "decide").map((q) => ({ ...q, personId: p.personId })));

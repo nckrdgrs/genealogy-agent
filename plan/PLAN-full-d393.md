@@ -84,28 +84,28 @@ Rules for every phase:
 
 ## Phase 3: Small clean-ups and speed
 
-- [ ] **3.1** (R1) Delete leftover code
+- [x] **3.1** (R1) Delete leftover code
   - **Where:** `genealogy_agent/waiting.py`, `LEVELS`; `genealogy_agent/static/questions.js`, `waitingFor`; `genealogy_agent/static/style.css`, `.with-side` and `.set-aside`
   - **Change:** Delete the four. In the list of selectors near the end of `style.css`, remove only `.with-side`. Keep `LEVELS` in `static/run.js`, which is in use.
   - **Depends on:** nothing
   - **Verify:** `git grep -nw "waitingFor"` and `git grep -n "with-side\|set-aside" -- genealogy_agent/static` find nothing. Run all checks, and open the Review and person pages.
   - **Effort:** S
 
-- [ ] **3.2** (S1) Start a reading only once, and forget those no longer needed
+- [x] **3.2** (S1) Start a reading only once, and forget those no longer needed
   - **Where:** `genealogy_agent/agent.py`, `Agent._read()` and `_extend_one()`
   - **Change:** Replace both `self._begun.setdefault(key, extraction.begin(...))` calls with a lookup that calls `begin()` only when the key is missing. In `Agent.tidy()`, drop "read" entries whose record no longer has the status `new`, and "extend" entries whose reading is gone or has another version.
   - **Depends on:** nothing
   - **Verify:** Add a test to `tests/test_extraction.py` that counts calls to `extraction.begin`: one for a reading that is interrupted and then goes on. Then run all checks.
   - **Effort:** S
 
-- [ ] **3.3** (O1) Work out the settings once for each change
+- [x] **3.3** (O1) Work out the settings once for each change
   - **Where:** `genealogy_agent/settings.py`, `SettingsFile.get()`, `saved()`, `save()`; `genealogy_agent/connectors/__init__.py`, `Registry`
   - **Change:** Keep the result of `self.env.over(...)` under the lock, and drop it whenever `_saved` changes. `get()` still checks the time of the file and returns a deep copy of the kept result. In `Registry`, give `enabled()`, `overridden()`, `refresh()`, `missing()` and `place()` an optional settings argument, and let `ready()` fetch the settings once and pass them to all of them.
   - **Depends on:** nothing. Step 1.3 changes the same class, so start from the merged phase 1.
   - **Verify:** Add tests: a hand edit to `config.yaml` is noticed by the next `get()`, changing a returned object does not change the next one, and `ready()` calls `SettingsFile.get` once. Then run all checks.
   - **Effort:** S
 
-- [ ] **3.4** (O3) Serve the menu counts by themselves
+- [x] **3.4** (O3) Serve the menu counts by themselves
   - **Where:** `genealogy_agent/app.py`, `home()`; `genealogy_agent/static/app.js`, `badges()`
   - **Change:** Move the `waiting` part of the answer into a helper `waiting_counts()`. Use it in `home()` and in a new `GET /api/counts` that needs a login and answers `{"waiting": {...}}`. Let `badges()` ask for `counts` when it is given no data. The answer of `/api/home` stays the same.
   - **Depends on:** nothing
@@ -200,3 +200,5 @@ Needs phase 4. It does not need phase 5. Every step moves code without changing 
 - 2026-12-31, bfc8e4f, phase 2: usable. Steps 2.2 to 2.6 are all valid; the only outside change since the base commit took Ollama out of `compose.yaml`, which no step touches.
 - 2026-12-31, phase 2: done, apart from the manual check in step 2.6. Steps 2.2 to 2.5 are complete and all checks pass (821 tests). Phase 3 can start once this is merged.
 - 2026-12-31, found on the way and not fixed: `import_file()` in `gedcom.py` still drops the text of a birth, death, residence and other events with a tag of their own, except occupation, education and religion. `export()` writes that text.
+- 2026-12-31, 28de82e, phase 3: usable. Steps 3.1 to 3.4 are all valid. The only outside change since the base commit took Ollama out of `compose.yaml`, which no step touches.
+- 2026-12-31, phase 3: done. Steps 3.1 to 3.4 are complete and all checks pass (826 tests). Phase 4 can start once this is merged. Step 2.6 still waits for its manual check.

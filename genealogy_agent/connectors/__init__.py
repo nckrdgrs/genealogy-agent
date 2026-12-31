@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from ..names import fold
-from ..settings import Secrets, SettingsFile
+from ..settings import Secrets, Settings, SettingsFile
 from . import assisted, census, open_sources, own, web, world
 from .base import Connector, Lead
 from .policies import POLICIES, Policy
@@ -62,18 +62,20 @@ class Registry:
         spec.loader.exec_module(module)
         self.add(module.CONNECTOR())
 
-    def enabled(self, connector: Connector) -> bool:
-        config = self.settings.get().sources.get(connector.id)
+    # Whoever asks about many sources at once passes the settings, so that they are fetched only once.
+
+    def enabled(self, connector: Connector, settings: Settings | None = None) -> bool:
+        config = (settings or self.settings.get()).sources.get(connector.id)
         return config.enabled if config and config.enabled is not None else connector.enabled_by_default
 
-    def missing(self, connector: Connector) -> list[str]:
+    def missing(self, connector: Connector, settings: Settings | None = None) -> list[str]:
         """Credentials still to be filled in."""
-        self.refresh(connector)
+        self.refresh(connector, settings)
         return connector.missing(lambda name: self.secrets.has(f"source:{connector.id}:{name}"))
 
-    def overridden(self, connector: Connector) -> bool:
+    def overridden(self, connector: Connector, settings: Settings | None = None) -> bool:
         """Whether the user chose to set this source's own usage rules aside."""
-        config = self.settings.get().sources.get(connector.id)
+        config = (settings or self.settings.get()).sources.get(connector.id)
         return bool(connector.rules and config and config.override)
 
     def ai_allowed(self, connector: Connector) -> bool:
@@ -102,10 +104,11 @@ class Registry:
         return [c for c in self.connectors.values() if parts & set(c.sites)
                 or (isinstance(c, own.OwnSite) and c.has(url))]
 
-    def refresh(self, connector: Connector) -> None:
+    def refresh(self, connector: Connector, settings: Settings | None = None) -> None:
         """Bring a connector up to date with the settings."""
-        connector.configure(self.settings.get())
-        connector.overridden = self.overridden(connector)
+        settings = settings or self.settings.get()
+        connector.configure(settings)
+        connector.overridden = self.overridden(connector, settings)
 
     def load_secrets(self, connector: Connector) -> None:
         self.refresh(connector)
@@ -118,13 +121,14 @@ class Registry:
 
         A source the user searches is also automatic once its rules are overridden, because the agent then tries it.
         """
-        found = [c for c in self.connectors.values() if self.enabled(c) and not self.missing(c) and (
-            c.mode == mode or (mode == "automatic" and c.overridden))]
-        return sorted(found, key=self.place)
-
-    def place(self, connector: Connector) -> tuple[Any, ...]:
-        """Where a source comes among the others. One the user has not placed comes after those they have."""
         s = self.settings.get()
+        found = [c for c in self.connectors.values() if self.enabled(c, s) and not self.missing(c, s) and (
+            c.mode == mode or (mode == "automatic" and c.overridden))]
+        return sorted(found, key=lambda c: self.place(c, s))
+
+    def place(self, connector: Connector, settings: Settings | None = None) -> tuple[Any, ...]:
+        """Where a source comes among the others. One the user has not placed comes after those they have."""
+        s = settings or self.settings.get()
         config = s.sources.get(connector.id)
         given = config.order if s.source_order == "mine" and config else None
         return given is None, given or 0, *rank(connector)
