@@ -46,7 +46,7 @@ Rules for every phase:
   - **Verify:** nothing to check
   - **Effort:** S
 
-- [ ] **2.2** (F5) Count requests whose service reports no usage
+- [x] **2.2** (F5) Count requests whose service reports no usage
   - **Where:** `genealogy_agent/llm.py`, `_openai()` and `ModelClient._send()`; the `Reply` class
   - **Change:** Let `Reply` say whether usage was reported. When it was not and the endpoint is hosted, estimate the input as `(len(system) + len(prompt)) // 4` plus 1,500 for each image, and the output as `len(text) // 4`. Name the image figure as a constant with a comment that it is a rough guess. Add "estimated" to `action.detail`.
   - **Depends on:** nothing

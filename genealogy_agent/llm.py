@@ -48,6 +48,7 @@ class NoPictures(NotAvailable):
 NO_PICTURES = re.compile(r"image input is not supported|mmproj|not support (?:image|vision)|support image input|"
                          r"image_url is only supported|at most 0 image", re.I)
 SIGHT = 3600  # seconds for which it is remembered whether a model accepts images
+IMAGE_TOKENS = 1500  # a rough guess at what one image counts for, where the service does not say
 
 
 @dataclass
@@ -56,6 +57,7 @@ class Reply:
     tokens_in: int
     tokens_out: int
     truncated: bool = False
+    counted: bool = True  # whether the service said how many tokens it used
 
 
 def _explain(status: int, body: str, endpoint: Chosen, *, pictures: bool = False) -> ModelError:
@@ -113,7 +115,7 @@ def _openai(endpoint: Chosen, key: str, system: str, prompt: str, images: list[b
         raise ModelError(f"{endpoint.name} sent an answer that is not in the expected format.") from exc
     usage = data.get("usage") or {}
     return Reply(text, usage.get("prompt_tokens") or 0, usage.get("completion_tokens") or 0,
-                 choice.get("finish_reason") == "length")
+                 choice.get("finish_reason") == "length", counted=usage.get("prompt_tokens") is not None)
 
 
 def _anthropic(endpoint: Chosen, key: str, system: str, prompt: str, images: list[bytes], *,
@@ -320,8 +322,12 @@ class ModelClient:
             except NoPictures:
                 self._sight[endpoint.id] = False, time.monotonic() + SIGHT
                 raise
+            estimated = endpoint.hosted and not reply.counted
+            if estimated:  # without this the request would cost nothing, and the spending limit would never be reached
+                reply.tokens_in = (len(system) + len(prompt)) // 4 + IMAGE_TOKENS * len(images)
+                reply.tokens_out = len(reply.text) // 4
             self.actions.answered(action, reply.text, reply.tokens_in, reply.tokens_out)
-            action.detail = f"{reply.tokens_in:,} tokens in, {reply.tokens_out:,} out"
+            action.detail = f"{reply.tokens_in:,} tokens in, {reply.tokens_out:,} out" + ", estimated" * estimated
         cost = (reply.tokens_in * endpoint.price_in + reply.tokens_out * endpoint.price_out) / 1e6
         with self.db.tx() as conn:
             conn.execute("INSERT INTO usage (at, endpoint, model, purpose, tokens_in, tokens_out, cost, person_id, "
