@@ -1,14 +1,15 @@
 import { artifacts } from "./artifacts.js";
 import { bring } from "./paste.js";
-import { asks, cases, oneCase } from "./cases.js";
+import { cases, oneCase } from "./cases.js";
 import { act, api, check, chooser, field, form, h, heading, linked, listing, menu, personFields, plural, toast, values, when } from "./core.js";
+import { deck } from "./deck.js";
 import { icon } from "./icons.js";
 import { agentStatus, log } from "./log.js";
 import { leads, settings, trail } from "./manage.js";
 import { person } from "./person.js";
-import { waitingFor } from "./questions.js";
 import { results } from "./results.js";
 import { conflicts, deductions } from "./review.js";
+import { address, arrange, load } from "./run.js";
 import { sources } from "./sources.js";
 import { drawTree } from "./tree.js";
 
@@ -17,7 +18,7 @@ const app = document.getElementById("app");
 const NAV = [["home", "Home"], ["cases", "Review"], ["tree", "Tree"], ["people", "People"], ["artifacts", "Records"], ["log", "Agent"], ["settings", "Settings"]];
 const PAGES = { cases: [["cases", "Questions"], ["conflicts", "Conflicts"], ["deductions", "Relationships"], ["leads", "To look up"]],
   log: [["log", "Activity"], ["trail", "History"], ["results", "Results"], ["sources", "Sources"]] };
-const SCREENS = { home, tree, trees, case: oneCase, cases, conflicts, deductions, leads, log, artifacts, people, person, trail, results, sources, settings, start, bring };
+const SCREENS = { home, tree, trees, case: oneCase, cases, conflicts, deductions, leads, log, artifacts, people, person, review: deck, trail, results, sources, settings, start, bring };
 const UNDER = { person: "people", case: "cases", trees: "tree", start: "tree", bring: "artifacts" }; // which page a screen belongs to
 let main, links, poll, picker, second, waiting = {}, drawing = 0;
 
@@ -61,13 +62,14 @@ function shell() {
 
 // The page that a screen belongs to, which is what the menu marks as open.
 function page() {
-  const name = location.hash.replace(/^#\/?/, "").split("/")[0], screen = SCREENS[name] ? name : "home";
+  const [name, set = ""] = location.hash.replace(/^#\/?/, "").split("/"), screen = SCREENS[name] ? name : "home";
+  if (screen === "review") return PAGES.cases.find(([id]) => id === set.replace("-all", ""))?.[0] || "review";
   return UNDER[screen] || screen;
 }
 
 // The second row: the pages of the section that is open, each with what waits there. Answers with the section.
 function secondRow(here) {
-  const [section, pages] = Object.entries(PAGES).find(([, list]) => list.some(([id]) => id === here)) || [];
+  const [section, pages] = Object.entries(PAGES).find(([, list]) => list.some(([id]) => id === here)) || (here === "review" ? ["cases", PAGES.cases] : []);
   second.replaceChildren(...pages ? [h("nav", { class: "second", "aria-label": NAV.find(([id]) => id === section)[1] }, pages.map(([id, name]) =>
     h("a", { href: "#/" + id, "aria-current": id === here ? "page" : null }, section === "cases" && id in waiting ? `${name} (${waiting[id]})` : name)))] : []);
   return section || here;
@@ -141,15 +143,15 @@ function pedigree(chart) {
 
 // The four kinds of decision, one box each, with the first that waits as an example.
 async function boxes(w) {
-  const [claims, answers, disputes, conclusions, lookups] = await Promise.all([w.claims || w.doubts ? api("cases?trees=active") : [], w.answers ? api("questions?trees=active") : [], w.conflicts ? api("conflicts?trees=active") : { conflicts: [] },
-    w.deductions ? api("deductions?about=start&limit=1") : { waiting: [] }, w.requests || w.leads ? api("leads?trees=active") : []]);
-  const parents = claims.find((c) => c.pending || c.doubted), look = lookups.find((p) => p.prepared || p.open);
+  const [items, lookups] = await Promise.all([load("all"), w.requests || w.leads ? api("leads?trees=active") : []]);
+  const first = (page) => arrange(items, { sort: "easy", show: "all" }).find((x) => x.page === page)?.title;
+  const look = lookups.find((p) => p.prepared || p.open);
   const box = (sign, title, n, about, example) => h("section", { class: "box" }, h("header", {}, icon(sign), h("h3", {}, title), h("span", { class: "box-count" }, String(n))),
     h("div", { class: "box-body" }, h("p", { class: "soft" }, about), h("p", { class: n ? "box-example" : "soft box-example" }, n ? example : "Nothing is waiting."), h("a", { class: "button", href: "#/" + sign, "aria-label": `Open ${title}` }, "Open")));
   return [
-    box("cases", "Questions", w.claims + w.doubts + w.answers, "The agent found an answer and needs your yes or no.", parents ? asks(parents) : waitingFor(answers)[0]?.title),
-    box("conflicts", "Conflicts", w.conflicts, "Two sources disagree. Choose the one that is right.", disputes.conflicts[0]?.title),
-    box("deductions", "Relationships", w.deductions, "Worked out from people already in your tree. Check that each is right.", conclusions.waiting[0] && `${conclusions.waiting[0].text}.`),
+    box("cases", "Questions", w.claims + w.doubts + w.answers, "The agent found an answer and needs your yes or no.", first("cases")),
+    box("conflicts", "Conflicts", w.conflicts, "Two sources disagree. Choose the one that is right.", first("conflicts") || "Records name different parents."),
+    box("deductions", "Relationships", w.deductions, "Worked out from people already in your tree. Check that each is right.", first("deductions")),
     box("leads", "To look up", w.requests + w.leads, "Records on sites the agent cannot search. Look them up yourself.", look && `${plural(look.prepared + look.open, "record")} for ${look.name || "someone without a name"}`),
   ];
 }
@@ -190,7 +192,7 @@ async function home() {
   await show(info);
   const asked = h("div", {});
   question(asked).catch((error) => toast(error.message));
-  const body = h("div", {}, h("section", { class: "block" }, h("h2", {}, "Waiting for you"), decide, also), asked, latest, foot);
+  const body = h("div", {}, h("section", { class: "block" }, h("div", { class: "row between home-waiting" }, h("h2", {}, "Waiting for you"), h("a", { class: "button main", href: address("all") }, "Review one at a time")), decide, also), asked, latest, foot);
   const refresh = setInterval(async () => {
     if (!body.isConnected) return clearInterval(refresh);
     if (document.hidden || body.contains(document.activeElement)) return;

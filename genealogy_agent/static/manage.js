@@ -2,6 +2,8 @@ import { searching } from "./paste.js";
 import { act, api, check, everyTree, field, form, h, heading, listing, menu, meta, outside, plural, tabs, toast, values, when } from "./core.js";
 import { endpointScreen, modelSection } from "./models.js";
 import { ocrSection } from "./ocr.js";
+import { arrange, decided, forget, load, view } from "./run.js";
+import { lookupBar } from "./waiting.js";
 
 const redraw = () => window.dispatchEvent(new Event("redraw"));
 
@@ -48,11 +50,15 @@ export async function trail(person = EVERYONE, kind = "", source = "") {
 export async function leads(which = "active", id = "") {
   if (which === "person") return personLeads(id);
   const people = await api("leads?trees=" + (which === "all" ? "all" : "active"));
-  const yours = people.filter((p) => p.prepared || p.open);
+  forget();
+  const { sort } = view(), much = (p) => p.prepared + p.open;
+  const order = { easy: (a, b) => much(b) - much(a) || a.distance - b.distance, close: (a, b) => a.distance - b.distance, name: (a, b) => a.name.localeCompare(b.name) }[sort];
+  const yours = people.filter((p) => p.prepared || p.open).sort(order);
   const rest = people.filter((p) => !p.prepared && !p.open);
   const now = (p) => meta([p.waiting && `${p.waiting} to open`, p.followed && `${p.followed} opened`, p.failed && `${p.failed} could not be opened`, p.dismissed && `${p.dismissed} dismissed`, p.finished && plural(p.finished, "finished search", "finished searches")]);
   const row = (p) => ({ href: `#/leads/person/${p.personId}`, title: p.name || "No name", about: p.life });
   return [heading("To look up", { about: h("p", {}, "Records on sites the agent cannot search, or may not copy. Look them up yourself.") }),
+    lookupBar(which === "all" ? "leads-all" : "leads", yours.length, redraw),
     yours.length ? listing(["Person", "For you", "With the agent"], yours.map((p) => ({ ...row(p), cells: [[p.prepared ? h("div", {}, h("span", { class: "tag warn" }, plural(p.prepared, "search", "searches") + " to run")) : null, p.open ? h("div", {}, h("span", { class: "tag warn" }, plural(p.open, "page") + " to open")) : null], h("span", { class: "soft small" }, now(p))] })), { label: "For you to look up" })
       : h("p", { class: "nothing" }, people.length ? "Nothing for you to look up." : "Nothing yet. Searches appear here as the agent works."),
     rest.length ? h("details", { class: "block big after" }, h("summary", {}, `With the agent (${rest.length})`), h("p", { class: "soft gap" }, "Nothing for you to do. Open a person to see what was found for them."), listing(["Person", "What was found"], rest.map((p) => ({ ...row(p), cells: [h("span", { class: "soft small" }, now(p))] })), { label: "With the agent" })) : null,
@@ -62,35 +68,23 @@ export async function leads(which = "active", id = "") {
 async function personLeads(id) {
   const p = await api("leads/" + id);
   const open = p.requests.filter((r) => r.status === "open"), closed = p.requests.filter((r) => r.status !== "open");
-  const close = (r, status, message) => async () => {
-    await api("request/" + r.requestId, { method: "POST", json: { status } });
-    toast(message);
-    redraw();
-  };
+  const said = (message, undo) => { decided(message, undo); redraw(); };
+  const close = (r, status, message) => closing(r, status, message, said);
   const lead = (x) => h("li", { class: "row between" }, h("div", {},
     x.artifact_id ? h("a", { href: `#/artifacts/item/${x.assetId}` }, x.title) : outside(x.url, x.title) || x.title,
     x.detail && h("div", { class: "small" }, x.detail),
     h("div", { class: "soft small" }, meta([x.source_name, x.search && `Found by searching for ${x.search}`]))),
-  x.status === "open" ? act("Dismiss", async () => { await api(`lead/${x.id}/dismiss`, { method: "POST" }); redraw(); }) : null);
+  x.status === "open" ? dismiss(x, said) : null);
   const group = (status, title, about, shut) => {
     const found = p.leads.filter((x) => x.status === status);
     if (!found.length) return null;
     const body = [about && h("p", { class: "soft" }, about), h("ul", { class: "list boxed" }, found.map(lead))];
     return shut ? h("details", { class: "block" }, h("summary", {}, `${title} (${found.length})`), body) : h("section", { class: "block" }, h("h2", {}, `${title} (${found.length})`), body);
   };
-  // One search to run by hand: what to look for, where, and what came of it.
-  const request = (r) => {
-    const add = r.source === "census-1940" ? h("a", { class: "button", href: "#/artifacts/add/1940" }, "Get the page")
-      : h("a", { class: "button", href: r.ai_allowed ? "#/artifacts/add" : "#/artifacts/add/type" }, r.ai_allowed ? "Upload a file" : "Type it in");
-    return h("section", { class: "sheet request" }, h("div", {}, h("h3", { class: "question" }, r.title), h("p", { class: "soft" }, r.source_name), h("p", {}, r.why), r.limits && h("p", { class: "soft small" }, r.limits + ".")),
-      h("pre", { class: "terms" }, r.terms),
-      h("div", { class: "row" }, outside(r.url, "Open the search", { class: "button main", onclick: () => searching(r.id) }), h("a", { class: r.url ? "button" : "button main", href: `#/artifacts/paste/search/${r.requestId}` }, "Paste what I found"),
-        act("Found nothing", close(r, "nothing", "Noted. This search will not be asked for again.")), menu("More", add, act("I have added it", close(r, "done", "Thanks. The next search will be prepared.")))));
-  };
   return [heading(`To look up for ${p.name || "someone without a name"}`, { back: ["#/leads", "Back to To look up"], about: p.life && h("p", { class: "soft" }, p.life),
     actions: [h("a", { class: "button", href: `#/case/${id}` }, "Questions about them"), menu("More", h("a", { class: "button", href: `#/person/${p.personId}` }, "Open the person"), h("a", { class: "button", href: `#/artifacts/paste/person/${id}` }, "Paste a link or record"))] }),
     open.length ? h("section", { class: "block" }, h("h2", {}, "For you to search"),
-      h("p", { class: "soft" }, "Open the search, then paste the record’s link or the copied page. Saving it finishes the search."), open.map(request)) : null,
+      h("p", { class: "soft" }, "Open the search, then paste the record’s link or the copied page. Saving it finishes the search."), open.map((r) => lookup(r, said))) : null,
     group("open", "For you to open", "The agent found these but may not copy them, or could not open them."),
     group("new", "To open next", "The agent opens these in turn."),
     group("fetched", "Opened by the agent"),
@@ -101,6 +95,30 @@ async function personLeads(id) {
         act("Reopen", close(r, "open", "Reopened.")))))) : null,
     p.requests.length || p.leads.length ? null : h("p", { class: "soft" }, "Nothing to look up for this person yet.")];
 }
+
+const setSearch = (r, status) => api("request/" + r.requestId, { method: "POST", json: { status } });
+const closing = (r, status, message, finish) => async () => {
+  await setSearch(r, status);
+  finish(message, status === "open" ? null : () => setSearch(r, "open"));
+};
+const dismiss = (x, finish, key) => act("Dismiss", async () => {
+  await api(`lead/${x.id}/dismiss`, { method: "POST" });
+  finish("Dismissed.", () => api(`lead/${x.id}/dismiss`, { method: "DELETE" }));
+}, { key });
+
+// One search to run by hand: what to look for, where, and what came of it. With `keys`, the letter R says that nothing was found.
+export function lookup(r, finish, keys = false) {
+  const add = r.source === "census-1940" ? h("a", { class: "button", href: "#/artifacts/add/1940" }, "Get the page")
+    : h("a", { class: "button", href: r.ai_allowed ? "#/artifacts/add" : "#/artifacts/add/type" }, r.ai_allowed ? "Upload a file" : "Type it in");
+  return h("section", { class: "sheet request" }, h("div", {}, h("h3", { class: "question" }, r.title), h("p", { class: "soft" }, r.source_name), h("p", {}, r.why), r.limits && h("p", { class: "soft small" }, r.limits + ".")),
+    h("pre", { class: "terms" }, r.terms),
+    h("div", { class: "row" }, outside(r.url, "Open the search", { class: "button main", onclick: () => searching(r.id) }), h("a", { class: r.url ? "button" : "button main", href: `#/artifacts/paste/search/${r.requestId}` }, "Paste what I found"),
+      act("Found nothing", closing(r, "nothing", "Noted. This search will not be asked for again.", finish), { key: keys && "r" }), menu("More", add, act("I have added it", closing(r, "done", "Thanks. The next search will be prepared.", finish)))));
+}
+
+// One page the agent found but could not open.
+export const lookupPage = (x, finish, keys = false) => h("section", { class: "sheet" }, h("h3", { class: "question" }, x.title), h("p", { class: "soft" }, x.source_name), x.detail && h("p", {}, x.detail),
+  h("div", { class: "row" }, outside(x.url, "Open the page", { class: "button main" }), h("a", { class: "button", href: `#/artifacts/paste/person/${x.personId}` }, "Paste what I found"), dismiss(x, finish, keys && "r")));
 
 // Settings ------------------------------------------------------------------------------------
 

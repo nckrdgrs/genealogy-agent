@@ -45,7 +45,7 @@ export async function person(key, tab = "facts") {
   const body = here === "records" ? records(p) : here === "research" ? await research(p) : facts(p);
   return [header(p), tabs("Profile", [[at, "Facts", here === "facts"], [`${at}/records`, `Records (${p.artifacts.length})`, here === "records"], [`${at}/research`, "Research", here === "research"]]),
     p.claims ? h("p", { class: "note" }, "The agent suggests who their parents were. ", h("a", { href: `#/case/${p.personId}` }, "Review the suggestion")) : null,
-    p.conflicts.map((c) => h("p", { class: "note" }, `${c.title} `, h("a", { href: c.key ? `#/conflicts/item/${encodeURIComponent(c.key)}` : `#/case/${c.caseId}` }, "Settle this conflict"))), body];
+    p.conflicts.map((c) => h("p", { class: "note" }, `${c.title} `, h("a", { href: c.key ? `#/review/conflicts-all/${encodeURIComponent(c.key)}` : `#/case/${c.caseId}` }, "Settle this conflict"))), body];
 }
 
 function header(p) {

@@ -212,6 +212,32 @@ class Library:
         with pdfium.PdfDocument(self.folder / doc["file"]) as pdf:
             return [pdf[n].get_textpage().get_text_bounded() for n in range(len(pdf))]
 
+    def marks(self, doc: Any, page: int, quotes: list[str]) -> list[list[float]]:
+        """Where words stand on a PDF page, as left, top, width and height in parts of the page.
+
+        Empty for a scan, which has no text to look in, and for a page that is turned.
+        """
+        if doc["mime"] != "application/pdf":
+            return []
+        found: list[list[float]] = []
+        with pdfium.PdfDocument(self.folder / doc["file"]) as pdf:
+            p = pdf[page - 1]
+            if p.get_rotation():
+                return []
+            left, bottom, right, top = p.get_cropbox()
+            width, height = right - left, top - bottom
+            text = p.get_textpage()
+            words = text.get_text_range()
+            for quote in quotes:
+                parts = [re.escape(x) for x in quote.split()]
+                if not parts or not (m := re.search(r"\s+".join(parts), words, re.I)):
+                    continue
+                for n in range(text.count_rects(m.start(), m.end() - m.start())):
+                    x1, y1, x2, y2 = text.get_rect(n)
+                    found.append([round(v, 4) for v in ((x1 - left) / width, (top - y2) / height,
+                                                        (x2 - x1) / width, (y2 - y1) / height)])
+        return found
+
     def page_text(self, doc: Any, page: int) -> tuple[str, str, bool]:
         """The text stored in a PDF for one page, its ruled tables, and whether that text is the page itself.
 

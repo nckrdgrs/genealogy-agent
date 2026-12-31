@@ -46,12 +46,12 @@ export async function api(path, { method = "GET", json, form } = {}) {
 }
 
 let timer;
-export function toast(message) {
+export function toast(message, action) {
   const box = document.getElementById("toast");
-  box.replaceChildren(...linked(message));
+  box.replaceChildren(...linked(message), ...(action ? [" ", action] : []));
   box.classList.add("show");
   clearTimeout(timer);
-  timer = setTimeout(() => box.classList.remove("show"), 6000);
+  timer = setTimeout(() => box.classList.remove("show"), action ? 12000 : 6000);
 }
 
 // Turns the name of a screen in a message into a link to it, so "Undo is in History" leads there.
@@ -96,19 +96,24 @@ export function menu(label, ...items) {
 }
 
 // Runs an action from a button: disables it meanwhile and shows any problem.
-export function act(label, work, attrs = {}) {
+// `key` is the letter that presses it, on the pages for reviewing.
+export function act(label, work, { key, ...attrs } = {}) {
   const button = h("button", {
-    type: "button", ...attrs, onclick: async () => {
+    type: "button", ...attrs, ...keyed(key), onclick: async () => {
       if (button.disabled) return;
       button.disabled = true;
+      const words = [...button.childNodes];
       if (attrs.busy) button.textContent = attrs.busy;
       try { await work(button); } catch (error) { toast(error.message); }
       button.disabled = false;
-      button.textContent = label;
+      if (attrs.busy) button.replaceChildren(...words);
     },
-  }, label);
+  }, label, hint(key));
   return button;
 }
+
+export const keyed = (key) => (key ? { "data-key": key, "aria-keyshortcuts": key } : {});
+export const hint = (key) => key && h("kbd", { "aria-hidden": "true" }, key.split(" ")[0].toUpperCase());
 
 export function form(attrs, submit, ...children) {
   const problem = h("p", { class: "error hide", role: "alert" });
@@ -210,17 +215,29 @@ export function highlighted(text, quotes) {
   return box;
 }
 
-export function scan(doc, first = 1, last = doc.pages) {
+// Words quoted from it are marked on the page where the file holds its own text, as a PDF often does.
+export function scan(doc, first = 1, last = doc.pages, quotes = []) {
   if (doc.mime === "text/plain") return null;
   const box = h("div", { class: "scan", tabIndex: 0, "aria-label": "Record image" });
   for (let n = first; n <= last; n++) {
-    box.append(h("img", {
+    const page = h("div", { class: "scan-page" }, h("img", {
       src: `/api/artifact/${doc.assetId}/page/${n}`, alt: `${doc.title}, page ${n}`, loading: "lazy",
       onclick: () => box.classList.toggle("zoomed"),
     }));
+    box.append(page);
+    if (doc.mime === "application/pdf" && quotes.length) markWords(page, box, `artifact/${doc.assetId}/page/${n}/marks?` + new URLSearchParams([...new Set(quotes)].slice(0, 40).map((q) => ["q", q])));
   }
   return h("div", {}, box, h("p", { class: "small soft" }, "Select the image to zoom. ",
     h("a", { href: `/api/artifact/${doc.assetId}/file` }, "Download the original")));
+}
+
+async function markWords(page, box, address) {
+  try {
+    const spots = await api(address), image = page.firstChild;
+    page.append(...spots.map(([left, top, width, height]) => h("i", { class: "spot", style: { left: `${left * 100}%`, top: `${top * 100}%`, width: `${width * 100}%`, height: `${height * 100}%` } })));
+    const show = () => { if (!box.scrollTop && spots.length) box.scrollTop = page.offsetTop + Math.min(...spots.map((s) => s[1])) * page.offsetHeight - 60; };
+    if (image.complete && image.naturalHeight) show(); else image.addEventListener("load", show, { once: true });
+  } catch { /* the page can be read without marks */ }
 }
 
 // The fields that describe a person.

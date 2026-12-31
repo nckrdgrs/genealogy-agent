@@ -52,6 +52,7 @@ from . import (
     suggestions,
     track,
     tree,
+    waiting,
 )
 from .actions import ActionLog
 from .addresses import (
@@ -79,7 +80,7 @@ from .db import UNDOABLE, Database, UndoError, now
 from .inbox import Inbox
 from .judgetest import JudgeTest
 from .llm import ModelClient, ModelError, list_models
-from .names import fold, full, same_name, same_surname, split_full
+from .names import fold, full, same_name, split_full
 from .ocr import OcrError, SecondReader
 from .ocr import notes as ocr_notes
 from .ocrmodels import MODELS as OCR_MODELS
@@ -283,6 +284,15 @@ class DeductionIn(BaseModel):
     type: str = Field(max_length=40)
     b: int
     accept: bool
+
+
+class WaitingIn(BaseModel):
+    """Decisions made from a list, or one at a time. Several at once can only be approved."""
+
+    keys: list[str] = Field(min_length=1, max_length=1000)
+    pages: list[Literal["cases", "conflicts", "deductions"]] = ["cases", "conflicts", "deductions"]  # where to look
+    accept: bool = True
+    reason: str = Field("", max_length=1000)
 
 
 class CasesOpen(BaseModel):
@@ -531,6 +541,16 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
 
     review = s.agent.review
 
+    def latest() -> int:
+        return db.value("SELECT max(id) FROM event") or 0
+
+    def decided(before: int, **more: Any) -> dict[str, Any]:
+        """The answer once you have decided something, with the entry in History that undoes it."""
+        kinds = ",".join("?" for _ in UNDOABLE)
+        made = db.value(f"SELECT max(id) FROM event WHERE id > ? AND actor = 'you' AND kind IN ({kinds})",
+                        before, *UNDOABLE)
+        return {"ok": True, "undo": made, **more}
+
     # Start-up and login -----------------------------------------------------------------
 
     @app.get("/healthz")
@@ -627,7 +647,8 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                 "claims": len(claims := proposals.undecided(db, here, config.check_known)),
                 # With a claim open, the case is counted above already.
                 "doubts": len({x for x in reopen.waiting(db) if x in here} - {p["child_id"] for p in claims}),
-                "answers": sum(q.status == "decide" for asked in s.agent.questions().values() for q in asked),
+                "answers": sum(len(q.answers) for asked in s.agent.questions().values() for q in asked
+                               if q.status == "decide"),
                 "readings": db.value("SELECT count(*) FROM reading r JOIN artifact d ON d.id = r.artifact_id "
                                      "WHERE r.checked = 0 AND d.kind = 'record'"),
                 "requests": sum(r["person_id"] in here for r in db.all(
@@ -1286,40 +1307,49 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             "examined": every("SELECT a.id, a.asset_id, a.title, c.outcome, c.detail FROM comparison c JOIN reading r "
                               "ON r.id = c.reading_id JOIN artifact a ON a.id = r.artifact_id WHERE c.person_id = ? "
                               "AND c.outcome != 'silent' ORDER BY a.id DESC LIMIT 200"),
-            "claims": [{**proposals.details(db, x["id"]), "doubt": reopen.standing(db, x["id"]),
+            "claims": [{**compared(x["id"]), "doubt": reopen.standing(db, x["id"]),
                         "moot": proposals.moot(db, x, s.settings.get().check_known)} for x in db.all(
                 "SELECT * FROM proposal WHERE child_id = ? AND status != 'withdrawn' "
                 "ORDER BY status = 'denied', status = 'pending', id", pid)]}
 
+    def compared(proposal_id: int) -> dict[str, Any]:
+        """A claim, with the tree beside what its records say."""
+        p = proposals.details(db, proposal_id)
+        return {**p, "lines": waiting.claim_lines(db, p)}
+
     @app.get("/api/proposal/{pid}", dependencies=private)
     def get_proposal(pid: int) -> dict[str, Any]:
-        return proposals.details(db, pid)
+        return {**compared(pid), "doubt": reopen.standing(db, pid)}
 
     @app.post("/api/proposal/{pid}/approve", dependencies=private)
-    def approve(pid: int, body: Approval) -> dict[str, bool]:
+    def approve(pid: int, body: Approval) -> dict[str, Any]:
+        before = latest()
         proposals.approve(db, pid, body.corrections, replace=body.replace)
         s.agent.tidy()
         s.agent.wake()
-        return {"ok": True}
+        return decided(before)
 
     @app.post("/api/proposal/{pid}/deny", dependencies=private)
-    def deny(pid: int, body: Denial) -> dict[str, bool]:
+    def deny(pid: int, body: Denial) -> dict[str, Any]:
+        before = latest()
         proposals.deny(db, pid, body.reason)
         s.agent.wake()
-        return {"ok": True}
+        return decided(before)
 
     @app.post("/api/proposal/{pid}/keep", dependencies=private)
-    def keep(pid: int) -> dict[str, bool]:
+    def keep(pid: int) -> dict[str, Any]:
         """Stand by parents you approved, although something new speaks against them."""
+        before = latest()
         reopen.keep(db, pid)
-        return {"ok": True}
+        return decided(before)
 
     @app.post("/api/proposal/{pid}/reopen", dependencies=private)
-    def open_again(pid: int) -> dict[str, bool]:
+    def open_again(pid: int) -> dict[str, Any]:
         """Take back an approval that is in doubt, so that the case is heard and decided again."""
+        before = latest()
         reopen.reopen(db, pid)
         s.agent.wake()
-        return {"ok": True}
+        return decided(before)
 
     @app.post("/api/proposal/{pid}/appeal", dependencies=private)
     def file_appeal(pid: int, body: Appeal) -> dict[str, bool]:
@@ -1354,14 +1384,19 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
 
     # Other questions ----------------------------------------------------------------------
 
-    @app.get("/api/questions", dependencies=private)
-    def get_questions(trees: Literal["active", "all"] = "active") -> list[dict[str, Any]]:
-        """The cases about births, deaths, homes, brothers and sisters, and marriages, by person."""
+    def all_questions(trees: str) -> dict[int, list[questions.Question]]:
+        """Everyone who is asked about, with their questions."""
         asked = dict(s.agent.questions())
         for t in db.all("SELECT root_id FROM tree WHERE active = 0") if trees == "all" else []:
             for x in questions.people(db, s.settings.get().generations, t["root_id"]):
                 if x not in asked:
                     asked[x] = questions.of(db, x)
+        return asked
+
+    @app.get("/api/questions", dependencies=private)
+    def get_questions(trees: Literal["active", "all"] = "active") -> list[dict[str, Any]]:
+        """The cases about births, deaths, homes, brothers and sisters, and marriages, by person."""
+        asked = all_questions(trees)
         return [{"person_id": x, "name": person_name(x), "life": life(x), "off_limits": tree.off_limits(db, x),
                  "questions": [{"kind": q.kind, "title": q.title, "status": q.status, "known": q.known,
                                 "answers": [a.text for a in q.answers], "ruling": q.answers[0].verdict
@@ -1374,22 +1409,11 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         found, working = questions.of(db, pid), pid in s.agent.questions()
         named = relatives.alike(db, {a.id for q in found if q.kind not in questions.FACTS for a in q.answers})
 
-        def named_as(q: questions.Question, a: questions.Answer) -> dict[str, Any] | None:
-            """The person an answer names, as they would go into the tree."""
-            if q.kind in questions.FACTS:
-                return None
-            rp = dict(row("SELECT given, surname, sex, birth_date, birth_place, death_date, death_place FROM "
-                          "record_person WHERE id = ?", a.id))
-            rp["given"], rp["surname"] = a.findings[0].name
-            if q.kind == "marriage" and rp["sex"] == "F" and same_surname(rp["surname"], p["surname"]):
-                rp["surname"] = ""  # her married name, which is kept as the one recorded
-            return rp
-
         def told_of(q: questions.Question, a: questions.Answer) -> dict[str, Any]:
             first = a.findings[0]
             return {"id": a.id, "text": a.text, "strength": a.strength, "verdict": a.verdict, "differs": a.differs,
                     "relation": first.relation, "artifact_id": first.artifact_id, "alike": who(named.get(a.id, [])),
-                    "person": named_as(q, a),
+                    "person": None if q.kind in questions.FACTS else waiting.named_as(db, q, a),
                     "findings": [{k: getattr(f, k) for k in ("artifact_id", "title", "made", "text", "quote", "note",
                                                              "stated", "supports", "against", "hearsay")}
                                  for f in a.findings]}
@@ -1417,7 +1441,8 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return {"ok": True}
 
     @app.post("/api/questions/{pid}/{kind}", dependencies=private)
-    def decide_question(pid: PersonPath, kind: str, body: QuestionIn) -> dict[str, bool]:
+    def decide_question(pid: PersonPath, kind: str, body: QuestionIn) -> dict[str, Any]:
+        before = latest()
         row("SELECT 1 FROM person WHERE id = ?", pid)
         if body.action == "close":
             questions.close(db, pid, kind, body.note)
@@ -1426,7 +1451,89 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         else:
             (questions.accept if body.action == "accept" else questions.reject)(db, pid, kind, body.answer)
         recheck(pid)
-        return {"ok": True}
+        return decided(before)
+
+    # Everything that waits ----------------------------------------------------------------
+
+    def waiting_items(page: str, trees: str = "active", about: str = "start") -> list[waiting.Item]:
+        w = waiting.Waiting(db, review, check_known=s.settings.get().check_known)
+        found: list[waiting.Item] = []
+        if page in ("", "cases"):
+            found += w.claims(tree_people(trees)) + w.answers(all_questions(trees))
+        if page in ("", "conflicts"):
+            # Among everything, parents in question are listed once, as the question.
+            found += [x for x in w.conflicts(trees) if page or not x.more["href"]]
+        if page in ("", "deductions"):
+            found += w.deductions(about)
+        if page == "leads":
+            found += w.lookups(tree_people(trees))
+        return found
+
+    @app.get("/api/review", dependencies=private)
+    def get_waiting(page: Literal["", "cases", "conflicts", "deductions", "leads"] = "",
+                    trees: Literal["active", "all"] = "active",
+                    about: Literal["start", "everyone"] = "start") -> dict[str, Any]:
+        """Each decision that waits for you, with a sentence on it and how sure the agent is."""
+        found = [x.told for x in waiting_items(page, trees, about)]
+        people = {x["id"]: x for x in who(sorted({i for x in found for i in (x["person_id"], *x.get("people", []))}))}
+        return {"items": [{**x, "person": people[x["person_id"]], "people": [people[i] for i in x.get("people", [])]}
+                          for x in found]}
+
+    def carry_out(x: waiting.Item, accept: bool, reason: str) -> list[int]:
+        """Approve or reject one of them. Returns whom to compare with the records again."""
+        d = x.more
+        if x.kind == "parents":
+            if accept:
+                proposals.approve(db, d["claim"], {})
+            else:
+                proposals.deny(db, d["claim"], reason)
+            return []
+        if x.kind == "answer":
+            q = next(q for q in questions.of(db, x.person_id) if q.kind == d["question"])
+            if not accept or q.kind in questions.FACTS:
+                (questions.accept if accept else questions.reject)(db, x.person_id, q.kind, d["answer"])
+                return [x.person_id]
+            a = next((a for a in q.answers if a.id == d["answer"]), None)
+            if a is None:
+                raise proposals.DecisionError("This answer has changed or is already decided.")
+            new = waiting.named_as(db, q, a)
+            add_named_person(a.findings[0].artifact_id, a.id, NamedIn(
+                person=PersonIn(**new, living="no" if new["death_date"] else "unknown"),
+                relations=[RelationIn(type=a.findings[0].relation, person_id=x.person_id)]))
+            return []
+        if x.kind == "relationship":
+            made = deductions.decide(db, d["a"], d["type"], d["b"], accept)
+            return [made.a, made.b]
+        raise proposals.DecisionError("Open this one to decide it.")
+
+    @app.post("/api/review", dependencies=private)
+    def decide_waiting(body: WaitingIn) -> dict[str, Any]:
+        """Decide from a list. Several at once only where the agent is sure and nothing disagrees."""
+        if len(body.keys) > 1 and not body.accept:
+            raise HTTPException(422, "Reject one at a time.")
+        found = {x.key: x for page in body.pages for about in (("everyone", "start") if page == "deductions" else ("",))
+                 for x in waiting_items(page, "all", about)}
+        done, failed, again = [], [], set()
+        # Those closest to the starting person first, because the others build on them.
+        for k in sorted(dict.fromkeys(body.keys), key=lambda k: found[k].distance if k in found else waiting.FAR):
+            x, before = found.get(k), latest()
+            try:
+                if x is None:
+                    raise proposals.DecisionError("This has changed or is already decided.")
+                if len(body.keys) > 1 and not x.quick:
+                    raise proposals.DecisionError("This one needs a closer look.")
+                again |= set(carry_out(x, body.accept, body.reason))
+            except (proposals.DecisionError, HTTPException) as exc:
+                failed.append({"key": k, "title": x.title if x else "",
+                               "why": exc.detail if isinstance(exc, HTTPException) else str(exc)})
+            else:
+                done.append({"key": k, "undo": decided(before)["undo"]})
+        with db.tx() as conn:
+            for person_id in again:
+                conn.execute("DELETE FROM comparison WHERE person_id = ?", (person_id,))
+        s.agent.tidy()
+        s.agent.wake()
+        return {"done": done, "failed": failed}
 
     # Conflicts and deductions -------------------------------------------------------------
 
@@ -1447,11 +1554,12 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                              "held": tree.off_limits(db, i)} for i, found in looking.items() for w in found]}
 
     @app.post("/api/conflicts/{key}/record", dependencies=private)
-    def use_record(key: str, body: RecordUse) -> dict[str, bool]:
+    def use_record(key: str, body: RecordUse) -> dict[str, Any]:
         """Settle a conflict by what another record says."""
+        before = latest()
         for person_id in advice.use(db, key, body.reading_id, body.type):
             recheck(person_id)
-        return {"ok": True}
+        return decided(before)
 
     @app.delete("/api/conflicts/{key}/advice", dependencies=private)
     def ask_judge_again(key: str) -> dict[str, bool]:
@@ -1474,12 +1582,13 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                 "fine": [dict(r) for r in db.all("SELECT * FROM settled ORDER BY id DESC")]}
 
     @app.post("/api/conflicts/{key}", dependencies=private)
-    def settle_conflict(key: str, body: SettleIn) -> dict[str, bool]:
+    def settle_conflict(key: str, body: SettleIn) -> dict[str, Any]:
+        before = latest()
         check_date(body.date.strip())
         for person_id in conflicts.settle(db, key, body.action, kind=body.kind, side_id=body.id,
                                           day=body.date.strip(), place=body.place.strip(), reason=body.reason):
             recheck(person_id)
-        return {"ok": True}
+        return decided(before)
 
     @app.delete("/api/conflicts/fine/{sid}", dependencies=private)
     def reopen_conflict(sid: int) -> dict[str, bool]:
@@ -1500,11 +1609,12 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
              "fills": x.type in deductions.FILLS, "people": who([x.a, x.b])} for x in found[:limit]]}
 
     @app.post("/api/deductions", dependencies=private)
-    def decide_deduction(body: DeductionIn) -> dict[str, bool]:
+    def decide_deduction(body: DeductionIn) -> dict[str, Any]:
+        before = latest()
         made = deductions.decide(db, body.a, body.type, body.b, body.accept)
         for person_id in (made.a, made.b):
             recheck(person_id)
-        return {"ok": True}
+        return decided(before)
 
     @app.delete("/api/deductions/{did}", dependencies=private)
     def take_back_deduction(did: int) -> dict[str, bool]:
@@ -1925,6 +2035,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             raise HTTPException(422, "Choose someone already here, or add someone new.")
         if body.person_id is not None:
             row("SELECT 1 FROM person WHERE id = ?", body.person_id)
+        before = latest()
         with db.change("you", "edit", "", artifact_id=did) as c:
             settled = relatives.identified(db, did).get(rid)
             if body.person is not None:
@@ -1949,7 +2060,15 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             c.conn.execute("UPDATE event SET message = ?, person_id = ? WHERE id = ?", (message, pid, c.event_id))
         for x in {pid, *(r.person_id for r in body.relations)}:
             recheck(x)
-        return {"person_id": pid, "personId": public_id(pid), "name": person_name(pid)}
+        return decided(before, person_id=pid, personId=public_id(pid), name=person_name(pid))
+
+    @app.get("/api/artifact/{did}/page/{number}/marks", dependencies=private)
+    def page_marks(did: ArtifactPath, number: int, q: Annotated[list[str], Query(max_length=40)]) -> list[list[float]]:
+        """Where the quoted words stand on a page, when the file itself holds its text."""
+        d = row("SELECT * FROM artifact WHERE id = ?", did)
+        if not 1 <= number <= d["pages"]:
+            raise HTTPException(404, "There is no such page.")
+        return s.library.marks(d, number, q)
 
     @app.get("/api/artifact/{did}/page/{number}", dependencies=private)
     def page(did: ArtifactPath, number: int) -> Response:
@@ -2095,7 +2214,9 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             {"open": "prepared", "done": "finished", "nothing": "finished"})
         add(db.all("SELECT person_id, status, count(*) AS n FROM lead GROUP BY person_id, status"),
             {"new": "waiting", "fetched": "followed", "open": "open", "dismissed": "dismissed", "failed": "failed"})
-        people = [{"person_id": i, "name": person_name(i), "life": life(i), **n} for i, n in result.items()]
+        steps = review.steps()
+        people = [{"person_id": i, "name": person_name(i), "life": life(i), "distance": steps.get(i, waiting.FAR), **n}
+                  for i, n in result.items()]
         return sorted(people, key=lambda x: (not x["prepared"], not x["open"], not x["waiting"], x["name"]))
 
     @app.get("/api/leads/{pid}", dependencies=private)
@@ -2136,12 +2257,19 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         s.agent.wake()
         return {"ok": True}
 
-    @app.post("/api/lead/{lid}/dismiss", dependencies=private)
-    def dismiss_lead(lid: int) -> dict[str, bool]:
+    def set_lead(lid: int, was: str, status: str) -> dict[str, bool]:
         row("SELECT 1 FROM lead WHERE id = ?", lid)
         with db.tx() as conn:
-            conn.execute("UPDATE lead SET status = 'dismissed' WHERE id = ?", (lid,))
+            conn.execute("UPDATE lead SET status = ? WHERE id = ? AND status = ?", (status, lid, was))
         return {"ok": True}
+
+    @app.post("/api/lead/{lid}/dismiss", dependencies=private)
+    def dismiss_lead(lid: int) -> dict[str, bool]:
+        return set_lead(lid, "open", "dismissed")
+
+    @app.delete("/api/lead/{lid}/dismiss", dependencies=private)
+    def bring_back_lead(lid: int) -> dict[str, bool]:
+        return set_lead(lid, "dismissed", "open")
 
     # Sources and settings -----------------------------------------------------------------
 
