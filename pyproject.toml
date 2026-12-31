@@ -13,6 +13,7 @@ dependencies = [
     "anthropic>=2.25,<3",
     "cryptography>=45",
     "fastapi>=0.120",
+    "httpcore>=1,<2",
     "httpx>=0.28,<1",
     "pdfplumber>=0.11,<1",
     "pillow>=12",

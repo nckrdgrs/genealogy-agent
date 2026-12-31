@@ -46,39 +46,40 @@ Rules for every phase:
   - **Verify:** nothing to check
   - **Effort:** S
 
-- [ ] **2.2** (F5) Count requests whose service reports no usage
+- [x] **2.2** (F5) Count requests whose service reports no usage
   - **Where:** `genealogy_agent/llm.py`, `_openai()` and `ModelClient._send()`; the `Reply` class
   - **Change:** Let `Reply` say whether usage was reported. When it was not and the endpoint is hosted, estimate the input as `(len(system) + len(prompt)) // 4` plus 1,500 for each image, and the output as `len(text) // 4`. Name the image figure as a constant with a comment that it is a rough guess. Add "estimated" to `action.detail`.
   - **Depends on:** nothing
   - **Verify:** Add a test to `tests/test_costs.py`: a hosted reply without `usage` adds a cost above zero and counts towards `monthly_limit`, and one with `usage` is unchanged. Then run all checks.
   - **Effort:** S
 
-- [ ] **2.3** (F6) Ask for the current password before changing it
+- [x] **2.3** (F6) Ask for the current password before changing it
   - **Where:** `genealogy_agent/app.py`, `change_password()`, `sign_in()` and `class Password`; `genealogy_agent/static/manage.js`, the "Change password" form
   - **Change:** Add a form class with `current` and `password`. Check `current` with `check_password()`. Move the check on too many attempts out of `sign_in()` into a small helper, and use it in both places. Answer a wrong password with 422, not 401, because the browser code treats 401 as signed out. Add a "Current password" field with `autocomplete="current-password"`.
   - **Depends on:** nothing
   - **Verify:** Add tests to `tests/test_app.py`: a wrong current password is refused and keeps the old one, a right one works, and ten wrong tries lead to a pause. Then run all checks, and try the form in the browser.
   - **Effort:** S
 
-- [ ] **2.4** (F7) Keep every fact through an export and a new import
-  - **Where:** `genealogy_agent/gedcom.py`, `parse()` and `import_file()`
-  - **Change:** In `import_file()`, accept an `EVEN` whose `TYPE` is one of the app's own types without a tag: `divorce`, `military`, `other` and those in `stated.KINDS`. Keep its value too. In `parse()`, collect the raw values, including those of `CONT` and `CONC`, and replace `@@` with `@` in every node once all lines are read.
+- [x] **2.4** (F7) Keep every fact through an export and a new import
+  - **Where:** `genealogy_agent/gedcom.py`, `parse()`, `import_file()` and, in `export()`, `text()`
+  - **Change:** In `import_file()`, accept an `EVEN` whose `TYPE` is one of the app's own types without a tag: `divorce`, `military`, `other` and those in `stated.KINDS`. Keep its value too. In `parse()`, collect the raw values, including those of `CONT` and `CONC`, and replace `@@` with `@` in every node once all lines are read. In `text()`, keep a space that falls at the end of the first cut, which `rstrip()` drops, joining two words.
   - **Depends on:** nothing
   - **Verify:** Add a test to `tests/test_parts.py`: export a person with a military fact and a fact whose text is over 200 characters, has several lines and has an `@` at the point where a line is cut. Import it into an empty database and compare the facts. Then run all checks.
   - **Effort:** S
 
-- [ ] **2.5** (F8) Back up the settings and the added sources
+- [x] **2.5** (F8) Back up the settings and the added sources
   - **Where:** `genealogy_agent/backup.py`, `Backups.run()`; `README.md`, the part "Backups"
   - **Change:** After saving the originals, copy `config.yaml` and the files in `connectors` from the data folder to `data/backups/settings/`, writing to a temporary name and then renaming. Skip `config.yaml` if it is not valid YAML, so that a good copy is not replaced by a broken one. A failure is noted like any other backup problem. Change the README lines that say neither is included, and explain how to put them back.
   - **Depends on:** nothing. Step 1.2 changes the same method, so start from the merged phase 1.
   - **Verify:** Add a test to `tests/test_backup.py`: both are copied, and a broken `config.yaml` does not replace the good copy. Then run all checks.
   - **Effort:** S
 
-- [ ] **2.6** (F9) Check the address that is actually connected to
+- [ ] **2.6** (F9) Check the address that is actually connected to (needs manual check)
   - **Where:** `genealogy_agent/connectors/pages.py`, `public()`, `_open()`, `Robots._read()`
   - **Change:** Split the address test out of `public()`. Build a transport on `httpcore`'s network backend that looks the host up, tests every address, connects to one that passed, and leaves the host name in place for the certificate check. Use it in `_open()` and `Robots._read()` when no test transport is given and no proxy is set. Keep `public()` as the first check. Read `robots.txt` as a stream and stop after 500 KB, treating what was read as the rules.
   - **Depends on:** nothing
   - **Verify:** Add tests: a lookup that answers with a public address first and `127.0.0.1` second is refused, and a 5 MB `robots.txt` is cut off. Then run all checks, and open one real `https` page through "Paste a link".
+  - **Pending:** The tests pass, and a real `https` page opened from here, but only through a proxy, where this check does not apply. The new connection was tried over TLS with a local server: the right host name works and a wrong one is refused. Still to do: open one real `https` page with "Paste a link" on a computer without a proxy.
   - **Effort:** M
 
 ## Phase 3: Small clean-ups and speed
@@ -196,3 +197,6 @@ Needs phase 4. It does not need phase 5. Every step moves code without changing 
 - 2026-12-31, bb90263, phase 1: usable. Steps 1.1, 1.2 and 1.3 are all valid; no code has changed since the base commit.
 - 2026-12-31: O2 was answered. Step 2.1 is being reworked outside this phase, so that both models stay loaded together. Read its current text before starting phase 2.
 - 2026-12-31, phase 1: done. Steps 1.1, 1.2 and 1.3 are complete and all checks pass (812 tests).
+- 2026-12-31, bfc8e4f, phase 2: usable. Steps 2.2 to 2.6 are all valid; the only outside change since the base commit took Ollama out of `compose.yaml`, which no step touches.
+- 2026-12-31, phase 2: done, apart from the manual check in step 2.6. Steps 2.2 to 2.5 are complete and all checks pass (821 tests). Phase 3 can start once this is merged.
+- 2026-12-31, found on the way and not fixed: `import_file()` in `gedcom.py` still drops the text of a birth, death, residence and other events with a tag of their own, except occupation, education and religion. `export()` writes that text.

@@ -180,7 +180,7 @@ export async function settings(view = "models", id = "") {
       localStorage.setItem("theme", e.target.value);
       document.documentElement.dataset.theme = e.target.value;
     } })),
-    h("section", { class: "block" }, h("h2", {}, "Backups"), h("p", { class: "soft" }, "Trees, research and original records are backed up daily to data/backups. That folder is on the same disk, so copy it to another drive now and then."),
+    h("section", { class: "block" }, h("h2", {}, "Backups"), h("p", { class: "soft" }, "Trees, research, original records, settings and added sources are backed up daily to data/backups. That folder is on the same disk, so copy it to another drive now and then."),
       records.total ? h("p", {}, `${records.saved} of ${plural(records.total, "record")} backed up.`) : null,
       records.problem ? h("p", { class: "soft" }, records.problem) : null,
       act("Back up now", async () => { const { problem } = await api("backup", { method: "POST" }); toast(problem || "Backed up."); redraw(); }),
@@ -190,7 +190,8 @@ export async function settings(view = "models", id = "") {
       await api("password", { method: "POST", json: values(el) });
       el.reset();
       toast("Password changed. Other devices are signed out.");
-    }, field("New password", "password", { type: "password", minLength: 8, required: true, autocomplete: "new-password" }),
+    }, field("Current password", "current", { type: "password", required: true, autocomplete: "current-password" }),
+    field("New password", "password", { type: "password", minLength: 8, required: true, autocomplete: "new-password" }),
     h("div", { class: "row" }, h("button", { type: "submit" }, "Change password"), act("Sign out", async () => { await api("logout", { method: "POST" }); location.reload(); }))))],
   };
   return [heading("Settings"), tabs("Settings", SECTIONS.map(([key, name]) => ["#/settings/" + key, name, key === here])), h("div", { class: "steps" }, parts[here]())];

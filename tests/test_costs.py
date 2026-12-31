@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 
+import httpx
+import pytest
 from conftest import World, certificate
 from test_agent import thomas
 
 from genealogy_agent import costs, llm
 from genealogy_agent.benchmark import PAPERS, SavedRecords
-from genealogy_agent.llm import ModelClient, Reply
+from genealogy_agent.llm import ModelClient, NotAvailable, Reply
 
 
 def priced(world: World) -> None:
@@ -49,3 +51,24 @@ def test_requests_to_sources_are_counted(world: World) -> None:
     found = costs.summary(world.db, {"saved-records": "Saved records"})
     assert found["searches"] == found["sources"][0]["searches"] > 0 and found["sources"][0]["name"] == "Saved records"
     assert found["per_link"] is None
+
+
+@pytest.mark.parametrize(("usage", "tokens", "said"), [
+    (None, (3100, 5), "3,100 tokens in, 5 out, estimated"),
+    ({"prompt_tokens": 7, "completion_tokens": 3}, (7, 3), "7 tokens in, 3 out")])
+def test_a_service_that_reports_no_usage_still_counts_towards_the_limit(
+        world: World, monkeypatch, usage, tokens, said) -> None:
+    text = "twenty characters..."
+    body = {"choices": [{"message": {"content": text}}], **({"usage": usage} if usage else {})}
+    monkeypatch.setattr(httpx.Client, "post", lambda self, url, **_: httpx.Response(200, json=body))
+    world.settings.update({"endpoints": [{"id": "x", "name": "X", "base_url": "https://x.example/v1", "hosted": True,
+                                          "models": [{"name": "m", "price_in": 10, "price_out": 20}]}],
+                           "reasoning_endpoint": "x/m", "monthly_limit": 0.0001})
+    client = ModelClient(world.db, world.settings, world.secrets)
+    client._send(client.check("check"), "check", "s" * 100, "p" * 300, [b"one", b"two"])
+    used = world.db.one("SELECT * FROM usage")
+    assert (used["tokens_in"], used["tokens_out"]) == tokens
+    assert used["cost"] == pytest.approx((tokens[0] * 10 + tokens[1] * 20) / 1e6)
+    assert world.db.value("SELECT detail FROM action WHERE phase = 'Request'") == said
+    with pytest.raises(NotAvailable, match="spending limit"):
+        client.check("check")
