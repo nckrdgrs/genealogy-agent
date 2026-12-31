@@ -173,18 +173,19 @@ Needs phase 4. It does not need phase 5. Every step moves code without changing 
 
 ## Phase 7: Documentation
 
-- [ ] **7.1** (D2) Write down the project's rules
+- [x] **7.1** (D2) Write down the project's rules
   - **Where:** a new `CLAUDE.md` in the project root
   - **Change:** At most 80 lines: the commands to test and check, a map of the modules, and the rules. The rules are: full IDs in every address, plain words in the interface, the agent approves nothing, every change to the tree goes through `db.change()`, new settings need a default and a variable in `.env.example`, source terms are kept, no build step for the browser code, no Docker build in CI, and no family details in the repository.
   - **Depends on:** nothing. If phases 5 and 6 are done, the map shows the new layout.
   - **Verify:** Each command in it works. Each path in it exists.
   - **Effort:** S
 
-- [ ] **7.2** (D3) Bring the rebuild plan up to date
+- [ ] **7.2** (D3) Bring the rebuild plan up to date (needs manual check)
   - **Where:** `docs/REBUILD_PLAN.md`, the status at the top and "Where the build stands"
   - **Change:** Name the current version, use today's words for the pages, and mention the benchmark as the way to test the judge. Keep the tests that have not been passed marked as such, and keep the risks.
   - **Depends on:** nothing
   - **Verify:** The version equals `__version__` in `genealogy_agent/__init__.py`, and the links in the file work.
+  - **Pending:** The version is right, and the links within the repository, to GitHub and to the Library of Congress work. Still to do: click the 11 links to other sites (National Archives, Geni, Ancestry, Newspapers.com, MyHeritage, FamilySearch, Internet Archive, Gramps Web, arXiv), which this workspace could not reach. This step did not change them.
   - **Effort:** S
 
 ## Confirm first
@@ -208,3 +209,6 @@ Needs phase 4. It does not need phase 5. Every step moves code without changing 
 - 2026-12-31, phase 5: done. Steps 5.1, 5.2 and 5.3 are complete and all checks pass (827 tests). `app.py` went from 2,781 to 171 lines. Shared code that is not part of `Context` is in `sign_in.py` (passwords and sessions) and `downloads.py`. FastAPI leaves the routes of an included router out of `app.routes`, so tests list them with `addresses()` in `tests/conftest.py`. Phase 6 can start once this is merged. Step 2.6 still waits for its manual check.
 - 2026-12-31, 09a3257, phase 6: usable. Steps 6.1 and 6.2 are both valid. Only this plan's own steps (1.2, 3.2 and 4.2) have touched `agent.py` since the base commit, and its headings and importers are as described.
 - 2026-12-31, phase 6: done. Steps 6.1 and 6.2 are complete and all checks pass (827 tests). `agent/core.py` has under 300 lines, down from 2,024 in `agent.py`. The parts are mixin classes that build on each other, from `AgentBase` in `agent/base.py` up to `PlanningMixin`, and `Agent` in `core.py` builds on that one. Four methods that a lower part calls and a higher one holds are declared in the lower one, with a comment that names where the real one is. Phase 7 can start once this is merged. Step 2.6 still waits for its manual check.
+- 2026-12-31, 7ff714c, phase 7: usable. Steps 7.1 and 7.2 are both valid. There is no `CLAUDE.md` yet, and `docs/REBUILD_PLAN.md` still describes version 3.
+- 2026-12-31, phase 7: done, apart from the manual check in step 7.2. Only documents changed, and all checks pass (827 tests). This was the last phase. The plan is finished once the manual checks in steps 2.6 and 7.2 are ticked.
+- 2026-12-31, found on the way and not fixed: the first line of `genealogy_agent/__init__.py` still says the agent works "one parent link at a time", although it has answered other questions too since version 3.17.

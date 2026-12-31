@@ -1,6 +1,8 @@
 # Genealogy agent rebuild plan
 
-**Status, December 25, 2026:** built and in use as version 3, which treats each parent link as a court case. The software is complete. What remains is proving it on real family records: see [Where the build stands](#where-the-build-stands). The [README](../README.md) explains how to run it.
+**Status, December 31, 2026:** built and in use as version 4.12.0. The software covers every phase of this plan and more. What remains is proving it on real family records: see [Where the build stands](#where-the-build-stands). The [README](../README.md) explains how to run it and describes everything it does today.
+
+Version 3 treated each parent link as a court case. Since version 4 the screens use plain words, and so does this plan where it describes the app: a case is now a **question**, an artifact is a **record**, a deposition is **what was read**, and a ruling is **the agent's answer**. The code and the database keep the older words.
 
 In this plan, "you" means the person running the app.
 
@@ -44,7 +46,7 @@ The root cause is order. It built about 26,000 lines, with three planners, two s
 
 ## What was built instead
 
-The new version is an always-on service that keeps asking one question: **who were this person's parents, and what proves it?** It researches, checks and builds the tree without waiting for you. It keeps going until each of the 30 ancestor slots is justified, or marked unresolved with the searches listed, and reopens a slot when new evidence arrives.
+The new version is an always-on service that keeps asking one question: **who were this person's parents, and what proves it?** It researches, checks and builds the tree without waiting for you. It keeps going until each of the 30 ancestor slots is well supported, or marked unresolved with the searches listed, and reopens a slot when new evidence arrives.
 
 ### Sources
 
@@ -88,9 +90,9 @@ The FamilySearch rules are written for developers. Whether they cover a record y
 - A service that runs continuously, survives restarts, and shows what it is doing and why
 - Finding the next missing parents and working out what record would name them
 - Searching open sources, and listing the records only you can fetch
-- Taking a deposition from each record with the configured model, then showing it beside the image
-- Interrogating each record about whether it is really about this person, and having a judge rule on the claim in writing, including what counts against it
-- Adding a parent, the family link and the supporting facts to the tree together, marked as claimed until you decide
+- Reading each record with the configured model, then showing what it read beside the image
+- Double-checking whether each record is really about this person, and having a model decide on the claim in writing, including what counts against it
+- Adding a parent, the family link and the supporting facts to the tree together, marked as suggested until you decide
 - Keeping many trees that share the same people and records
 - Backing up the trees, the research and every original record once a day
 - Setup that works for any starting person, with nothing about your family in the code
@@ -101,7 +103,8 @@ The FamilySearch rules are written for developers. Whether they cover a record y
 - Numeric confidence scores
 - Choices between planners, scoring methods or agent designs
 - DNA and story writing
-- Sources for countries other than the US
+
+Sources for other countries were on this list too. Some have been added since, and are used only for people with a place in that country.
 
 ## The web app
 
@@ -109,17 +112,15 @@ Everything happens in one browser app, in the spirit of Open WebUI but built for
 
 | Screen | What you do there |
 | --- | --- |
-| Home | See what the agent is working on now and why, pause or resume it, follow the live action log, and see what is waiting for you |
-| Tree | Browse an interactive tree drawn from top to bottom, with confirmed and claimed people clearly different, and open any person to see every fact and its proof |
-| Cases | Read the testimony, the reasoning and the judge's ruling, then approve, correct or deny the claim |
-| Leads | Open the prepared searches for assisted sources and bring back the records you find |
-| Artifacts | Add records, compare each image with its deposition, and correct what was misread |
-| People | Find anyone researched so far, in any tree |
-| Research trail | Follow every search, result, dead end and decision, and undo changes |
-| Sources | Turn sources on or off, enter keys, test the connection and see usage |
-| Settings | Set model endpoints, spending limit, privacy, working hours, backups and the light or dark theme |
+| Home | See what waits for you, the ancestors found so far and what the agent did last |
+| Review | Decide on questions, conflicts and relationships, from a list or one at a time, and open the prepared searches under **To look up** |
+| Tree | Browse an interactive tree with confirmed and suggested people clearly different, add people found in records, and open anyone to see every fact and its source |
+| People | Find anyone researched so far, in any tree, and enter what you know on their profile |
+| Records | Add records, compare each image with what was read in it, and correct what was misread |
+| Agent | **Activity** shows each job as it happens, **History** has every decision and lets you undo it, **Results** has the benchmark and the costs, and **Sources** has a switch, key, terms and track record for each source |
+| Settings | Set model endpoints, spending limit, privacy, working hours and the light or dark theme, and make a backup |
 
-A switcher beside the menu changes the active tree, which is the one the agent researches. The live action log shows every step and request, marked running, success or failed. Colors are neutral dark grays with one blue accent, plus a light theme.
+A switcher in the bar at the top changes the active tree, which is the one the agent researches. The bar also says on every screen what the agent is doing. Colors are neutral dark grays with one blue accent, plus a light theme.
 
 You create a login on first start. The supplied Docker settings make the app reachable only from your own computer until you change them. Settings are also saved in a readable config file; keys and passwords are kept separately, hidden after entry, and never logged.
 
@@ -130,7 +131,7 @@ Docker is the only thing a user must install. No ready-made image is published: 
 | Part | Design |
 | --- | --- |
 | Start | A supplied `compose.yaml` builds the image and starts everything with `docker compose up -d --build` |
-| Your data | One mounted `/data` folder holds the database, artifacts, settings and backups. The image holds none of it. |
+| Your data | One mounted `/data` folder holds the database, records, settings and backups. The image holds none of it. |
 | Incoming records | A mounted `/inbox` folder, plus upload in the browser |
 | Models | Always reached by address. Ollama can run on the same computer or on another one. The app does not bring a model server of its own. |
 | Settings | Defaults are built into the program. The browser can change them, and a value in `.env` wins over both at every start. |
@@ -147,66 +148,71 @@ Two consequences shape the code:
 
 ## How it works
 
-Each question of who someone's parents were is a court case. Steps 1 to 5 run on their own. Step 6 is yours, whenever you have time.
+Who someone's parents were is a question the agent answers from records. Steps 1 to 5 run on their own. Step 6 is yours, whenever you have time.
 
 ```mermaid
 flowchart LR
-    A["1. Discovery: follow leads for a missing parent"] --> B["2. Deposed: read what the record says"]
-    B --> C["3. Interrogated: is it about this person?"]
-    C --> D["4. Testimony: weigh points for and against"]
-    D --> E["5. Ruling: the judge justifies or rejects the claim"]
+    A["1. Search: look for records of a missing parent"] --> B["2. Read: write down what the record says"]
+    B --> C["3. Double-check: is it about this person?"]
+    C --> D["4. What the records say: weigh points for and against"]
+    D --> E["5. The agent's answer: how well supported the claim is"]
     E --> A
-    E --> F["6. Your decision: approve, correct or deny"]
+    E --> F["6. Your decision: approve, correct or reject"]
 ```
 
-If no record makes a convincing case, the agent keeps the search on file and follows a different lead. When nothing is left to try, it marks the line unresolved and moves on.
+If no record gives a convincing answer, the agent keeps the search on file and tries a different one. When nothing is left to try, it marks the line unresolved and moves on.
 
-**The judge.** A model rules each claim *justified*, *insufficient* or *not justified*, with a written justification. It may use only the testimony, what was already known and any rival claims, and it can use a different model from the interrogator. Plain rules set the most a claim can reach, so the judge can hold a claim back but never lift it above what the records support. You can overrule it, and undo that.
+**The judge.** This is the model that decides the answer. It finds each claim *well supported*, *not proven enough yet* or *not supported*, and writes why. It may use only what the records say, what was already known and any rival claims, and it can be a different model from the one that double-checks. Plain rules set the most a claim can reach, so the judge can hold a claim back but never lift it above what the records support. You can overrule it, and undo that.
 
-**The reasoning.** Two kinds can justify a claim. *Deductive:* one record made to state the parents names them directly. *Inductive:* independent records each point the same way. Family trees and books are hearsay. They supply leads but never proof.
+**The reasoning.** Two kinds can make a claim well supported. *Deductive:* one record made to state the parents names them directly. *Inductive:* independent records each point the same way. Family trees and books are secondhand. They supply clues but never proof.
 
 ### The main design choices
 
 1. **Run as one always-on service.** It works in small saved steps, so a restart loses nothing. When every line is waiting, it checks for new files and rechecks sources on a slow schedule.
 2. **Keep a record's people separate from the tree's people.** A "Thomas Hawthorne, 42" in a census is first just a name on a page. Saying he is your ancestor is a separate judgment, with its own evidence.
-3. **Let the agent build, but label its work.** New ancestors go into the tree as claimed, once the judge has ruled. It may research one generation past an unconfirmed link, then it waits, so one mistake cannot grow into a false branch.
-4. **Keep the trees inside the app, sharing one registry of people.** A tree is a name and a starting person. Each person has a permanent `personId`, so a second tree that reaches someone already researched reuses that person and their artifacts. Gramps Web already offers [GEDCOM import, sources, media, edit history and undo](https://www.grampsweb.org/features/), but it would put a second interface and login beside this one. GEDCOM export lets you move to another program at any time.
-5. **Keep everything in one local database.** One SQLite file holds the trees, people, depositions, testimony, rulings, searches and decisions. Record files sit beside it, each under a permanent `assetId`, with the original untouched and previews kept apart.
-6. **Use the model to read and argue, never to supply facts.** Every value must point to its place in a record. Plain code checks quotes, dates and impossible ages, and the interrogation looks for reasons the match is wrong. Models are set on the Settings screen by provider, address, model name and key. Depositions, interrogation and judging can each use a different model. Ollama and other OpenAI-compatible endpoints share one connector, and Anthropic gets its own. Hosted models receive family data, so setup says so, living people are withheld from them by default, and a monthly spending limit applies.
-7. **Use words, not scores.** A link is *justified*, *probable* or *possible*. Justified needs two independent records, or one record that names the parents directly, no unresolved conflict, and a ruling that agrees.
+3. **Let the agent build, but label its work.** New ancestors go into the tree as suggested, once the agent has given its answer. It may research one generation past an unconfirmed link, then it waits, so one mistake cannot grow into a false branch.
+4. **Keep the trees inside the app, sharing one registry of people.** A tree is a name and a starting person. Each person has a permanent `personId`, so a second tree that reaches someone already researched reuses that person and their records. Gramps Web already offers [GEDCOM import, sources, media, edit history and undo](https://www.grampsweb.org/features/), but it would put a second interface and login beside this one. GEDCOM export lets you move to another program at any time.
+5. **Keep everything in one local database.** One SQLite file holds the trees, people, what was read, the agent's answers, searches and decisions. Record files sit beside it, each under a permanent `assetId`, with the original untouched and previews kept apart.
+6. **Use the model to read and argue, never to supply facts.** Every value must point to its place in a record. Plain code checks quotes, dates and impossible ages, and the double-check looks for reasons the match is wrong. Models are set on the Settings screen by provider, address, model name and key. Reading, double-checking and deciding can each use a different model. Ollama and other OpenAI-compatible endpoints share one connector, and Anthropic gets its own. Hosted models receive family data, so setup says so, living people are withheld from them by default, and a monthly spending limit applies.
+7. **Use words, not scores.** A link is *well supported*, *probable* or *possible*. Well supported needs two independent records, or one record that names the parents directly, no unresolved conflict, and an answer from the judge that agrees.
 8. **Make it easy to clone.** One command starts everything, and a setup page asks for the starting person, a family file and the model endpoint. A short test then shows whether that model can read records well enough.
 9. **Keep family data out of the code repository.** The repository is public, so `data`, `secrets`, `inbox` and `.env` are ignored by git, and the sample family is John F. Kennedy's.
 
 ## Where the build stands
 
-Each phase was meant to pass its test on real family records before the next began. The owner chose to build everything first and test afterwards, so the software is ahead of the proof. The tests still stand.
+Each phase was meant to pass its test on real family records before the next began. The owner chose to build everything first and test afterwards, so the software is ahead of the proof. The tests still stand, and no pass on real records has been recorded yet.
 
 | Phase | What it covers | Passes when | Status |
 | --- | --- | --- | --- |
-| 0. Prove it by hand | Try two or three models on about 10 records for an ancestor whose parents you already know | A model reads the key names, ages and relationships well enough that correcting it is faster than typing, and the records do prove the known parents | Skipped. The reading test in Settings is only a quick first check. |
+| 0. Prove it by hand | Try two or three models on about 10 records for an ancestor whose parents you already know | A model reads the key names, ages and relationships well enough that correcting it is faster than typing, and the records do prove the known parents | Not passed: skipped. The reading test in Settings is only a quick first check. |
 | 1. The app and its loop | Docker setup, model endpoints, family file import, the tree, and a loop that lists the 30 ancestor slots | Every slot is right when you check it, a changed model endpoint works without editing code, and recreating the container loses nothing | Built |
-| 2. Read and review documents | Upload, depositions, their review and the research trail | All phase 0 records are read without prompting, and every value traces back to its image | Built; needs the phase 0 records |
-| 3. Prove one parent link | Interrogation, testimony, the judge's ruling, claimed entries, approve, deny and undo | It re-finds the known parents with their names hidden from it, and rejects a planted same-name stranger | Built; the judge has only been tested with scripted answers, not a real model |
-| 4. Find someone new | Automatic sources, one that needs a key, and leads for assisted sources | It proves one ancestor you did not know. This is the first real success. | Built; not yet shown |
-| 5. Leave it running | Every person researched as far as possible, nearest first, dead ends remembered, a weekly summary on Home, full backups | After a week unattended, it has produced useful results, no duplicates and no unjustified links | Built; not yet shown |
-| 6. Hand it to someone else | Setup guide, sample family, connector guide, clear errors | Another person builds and starts it with Docker and reaches a first claimed ancestor without your help | Built; not yet shown |
+| 2. Read and review documents | Adding records, reading them, checking what was read, and the history | All phase 0 records are read without prompting, and every value traces back to its image | Built; not yet passed, because it needs the phase 0 records |
+| 3. Prove one parent link | Double-checking, weighing what the records say, the agent's answer, suggested ancestors, approve, reject and undo | It re-finds the known parents with their names hidden from it, and rejects a planted same-name stranger | Built; not yet passed. The judge has only been tested with scripted answers, not a real model. The benchmark is the way to run this test |
+| 4. Find someone new | Automatic sources, one that needs a key, and prepared searches for assisted sources | It proves one ancestor you did not know. This is the first real success. | Built; not yet shown |
+| 5. Leave it running | Every person researched as far as possible, nearest first, dead ends remembered, a weekly summary on Home, full backups | After a week unattended, it has produced useful results, no duplicates and no unsupported links | Built; not yet shown |
+| 6. Hand it to someone else | Setup guide, sample family, connector guide, clear errors | Another person builds and starts it with Docker and reaches a first suggested ancestor without your help | Built; not yet shown |
 
-**Next step: test the judge with a real model.** Everything in the tree depends on it. Give it one true match and one same-name stranger, and see whether it rejects the stranger.
+**Next step: test the judge with a real model.** Everything in the tree depends on it. The app has two tests for this:
 
-**If no model reads well enough,** automated reading is not yet practical for these records, and typing in what they say is the fallback. If only a hosted model does, use that one for depositions.
+1. **Test deciding,** in Settings, asks the model ten made-up questions, some of them about strangers with the right name. It takes little time. Do not let a model decide if it accepts one of the strangers.
+2. **The benchmark,** under Agent, Results, hides parents that are already known and has a separate agent find them again. Run it first on the made-up family, which has look-alikes planted beside it, then on a copy of your own tree with the records already read. The second run shows whether it re-finds known parents from real records, which is the first half of the phase 3 test. The planted stranger is so far only in the made-up family.
+
+No result from either is recorded yet. Run the benchmark again after every change of model.
+
+**If no model reads well enough,** automated reading is not yet practical for these records, and typing in what they say is the fallback. If only a hosted model does, use that one for reading.
 
 **Rules for further work**
 
 - Add an option only when a real record shows the need for it.
 - Keep a private test set of your own confirmed links, and rerun it after every change to the model or its instructions.
-- Judge progress by parent links justified, not by tests passed or features finished.
+- Judge progress by parent links well supported, not by tests passed or features finished.
 
 ## Risks
 
 - **Handwriting may defeat the model.** One [open model built for historical documents](https://arxiv.org/abs/2509.19768) scored 70.1% text similarity on handwriting and 82.3% on print. That is why unclear words are flagged for you, and why a real reading test still matters.
 - **Fetching records may feel like too much work.** The agent should ask for few records and explain why each one matters.
-- **Same-name strangers remain the most likely serious error.** The interrogation looks for contradictions, the judge hears any rival claim, and you have the last word.
-- **The judge may be too easily persuaded.** The rules cap what it can grant, and a judge that differs from the interrogator gives a more independent ruling.
+- **Same-name strangers remain the most likely serious error.** The double-check looks for contradictions, the judge hears any rival claim, and you have the last word.
+- **The judge may be too easily persuaded.** The rules cap what it can grant, and a judge that differs from the model that double-checks gives a more independent answer.
 - **One disk holds everything.** The daily backups sit beside the data, so a failed drive loses both unless `data/backups` and `secrets` are copied elsewhere.
 - **Some lines will not be solvable** with the records available. Unresolved is an acceptable answer.
 
@@ -217,6 +223,6 @@ The app works either way. Until the owner answers, it assumes what is in the las
 | Question | Why it matters | Assumed answer |
 | --- | --- | --- |
 | Will you use a free FamilySearch account for assisted searches? | It is the most useful free source, but you would run the searches and type in the results. | Yes |
-| May it add claimed ancestors before you approve them? | It lets the program keep building while you are away. | Yes, one generation ahead |
+| May it add suggested ancestors before you approve them? | It lets the program keep building while you are away. | Yes, one generation ahead |
 | Do you want to run a local model, and on what computer? | Memory and graphics card decide which local models fit. Hosted models do not depend on it. | Unknown; support both |
-| Does the owner's existing family tree have sources attached? | It decides how many slots start out justified. | Unknown; treat every imported fact as unproven |
+| Does the owner's existing family tree have sources attached? | It decides how many slots start out well supported. | Unknown; treat every imported fact as unproven |
