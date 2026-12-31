@@ -623,11 +623,12 @@ class Agent:
         try:
             with self.actions.run("Deposition", f"{doc['title']}{pages}", artifact_id=doc["id"]) as action:
                 key = "read", doc["id"], first
-                work = self._begun.setdefault(key, extraction.begin(self.library, doc, first, last))
+                if (work := self._begun.get(key)) is None:
+                    work = self._begun[key] = extraction.begin(self.library, doc, first, last)
                 reading = self._consult(by, item, lambda: read(
                     self.model, self.library, doc, first, last, problem=doc["error"], endpoint_id=by, lessons=lessons,
                     work=work))
-                del self._begun[key]
+                self._begun.pop(key, None)  # it is gone already if the record was deleted meanwhile
                 action.detail = f"{len(reading.people)} people named, {len(reading.details)} other details"
         except NoPictures:
             # Now that it is known, the backup takes over, or the record waits and the reason is shown.
@@ -687,11 +688,12 @@ class Agent:
             key = "extend", r["id"], r["version"]
             try:
                 with self.actions.run("Deposition", f"Read {doc['title']} again", artifact_id=doc["id"]) as action:
-                    work = self._begun.setdefault(key, extraction.begin(
-                        self.library, doc, first, last, before.model_copy(deep=True)))
+                    if (work := self._begun.get(key)) is None:
+                        work = self._begun[key] = extraction.begin(
+                            self.library, doc, first, last, before.model_copy(deep=True))
                     found = self._consult(by, item, lambda doc=doc, by=by, first=first, last=last, work=work: read(
                         self.model, self.library, doc, first, last, endpoint_id=by, work=work))
-                    del self._begun[key]
+                    self._begun.pop(key, None)
                     with self.db.change("agent", "reading", "", artifact_id=doc["id"], source=doc["source"]) as c:
                         now_ = self.db.one("SELECT * FROM reading WHERE id = ?", r["id"])
                         if now_ is None or now_["version"] != r["version"]:
@@ -1311,7 +1313,13 @@ class Agent:
         return bool(self._stay)
 
     def tidy(self) -> None:
-        """Take away prepared searches and unopened finds that no longer have anything to tell."""
+        """Take away prepared searches and unopened finds that no longer have anything to tell, and readings begun of
+        what is no longer there to be read."""
+        for key in list(self._begun):
+            kind, about, part = key  # the first page of a reading, or the version of what is read again
+            if not (self.db.one("SELECT 1 FROM artifact WHERE id = ? AND status = 'new'", about) if kind == "read" else
+                    self.db.one("SELECT 1 FROM reading WHERE id = ? AND version = ?", about, part)):
+                self._begun.pop(key, None)
         fitting.tidy(self.db, self.registry)
         fitting.tidy_settled(self.db, self.registry, self.questions(), self._errands(),
                              self.settings.get().check_known)

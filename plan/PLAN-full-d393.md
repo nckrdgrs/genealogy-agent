@@ -91,7 +91,7 @@ Rules for every phase:
   - **Verify:** `git grep -nw "waitingFor"` and `git grep -n "with-side\|set-aside" -- genealogy_agent/static` find nothing. Run all checks, and open the Review and person pages.
   - **Effort:** S
 
-- [ ] **3.2** (S1) Start a reading only once, and forget those no longer needed
+- [x] **3.2** (S1) Start a reading only once, and forget those no longer needed
   - **Where:** `genealogy_agent/agent.py`, `Agent._read()` and `_extend_one()`
   - **Change:** Replace both `self._begun.setdefault(key, extraction.begin(...))` calls with a lookup that calls `begin()` only when the key is missing. In `Agent.tidy()`, drop "read" entries whose record no longer has the status `new`, and "extend" entries whose reading is gone or has another version.
   - **Depends on:** nothing
