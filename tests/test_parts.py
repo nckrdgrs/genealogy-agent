@@ -4,6 +4,7 @@ import io
 import json
 import os
 import sqlite3
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -16,7 +17,7 @@ from genealogy_agent import gedcom
 from genealogy_agent.app import HERE
 from genealogy_agent.artifacts import ArtifactError, passages
 from genealogy_agent.connectors.base import Lead, SourceError
-from genealogy_agent.connectors.census import Census1950, household_score, page_1940
+from genealogy_agent.connectors.census import Census1940, Census1950, household_score, page_1940
 from genealogy_agent.connectors.open_sources import (
     InternetArchive,
     NationalArchives,
@@ -431,7 +432,7 @@ def test_1950_census_finds_a_child_listed_without_a_surname() -> None:
     source = Census1950(serve({"results": [{**page, "scheduleId": "6", "names": [{"name": "Doe John"}]}, page]},
                               httpx.Response(200, content=b"image")))
     [query] = source.plan(child)
-    assert query.params["state"] == "MA" and not source.plan(JOSEPH)
+    assert query.params["state"] == "MA" and not source.plan(replace(JOSEPH, death=(1949, 1949)))
     [lead] = source.search(query)
     assert lead.external_id == "7" and lead.title.endswith("district 18-73, page 4")
     found = source.fetch(lead, child)
@@ -494,3 +495,27 @@ def test_backups_open_and_a_newer_database_is_refused(world: World) -> None:
     world.db.conn.execute("PRAGMA user_version = 99")
     with pytest.raises(RuntimeError, match="newer version"):
         Database(world.db.path)
+
+
+def test_the_census_is_searched_for_grown_people_too() -> None:
+    amos = Known(1, "Amos", "Reed", "M", [("Amos", "Reed")], (1890, 1890), True, (1961, 1961), ["Millbrook, Ohio"],
+                 spouses=[("Ada Jane", "Moss")])
+    [query] = Census1950().plan(amos)
+    assert query.params["name"] == "Reed Amos" and query.params["kin"] == ["Ada"]
+    # A wife was counted under her husband's surname, and a girl at home under her father's.
+    ada = replace(amos, given="Ada", surname="Moss", sex="F", married=["Reed"], spouses=[("Amos", "Reed")])
+    assert [q.params["surname"] for q in Census1950().plan(ada)] == ["Reed", "Moss"]
+    assert [q.params["surname"] for q in Census1950().plan(replace(ada, birth=(1935, 1935)))] == ["Moss"]
+    assert "surname=Reed" in Census1940().link(ada) and "with whom" in Census1940().applies(amos)
+    assert "child" in Census1940().applies(replace(amos, birth=(1930, 1930)))
+    for gone in (replace(amos, death=(1949, 1949)), replace(amos, birth=(1840, 1840), death=(None, None)),
+                 replace(amos, birth=(1951, 1951)), replace(amos, birth=(None, None))):
+        assert not Census1950().plan(gone)
+
+
+def test_a_household_with_the_right_wife_comes_first() -> None:
+    right = ["Doe John", "Reed Amos", "Ada", "Floyd"]
+    assert household_score(right, "Amos", "Reed", ["Ada"]) == 4
+    assert household_score(["Reed Amos", "Clara"], "Amos", "Reed", ["Ada"]) == 2
+    assert household_score(["Reed Amos", *["Doe John"] * 30, "Reed Ada"], "Amos", "Reed", ["Ada"]) == 2
+    assert household_score(["Doe Amos", "Ada"], "Amos", "Reed", ["Ada"]) == 0
