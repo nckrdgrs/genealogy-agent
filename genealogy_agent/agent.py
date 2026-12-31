@@ -672,7 +672,7 @@ class Agent:
         """Go back to a record that was read before everything was asked for, and add what was left out."""
         for r in extraction.wanted(self.db):
             item = "extend", r["id"]
-            doc = self.db.one("SELECT * FROM artifact WHERE id = ?", r["artifact_id"])
+            doc = self.db.need("SELECT * FROM artifact WHERE id = ?", r["artifact_id"])
             private = bool(doc["mentions_living"])
             pictures = _pictured(doc)
             try:
@@ -691,8 +691,8 @@ class Agent:
                     if (work := self._begun.get(key)) is None:
                         work = self._begun[key] = extraction.begin(
                             self.library, doc, first, last, before.model_copy(deep=True))
-                    found = self._consult(by, item, lambda doc=doc, by=by, first=first, last=last, work=work: read(
-                        self.model, self.library, doc, first, last, endpoint_id=by, work=work))
+                    found = self._consult(by, item, partial(
+                        read, self.model, self.library, doc, first, last, endpoint_id=by, work=work))
                     self._begun.pop(key, None)
                     with self.db.change("agent", "reading", "", artifact_id=doc["id"], source=doc["source"]) as c:
                         now_ = self.db.one("SELECT * FROM reading WHERE id = ?", r["id"])
@@ -725,7 +725,7 @@ class Agent:
         """Look again at what a reader was unsure of. It comes first, so that a name is right when compared."""
         for r in look.waiting(self.db):
             item = "look", r["id"]
-            doc = self.db.one("SELECT * FROM artifact WHERE id = ?", r["artifact_id"])
+            doc = self.db.need("SELECT * FROM artifact WHERE id = ?", r["artifact_id"])
             private = bool(doc["mentions_living"])
             if self.health.resting(item) or not self._model_ready("read", private, True):
                 continue
@@ -790,7 +790,7 @@ class Agent:
         outcome = circle.weigh(self.db, reading, person, outcome)
         if not done and outcome.kind in ("silent", "unnamed"):
             outcome, sibling = self._about_a_sibling(person, reading) or (outcome, None)
-        doc = self.db.one("SELECT * FROM artifact WHERE id = ?", reading["artifact_id"])
+        doc = self.db.need("SELECT * FROM artifact WHERE id = ?", reading["artifact_id"])
         if done or outcome.match is None:
             kind = "match" if done else outcome.kind
             with self.db.tx() as conn:
@@ -808,7 +808,9 @@ class Agent:
         if sibling:
             match.supports.insert(0, sibling.because)
         self._doing(f"Checking {doc['title']} about {subject.name}", person.id)
-        verdict, opinion, against, questions = "not asked", "", [], []
+        verdict, opinion = "not asked", ""
+        against: list[str] = []
+        questions: list[dict[str, str]] = []
         if doc["ai_allowed"] and doc["kind"] != "clue":
             if not self._model_ready("check", self._private(person, doc, sibling)):
                 return False
@@ -853,14 +855,15 @@ class Agent:
                 sibling = next((x for x in siblings.find(self.db, person) if x.known.name == e["sibling"]), None)
                 if e["sibling"] and sibling is None:
                     continue
-                reading = self.db.one("SELECT * FROM reading WHERE id = ?", e["reading_id"])
-                doc = self.db.one("SELECT * FROM artifact WHERE id = ?", reading["artifact_id"])
+                reading = self.db.need("SELECT * FROM reading WHERE id = ?", e["reading_id"])
+                doc = self.db.need("SELECT * FROM artifact WHERE id = ?", reading["artifact_id"])
                 try:
                     self._check("check", self._private(person, doc, sibling))
                 except NotAvailable:
                     continue
-                match = Match(*(self.db.one("SELECT * FROM record_person WHERE id = ?", e[k])
-                                for k in ("child_rp", "father_rp", "mother_rp")))
+                child, father, mother = (self.db.one("SELECT * FROM record_person WHERE id = ?", e[k])
+                                         for k in ("child_rp", "father_rp", "mother_rp"))
+                match = Match(child, father, mother)
                 self._doing(f"Checking {doc['title']} about {sibling.known.name if sibling else person.name}",
                             person.id)
                 try:
@@ -939,7 +942,7 @@ class Agent:
             if answer.get("relationship_shown") is False and verdict == "yes":
                 verdict = "unsure"
             action.detail = {"yes": "It holds up", "no": "It is about someone else"}.get(verdict, "Not sure")
-        against = []
+        against: list[str] = []
         for item in answer.get("against") or []:
             # A doubt counts only if it quotes the record; otherwise it is not evidence.
             if isinstance(item, dict) and item.get("point") and in_text(str(item.get("quote", "")), text):
@@ -1121,8 +1124,8 @@ class Agent:
                 by = self._endpoint("judge", case.private)
                 judge = self.model.name("judge", by)
                 with self.actions.run("Advice", x.title, x.people[0]) as action:
-                    given = advice.parse(self._consult(by, item, lambda case=case, by=by: self.model.ask(
-                        "judge", advice.SYSTEM, case.prompt, private=case.private, endpoint_id=by)), x)
+                    given = advice.parse(self._consult(by, item, partial(
+                        self.model.ask, "judge", advice.SYSTEM, case.prompt, private=case.private, endpoint_id=by)), x)
                     action.detail = f"Most likely {x.pick}: {given['side']['text']}" if given["side"] else "Not sure"
             except Later:
                 break
@@ -1173,8 +1176,8 @@ class Agent:
                     with self.actions.run("Ruling", q.title, person_id) as action:
                         asking = questions.prompt(self.db, q)
                         ruling = questions.parse(self._consult(
-                            by, item, lambda asking=asking, private=private, by=by: self.model.ask(
-                                "judge", questions.SYSTEM, asking, private=private, endpoint_id=by)), q)
+                            by, item, partial(
+                                self.model.ask, "judge", questions.SYSTEM, asking, private=private, endpoint_id=by)), q)
                         action.detail = "; ".join(
                             f"{a.text}: {court.PLAIN[ruling['verdicts'][str(a.id)]]}" for a in q.answers)[:400]
                 except Later:
@@ -1607,8 +1610,8 @@ class Agent:
         of all when the agent will not wait for that source. Repeated searches come after everything never tried.
         """
         s = self.settings.get()
-        resting = {r["source"]: r for r in self.db.all("SELECT * FROM source_state")
-                   if r["next_at"] and datetime.fromisoformat(r["next_at"]) > self.clock() + PACING}
+        resting: dict[str, Any] = {r["source"]: r for r in self.db.all("SELECT * FROM source_state")
+                                     if r["next_at"] and datetime.fromisoformat(r["next_at"]) > self.clock() + PACING}
         for c in self.registry.ready("automatic"):
             if over := self._held(c):
                 resting[c.id] = {"next_at": over[0].isoformat(), "error": over[1]}
@@ -1900,12 +1903,12 @@ class Agent:
             key = f"sibling|{sibling.key}"
             if sibling.off_limits or any(status != "nothing" for (_, k), status in asked.items() if k == key):
                 continue
-            connector = next((c for c in self._open("assisted", person) if c.id != "own-papers"
-                              and "death" in c.records and (c.id, key) not in asked and c.covers(sibling.known)
-                              and fitting.fits(c, sibling.known, fitting.OF_SIBLINGS)), None)
-            if connector:
+            other = next((c for c in self._open("assisted", person) if c.id != "own-papers"
+                          and "death" in c.records and (c.id, key) not in asked and c.covers(sibling.known)
+                          and fitting.fits(c, sibling.known, fitting.OF_SIBLINGS)), None)
+            if other:
                 what = " or ".join(x for x in fitting.OF_SIBLINGS if fitting.span(x, sibling.known)) + " record"
-                return Ask(connector, _named(connector, sibling.known)[0],
+                return Ask(other, _named(other, sibling.known)[0],
                            f"{missing} of {sibling.known.name}, sibling of {person.name}",
                            f"{sibling.because} A {what} of a sibling often names the same parents.",
                            key)

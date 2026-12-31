@@ -52,7 +52,7 @@ def first_year(record: str, place: str, usual: Iterable[str]) -> int | None:
     # Every place must be known, or the record may be from the one that is not.
     if not homes or len(homes) < len(states(named)):
         return None
-    return min(x[1 if record == "birth" else 2] for x in homes)
+    return min(x[1] if record == "birth" else x[2] for x in homes)
 
 
 def possible(wanted: Iterable[Wanted], places: Iterable[str]) -> list[Wanted]:

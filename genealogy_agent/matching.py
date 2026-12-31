@@ -123,7 +123,7 @@ def _judge(reading: Any, person: Known, rp: Any, people: dict[int, Any], relatio
         m.against.append(f"No place in common: the record has {reading['record_place'] or rp['birth_place']}, "
                          f"the tree has {person.places[0]}.")
 
-    related = {"spouse": [], "parent": [], "child": []}
+    related: dict[str, list[Any]] = {"spouse": [], "parent": [], "child": []}
     for r in relations:
         if r["type"] == "spouse_of" and rp["id"] in (r["a_id"], r["b_id"]):
             related["spouse"].append(people[r["b_id"] if r["a_id"] == rp["id"] else r["a_id"]])
@@ -131,9 +131,9 @@ def _judge(reading: Any, person: Known, rp: Any, people: dict[int, Any], relatio
             related["parent"].append((people[r["a_id"]], r))
         elif r["type"] == "parent_of" and r["a_id"] == rp["id"]:
             related["child"].append(people[r["b_id"]])
-    for label, ours in (("spouse", person.spouses), ("child", person.children)):
+    for label, listed in (("spouse", person.spouses), ("child", person.children)):
         for other in related[label]:
-            if any(o[0] and other["given"] and same_name((other["given"], other["surname"]), o) for o in ours):
+            if any(o[0] and other["given"] and same_name((other["given"], other["surname"]), o) for o in listed):
                 m.supports.append(f"It also names a {label} in the tree, {full(other['given'], other['surname'])}.")
                 break
 

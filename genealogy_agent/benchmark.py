@@ -347,7 +347,7 @@ def run_own(real: Database, settings: SettingsFile, model: Model, library: Path,
     db, clock, counted = Database(file), _Clock(), _Counted(model, stopped)
     root = tree.root_id(db)
     hidden = [Hidden(x.child_id, x.number, link["role"], (p["given"], p["surname"]),
-                     full(*db.one("SELECT given, surname FROM person WHERE id = ?", x.child_id)))
+                     full(*db.need("SELECT given, surname FROM person WHERE id = ?", x.child_id)))
               for x in tree.slots(db, GENERATIONS, root) if x.link_id
               and (link := db.one("SELECT * FROM parent_link WHERE id = ? AND status = 'confirmed' AND proposal_id "
                                   "NOT NULL AND EXISTS (SELECT 1 FROM evidence e WHERE e.proposal_id = "

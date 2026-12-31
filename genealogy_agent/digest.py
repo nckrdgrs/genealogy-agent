@@ -51,7 +51,7 @@ def _facts(db: Database, span: tuple[str, ...], done: dict[str, int], check: boo
     stuck = [{"person_id": r["person_id"], "name": full(r["given"], r["surname"]), "why": r["reason"]} for r in db.all(
         "SELECT r.*, p.given, p.surname FROM research r JOIN person p ON p.id = r.person_id "
         "WHERE r.state = 'unresolved' ORDER BY r.worked_at DESC") if r["person_id"] in here]
-    spent = db.one("SELECT count(*) AS n, coalesce(sum(cost), 0) AS cost FROM usage WHERE at >= ? AND at < ?", *span)
+    spent = db.need("SELECT count(*) AS n, coalesce(sum(cost), 0) AS cost FROM usage WHERE at >= ? AND at < ?", *span)
     waiting = {
         "claims": len(proposals.undecided(db, here, check)),
         "searches": sum(r["person_id"] in here for r in db.all(

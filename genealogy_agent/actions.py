@@ -105,7 +105,8 @@ class ActionLog:
         """
         # A request sent outside any step, such as a connection test, is a step of its own.
         own = "(a.parent_id IS NULL OR a.parent_id NOT IN (SELECT id FROM action))"
-        where, args = [own], []
+        where = [own]
+        args: list[Any] = []
         if phase:
             where.append("a.phase = ?")
             args.append(phase)

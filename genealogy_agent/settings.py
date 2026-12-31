@@ -310,7 +310,7 @@ class Overrides:
             self.errors.append("USER_AGENT in .env is not usable, so it was skipped: use plain letters, digits and "
                                "punctuation.")
         if "MODEL_NAME" in given:
-            chosen = {key: given[name] for name, key in ENV_ENDPOINT.items() if name in given}
+            chosen: dict[str, Any] = {key: given[name] for name, key in ENV_ENDPOINT.items() if name in given}
             chosen.setdefault("hosted", chosen.get("provider") == "anthropic"
                               or not looks_local(chosen.get("base_url", "")))
             try:

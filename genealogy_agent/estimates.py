@@ -95,7 +95,7 @@ def find(db: Database, family: Family) -> dict[int, list[Estimate]]:
     return found
 
 
-def _birth(family: Family, person: int, first, dated) -> Estimate | None:  # type: ignore[no-untyped-def]
+def _birth(family: Family, person: int, first, dated) -> Estimate | None:
     b = _Bounds()
     for k in family.children_of(person):
         low, high = born = first(k["child_id"], "birth", "baptism")
@@ -140,7 +140,7 @@ def _birth(family: Family, person: int, first, dated) -> Estimate | None:  # typ
     return found if found and found.low and found.high else None
 
 
-def _death(family: Family, person: int, birth: Span, first, dated) -> Estimate | None:  # type: ignore[no-untyped-def]
+def _death(family: Family, person: int, birth: Span, first, dated) -> Estimate | None:
     b = _Bounds()
     for k in family.children_of(person):
         low, _ = born = first(k["child_id"], "birth", "baptism")

@@ -288,6 +288,13 @@ class Database:
     def one(self, sql: str, *args: Any) -> sqlite3.Row | None:
         return self.conn.execute(sql, args).fetchone()
 
+    def need(self, sql: str, *args: Any) -> sqlite3.Row:
+        """The same for a row that must be there."""
+        row = self.one(sql, *args)
+        if row is None:
+            raise LookupError(f"Nothing was found by: {sql}")
+        return row
+
     def value(self, sql: str, *args: Any) -> Any:
         row = self.one(sql, *args)
         return row[0] if row else None

@@ -7,7 +7,6 @@ every page can link by it.
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from typing import Annotated, Any
 
 from fastapi import Depends, HTTPException, Request
@@ -76,7 +75,7 @@ def with_ids(db: Database, content: Any) -> Any:
     return walk(content)
 
 
-def answers(db: Database) -> Callable[..., JSONResponse]:
+def answers(db: Database) -> type[JSONResponse]:
     """The kind of response the app gives, which adds the full IDs."""
     class Answer(JSONResponse):
         def render(self, content: Any) -> bytes:

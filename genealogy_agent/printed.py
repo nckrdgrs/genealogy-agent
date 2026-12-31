@@ -135,7 +135,8 @@ def _placed(cells: list[_Cell]) -> list[tuple[float, str]]:
             rows.append([cell])
         else:
             row.append(cell)
-    result, columns = [], []
+    result = []
+    columns: list[float] = []
     for row in rows:
         row.sort(key=lambda c: c.left)
         # A cell left empty must not shift the ones after it, so cells go under the heading they line up with.
@@ -303,7 +304,8 @@ def _with_forms(forms: list[_Form], pages: list[list[_Cell]]) -> list[str]:
 
     The columns are read one after the other, so that a list of similar records does not cut through the record.
     """
-    left, main, right = [], [], []
+    left, right = [], []
+    main: list[_Entry | str] = []
     after: list[_Cell] = []
     for cells in pages:
         used: set[int] = set()

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from typing import Any, Literal, get_args
+from typing import Any, Literal, cast, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -231,7 +231,7 @@ class ReadRelation(_Loose):
     @model_validator(mode="after")
     def _one_way(self) -> ReadRelation:
         if self.type in INVERSE:
-            self.a, self.type, self.b = self.b, INVERSE[self.type], self.a
+            self.a, self.type, self.b = self.b, cast(RELATIONS, INVERSE[self.type]), self.a
         return self
 
 

@@ -103,7 +103,7 @@ def add(db: Database, child: Any, reading: Any, doc: Any, m: Match, verdict: str
         else:
             pid = proposal["id"]
             ours = names(proposal)
-            merged = {}
+            merged: dict[str, str] = {}
             for r in ROLES:
                 given, surname = _fuller(ours[r], wanted[r])
                 merged |= {f"{r}_given": given, f"{r}_surname": surname}
@@ -178,7 +178,7 @@ def _beside_tree(db: Database, p: Any) -> dict[str, tuple[Any, bool | None, tupl
     found = {}
     ours = names(p)
     for role, link in parents(db, p["child_id"]).items():
-        q = db.one("SELECT given, surname FROM person WHERE id = ?", link["parent_id"])
+        q = db.need("SELECT given, surname FROM person WHERE id = ?", link["parent_id"])
         theirs, named_ = (q["given"], q["surname"]), ours[role]
         if role == "mother":
             named_, theirs = (parent_name(ours["father"][1], *x) for x in (named_, theirs))
@@ -326,7 +326,7 @@ def interrogated(db: Database, evidence: Any, version: int, child_id: int, title
 def hearing(db: Database, p: Any) -> dict[str, Any]:
     """Everything put before the judge."""
     rows = claim_rows(db, p["id"])
-    child = db.one("SELECT given, surname FROM person WHERE id = ?", p["child_id"])
+    child = db.need("SELECT given, surname FROM person WHERE id = ?", p["child_id"])
     who, conflicts = full(child["given"], child["surname"]), _conflicts(db, p, rows)
     rivals = [named(x) for x in other_claims(db, p, rows)]
     heard = []
@@ -413,7 +413,7 @@ def appeal(db: Database, proposal_id: int, grounds: str = "") -> None:
             raise DecisionError("A second look is already waiting.")
         if why := cannot_appeal(db, p):
             raise DecisionError(why)
-        child, grounds = db.one("SELECT given, surname FROM person WHERE id = ?", p["child_id"]), grounds.strip()
+        child, grounds = db.need("SELECT given, surname FROM person WHERE id = ?", p["child_id"]), grounds.strip()
         message = f"Asked for a second look at {named(p)} as the parents of {full(child['given'], child['surname'])}"
         with db.change("you", "appeal", message + (f": {grounds}" if grounds else ""), person_id=p["child_id"],
                        proposal_id=proposal_id) as c:
@@ -501,7 +501,7 @@ def filed_under(person: Known, p: Any, who: str, record: str) -> tuple[str, str]
 
 
 def _argument(db: Database, p: Any, rows: list[Any], strength: str) -> str:
-    child = db.one("SELECT given, surname FROM person WHERE id = ?", p["child_id"])
+    child = db.need("SELECT given, surname FROM person WHERE id = ?", p["child_id"])
     records = [r for r in rows if r["kind"] != "clue"]
     lines = [f"The parents of {full(child['given'], child['surname'])} appear to be {named(p)}."]
     if not records:
@@ -528,7 +528,7 @@ def _new_person(db: Database, c: Change, role: str, name: tuple[str, str], marri
 
 def _place(db: Database, c: Change, proposal_id: int) -> None:
     """Put the proposed parents and their facts in the tree, marked provisional."""
-    p = db.one("SELECT * FROM proposal WHERE id = ?", proposal_id)
+    p = db.need("SELECT * FROM proposal WHERE id = ?", proposal_id)
     ours = names(p)
     links = parents(db, p["child_id"])
     placed: dict[str, int] = {}
@@ -549,12 +549,12 @@ def _place(db: Database, c: Change, proposal_id: int) -> None:
         if role in placed or not ours[role][0]:
             continue
         other = placed.get("mother" if role == "father" else "father")
-        pid = find_partner(db, other, ours[role]) if other else None
-        if pid is None or is_ancestor(db, p["child_id"], pid):
-            pid = _new_person(db, c, role, ours[role], ours["father"][1])
-        link_parent(db, c, p["child_id"], pid, role, status="provisional", strength=p["strength"],
+        partner = find_partner(db, other, ours[role]) if other else None
+        if partner is None or is_ancestor(db, p["child_id"], partner):
+            partner = _new_person(db, c, role, ours[role], ours["father"][1])
+        link_parent(db, c, p["child_id"], partner, role, status="provisional", strength=p["strength"],
                     proposal_id=proposal_id)
-        placed[role] = pid
+        placed[role] = partner
     for row in claim_rows(db, proposal_id):
         if not row["sibling"]:  # a sibling's dates are not this person's
             _add_facts(db, c, p["child_id"], row, row["child_rp"], proposal_id)
@@ -649,24 +649,24 @@ def approve(db: Database, proposal_id: int, corrections: dict[str, str] | None =
     below = db.one("SELECT l.*, x.given, x.surname FROM parent_link l JOIN person x ON x.id = l.child_id "
                    "WHERE l.parent_id = ? AND l.status = 'provisional'", p["child_id"])
     if below:
-        child = db.one("SELECT given, surname FROM person WHERE id = ?", p["child_id"])
+        child = db.need("SELECT given, surname FROM person WHERE id = ?", p["child_id"])
         raise DecisionError(f"First decide whether {full(child['given'], child['surname'])} is a parent of "
                             f"{full(below['given'], below['surname'])}. This link builds on that one.")
     fixed = {k: v.strip() for k, v in (corrections or {}).items() if k in p.keys() and re.match("father_|mother_", k)}
     if not any((fixed.get(f"{r}_given", p[f"{r}_given"])) for r in ROLES):
         raise DecisionError("Give at least one parent a first name.")
     changed = {k: v for k, v in fixed.items() if v != p[k]}
-    child = db.one("SELECT * FROM person WHERE id = ?", p["child_id"])
+    child = db.need("SELECT * FROM person WHERE id = ?", p["child_id"])
     who = full(child["given"], child["surname"])
     with db.change("you", "approve", "", person_id=p["child_id"], proposal_id=proposal_id) as c:
         if changed:
             c.update("proposal", proposal_id, **changed)
-        p = db.one("SELECT * FROM proposal WHERE id = ?", proposal_id)
+        p = db.need("SELECT * FROM proposal WHERE id = ?", proposal_id)
         ours = names(p)
         for role, link in parents(db, p["child_id"]).items():
             if not ours[role][0]:
                 continue
-            current = db.one("SELECT * FROM person WHERE id = ?", link["parent_id"])
+            current = db.need("SELECT * FROM person WHERE id = ?", link["parent_id"])
             theirs = (current["given"], current["surname"])
             if (surname := _maiden(role, ours, theirs)) and agrees((ours[role][0], ""), (theirs[0], "")) is not False:
                 c.update("person", current["id"], surname=surname)  # the one thing missing from a parent you entered
@@ -709,7 +709,7 @@ def approve(db: Database, proposal_id: int, corrections: dict[str, str] | None =
 
 def deny(db: Database, proposal_id: int, reason: str = "") -> None:
     p = _pending(db, proposal_id)
-    child = db.one("SELECT given, surname FROM person WHERE id = ?", p["child_id"])
+    child = db.need("SELECT given, surname FROM person WHERE id = ?", p["child_id"])
     message = f"Rejected {named(p)} as parents of {full(child['given'], child['surname'])}"
     with db.change("you", "deny", message + (f": {reason.strip()}" if reason.strip() else ""),
                    person_id=p["child_id"], proposal_id=proposal_id) as c:
@@ -752,7 +752,7 @@ def siblings_changed(db: Database, child_id: int, siblings: set[str]) -> None:
                               "p.child_id = ? AND e.sibling != '' AND p.status IN ('pending', 'approved')", child_id)
             if e["sibling"] not in siblings]
     if gone:
-        who = db.one("SELECT given, surname FROM person WHERE id = ?", child_id)
+        who = db.need("SELECT given, surname FROM person WHERE id = ?", child_id)
         lost = " and ".join(dict.fromkeys(e["sibling"] for e in gone))
         with db.change("agent", "evidence", f"Set aside a record about {lost}, who is no longer known as a sibling of "
                                             f"{full(who['given'], who['surname'])}", person_id=child_id) as c:
@@ -770,18 +770,18 @@ def details(db: Database, proposal_id: int) -> dict[str, Any]:
     p = db.one("SELECT * FROM proposal WHERE id = ?", proposal_id)
     if p is None:
         raise DecisionError("This suggestion no longer exists.")
-    child = db.one("SELECT * FROM person WHERE id = ?", p["child_id"])
+    child = db.need("SELECT * FROM person WHERE id = ?", p["child_id"])
     items = []
     for r in claim_rows(db, proposal_id):
         def quote(rp_id: int | None, child_rp: int = r["child_rp"]) -> dict[str, Any] | None:
             if not rp_id:
                 return None
-            rp = dict(db.one("SELECT * FROM record_person WHERE id = ?", rp_id))
+            rp = dict(db.need("SELECT * FROM record_person WHERE id = ?", rp_id))
             relation = db.one("SELECT quote, stated FROM record_relation WHERE type = 'parent_of' AND a_id = ? "
                               "AND b_id = ?", rp_id, child_rp)
             return {**rp, "flags": json.loads(rp["flags"]), "relation": relation["quote"] if relation else ""}
-        reading = db.one("SELECT * FROM reading WHERE id = ?", r["reading_id"])
-        doc = db.one("SELECT * FROM artifact WHERE id = ?", r["doc_id"])
+        reading = db.need("SELECT * FROM reading WHERE id = ?", r["reading_id"])
+        doc = db.need("SELECT * FROM artifact WHERE id = ?", r["doc_id"])
         items.append({"id": r["id"], "stated": bool(r["stated"]), "supports": json.loads(r["supports"]),
                       "against": json.loads(r["against"]), "verdict": r["verdict"], "opinion": r["opinion"],
                       "sibling": r["sibling"],

@@ -131,7 +131,8 @@ class OpenArchives(Connector):
             if query.params.get("record") not in (None, what):
                 continue
             known = {"birth": born, "baptism": born, "death": died, "burial": died}.get(what)
-            apart = abs(int(year) - known) if known and str(year or "").isdigit() else None
+            made = str(year or "")
+            apart = abs(int(made) - known) if known and made.isdigit() else None
             if apart is not None and apart > 5:  # a namesake: born or died in another year
                 continue
             leads.setdefault(f"{archive}:{number}", (3 if apart is None else min(apart, 4), Lead(
@@ -152,7 +153,8 @@ class OpenArchives(Connector):
         roles = {r.get("PersonKeyRef"): _role(r.get("RelationType"))
                  for r in _many(data.get("RelationEP")) if isinstance(r, dict)}
         lines = [f"{kind.capitalize()} record, {date}, {place}"]
-        people, by_role = [], {}
+        people = []
+        by_role: dict[str, Any] = {}
         for p in persons:
             n = next((x for x in _many(p.get("PersonName")) if isinstance(x, dict)), {})
             given = " ".join(str(n.get(k) or "") for k in ("PersonNameFirstName", "PersonNamePatronym")).strip()
@@ -443,7 +445,8 @@ class PublicLibrary(Connector):
         if not docs or not isinstance(docs[0], dict):
             raise SourceError(f"{self.name} no longer has this item.", permanent=True)
         x = docs[0]
-        about = x.get("sourceResource") if isinstance(x.get("sourceResource"), dict) else {}
+        about = x.get("sourceResource")
+        about = about if isinstance(about, dict) else {}
         title = lead.title or _said(about.get("title"))[:200] or "Untitled item"
         url = address(x.get("isShownAt")) or lead.url
         rows = [(label, _said(value)) for label, value in (

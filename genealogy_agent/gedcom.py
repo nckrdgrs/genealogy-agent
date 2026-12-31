@@ -7,6 +7,7 @@ import sqlite3
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import Any
 
 from . import __version__, stated
 from .dates import DateParseError, parse_date
@@ -92,7 +93,7 @@ def _name(value: str) -> tuple[str, str]:
     return split_full(value)
 
 
-def import_file(db: Database, c: Change, data: bytes) -> dict[str, object]:
+def import_file(db: Database, c: Change, data: bytes) -> dict[str, Any]:
     """Add every person in a family file to the registry.
 
     Someone already here under the same full name and the same exact day of birth is reused, not added twice.
@@ -120,7 +121,8 @@ def import_file(db: Database, c: Change, data: bytes) -> dict[str, object]:
         name_nodes = r.every("NAME")
         given, surname = _name(name_nodes[0].value) if name_nodes else ("", "")
         born = next((n.get("DATE") for n in r.every("BIRT")), "")
-        match = here.get(_identity(given, surname, born))
+        key = _identity(given, surname, born)
+        match = here.get(key) if key else None
         if match and match not in ids.values():
             ids[r.xref] = match
             reused += 1
@@ -315,12 +317,12 @@ def export(db: Database, *, provisional: bool = False, living: bool = False, onl
     for i, (key, children) in enumerate(families.items(), 1):
         out.append(f"0 @F{i}@ FAM")
         out += [f"1 {tag} @I{who}@" for tag, who in zip(("HUSB", "WIFE"), key, strict=True) if who]
-        m = marriages.get(key)
-        if m and (m["date"] or m["place"]) and not private & set(key):
+        wed = marriages.get(key)
+        if wed and (wed["date"] or wed["place"]) and not private & set(key):
             out.append("1 MARR")
-            if m["date"]:
-                out.append(f"2 DATE {_date(m['date'])}")
-            if m["place"]:
-                text(2, "PLAC", m["place"])
+            if wed["date"]:
+                out.append(f"2 DATE {_date(wed['date'])}")
+            if wed["place"]:
+                text(2, "PLAC", wed["place"])
         out += [f"1 CHIL @I{child}@" for child in children]
     return "\n".join([*out, "0 TRLR", ""])

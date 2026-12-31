@@ -114,14 +114,14 @@ Rules for every phase:
 
 ## Phase 4: Automatic checks for the browser code and the types
 
-- [ ] **4.1** (D1, browser part) Check the JavaScript in CI
+- [x] **4.1** (D1, browser part) Check the JavaScript in CI
   - **Where:** a new `eslint.config.js` in the project root; `.github/workflows/ci.yml`
   - **Change:** Configure ESLint for ES modules in `genealogy_agent/static/*.js`, with `no-undef`, `no-unused-vars`, `no-dupe-keys` and `no-unreachable`, and list the browser globals in use. Fix what it finds. In CI, run it through `npx` with an exact version. The app itself gets no build step.
   - **Depends on:** nothing. Step 3.1 removes one unused export first.
   - **Verify:** The new command passes. A made-up name in one file makes it fail; undo that. CI is green.
   - **Effort:** S
 
-- [ ] **4.2** (D1, Python part) Check the types in CI
+- [x] **4.2** (D1, Python part) Check the types in CI
   - **Where:** `pyproject.toml`, `.github/workflows/ci.yml`
   - **Change:** Add mypy to the `dev` extras with an exact version, and a `[tool.mypy]` section for the package `genealogy_agent` with `check_untyped_defs`, `warn_unused_ignores` and `warn_redundant_casts`. Fix real errors. Where a library has no types, ignore that import only. If there are more than about 100 errors, exclude the worst modules by name, list them in the pull request, and do not exclude `app.py` or `agent.py`.
   - **Depends on:** nothing
@@ -202,3 +202,5 @@ Needs phase 4. It does not need phase 5. Every step moves code without changing 
 - 2026-12-31, found on the way and not fixed: `import_file()` in `gedcom.py` still drops the text of a birth, death, residence and other events with a tag of their own, except occupation, education and religion. `export()` writes that text.
 - 2026-12-31, 28de82e, phase 3: usable. Steps 3.1 to 3.4 are all valid. The only outside change since the base commit took Ollama out of `compose.yaml`, which no step touches.
 - 2026-12-31, phase 3: done. Steps 3.1 to 3.4 are complete and all checks pass (826 tests). Phase 4 can start once this is merged. Step 2.6 still waits for its manual check.
+- 2026-12-31, de196fb, phase 4: usable. Steps 4.1 and 4.2 are both valid; nothing outside this plan has touched the code they name.
+- 2026-12-31, phase 4: done. Steps 4.1 and 4.2 are complete and all checks pass (826 tests). mypy covers every module, with none excluded. "All checks" now also means `mypy genealogy_agent` and `npx eslint@10.16.0 genealogy_agent/static`. Phases 5 and 6 can start once this is merged. Step 2.6 still waits for its manual check.

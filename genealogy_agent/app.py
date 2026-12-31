@@ -17,7 +17,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from importlib.resources import files
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 from urllib.parse import urljoin, urlsplit
 
 import httpx
@@ -75,6 +75,7 @@ from .connectors.base import USER_AGENT, Connector, Lead, SourceError
 from .connectors.census import page_1940
 from .connectors.own import BLANKS
 from .connectors.pages import open_page
+from .connectors.web import WebSearch
 from .dates import DateParseError, parse_date, years
 from .db import UNDOABLE, Database, UndoError, now
 from .inbox import Inbox
@@ -141,7 +142,7 @@ def network_share(path: Path) -> bool:
     target = str(path.resolve())
     best = max((m for m in mounts if target == m[1] or target.startswith(m[1].rstrip("/") + "/")),
                key=lambda m: len(m[1]), default=None)
-    return bool(best) and best[2] in {"nfs", "nfs4", "cifs", "smb3", "smbfs", "9p", "fuse.sshfs"}
+    return best is not None and best[2] in {"nfs", "nfs4", "cifs", "smb3", "smbfs", "9p", "fuse.sshfs"}
 
 
 # Passwords and sessions ---------------------------------------------------------------
@@ -641,7 +642,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         week = (datetime.now(UTC) - timedelta(days=7)).isoformat(timespec="seconds")
         counts = {r["kind"]: r["n"] for r in db.all(
             "SELECT kind, count(*) AS n FROM event WHERE at > ? GROUP BY kind", week)}
-        here = tree_people()
+        here = tree.members(db, tree.root_id(db))
         warnings = list(s.registry.errors) + s.settings.env.errors
         warnings += [f"{s.settings.env.fixed['source:' + x]} in .env names a source that does not exist: {x}."
                      for x in s.settings.env.sources if x not in s.registry.connectors]
@@ -685,7 +686,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
     @app.get("/api/counts", dependencies=private)
     def counts() -> dict[str, Any]:
         """Only what the menu shows, which every open page asks for again and again."""
-        return {"waiting": waiting_counts(tree_people())}
+        return {"waiting": waiting_counts(tree.members(db, tree.root_id(db)))}
 
     @app.post("/api/agent", dependencies=private)
     def pause(body: Paused) -> dict[str, bool]:
@@ -846,9 +847,9 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         return {"ok": True}
 
     def life(person_id: int) -> str:
-        return lifespan(tree.known(db, person_id))
+        return years_lived(tree.known(db, person_id))
 
-    def lifespan(info: tree.Known) -> str:
+    def years_lived(info: tree.Known) -> str:
         def show(span: tuple[int | None, int | None]) -> str:
             low, high = span[0] or span[1], span[1] or span[0]
             return "" if low is None or high is None else str(low) if low == high else f"c. {(low + high) // 2}"
@@ -882,7 +883,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                     "id": p["id"], "personId": p["uid"], "name": full(p["given"], p["surname"]), "sex": p["sex"],
                     # Set only when both surnames are known, so a card can show one above the other.
                     "married": full(p["given"], info.married[0]) if p["surname"] and info.married else "",
-                    "surname": p["surname"], "life": lifespan(info), "status": p["status"],
+                    "surname": p["surname"], "life": years_lived(info), "status": p["status"],
                     "estimate": next((x.text for x in guesses.get(p["id"], []) if x.type == "birth"), ""),
                     "research": states.get(p["id"], ""),
                     "beyond": p["id"] in beyond}))  # has parents who are drawn only when looking from them
@@ -922,7 +923,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         if body.person_id is not None:
             row("SELECT 1 FROM person WHERE id = ?", body.person_id)
         with db.change("you", "edit", "") as c:
-            pid = add_person(c, body.person) if body.person else body.person_id
+            pid: int = add_person(c, body.person) if body.person else body.person_id  # type: ignore[assignment]
             relatives.relate(db, c, pid, [(r.type, r.person_id) for r in body.relations])
             to = person_name(body.relations[0].person_id)
             c.conn.execute("UPDATE event SET message = ?, person_id = ? WHERE id = ?",
@@ -1061,8 +1062,9 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         # A choice takes the place of the one before it on the same subject.
         say = {k: False for k in held if stated.TOPIC[k].id in chosen} | body.stated
         said = {kind: on for kind, on in say.items() if on != (kind in held)}
-        vital = {kind: {k: changes.pop(f"{kind}_{k}") for k in ("date", "place") if f"{kind}_{k}" in changes}
-                 for kind in ("birth", "death")}
+        vital: dict[str, dict[str, Any]] = {
+            kind: {k: changes.pop(f"{kind}_{k}") for k in ("date", "place") if f"{kind}_{k}" in changes}
+            for kind in ("birth", "death")}
         if changes or said or any(vital.values()):
             message = f"Edited {person_name(pid)}"
             if said and not changes and not any(vital.values()):
@@ -1186,8 +1188,8 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         with db.change("you", "edit", "", person_id=pid) as c:
             other: int = add_person(c, body.person) if body.person else body.person_id  # type: ignore[assignment]
             relatives.relate(db, c, pid, [("spouse_of", other)])
-            pair = db.one("SELECT * FROM couple WHERE (a_id = ?1 AND b_id = ?2) OR (a_id = ?2 AND b_id = ?1)", pid,
-                          other)
+            pair = db.need("SELECT * FROM couple WHERE (a_id = ?1 AND b_id = ?2) OR (a_id = ?2 AND b_id = ?1)", pid,
+                           other)
             if date or place:
                 c.update("couple", pair["id"], date=date, place=place)
             c.conn.execute("UPDATE event SET message = ? WHERE id = ?",
@@ -1776,7 +1778,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         if request_id is None:
             return False
         c = s.registry.connectors.get(row("SELECT source FROM request WHERE id = ?", request_id)["source"])
-        return bool(c) and not s.registry.ai_allowed(c)
+        return c is not None and not s.registry.ai_allowed(c)
 
     def about_living(person_id: int | None, request_id: int | None) -> bool:
         """Whether the person a record is for, or the one its search is about, may be living."""
@@ -1922,7 +1924,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                 return {"copy": str(exc)}
             found_for(doc, body.person_id, body.request_id)
             return stored(doc)
-        registry, web = s.registry, s.registry.connectors["web-search"]
+        registry, web = s.registry, cast(WebSearch, s.registry.connectors["web-search"])
 
         def allowed(url: str) -> None:
             if registry.barred(url):
@@ -1950,13 +1952,13 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             return {"copy": str(exc)}
         host = urlsplit(page.url).hostname or ""
         title = page.title or Path(urlsplit(page.url).path).stem or "Record"
-        with db.change("you", "artifact", f"Added {title} from {host}", source=host) as c:
+        with db.change("you", "artifact", f"Added {title} from {host}", source=host) as ch:
             doc, fresh = s.library.add(
-                c, content, title, source=host, url=page.url, kind=kind, ai_allowed=registry.page_ai_allowed(page.url),
+                ch, content, title, source=host, url=page.url, kind=kind, ai_allowed=registry.page_ai_allowed(page.url),
                 mentions_living=about_living(body.person_id, body.request_id))
             if not fresh:
                 raise ArtifactError("This page is already here.")
-            c.conn.execute("UPDATE event SET artifact_id = ? WHERE id = ?", (doc, c.event_id))
+            ch.conn.execute("UPDATE event SET artifact_id = ? WHERE id = ?", (doc, ch.event_id))
         found_for(doc, body.person_id, body.request_id)
         s.agent.wake()
         return stored(doc)
@@ -2130,7 +2132,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                                  source=rp["title"], status="confirmed", record_person_id=rid)
                 message = f"Added {person_name(pid)} from {rp['title']}"
             else:
-                pid = body.person_id
+                pid = body.person_id  # type: ignore[assignment]
                 message = f"Said that {full(rp['given'], rp['surname'])} in {rp['title']} is {person_name(pid)}"
             if settled != pid:
                 relatives.identify(db, c, rid, pid)
@@ -2410,7 +2412,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         if measured.get("key") != key:
             found = sourcebook.against(db, s.registry, config, sorted(tree.members(db, root)))
             measured.update(key=key, found=found)
-        return measured["found"]  # type: ignore[no-any-return]
+        return measured["found"]
 
     def change_sources(changes: dict[str, dict[str, Any]], **more: Any) -> None:
         with choosing:

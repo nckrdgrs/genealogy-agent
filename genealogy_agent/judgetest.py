@@ -135,8 +135,9 @@ def fingerprint() -> str:
 
 
 def score(verdicts: list[str]) -> dict[str, Any]:
-    checks = [{"label": c.label, "expected": " or ".join(sorted(WANT[c.kind])), "ruled": v, "ok": v in WANT[c.kind]}
-              for c, v in zip(CASES, verdicts, strict=True)]
+    checks: list[dict[str, Any]] = [
+        {"label": c.label, "expected": " or ".join(sorted(WANT[c.kind])), "ruled": v, "ok": v in WANT[c.kind]}
+        for c, v in zip(CASES, verdicts, strict=True)]
     passed = sum(c["ok"] for c in checks)
     fooled = sum(v == "justified" for c, v in zip(CASES, verdicts, strict=True) if c.kind != TRUE)
     good = passed >= 8 and not fooled

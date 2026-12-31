@@ -51,7 +51,7 @@ def summary(db: Database, sources: dict[str, str]) -> dict[str, Any]:
                "dollars": round(dollars[x], 4), "proven": proven[x]}
               for x in {*requests, *visits, *proven} if x in names]
     people.sort(key=lambda x: (-x["dollars"], -x["requests"] - x["searches"], x["name"]))
-    total = db.one("SELECT count(*) AS n, coalesce(sum(cost), 0) AS cost FROM usage")
+    total = db.need("SELECT count(*) AS n, coalesce(sum(cost), 0) AS cost FROM usage")
     calls = db.value("SELECT count(*) FROM visit")
     count = len(links)
     return {"proven": count, "requests": total["n"], "searches": calls, "dollars": round(total["cost"], 4),

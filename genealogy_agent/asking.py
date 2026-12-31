@@ -31,7 +31,7 @@ def _of(db: Database, slot: Slot, check: bool) -> Iterable[Asking]:
     links = parents(db, pid)
     if not sought(db, pid, check) or len(links) == 2 and all(k["strength"] == "proven" for k in links.values()):
         return
-    person, row = known(db, pid), db.one("SELECT * FROM person WHERE id = ?", pid)
+    person, row = known(db, pid), db.need("SELECT * FROM person WHERE id = ?", pid)
     name, near = person.name or "this person", 1 / (1 + slot.generation)
     if off_limits(db, pid) and row["living"] == "unknown":
         # Nothing at all is searched for until this is known.

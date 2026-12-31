@@ -87,8 +87,8 @@ def _details(db: Database, person_id: int) -> tuple[list[str], bool]:
     """What else the family's records say, for the reviewer, and whether any of it may be about someone living."""
     lines, private = [], False
     for reading_id in circle.family_records(db, person_id):
-        a = db.one("SELECT a.title, a.ai_allowed, a.mentions_living FROM reading r JOIN artifact a ON "
-                   "a.id = r.artifact_id WHERE r.id = ?", reading_id)
+        a = db.need("SELECT a.title, a.ai_allowed, a.mentions_living FROM reading r JOIN artifact a ON "
+                    "a.id = r.artifact_id WHERE r.id = ?", reading_id)
         found = [d for d in details_of(db.conn, reading_id) if d["quote_ok"] and d["type"] != "reference"]
         if not a["ai_allowed"] or not found:
             continue
@@ -118,7 +118,7 @@ def basis(db: Database, person: Known) -> str:
 def outdated(db: Database, person: Known) -> bool:
     """Whether something was found since the case was last reviewed, so that its theories should be tested again."""
     row = db.one("SELECT basis, theories FROM case_review WHERE person_id = ?", person.id)
-    return bool(row) and row["theories"] != "[]" and row["basis"] != basis(db, person)
+    return row is not None and row["theories"] != "[]" and row["basis"] != basis(db, person)
 
 
 def standing(db: Database, person: Known) -> bool:
@@ -166,7 +166,7 @@ def parse(db: Database, person: Known, answer: dict[str, Any]) -> dict[str, Any]
     given = answer.get("searches")
     for item in given if isinstance(given, list) else []:
         for lead in read_leads([item]):  # none, when the record or person is not on the lists
-            asked = tuple(str(item.get(k) or "").strip()[:80] for k in ("given", "surname"))
+            asked = str(item.get("given") or "").strip()[:80], str(item.get("surname") or "").strip()[:80]
             claim = None
             if lead["who"] != "person":
                 claim = next((p for p in claims if names(p)[lead["who"]][0] and (

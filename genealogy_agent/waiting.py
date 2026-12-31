@@ -410,8 +410,8 @@ class Waiting:
 
 def named_as(db: Database, q: questions.Question, a: questions.Answer) -> dict[str, Any]:
     """The person an answer names, as they would go into the tree."""
-    rp = dict(db.one("SELECT given, surname, sex, birth_date, birth_place, death_date, death_place FROM "
-                     "record_person WHERE id = ?", a.id))
+    rp = dict(db.need("SELECT given, surname, sex, birth_date, birth_place, death_date, death_place FROM "
+                      "record_person WHERE id = ?", a.id))
     rp["given"], rp["surname"] = a.findings[0].name
     mine = db.value("SELECT surname FROM person WHERE id = ?", q.person_id)
     if q.kind == "marriage" and rp["sex"] == "F" and same_surname(rp["surname"], mine):
