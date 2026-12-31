@@ -49,8 +49,14 @@ class Context:
     def public_id(self, person_id: int | None) -> str:
         return self.db.value("SELECT uid FROM person WHERE id = ?", person_id) or "" if person_id else ""
 
+    def tree_uid(self, tree_id: int) -> str:
+        return str(self.db.value("SELECT uid FROM tree WHERE id = ?", tree_id))
+
     def asset_id(self, artifact_id: int) -> str:
         return str(self.db.value("SELECT asset_id FROM artifact WHERE id = ?", artifact_id))
+
+    def shown_tree(self, t: Any) -> dict[str, Any] | None:
+        return {**dict(t), "treeId": t["uid"]} if t else None
 
     def stored(self, artifact_id: int) -> dict[str, Any]:
         """The answer once a record is saved, which leads to its page."""
@@ -104,6 +110,10 @@ class Context:
             return "" if low is None or high is None else str(low) if low == high else f"c. {(low + high) // 2}"
         born, died = show(info.birth), show(info.death)
         return f"{born}–{died}" if born and died else f"b. {born}" if born else f"d. {died}" if died else ""
+
+    def told(self, found: list[Any]) -> list[dict[str, Any]]:
+        """Estimates, as the pages show them."""
+        return [{"type": x.type, "text": x.text, "reasons": x.reasons} for x in found]
 
     def about_living(self, person_id: int | None, request_id: int | None) -> bool:
         """Whether the person a record is for, or the one its search is about, may be living."""

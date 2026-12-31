@@ -146,7 +146,7 @@ Needs phase 4, whose checks catch a name that did not move along. Every step mov
   - **Verify:** As for 5.1. Also add a record by upload and by link in the browser.
   - **Effort:** M
 
-- [ ] **5.3** (G1, third part) Move people, trees, review and home
+- [x] **5.3** (G1, third part) Move people, trees, review and home
   - **Where:** `app.py`; new `routes/people.py`, `routes/trees.py`, `routes/review.py`, `routes/home.py`
   - **Change:** Move person, fact, couple, name, link and kin routes to `people.py`, tree routes to `trees.py`, and cases, proposals, appeals, questions, review, conflicts, estimates and deductions to `review.py`. Move home, counts, agent, actions, queue, ask, results, trail and undo to `home.py`. What stays in `app.py` is `Services`, middleware, error handling, setup, sign-in and the static files.
   - **Depends on:** 5.2
