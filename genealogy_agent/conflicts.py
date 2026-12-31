@@ -374,7 +374,7 @@ def settle(db: Database, conflict_key: str, action: str, *, kind: str = "", side
             elif action == "wrong" and x.pick == "wrong":
                 done = _drop(db, c, side)  # type: ignore[arg-type]
             elif action == "half" and side and side.get("sibling"):
-                old = db.one("SELECT * FROM kin WHERE id = ?", side_id)
+                old = db.need("SELECT * FROM kin WHERE id = ?", side_id)
                 c.delete("kin", side_id)
                 if not db.one("SELECT 1 FROM kin WHERE type = 'half_sibling_of' AND ((a_id = ?1 AND b_id = ?2) OR "
                               "(a_id = ?2 AND b_id = ?1))", old["a_id"], old["b_id"]):
@@ -389,7 +389,7 @@ def settle(db: Database, conflict_key: str, action: str, *, kind: str = "", side
 def _keep(db: Database, c: Change, x: Conflict, chosen: Any) -> None:
     """Set aside whatever disagrees with the chosen fact. What agrees with it stays in use."""
     for s in x.sides:
-        other = db.one("SELECT * FROM fact WHERE id = ?", s["id"])
+        other = db.need("SELECT * FROM fact WHERE id = ?", s["id"])
         if other["id"] != chosen["id"] and facts_differ(chosen, other):
             c.update("fact", other["id"], set_aside=1)
 
@@ -413,7 +413,7 @@ def _drop(db: Database, c: Change, side: dict[str, Any]) -> str:
         c.update("person", row_id, living="no")
         return "Marked as no longer living"
     elif kind == "rejection":
-        d = db.one("SELECT * FROM deduction WHERE id = ?", row_id)
+        d = db.need("SELECT * FROM deduction WHERE id = ?", row_id)
         conclusion = Family(db).concluded(d["a_id"], d["type"], d["b_id"])
         if conclusion is None:
             raise DecisionError("The tree no longer leads to this conclusion. Open this page again.")

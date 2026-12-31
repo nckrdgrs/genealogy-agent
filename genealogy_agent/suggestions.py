@@ -114,8 +114,8 @@ def find(db: Database, base: int | None) -> list[dict[str, Any]]:
     found: dict[int, dict[str, Any]] = {}
     placed: dict[tuple[str, int], list[int]] = {}  # the suggestions in each place beside someone
     for reading_id, linked in _candidates(db, people, settled).items():
-        reading = db.one("SELECT r.*, a.title, a.kind FROM reading r JOIN artifact a ON a.id = r.artifact_id "
-                         "WHERE r.id = ?", reading_id)
+        reading = db.need("SELECT r.*, a.title, a.kind FROM reading r JOIN artifact a ON a.id = r.artifact_id "
+                          "WHERE r.id = ?", reading_id)
         relations = db.all("SELECT * FROM record_relation WHERE reading_id = ? ORDER BY id", reading_id)
         tied = {x for r in relations for x in (r["a_id"], r["b_id"])}
         listed = {p["id"]: p for p in db.all("SELECT * FROM record_person WHERE reading_id = ? ORDER BY id", reading_id)

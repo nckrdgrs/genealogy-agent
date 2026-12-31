@@ -155,5 +155,7 @@ def search_forms(given: str, surname: str) -> list[str]:
     forms = [f"{given} {surname}", f"{parts[0]} {surname}"]
     if len(parts) > 1:
         forms.append(f"{parts[0]} {parts[1][0]}. {surname}")
-    seen: set[str] = set()
-    return [f for f in forms if not (fold(f) in seen or seen.add(fold(f)))]
+    once: dict[str, str] = {}
+    for form in forms:
+        once.setdefault(fold(form), form)
+    return list(once.values())

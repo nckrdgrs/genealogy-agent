@@ -80,7 +80,7 @@ class Candidate:
             found = [n for m in self.mentions for n in (
                 getattr(m, one) if isinstance(getattr(m, one), list) else [getattr(m, one)]) if n[0]]
             names = list(dict.fromkeys(full(*n) for n in found))[:3]
-            parts.append(names and f"{label} {', '.join(names)}")
+            parts.append(f"{label} {', '.join(names)}" if names else "")
         return "; ".join(p for p in parts if p) or "nothing more is known"
 
 
@@ -195,8 +195,8 @@ def find(db: Database, person: Known) -> list[Candidate]:
     # A record placed later can show that two of them were one all along.
     for c in found[:0:-1]:
         for other in found[:found.index(c)]:
-            scores = [_fits(m, other) for m in c.mentions]
-            if None not in scores and max(s for s in scores if s is not None) >= ENOUGH:
+            fits = [_fits(m, other) for m in c.mentions]
+            if None not in fits and max(s for s in fits if s is not None) >= ENOUGH:
                 other.mentions += c.mentions
                 found.remove(c)
                 break

@@ -510,7 +510,7 @@ Python 3.12 or newer.
 ```sh
 python -m venv .venv && . .venv/bin/activate
 pip install -e '.[dev]'
-pytest && ruff check .
+pytest && ruff check . && mypy genealogy_agent
 mkdir -p data inbox
 GENEALOGY_DATA=data GENEALOGY_INBOX=inbox GENEALOGY_KEY_FILE=secrets/key python -m genealogy_agent
 ```

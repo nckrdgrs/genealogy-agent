@@ -32,7 +32,7 @@ def find(db: Database, person: Known) -> list[Sibling]:
                     "JOIN parent_link o ON o.parent_id = l.parent_id AND o.child_id != l.child_id "
                     "WHERE l.child_id = ? AND l.status != 'provisional' AND o.status != 'provisional' "
                     "GROUP BY o.child_id ORDER BY o.child_id", person.id):
-        parent = db.one("SELECT given, surname FROM person WHERE id = ?", r["parent_id"])
+        parent = db.need("SELECT given, surname FROM person WHERE id = ?", r["parent_id"])
         found.append(Sibling(f"p{r['child_id']}", known(db, r["child_id"]), maybe_living(db, r["child_id"]),
                              off_limits(db, r["child_id"]),
                              f"The tree has both as children of {full(parent['given'], parent['surname'])}."))

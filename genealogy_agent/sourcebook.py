@@ -302,7 +302,8 @@ def profiles(registry: Registry, settings: Settings) -> list[dict[str, Any]]:
          "or a key for", lambda c: _can_enter(registry, settings.sources.get(c.id), c))]
     result = []
     for key, name, about, wanted in sets:
-        on, off = [], []
+        on: list[str] = []
+        off: list[str] = []
         for c in registry.connectors.values():
             if c.id == "web-search" or f"source:{c.id}" in registry.settings.env.fixed:
                 continue

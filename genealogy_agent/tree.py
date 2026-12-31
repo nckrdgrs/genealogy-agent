@@ -151,7 +151,9 @@ def known(db: Database, person_id: int) -> Known:
     death: tuple[int | None, int | None] = (None, None)
     exact = False
     places: list[str] = []
-    births, deaths, death_place = [], [], ""
+    births: list[tuple[int | None, int | None]] = []
+    deaths: list[tuple[int | None, int | None]] = []
+    death_place = ""
     facts = db.all(
         "SELECT * FROM fact WHERE person_id = ? AND set_aside = 0 "
         "ORDER BY CASE status WHEN 'confirmed' THEN 0 WHEN 'imported' THEN 1 ELSE 2 END, id", person_id)

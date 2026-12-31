@@ -197,7 +197,7 @@ def case(db: Database, x: Conflict) -> Case:
     disputed = {s["id"] for s in x.sides if s["kind"] == "fact"}
     people, lines, sources = [], [], []
     for p in x.people:
-        who = db.one("SELECT given, surname FROM person WHERE id = ?", p)
+        who = db.need("SELECT given, surname FROM person WHERE id = ?", p)
         facts = [", ".join(v for v in (f["type"], f["date"], f["place"]) if v) for f in db.all(
             "SELECT * FROM fact WHERE person_id = ? AND set_aside = 0 AND status != 'provisional' ORDER BY id "
             "LIMIT 12", p)

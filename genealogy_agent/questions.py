@@ -191,7 +191,7 @@ def follow(db: Database, person_id: int, on: bool) -> None:
                    person_id=person_id) as c:
         if on:
             c.insert("question", person_id=person_id, kind="all", created_at=now())
-        else:
+        elif old is not None:
             c.delete("question", old["id"])
 
 
@@ -323,7 +323,7 @@ def _people(db: Database, kind: str, person: Known, seen: list[Any]) -> list[Fin
     found: list[Finding] = []
 
     def add(r: Any, other_id: int, relation: str, quote: str, stated: bool, note: str = "") -> None:
-        rp = db.one("SELECT * FROM record_person WHERE id = ?", other_id)
+        rp = db.need("SELECT * FROM record_person WHERE id = ?", other_id)
         # A sister or brother in a family list often has no surname written out.
         surname = rp["surname"] or (person.names[0][1] if kind == "siblings" or (
             kind == "children" and person.sex == "M") else "")
@@ -351,7 +351,7 @@ def _people(db: Database, kind: str, person: Known, seen: list[Any]) -> list[Fin
             mine = [x["a_id"] for x in relations if x["type"] == "parent_of" and x["b_id"] == r["id"]]
             for x in relations:
                 if x["type"] == "parent_of" and x["a_id"] in mine and x["b_id"] != r["id"]:
-                    p = db.one("SELECT given, surname FROM record_person WHERE id = ?", x["a_id"])
+                    p = db.need("SELECT given, surname FROM record_person WHERE id = ?", x["a_id"])
                     add(r, x["b_id"], "sibling_of", x["quote"], bool(x["stated"]),
                         f"Both are listed as children of {full(p['given'], p['surname'])}.")
     return found
@@ -456,9 +456,10 @@ def of(db: Database, person_id: int) -> list[Question]:
         if kind == "widowed" and not person.spouses:
             continue  # who they married comes first
         differs: list[Any] = []
+        held: list[Any] = []
         none, some = "", False
         if kind == "widowed":
-            held, found, claimed = [], [], []
+            found, claimed = [], []
             told = _bereaved(db, person_id)
             answered = bool(told)
         elif kind in FACTS:
@@ -613,12 +614,13 @@ def prompt(db: Database, q: Question) -> str:
 def parse(answer: dict[str, Any], q: Question) -> dict[str, Any]:
     """The judge's reply, with anything unclear taken as insufficient."""
     given: dict[str, str] = {}
-    for x in answer.get("answers") if isinstance(answer.get("answers"), list) else []:
+    said = answer.get("answers")
+    for x in said if isinstance(said, list) else []:
         if isinstance(x, dict):
             verdict = str(x.get("ruling") or "").strip().lower().replace("_", " ")
             given[str(x.get("id") or "").strip().upper()] = verdict if verdict in VERDICTS else "insufficient"
     why = str(answer.get("justification") or "").strip()[:3000]
-    verdicts = {}
+    verdicts: dict[str, str] = {}
     for n, a in enumerate(q.answers, 1):
         verdict = given.get(f"A{n}", "insufficient")
         if verdict == "justified" and (not why or _strength(q.kind, a.findings, True) != "proven"):

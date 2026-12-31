@@ -72,7 +72,7 @@ def look(db: Database) -> bool:
                 conn.execute("DELETE FROM doubt WHERE id = ?", (last["id"],))
             changed, last = True, None  # raised again below if anything is left of it
         if found and not (last and last["mark"] == mark and last["status"] != "reopened"):
-            child = db.one("SELECT given, surname FROM person WHERE id = ?", p["child_id"])
+            child = db.need("SELECT given, surname FROM person WHERE id = ?", p["child_id"])
             with db.change("agent", "doubt", f"New evidence speaks against {named(p)} as the parents of "
                            f"{full(child['given'], child['surname'])}, which you approved", person_id=p["child_id"],
                            proposal_id=p["id"]) as c:
@@ -98,8 +98,8 @@ def waiting(db: Database) -> list[int]:
 def _asked(db: Database, proposal_id: int) -> tuple[Any, str]:
     if standing(db, proposal_id) is None:
         raise DecisionError("Nothing new speaks against this any more. Open this page again.")
-    p = db.one("SELECT * FROM proposal WHERE id = ?", proposal_id)
-    child = db.one("SELECT given, surname FROM person WHERE id = ?", p["child_id"])
+    p = db.need("SELECT * FROM proposal WHERE id = ?", proposal_id)
+    child = db.need("SELECT given, surname FROM person WHERE id = ?", p["child_id"])
     return p, f"{named(p)} as the parents of {full(child['given'], child['surname'])}"
 
 
