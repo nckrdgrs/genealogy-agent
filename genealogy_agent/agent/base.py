@@ -64,6 +64,7 @@ class AgentBase:
     _reads: int  # depositions since other work had a turn
     _waits: bool  # whether the last look for a search found one that must wait for reading
     _begun: dict[tuple[str, int, int], extraction.Work]  # readings that a model left half done
+    _chosen: dict[int, tuple[str, list[tuple[str, str, str]]]]  # by person: what was known, and the steps chosen
     _working: tuple[int, tuple[str, str, str]] | None  # the person and job under way
 
     def _doing(self, text: str, person_id: int | None = None, *, idle: bool = False) -> None:

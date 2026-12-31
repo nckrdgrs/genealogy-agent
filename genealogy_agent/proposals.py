@@ -149,10 +149,13 @@ def _hear(db: Database, child: Any, reading: Any, doc: Any, m: Match, verdict: s
                               for k, v in zip(("given", "surname"), n, strict=True)})
         else:
             pid = proposal["id"]
-            ours = names(proposal)
+            ours, theirs = names(proposal), dict(wanted)
+            # A record that names the mother alone may give her married name, which only the father's surname shows.
+            father = ours["father"][1] or theirs["father"][1]
+            ours["mother"], theirs["mother"] = (parent_name(father, *x["mother"]) for x in (ours, theirs))
             merged: dict[str, str] = {}
             for r in ROLES:
-                given, surname = _fuller(ours[r], wanted[r])
+                given, surname = _fuller(ours[r], theirs[r])
                 merged |= {f"{r}_given": given, f"{r}_surname": surname}
             if any(merged[k] != proposal[k] for k in merged) and proposal["status"] == "pending":
                 c.update("proposal", pid, **merged)

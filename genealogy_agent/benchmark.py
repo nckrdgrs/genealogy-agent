@@ -36,7 +36,8 @@ log = logging.getLogger(__name__)
 
 MOST_STEPS = 1500
 GENERATIONS = 3
-FAMILIES = ("made-up", "own")
+FAMILIES = ("made-up", "searching", "own")
+MOST_SEARCHES = 25  # in the test of searching. Enough for good choices, and too few to try everything
 
 
 # The made-up family ---------------------------------------------------------------------
@@ -178,7 +179,7 @@ class SavedRecords(Connector):
     about = "The records of the made-up family."
     interval = 0.0
     same_for_everyone = True
-    records = RECORDS
+    records: tuple[str, ...] = RECORDS
 
     def __init__(self, papers: tuple[Paper, ...]) -> None:
         super().__init__()
@@ -200,6 +201,47 @@ class SavedRecords(Connector):
     def fetch(self, lead: Lead, person: Known) -> Found:
         paper = self.papers[int(lead.external_id)]
         return Found(paper.title, text=paper.text, kind=paper.kind)
+
+
+class Archive(SavedRecords):
+    """One of several archives of the made-up family, each with one kind of record. Some hold nothing on them."""
+
+    def __init__(self, papers: tuple[Paper, ...], name: str, about: str, kinds: tuple[str, ...], order: int,
+                 spent: list[str]) -> None:
+        self.id, self.name = f"archive-{order}", name
+        super().__init__(tuple(p for p in papers if p.record_type in kinds))
+        self.about, self.order, self.spent = about, order, spent
+        self.records = kinds
+
+    def plan(self, person: Known) -> list[Query]:
+        return super().plan(person) if len(self.spent) < MOST_SEARCHES else []
+
+    def follow(self, person: Known, wanted: Wanted) -> list[Query]:
+        able = wanted.record in self.records and len(self.spent) < MOST_SEARCHES
+        return super().follow(person, wanted) if able else []
+
+    def search(self, query: Query) -> list[Lead]:
+        self.spent.append(f"{self.name}: {query.description}")
+        return super().search(query)
+
+
+# Name, what it holds, the kinds of record, in an order that does not favor those that name parents.
+ARCHIVES = (
+    ("Ship arrivals", "Lists of passengers who arrived in New York, 1820 to 1957.", ("immigration",)),
+    ("Census schedules", "Households of the Ohio censuses, 1850 to 1950. Those from 1880 give each person's "
+                         "relationship to the head.", ("census",)),
+    ("Land office", "Deeds and grants in Ohio, 1800 to 1920. They name the buyer and the seller.", ("land",)),
+    ("Penfold Courier", "The newspaper of Penfold County, 1870 to 1960, with obituaries.", ("obituary",)),
+    ("Pension files", "Applications of soldiers and their widows, 1862 to 1934.", ("military",)),
+    ("Birth register", "Births in Ohio from 1867. Each names both parents.", ("birth",)),
+    ("Divorce court", "Divorces granted in Ohio, 1850 to 1950.", ("divorce",)),
+    ("Marriage register", "Marriages in Ohio from 1800. Those from 1890 name the parents of both.", ("marriage",)),
+    ("Death certificates", "Deaths in Ohio from 1908. Each names both parents.", ("death",)),
+    ("Probate court", "Wills and estates of Penfold County from 1820. They often name children.", ("probate",)))
+
+
+def archives(papers: tuple[Paper, ...], spent: list[str]) -> list[Connector]:
+    return [Archive(papers, name, about, kinds, 10 * n, spent) for n, (name, about, kinds) in enumerate(ARCHIVES, 1)]
 
 
 # Running it -----------------------------------------------------------------------------
@@ -313,9 +355,10 @@ def _summary(links: list[dict[str, Any]], **more: Any) -> dict[str, Any]:
 
 
 def _agent(folder: Path, db: Database, library: Library, settings: SettingsFile, model: Model, clock: _Clock,
-           sources: list[Connector]) -> Agent:
+           sources: list[Connector], guided: bool | None = None) -> Agent:
     here = SettingsFile(folder / "config.yaml", env={})
-    here.save(settings.get().model_copy(update={"sources": {}, "generations": GENERATIONS}))
+    here.save(settings.get().model_copy(update={"sources": {}, "generations": GENERATIONS} | (
+        {} if guided is None else {"guided": guided})))
     registry = Registry(here, Secrets(db, folder / "key", env={}))
     registry.connectors = {c.id: c for c in sources}
     return Agent(db, here, library, registry, model, clock=clock)
@@ -326,10 +369,17 @@ def _never() -> bool:
 
 
 def run(settings: SettingsFile, model: Model, folder: Path, *, papers: tuple[Paper, ...] = ALL,
-        progress: Callable[[int], None] = lambda n: None, stopped: Callable[[], bool] = _never) -> dict[str, Any]:
-    """The made-up family, starting from the youngest person alone."""
+        progress: Callable[[int], None] = lambda n: None, stopped: Callable[[], bool] = _never,
+        guided: bool | None = None) -> dict[str, Any]:
+    """The made-up family, starting from the youngest person alone.
+
+    With ``guided`` set either way, the records are spread over several archives and searches are limited, to tell
+    whether a model chooses them better than the app does.
+    """
     db, clock, counted = Database(folder / "benchmark.sqlite3"), _Clock(), _Counted(model, stopped)
-    agent = _agent(folder, db, Library(db, folder / "library"), settings, counted, clock, [SavedRecords(papers)])
+    spent: list[str] = []
+    sources: list[Connector] = [SavedRecords(papers)] if guided is None else archives(papers, spent)
+    agent = _agent(folder, db, Library(db, folder / "library"), settings, counted, clock, sources, guided)
     with db.change("you", "tree", "Started the benchmark") as c:
         root = c.insert("person", given="Oren", surname="Tallis", sex="M", living="no", status="confirmed",
                         origin="you", created_at=now())
@@ -339,7 +389,30 @@ def run(settings: SettingsFile, model: Model, folder: Path, *, papers: tuple[Pap
     names = {1: ("Oren", "Tallis"), **ANSWERS}
     links = _score(db, root, [Hidden(None, n, "mother" if n % 2 else "father", name, full(*names[n // 2]))
                               for n, name in ANSWERS.items()])
-    return _summary(links, steps=steps, requests=counted.calls, strangers=_strangers(db, papers))
+    more = {} if guided is None else {"guided": guided, "searches": len(spent)}
+    return _summary(links, steps=steps, requests=counted.calls, strangers=_strangers(db, papers), **more)
+
+
+def compare(settings: SettingsFile, model: Model, folder: Path, *, progress: Callable[[int], None] = lambda n: None,
+            stopped: Callable[[], bool] = _never, papers: tuple[Paper, ...] = ALL) -> dict[str, Any]:
+    """The same search twice, once in the app's own order and once with the model choosing."""
+    runs: dict[str, dict[str, Any]] = {}
+    for name, guided in (("usual", False), ("guided", True)):
+        place = folder / name
+        place.mkdir()
+        done = runs["usual"]["steps"] if guided else 0
+        runs[name] = run(settings, model, place, papers=papers, stopped=stopped, guided=guided,
+                         progress=lambda n, done=done: progress(done + n))  # type: ignore[misc]
+    return {**runs["guided"], "usual": runs["usual"], "better": better(runs["usual"], runs["guided"])}
+
+
+def _let_in(found: dict[str, Any]) -> int:
+    return sum(x["outcome"] == "let in" for x in found["strangers"])
+
+
+def better(usual: dict[str, Any], guided: dict[str, Any]) -> bool:
+    """Whether letting the model choose found more, with no more mistakes."""
+    return guided["right"] > usual["right"] and guided["wrong"] <= usual["wrong"] and _let_in(guided) <= _let_in(usual)
 
 
 def run_own(real: Database, settings: SettingsFile, model: Model, library: Path, folder: Path, *,
@@ -409,9 +482,11 @@ class Benchmark:
 
         try:
             with tempfile.TemporaryDirectory(prefix="benchmark-") as name, self.actions.run(
-                    "Benchmark", "The made-up family" if family == "made-up" else "Your own family") as action:
+                    "Benchmark", {"made-up": "The made-up family", "searching": "Choosing searches"}.get(
+                        family, "Your own family")) as action:
                 more: dict[str, Any] = {"progress": progress, "stopped": self._stop.is_set}
-                found = run(self.settings, self.model, Path(name), **more) if family == "made-up" else run_own(
+                found = run(self.settings, self.model, Path(name), **more) if family == "made-up" else compare(
+                    self.settings, self.model, Path(name), **more) if family == "searching" else run_own(
                     self.db, self.settings, self.model, self.library, Path(name), **more)
                 action.detail = f"{found['right']} right, {found['wrong']} wrong, {found['missed']} missed"
                 found["models"] = {p: self.model.name(p) for p in ("read", "check", "judge")}

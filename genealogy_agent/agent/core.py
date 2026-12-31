@@ -76,6 +76,7 @@ class Agent(PlanningMixin):  # which builds on all the other parts
         self.balance = Balance()
         self._waits = False
         self._begun = {}
+        self._chosen = {}
         self._working = None
         self._began: dict[str, datetime] = {}  # when each worker began the step it is on
         self._backup_after: datetime | None = None  # no new try before this, because the last backup failed
