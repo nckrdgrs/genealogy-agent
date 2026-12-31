@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 import pytest
 import yaml
-from conftest import FakeModel, certificate
+from conftest import FakeModel, addresses, certificate
 from numbers_client import TestClient
 
 from genealogy_agent.app import create_app, download
@@ -57,17 +57,15 @@ def work(client: TestClient) -> None:
 
 def test_every_private_page_needs_a_login(client: TestClient) -> None:
     checked = 0
-    for route in client.app.routes:  # type: ignore[attr-defined]
-        path = getattr(route, "path", "")
+    for path, method in addresses(client.app):  # type: ignore[arg-type]
         if not path.startswith("/api/") or path in ("/api/state", "/api/setup", "/api/login", "/api/logout"):
             continue
-        for method in route.methods:
-            url = path.replace("{pid}", "1").replace("{did}", "1").replace("{rid}", "1").replace("{number}", "1")
-            url = url.replace("{lid}", "1").replace("{fid}", "1").replace("{tid}", "1").replace("{cid}", "x")
-            url = url.replace("{eid}", "1").replace("{kid}", "1").replace("{nid}", "1")
-            assert client.request(method, url.replace("{name}", "x")).status_code == 401, (method, path)
-            checked += 1
-    assert checked > 35
+        url = path.replace("{pid}", "1").replace("{did}", "1").replace("{rid}", "1").replace("{number}", "1")
+        url = url.replace("{lid}", "1").replace("{fid}", "1").replace("{tid}", "1").replace("{cid}", "x")
+        url = url.replace("{eid}", "1").replace("{kid}", "1").replace("{nid}", "1")
+        assert client.request(method, url.replace("{name}", "x")).status_code == 401, (method, path)
+        checked += 1
+    assert checked > 125
 
 
 def test_login_rules(inside: TestClient) -> None:

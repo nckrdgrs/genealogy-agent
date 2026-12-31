@@ -5,6 +5,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi import FastAPI
+from fastapi.routing import iter_route_contexts
 
 from genealogy_agent import advice, extraction, leads, questions, strategy
 from genealogy_agent.agent import Agent
@@ -15,6 +17,11 @@ from genealogy_agent.inbox import Inbox
 from genealogy_agent.llm import NoPictures
 from genealogy_agent.settings import EnabledModel, Endpoint, Secrets, SettingsFile
 from genealogy_agent.tree import create, link_parent
+
+
+def addresses(app: FastAPI) -> list[tuple[str, str]]:
+    """Every path the app answers, with its method. ``app.routes`` alone leaves out those of included routers."""
+    return sorted((r.path or "", m) for r in iter_route_contexts(app.routes) for m in r.methods or ())
 
 
 class FakeModel:

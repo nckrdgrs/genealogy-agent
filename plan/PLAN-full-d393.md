@@ -132,21 +132,21 @@ Rules for every phase:
 
 Needs phase 4, whose checks catch a name that did not move along. Every step moves code without changing what it does.
 
-- [ ] **5.1** (G1, first part) Make room for separate route modules, and move sources and system
+- [x] **5.1** (G1, first part) Make room for separate route modules, and move sources and system
   - **Where:** `genealogy_agent/app.py`; new `genealogy_agent/forms.py`, `genealogy_agent/routes/__init__.py`, `routes/sources.py`, `routes/system.py`
   - **Change:** First save the sorted list of methods and paths of `create_app(...).routes` as a test in `tests/test_routes.py`. Move the request models (`class ...(BaseModel)`) to `forms.py`. In `routes/__init__.py`, add a `Context` class that holds `Services`, the database and the login check, and the helpers that more than one area uses, such as `row()`, `person_name()` and `tree_people()`. Each module has one function `routes(ctx) -> APIRouter`, and `create_app()` includes them. Move `/api/source*` to `sources.py`, and settings, endpoints, sight, OCR, password, export, backup and benchmark to `system.py`. `create_app`, `hash_password`, `download` and `HERE` must stay importable from `genealogy_agent.app`. The route modules must not import from `app.py`, to avoid a circular import, so move what they share to `Context` or a small module and import it back.
   - **Depends on:** 4.1, 4.2
   - **Verify:** The list of routes is unchanged. mypy and all checks pass.
   - **Effort:** M
 
-- [ ] **5.2** (G1, second part) Move records and searches
+- [x] **5.2** (G1, second part) Move records and searches
   - **Where:** `app.py`; new `routes/records.py` and `routes/searches.py`
   - **Change:** Move `/api/artifact*` and `/api/inbox*` to `records.py`, and `/api/leads*`, `/api/lead/*` and `/api/request/*` to `searches.py`. The helper `about_living()` from step 1.1 goes with the records. Helpers used by both go to `Context`.
   - **Depends on:** 5.1
   - **Verify:** As for 5.1. Also add a record by upload and by link in the browser.
   - **Effort:** M
 
-- [ ] **5.3** (G1, third part) Move people, trees, review and home
+- [x] **5.3** (G1, third part) Move people, trees, review and home
   - **Where:** `app.py`; new `routes/people.py`, `routes/trees.py`, `routes/review.py`, `routes/home.py`
   - **Change:** Move person, fact, couple, name, link and kin routes to `people.py`, tree routes to `trees.py`, and cases, proposals, appeals, questions, review, conflicts, estimates and deductions to `review.py`. Move home, counts, agent, actions, queue, ask, results, trail and undo to `home.py`. What stays in `app.py` is `Services`, middleware, error handling, setup, sign-in and the static files.
   - **Depends on:** 5.2
@@ -204,3 +204,5 @@ Needs phase 4. It does not need phase 5. Every step moves code without changing 
 - 2026-12-31, phase 3: done. Steps 3.1 to 3.4 are complete and all checks pass (826 tests). Phase 4 can start once this is merged. Step 2.6 still waits for its manual check.
 - 2026-12-31, de196fb, phase 4: usable. Steps 4.1 and 4.2 are both valid; nothing outside this plan has touched the code they name.
 - 2026-12-31, phase 4: done. Steps 4.1 and 4.2 are complete and all checks pass (826 tests). mypy covers every module, with none excluded. "All checks" now also means `mypy genealogy_agent` and `npx eslint@10.16.0 genealogy_agent/static`. Phases 5 and 6 can start once this is merged. Step 2.6 still waits for its manual check.
+- 2026-12-31, 9f260b9, phase 5: usable. Steps 5.1, 5.2 and 5.3 are all valid. Nothing outside this plan has touched `app.py` since the base commit.
+- 2026-12-31, phase 5: done. Steps 5.1, 5.2 and 5.3 are complete and all checks pass (827 tests). `app.py` went from 2,781 to 171 lines. Shared code that is not part of `Context` is in `sign_in.py` (passwords and sessions) and `downloads.py`. FastAPI leaves the routes of an included router out of `app.routes`, so tests list them with `addresses()` in `tests/conftest.py`. Phase 6 can start once this is merged. Step 2.6 still waits for its manual check.
