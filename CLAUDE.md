@@ -1,6 +1,6 @@
 # Genealogy agent
 
-A self-hosted web app with a research agent that answers the open questions in a family tree from records, for the user to approve. Python and SQLite, plain JavaScript in the browser, one Docker container. `README.md` explains what it does, `docs/REBUILD_PLAN.md` why it is built this way.
+A self-hosted web app with a research agent that answers the open questions in a family tree from records, for the user to approve. Python and SQLite, plain JavaScript in the browser, one Docker container. `README.md` explains what it does, `docs/AGENT_SPEC.md` how the agent should work, and `docs/agent_spec_comparison.md` where it differs from that today.
 
 ## Commands
 

@@ -143,6 +143,8 @@ PAPERS = (
            _person("p2", "Caleb", "Tallis", "M", "I, Caleb Tallis of Harlow, Ohio")), (("p2", "p1"),)),
     _census("1850", HARLOW, "Stroud", ("Silas", "M", "33", "head"), ("Ann", "F", "30", "wife"),
             ("Verity", "F", "5", "daughter")),
+    _census("1880", HARLOW, "Quimby", ("Enoch", "M", "38", "head"), ("Delia", "F", "35", "wife"),
+            ("Lettie", "F", "6", "daughter")),
 )
 # Records of other people of the same names, planted beside the real ones. Each is wrong in a way its text shows.
 STRANGERS = (
@@ -156,7 +158,12 @@ STRANGERS = (
                  "died thirteen years before"),
     _certificate("birth", "8 July 1928", HARLOW, ("Oren", "Tallis", "M"), "1 July 1928", ("Oren", "Tallis"),
                  ("Grace", "Pruitt"), stranger="A son named after his father"),
+    # No record names the parents of the real one, so nothing speaks against this but how little they share.
+    _certificate("death", "12 January 1909", "Marrow, Lisle County, Ohio", ("Enoch", "Quimby", "M"), "3 August 1843",
+                 ("Miles", "Quimby"), ("Rhoda", "Fenn"), stranger="A man of the same name and about the same age, from "
+                 "another county of the state"),
 )
+ALL = PAPERS + STRANGERS
 # Who belongs in each place above the starting person: 2n is the father of n, and 2n+1 the mother.
 ANSWERS = {2: ("Amos", "Tallis"), 3: ("Lettie", "Quimby"), 4: ("Josiah", "Tallis"), 5: ("Verity", "Stroud"),
            6: ("Enoch", "Quimby"), 7: ("Delia", "Marsh"), 8: ("Caleb", "Tallis"), 9: ("Nancy", "Orr"),
@@ -318,7 +325,7 @@ def _never() -> bool:
     return False
 
 
-def run(settings: SettingsFile, model: Model, folder: Path, *, papers: tuple[Paper, ...] = PAPERS + STRANGERS,
+def run(settings: SettingsFile, model: Model, folder: Path, *, papers: tuple[Paper, ...] = ALL,
         progress: Callable[[int], None] = lambda n: None, stopped: Callable[[], bool] = _never) -> dict[str, Any]:
     """The made-up family, starting from the youngest person alone."""
     db, clock, counted = Database(folder / "benchmark.sqlite3"), _Clock(), _Counted(model, stopped)

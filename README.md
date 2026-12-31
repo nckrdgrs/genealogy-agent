@@ -540,4 +540,4 @@ mkdir -p data inbox
 GENEALOGY_DATA=data GENEALOGY_INBOX=inbox GENEALOGY_KEY_FILE=secrets/key python -m genealogy_agent
 ```
 
-The reasoning behind the design is in [docs/REBUILD_PLAN.md](docs/REBUILD_PLAN.md).
+How the agent should work is in [docs/AGENT_SPEC.md](docs/AGENT_SPEC.md), and where it differs from that today is in [docs/agent_spec_comparison.md](docs/agent_spec_comparison.md).
