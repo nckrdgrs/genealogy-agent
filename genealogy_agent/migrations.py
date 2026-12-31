@@ -452,6 +452,15 @@ UPDATE lead SET status = 'new', attempts = 0 WHERE source IN ('loc-newspapers', 
 """
 
 
+_OUTCOMES = """
+-- How a search ended: found, nothing or failed. A failure was kept as a search that found nothing.
+ALTER TABLE search ADD COLUMN outcome TEXT NOT NULL DEFAULT 'found' CHECK (outcome IN ('found', 'nothing', 'failed'));
+UPDATE search SET outcome = 'failed' WHERE results = 0;
+UPDATE search SET outcome = 'nothing' WHERE results = 0 AND EXISTS (SELECT 1 FROM event e WHERE e.kind = 'search'
+  AND e.person_id = search.person_id AND instr(e.message, ' for ' || search.description || ': nothing found') > 0);
+"""
+
+
 def _remember(conn: sqlite3.Connection, table: str, extra: dict[str, Any]) -> None:
     """Undo compares whole rows, so remembered rows need the new columns too."""
     for change_id, *sides in conn.execute("SELECT id, before, after FROM change WHERE tbl = ?", (table,)).fetchall():
@@ -556,4 +565,4 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (23, _second), (24, _runs(_DOUBTS)), (25, _runs(_DETAILS)),
     (26, _runs(_EXCHANGES)), (27, _runs(_SOURCES)),
     (28, _addresses), (29, _runs(_PASSED_OVER)),
-    (30, _runs(_ATTACHED)), (31, _families), (32, _runs(_COPIES))]
+    (30, _runs(_ATTACHED)), (31, _families), (32, _runs(_COPIES)), (33, _runs(_OUTCOMES))]

@@ -92,7 +92,8 @@ def settle(db: Database, c: Change, reading: Any, found: list[tuple[Any, str]], 
         if not all(_near(new[k], p[k]) for k in ("given", "surname")):
             continue
         new = {k: v for k, v in new.items() if v and fold(v) != fold(p[k])}
-        notes = [f for f in json.loads(p["flags"]) if f != UNSURE]
+        mended = {f"The {FIELDS[k]} is not in the transcription." for k in new}  # now read off the page itself
+        notes = [f for f in json.loads(p["flags"]) if f != UNSURE and f not in mended]
         for k, v in new.items():
             notes.append(f"A second look read the {FIELDS[k]} as “{v}”, where the first reader had "
                          f"“{p[k] or 'nothing'}”.")

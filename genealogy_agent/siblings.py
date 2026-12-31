@@ -11,6 +11,7 @@ from .dates import years
 from .db import Database
 from .matching import birth_years
 from .names import fold, full, same_name
+from .reading import on_page
 from .tree import LIVING_SPAN, Known, known, maybe_living, off_limits
 
 
@@ -59,7 +60,7 @@ def find(db: Database, person: Known) -> list[Sibling]:
         low, high, exact = birth_years(r, r["record_date"])
         if any(same_name(name, (s.known.given, s.known.surname)) for s in found):
             continue
-        died = years(r["death_date"])
+        died = years(on_page(r, "death_date"))
         places = list(dict.fromkeys(x for x in (r["birth_place"], r["residence"], r["record_place"]) if x))
         living = died == (None, None) and (high is None or high > datetime.now(UTC).year - LIVING_SPAN)
         found.append(Sibling(f"{fold(full(*name))}|{high or ''}",

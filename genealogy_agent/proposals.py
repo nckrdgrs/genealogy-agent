@@ -11,7 +11,7 @@ from .court import ORDER, Wanted, assess, same_record
 from .db import Change, Database, now
 from .matching import Match, agrees, birth_years, parent_name
 from .names import fold, full, words
-from .reading import FACTS
+from .reading import FACTS, on_page
 from .tree import (
     Known,
     find_couple,
@@ -79,7 +79,9 @@ def _open_claim(db: Database, child_id: int, wanted: dict[str, tuple[str, str]],
     claims = db.all("SELECT * FROM proposal WHERE child_id = ? AND status != 'withdrawn' ORDER BY status, id", child_id)
     fits = [p for p in claims if _compatible(p, wanted) and (not sibling or True in _agreement(p, wanted))]
     live = [p for p in claims if p["status"] != "denied"]
-    claim = next((p for p in fits if p["status"] != "denied"), None)
+    # One approved for a single parent has nothing more to ask, so a record that names the other opens a new claim.
+    claim = next((p for p in fits if p["status"] != "denied" and not (p["status"] == "approved" and any(
+        n[0] and not names(p)[role][0] and role not in parents(db, child_id) for role, n in wanted.items()))), None)
     return claim, not sibling or claim is not None or not (live or fits)
 
 
@@ -585,11 +587,11 @@ def _place(db: Database, c: Change, proposal_id: int) -> None:
 
 def record_facts(rp: Any, row: Any) -> list[tuple[str, str, str, str]]:
     """What a record says about one person it names, as kind, date, place and detail."""
-    birth = rp["birth_date"]
+    birth = on_page(rp, "birth_date")
     if not birth and rp["age"]:
         low, high, _ = birth_years(rp, row["record_date"])
         birth = f"abt {high}" if low else ""
-    facts = [("birth", birth, rp["birth_place"], ""), ("death", rp["death_date"], rp["death_place"], ""),
+    facts = [("birth", birth, rp["birth_place"], ""), ("death", on_page(rp, "death_date"), rp["death_place"], ""),
              ("occupation", row["record_date"] if rp["occupation"] else "", "", rp["occupation"])]
     if rp["residence"] or row["record_type"] == "census":
         facts.append(("residence", row["record_date"], rp["residence"] or row["record_place"], ""))
@@ -649,6 +651,21 @@ def _remove_from_tree(db: Database, c: Change, proposal_id: int) -> None:
         c.delete("fact", fact["id"])
 
 
+def _let_go(db: Database, c: Change, p: Any, role: str) -> None:
+    """Take out what a claim added about one of its two parents."""
+    link = parents(db, p["child_id"]).get(role)
+    if link is None or link["proposal_id"] != p["id"]:
+        return
+    for fact in db.all("SELECT id FROM fact WHERE proposal_id = ? AND person_id = ? AND status = 'provisional'",
+                       p["id"], link["parent_id"]):
+        c.delete("fact", fact["id"])
+    if link["status"] == "provisional":
+        c.delete("parent_link", link["id"])
+        _prune(db, c, link["parent_id"])
+    else:
+        c.update("parent_link", link["id"], proposal_id=None, strength="")
+
+
 def _prune(db: Database, c: Change, person_id: int) -> None:
     """Remove a provisional person nobody else needs, then their own provisional parents."""
     p = db.one("SELECT * FROM person WHERE id = ?", person_id)
@@ -674,12 +691,17 @@ def approve(db: Database, proposal_id: int, corrections: dict[str, str] | None =
     fixed = {k: v.strip() for k, v in (corrections or {}).items() if k in p.keys() and re.match("father_|mother_", k)}
     if not any((fixed.get(f"{r}_given", p[f"{r}_given"])) for r in ROLES):
         raise DecisionError("Give at least one parent a first name.")
+    # A parent whose first name was cleared is not approved, whatever is left of the surname.
+    cleared = [r for r in ROLES if p[f"{r}_given"] and fixed.get(f"{r}_given") == ""]
+    fixed |= {f"{r}_{k}": "" for r in cleared for k in ("given", "surname")}
     changed = {k: v for k, v in fixed.items() if v != p[k]}
     child = db.need("SELECT * FROM person WHERE id = ?", p["child_id"])
     who = full(child["given"], child["surname"])
     with db.change("you", "approve", "", person_id=p["child_id"], proposal_id=proposal_id) as c:
         if changed:
             c.update("proposal", proposal_id, **changed)
+        for role in cleared:
+            _let_go(db, c, p, role)
         p = db.need("SELECT * FROM proposal WHERE id = ?", proposal_id)
         ours = names(p)
         for role, link in parents(db, p["child_id"]).items():

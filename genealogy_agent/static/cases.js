@@ -86,7 +86,7 @@ function research(c, id) {
       c.leads.length ? h("details", {}, h("summary", {}, plural(c.leads.length, "search result")), h("ul", { class: "list" }, c.leads.map((x) => h("li", { class: "row between" },
         x.artifact_id ? h("a", { href: `#/artifacts/item/${x.assetId}` }, x.title) : outside(x.url, x.title) || h("span", {}, x.title), h("span", { class: "tag" }, LEAD[x.status]))))) : null,
       c.searches.length ? h("details", {}, h("summary", {}, plural(c.searches.length, "search", "searches")), h("ul", { class: "list" }, c.searches.map((s) =>
-        h("li", {}, `${s.description}: ${plural(s.results, "result")}`, h("div", { class: "soft small" }, `${s.source}, ${when(s.searched_at)}`))))) : null,
+        h("li", {}, `${s.description}: ${s.outcome === "failed" ? "the search failed" : plural(s.results, "result")}`, h("div", { class: "soft small" }, `${s.source}, ${when(s.searched_at)}`))))) : null,
       c.requests.length ? h("p", { class: "gap" }, h("a", { href: `#/leads/person/${id}` }, `${plural(c.requests.length, "search", "searches")} for you to run`)) : null),
     c.circle.length ? part("People around them", "Each of these had a part in more than one of the family’s records without being named as family. They may be kin.",
       h("ul", { class: "list" }, c.circle.map((x) => h("li", {}, x.name, h("div", { class: "soft small" }, x.records.flatMap((r, n) => [n ? ", " : "", `${r.role} in `, h("a", { href: `#/artifacts/item/${r.assetId}` }, r.title)])))))) : null,
@@ -224,7 +224,7 @@ export function decide(p, finish = done, brief = false) {
     await api(`proposal/${p.id}/deny`, { method: "POST", json: { reason: reason.querySelector("input").value } });
     finish("Rejected and remembered.");
   }, { class: "danger", key: brief && "r" })),
-  h("details", {}, h("summary", {}, "Correct the names first"), h("div", { class: "fields gap" }, [["father_given", "Father’s first names"], ["father_surname", "Father’s surname"], ["mother_given", "Mother’s first names"], ["mother_surname", "Mother’s maiden name"]]
+  h("details", {}, h("summary", {}, "Correct the names first"), h("p", { class: "soft small" }, "To approve only one parent, clear the first names of the other."), h("div", { class: "fields gap" }, [["father_given", "Father’s first names"], ["father_surname", "Father’s surname"], ["mother_given", "Mother’s first names"], ["mother_surname", "Mother’s maiden name"]]
     .map(([name, label]) => field(label, name, { value: p[name] })))),
   h("details", {}, h("summary", {}, "Give a reason"), reason));
 }

@@ -1,11 +1,12 @@
 """Known gaps between the agent and docs/AGENT_SPEC.md, by their number in docs/agent_spec_comparison.md.
 
-Each is expected to fail for now. The marks are strict, so a test that starts to pass fails the run until its mark is
-taken off, and from then on it guards the fix.
+Those marked with ``gap`` are expected to fail for now. The marks are strict, so a test that starts to pass fails the
+run until its mark is taken off, and from then on it guards the fix.
 """
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +18,10 @@ from test_benchmark import Clerk, met
 
 from genealogy_agent import absence, benchmark, proposals
 from genealogy_agent.connectors.base import Connector, Http, Lead, Query, SourceError
+from genealogy_agent.db import SCHEMA, Database
 from genealogy_agent.llm import ModelError
+from genealogy_agent.matching import birth_years
+from genealogy_agent.migrations import MIGRATIONS
 from genealogy_agent.tree import known, parents
 
 
@@ -121,9 +125,28 @@ def test_an_empty_search_of_a_complete_source_is_told(world: World) -> None:
     assert missing(world, broken=False)
 
 
-@gap(3, "a search that failed is kept as one that found nothing")
 def test_a_failed_search_is_not_told_as_an_absence(world: World) -> None:
     assert not missing(world, broken=True)
+    assert world.db.value("SELECT outcome FROM search WHERE source = 'archive'") == "failed"
+
+
+def test_earlier_failures_are_told_apart_by_the_history(tmp_path: Path) -> None:
+    path = tmp_path / "old.sqlite3"
+    old = sqlite3.connect(path, isolation_level=None)
+    old.executescript(SCHEMA)
+    for number, upgrade in MIGRATIONS:
+        if number < 33:
+            upgrade(old)
+    old.execute("INSERT INTO person (id, uid, status, origin, created_at) VALUES (1, 'p', 'confirmed', 'you', '')")
+    old.executemany("INSERT INTO search (person_id, source, key, description, results, searched_at) VALUES "
+                    "(1, 'archive', ?1, ?1, ?2, '')", [("a 100%", 0), ("b", 0), ("c", 4)])
+    old.executemany("INSERT INTO event (at, actor, kind, message, person_id) VALUES ('', 'agent', 'search', ?, 1)",
+                    [("Searched The archive for a 100%: nothing found",), ("Searched The archive for b: It is gone.",),
+                     ("Searched The archive for c: 4 results",)])
+    old.execute("PRAGMA user_version = 32")
+    old.close()
+    found = {r["key"]: r["outcome"] for r in Database(path).all("SELECT key, outcome FROM search")}
+    assert found == {"a 100%": "nothing", "b": "failed", "c": "found"}
 
 
 @gap(4, "two records can prove parents that neither states")
@@ -136,7 +159,6 @@ def test_inferred_parents_are_not_proven_by_two_censuses(world: World) -> None:
     assert strength(world) != "proven"
 
 
-@gap(5, "approving confirms a parent whose name was cleared")
 def test_a_parent_whose_name_was_cleared_is_not_approved(world: World) -> None:
     child = thomas(world)
     world.record(*certificate())
@@ -145,10 +167,38 @@ def test_a_parent_whose_name_was_cleared_is_not_approved(world: World) -> None:
     proposals.approve(world.db, claim["id"], {"mother_given": "", "mother_surname": ""})
     links = parents(world.db, child)
     assert links["father"]["status"] == "confirmed"
-    assert "mother" not in links
+    assert "mother" not in links and not world.db.one("SELECT 1 FROM person WHERE given = 'Hannah'")
+    world.db.undo(world.db.value("SELECT id FROM event WHERE kind = 'approve'"))
+    assert {role: x["status"] for role, x in parents(world.db, child).items()} == dict.fromkeys(
+        ("father", "mother"), "provisional")
 
 
-@gap(6, "a date that is not on the page still counts for the match")
+def test_the_other_parent_is_still_suggested_later(world: World) -> None:
+    child = thomas(world)
+    world.record(*certificate())
+    world.run()
+    [claim] = world.proposals()
+    proposals.approve(world.db, claim["id"], {"mother_given": "", "mother_surname": ""})
+    world.record(*certificate(mother="Ruth Gale", kind="marriage", made="1865"))
+    world.run()
+    [later] = world.proposals()
+    assert proposals.named(later) == "Nathaniel Hawthorne and Ruth Gale"
+    proposals.approve(world.db, later["id"])
+    assert {x["status"] for x in parents(world.db, child).values()} == {"confirmed"}
+    assert world.db.value("SELECT count(*) FROM person") == 3
+
+
+def test_clearing_a_name_leaves_a_parent_you_entered(world: World) -> None:
+    child, mother = thomas(world), world.person("Hannah", "Pell", "F")
+    world.parent(child, mother, "mother", "confirmed")
+    world.record(*certificate())
+    world.run()
+    [claim] = world.proposals()
+    proposals.approve(world.db, claim["id"], {"mother_given": "", "mother_surname": "Pell"})
+    assert parents(world.db, child)["mother"]["parent_id"] == mother
+    assert parents(world.db, child)["mother"]["proposal_id"] is None
+
+
 def test_a_date_that_is_not_on_the_page_does_not_count(world: World) -> None:
     thomas(world)
     text, reading = certificate()
@@ -157,6 +207,13 @@ def test_a_date_that_is_not_on_the_page_does_not_count(world: World) -> None:
     assert "not in the transcription" in world.db.value("SELECT flags FROM record_person WHERE given = 'Thomas'")
     told = " ".join(r["supports"] for r in world.db.all("SELECT supports FROM evidence"))
     assert "Birth year fits" not in told
+    assert not world.db.one("SELECT 1 FROM fact WHERE type = 'birth' AND status = 'provisional' AND date != ''")
+
+
+def test_a_date_you_checked_counts_although_it_is_not_on_the_page() -> None:
+    noted = {"birth_date": "12 March 1842", "age": "", "flags": '["The birth date is not in the transcription."]'}
+    assert birth_years(noted, "1910") == (None, None, False)
+    assert birth_years(noted | {"flags": "[]"}, "1910") == (1842, 1842, True)
 
 
 @gap(7, "a copy of a record brings back what it was rejected on")
@@ -188,7 +245,6 @@ def test_nothing_is_proven_without_a_judge(world: World, monkeypatch: pytest.Mon
     assert strength(world) != "proven"
 
 
-@gap(10, "a key goes along when a source redirects to another site")
 def test_a_key_does_not_follow_a_redirect_to_another_site() -> None:
     seen: dict[str, str | None] = {}
 
@@ -204,3 +260,15 @@ def test_a_key_does_not_follow_a_redirect_to_another_site() -> None:
         pass  # refusing to follow is as good
     assert seen["archive.example"] == "key"
     assert seen.get("elsewhere.example") is None
+
+
+def test_a_key_follows_a_redirect_within_the_site() -> None:
+    seen: list[str | None] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("x-api-key"))
+        moved = {"location": "https://archive.example/new"}
+        return httpx.Response(302, headers=moved) if len(seen) == 1 else httpx.Response(200, text="{}")
+
+    Http("The archive", httpx.MockTransport(answer)).get("https://archive.example/", headers={"x-api-key": "key"})
+    assert seen == ["key", "key"]

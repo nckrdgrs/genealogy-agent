@@ -134,8 +134,10 @@ def prompt(db: Database, person: Known, facts: list[str]) -> tuple[str, bool]:
         if all(s["ai_allowed"] for s in sources):
             claims.append(f"- {named(p)} ({p['strength']})")
             private |= any(s["mentions_living"] for s in sources)
-    searches = [f"- {r['source']}: {r['description']} ({r['results']} found)" for r in db.all(
-        "SELECT * FROM search WHERE person_id = ? ORDER BY searched_at DESC, id DESC LIMIT 60", person.id)]
+    searches = [f"- {r['source']}: {r['description']} "
+                f"({'the search failed' if r['outcome'] == 'failed' else str(r['results']) + ' found'})"
+                for r in db.all(
+                    "SELECT * FROM search WHERE person_id = ? ORDER BY searched_at DESC, id DESC LIMIT 60", person.id)]
     ruled_out = db.all(
         "SELECT a.title, a.mentions_living, c.detail FROM comparison c JOIN reading r ON r.id = c.reading_id "
         "JOIN artifact a ON a.id = r.artifact_id WHERE c.person_id = ? AND c.outcome IN ('different', 'weak') "

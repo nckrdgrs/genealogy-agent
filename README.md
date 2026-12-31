@@ -73,7 +73,7 @@ The question of the parents is held to a stricter test, described next.
 | Second plan | When the searches run dry, a model looks at what was tried and suggests others |
 | The agent's answer | A model finds the parents well supported, not proven enough yet, or not supported, and writes why |
 | Records to look for next | It names up to three records that would settle the question, and the agent looks for those first |
-| Your decision | Approve, correct or reject. Your word is final, and it can be undone |
+| Your decision | Approve, correct or reject. To approve only one parent, clear the first names of the other. Your word is final, and it can be undone |
 
 Two kinds of reasoning can make an answer well supported. **Deductive:** one record made at the time names both the person and the parents. **Inductive:** independent records each point the same way. An index entry, the certificate it was made from and another copy of either count as one record. A death certificate whose informant was no relative, such as a hospital, does not count as direct proof. The model can hold an answer back, but cannot accept one that meets neither test.
 
@@ -112,7 +112,7 @@ Details are used in the research. Those that are facts, such as a burial or a re
 
 Records read before version 3.23 were not read this way. The Records page says how many there are and what reading them again would cost, and waits for you. It only adds: corrections, suggestions and answers stay.
 
-**How it reads.** The reader is told what to mind in each kind of record, such as the ditto marks of a census. A file of seven pages or more is leafed through first, in its own text or with the small model, so that the pages naming the family are read before the rest. All pages are read in the end. Words the reader was unsure of are read again from an enlarged part of the page, and so are the names and dates that OCR read differently, if you use it. The first reading is kept in a note beside the new one. When you correct what was read, the app remembers which letters were confused and tells the reader next time. It keeps no names, and nothing from records about living people.
+**How it reads.** The reader is told what to mind in each kind of record, such as the ditto marks of a census. A file of seven pages or more is leafed through first, in its own text or with the small model, so that the pages naming the family are read before the rest. All pages are read in the end. Words the reader was unsure of are read again from an enlarged part of the page, and so are the names and dates that OCR read differently, if you use it. The first reading is kept in a note beside the new one. When you correct what was read, the app remembers which letters were confused and tells the reader next time. It keeps no names, and nothing from records about living people. A date or age that is not in the text it copied is shown with a note, and does not count until you have checked it.
 
 **Women are searched for under their married name first,** then under their maiden name. The married name comes from the husband in the tree, the latest one if there were several. Censuses of children at home and Dutch, Belgian and Italian registers list women by their maiden name, so only that is used there. For a search you run yourself, the maiden name is prepared once you report that the married name found nothing.
 

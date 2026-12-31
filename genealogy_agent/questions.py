@@ -24,6 +24,7 @@ from .db import Database, now
 from .matching import compare
 from .names import full, same_name
 from .proposals import DecisionError, detail_facts, filed_under, moot, record_facts
+from .reading import on_page
 from .relatives import relatives
 from .tree import LIVING_SPAN, Known, known, maybe_living, members, off_limits, slots
 
@@ -301,7 +302,7 @@ def _dates(db: Database, kind: str, seen: list[Any]) -> list[Finding]:
                 told.append((kind, r["record_date"], r["record_place"], ""))
         for said, date, place, value in told:
             if said == kind:
-                rough = kind == "birth" and not r["birth_date"] and bool(date)
+                rough = kind == "birth" and not on_page(r, "birth_date") and bool(date)
                 found.append(_finding(r, r, text=_said(kind, date, place, value), date=date, place=place,
                                       value=value, quote=r["quote"],
                                       stated=not rough, note=f"Worked out from the age “{r['age']}”." if rough else ""))
@@ -310,7 +311,7 @@ def _dates(db: Database, kind: str, seen: list[Any]) -> list[Finding]:
 
 def _is_subject(r: Any) -> bool:
     """Whether the record is mostly about them. A reading lists the subject first."""
-    return bool(r["first"]) or bool(r["death_date"]) and r["record_type"] in ("obituary", "probate")
+    return bool(r["first"]) or bool(on_page(r, "death_date")) and r["record_type"] in ("obituary", "probate")
 
 
 def _papers(kind: str, seen: list[Any]) -> list[str]:
@@ -331,7 +332,8 @@ def _people(db: Database, kind: str, person: Known, seen: list[Any]) -> list[Fin
             return
         if kind == "siblings" and same_name((rp["given"], surname), (person.given, person.names[0][1])):
             return  # the same person, listed twice
-        born = f", born {rp['birth_date']}" if rp["birth_date"] else f", aged {rp['age']}" if rp["age"] else ""
+        born = f", born {date}" if (date := on_page(rp, "birth_date")) else f", aged {age}" if (
+            age := on_page(rp, "age")) else ""
         found.append(_finding(r, rp, text=full(rp["given"], surname) + born, name=(rp["given"], surname),
                               relation=relation, quote=quote, stated=stated, note=note))
 

@@ -89,8 +89,8 @@ def routes(ctx: Context) -> APIRouter:
                  "status": k["status"], "origin": tree.origin(db, k)} for k in tree.parents(db, pid).values()],
             "research": dict(research) if research else None, "maybe_living": tree.maybe_living(db, pid),
                 "off_limits": tree.off_limits(db, pid),
-            "searches": every("SELECT source, description, results, searched_at FROM search WHERE person_id = ? "
-                              "ORDER BY searched_at DESC LIMIT 100"),
+            "searches": every("SELECT source, description, results, outcome, searched_at FROM search WHERE "
+                              "person_id = ? ORDER BY searched_at DESC LIMIT 100"),
             "leads": every("SELECT id, title, url, source, status, artifact_id FROM lead WHERE person_id = ? "
                            "ORDER BY id DESC LIMIT 100"),
             "requests": every("SELECT id, source, title, status FROM request WHERE person_id = ? ORDER BY id"),

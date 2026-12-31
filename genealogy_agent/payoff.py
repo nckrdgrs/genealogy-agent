@@ -60,7 +60,8 @@ class Payoff:
             "LEFT JOIN lead l ON l.search_id = s.id LEFT JOIN artifact a ON a.id = l.artifact_id "
             "LEFT JOIN reading r ON r.artifact_id = l.artifact_id "
             "LEFT JOIN comparison c ON c.reading_id = r.id AND c.person_id = s.person_id "
-            "GROUP BY s.id HAVING helped OR NOT max(coalesce(l.status IN ('new', 'open') OR a.status = 'new', 0))")]
+            "WHERE s.outcome != 'failed' GROUP BY s.id "
+            "HAVING helped OR NOT max(coalesce(l.status IN ('new', 'open') OR a.status = 'new', 0))")]
         found += [_Try(r["source"], *about(r["person_id"]), r["key"].split("|")[0], r["status"] == "done")
                   for r in self.db.all("SELECT * FROM request WHERE status != 'open'")]
         self._tries = found
