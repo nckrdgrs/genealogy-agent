@@ -1,6 +1,6 @@
 # Genealogy agent rebuild plan
 
-**Status, December 31, 2026:** built and in use as version 4.12.0. The software covers every phase of this plan and more. What remains is proving it on real family records: see [Where the build stands](#where-the-build-stands). The [README](../README.md) explains how to run it and describes everything it does today.
+**Status, December 31, 2026:** built and in use as version 4.13.0. The software covers every phase of this plan and more. What remains is proving it on real family records: see [Where the build stands](#where-the-build-stands). The [README](../README.md) explains how to run it and describes everything it does today.
 
 Version 3 treated each parent link as a court case. Since version 4 the screens use plain words, and so does this plan where it describes the app: a case is now a **question**, an artifact is a **record**, a deposition is **what was read**, and a ruling is **the agent's answer**. The code and the database keep the older words.
 
@@ -211,7 +211,6 @@ No result from either is recorded yet. Run the benchmark again after every chang
 
 - Open one real `https` page with "Paste a link" on a computer without a proxy. The check that refuses private addresses at the moment of connecting has only been tried against a local server.
 - Click the links to other sites in this plan. The ones to GitHub and the Library of Congress have been checked.
-- Known gap: importing a family file drops the text of a birth, death, residence and other events with a tag of their own, except occupation, education and religion. The export writes that text.
 
 ## Risks
 

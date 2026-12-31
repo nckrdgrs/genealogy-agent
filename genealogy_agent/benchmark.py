@@ -357,7 +357,7 @@ def run_own(real: Database, settings: SettingsFile, model: Model, library: Path,
         raise ModelError("You have not approved any parents that a record named, so there is nothing to hide yet.")
     with db.tx() as conn:
         for child in {x.child_id for x in hidden}:
-            for table in ("fact", "parent_link"):
+            for table in ("fact", "parent_link", "other_parent"):
                 conn.execute(f"UPDATE {table} SET proposal_id = NULL WHERE proposal_id IN "
                              "(SELECT id FROM proposal WHERE child_id = ?)", (child,))
             conn.execute("DELETE FROM proposal WHERE child_id = ?", (child,))

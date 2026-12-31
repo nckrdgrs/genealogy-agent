@@ -186,6 +186,7 @@ export const RELATIONS = [["parent_of", "is a parent of"], ["child_of", "is a ch
 
 // What a relative is to someone.
 export const KIN = { child_of: "Child", sibling_of: "Brother or sister", shares_parent: "Brother or sister, one parent in common", half_sibling_of: "Half-brother or half-sister", step_parent_of: "Step-parent",
+  adoptive_parent_of: "Adoptive parent", adopted_child_of: "Adopted child", foster_parent_of: "Foster parent", foster_child_of: "Foster child", other_parent_of: "Another parent", other_child_of: "Child of another parent",
   step_child_of: "Stepchild", grandparent_of: "Grandparent", grandchild_of: "Grandchild", aunt_uncle_of: "Aunt or uncle", niece_nephew_of: "Niece or nephew", cousin_of: "Cousin",
   in_law_of: "In-law", relative_of: "Relative" };
 

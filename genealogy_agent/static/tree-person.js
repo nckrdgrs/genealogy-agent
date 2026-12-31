@@ -11,7 +11,7 @@ export async function profile(ctx) {
   const { g, tid, person, link } = ctx;
   const p = await api("person/" + person.personId);
   const claim = [...g.data.links].find((l) => l.a === p.id && l.status === "provisional");
-  const family = [...p.parents.map((k) => [cap(k.role), k.parent_id, k]), ...p.spouses.map((s) => ["Partner", s.id, s]),
+  const family = [...p.parents.map((k) => [cap(k.role), k.parent_id, k]), ...p.other_parents.map((k) => [cap(k.word), k.parent_id, k]), ...p.spouses.map((s) => ["Partner", s.id, s]),
     ...p.children.map((c) => ["Child", c.id, c]), ...p.relatives.map((r) => [KIN[r.type], r.person_id, r])];
   return [head(shown(person), ctx.close), h("p", { class: "soft" }, meta([maiden(person), p.life || "Dates unknown", ctx.about])),
     link && h("p", {}, standing(link)),

@@ -1,5 +1,6 @@
 // Someone's profile: their facts in order of time, with the sources and family beside them, and the forms that change it all.
 import { act, api, check, chooser, field, form, h, heading, KIN, menu, meta, personFields, plural, standing, tabs, toast, values } from "./core.js";
+import { addOther, buttons, change, dialog, editKind, face, mergeWith, otherActions, photos } from "./person-more.js";
 import { icon } from "./icons.js";
 import { questionsOf } from "./questions.js";
 import { estimate } from "./review.js";
@@ -8,7 +9,6 @@ import { thumb } from "./tree-person.js";
 const redraw = () => window.dispatchEvent(new Event("redraw"));
 const cap = (s) => s && s[0].toUpperCase() + s.slice(1);
 const said = (...parts) => parts.filter(Boolean).join(", ");
-const UNDO = "Undo is in History.";
 
 // The kinds of fact with a date and place, and what their detail is called.
 const EVENTS = [["birth", "Birth"], ["baptism", "Baptism"], ["residence", "Residence"], ["occupation", "Occupation", "Occupation"], ["education", "Education", "School or degree"], ["religion", "Religion", "Religion or church"],
@@ -16,26 +16,6 @@ const EVENTS = [["birth", "Birth"], ["baptism", "Baptism"], ["residence", "Resid
 const event = (type) => EVENTS.find(([id]) => id === type) || [type, cap(type)];
 const LAST = { death: 9997, burial: 9998, probate: 9999 };
 const yearOf = (date) => Number(/\b(1[0-9]|20)\d\d\b/.exec(date || "")?.[0]) || 0;
-
-export function dialog(title, ...content) {
-  const box = h("dialog", { class: "dialog", "aria-label": title }, h("div", { class: "row between nowrap" }, h("h2", {}, title), h("button", { type: "button", class: "link", onclick: () => box.close() }, "Close")), content);
-  const leave = () => box.close();
-  box.addEventListener("close", () => { window.removeEventListener("hashchange", leave); box.remove(); });
-  window.addEventListener("hashchange", leave);
-  document.body.append(box);
-  box.showModal();
-  return box;
-}
-
-const buttons = (label, box, ...more) => h("div", { class: "row" }, h("button", { type: "submit", class: "main" }, label), h("button", { type: "button", onclick: () => box().close() }, "Cancel"), more);
-
-// Runs one change from the page itself or from a dialog, then shows the page as it now is.
-async function change(work, done, box) {
-  await work();
-  box?.close();
-  toast(`${done} ${UNDO}`);
-  redraw();
-}
 
 // The page ---------------------------------------------------------------------------------
 
@@ -52,13 +32,14 @@ function header(p) {
   const best = (...types) => types.map((t) => p.facts.find((f) => f.type === t && !f.set_aside && (f.date || f.place))).find(Boolean);
   const born = best("birth", "baptism"), died = best("death", "burial");
   const line = (word, f) => f && h("p", {}, h("span", { class: "soft" }, word), " ", said(f.date, f.place));
-  return h("div", { class: "profile-top" }, h("span", { class: "portrait" }, icon("person")), h("div", { class: "profile-name" }, heading(p.name || "No name", { back: ["#/people", "People"],
+  return h("div", { class: "profile-top" }, h("button", { type: "button", class: "portrait-button", title: "Photos", "aria-label": p.photos.length ? `Photos of ${p.name}` : `Add a photo of ${p.name}`, onclick: () => photos(p) }, face(p.photos.find((x) => x.portrait)?.uid, "portrait")), h("div", { class: "profile-name" }, heading(p.name || "No name", { back: ["#/people", "People"],
     actions: [act("Edit facts", () => editFacts(p), { class: "main" }), p.trees.length ? h("a", { class: "button", href: `#/tree/${p.trees[0].treeId}/${p.personId}` }, "See in the tree") : null, more(p)],
     about: [line("Born", born), p.living === "yes" ? h("p", {}, "Living") : line("Died", died) || (p.living === "no" ? h("p", {}, "Has died") : null),
       h("p", { class: "small" }, meta([p.is_root && "Starting person", p.off_limits ? "May be living, so not searched for online" : p.maybe_living && "May be living. You allowed research"]))] })));
 }
 
 const more = (p) => menu("More", h("a", { class: "button", href: `#/leads/person/${p.personId}` }, "To look up"), h("a", { class: "button", href: `#/artifacts/paste/person/${p.personId}` }, "Paste a link or record"),
+  act("Photos", () => photos(p)), act("Merge with another entry", () => mergeWith(p)), p.trees.length ? h("a", { class: "button", href: `#/report/${p.trees[0].treeId}/${p.personId}` }, "Family report") : null,
   p.trees.slice(1).map((t) => h("a", { class: "button", href: `#/tree/${t.treeId}/${p.personId}` }, `See in ${t.name}`)),
   act("Start a tree from here", async () => { const t = await api("trees", { method: "POST", json: { person_id: p.id } }); window.dispatchEvent(new Event("trees-changed")); location.hash = "#/tree/" + t.treeId; }),
   act("Delete", async () => {
@@ -102,13 +83,13 @@ function entry(p, { f, s, year }, born) {
   const when = h("div", { class: "timeline-when" }, h("strong", {}, year || ""), age && h("div", { class: "soft small" }, age));
   if (s) {
     return h("li", {}, when, h("div", { class: "timeline-card" }, h("div", { class: "row between nowrap" }, h("h3", {}, "Marriage"), act("Edit", () => editMarriage(p, s), { class: "link", "aria-label": `Edit the marriage to ${s.name}` })),
-      h("p", {}, h("a", { href: `#/person/${s.personId}` }, s.name || "No name")), said(s.date, s.place) ? h("p", {}, said(s.date, s.place)) : h("p", { class: "soft" }, "Date and place not known")));
+      h("p", {}, h("a", { href: `#/person/${s.personId}` }, s.name || "No name")), said(s.date, s.place) ? h("p", {}, said(s.date, s.place)) : h("p", { class: "soft" }, "Date and place not known"), s.note && h("p", { class: "words-plain small" }, s.note), s.source && h("p", { class: "soft small" }, s.source)));
   }
   const title = event(f.type)[1], suggested = f.status === "provisional";
   return h("li", {}, when, h("div", { class: "timeline-card" }, h("div", { class: "row between nowrap" }, h("h3", {}, title, " ", suggested && h("span", { class: "tag warn" }, "Suggested")),
     h("div", { class: "row nowrap" }, suggested ? h("a", { href: `#/case/${p.personId}` }, "Review") : [act("Edit", () => editFact(f), { class: "link", "aria-label": `Edit ${title.toLowerCase()}` }),
       act("Remove", () => change(() => api("fact/" + f.id, { method: "DELETE" }), "Removed."), { class: "link quiet", "aria-label": `Remove ${title.toLowerCase()}` })])),
-  f.value && h("p", {}, f.value), said(f.date, f.place) && h("p", {}, said(f.date, f.place)), h("p", { class: "soft small" }, from(f), f.quote && ` “${f.quote}”`)));
+  f.value && h("p", {}, f.value), said(f.date, f.place) && h("p", {}, said(f.date, f.place)), f.note && h("p", { class: "words-plain small" }, f.note), h("p", { class: "soft small" }, from(f), f.quote && ` “${f.quote}”`)));
 }
 
 // Each source once, with the facts that rest on it.
@@ -132,13 +113,13 @@ function family(p, single) {
   const parent = (role) => {
     const k = p.parents.find((x) => x.role === role);
     if (!k) return h("li", { class: "kin" }, h("span", { class: "face" }, icon("person")), act(`Add the ${role}`, () => addParent(p, role), { class: "link" }));
-    return one(cap(role), k, h("div", {}, standing(k)), k.status === "provisional" ? h("a", { href: `#/case/${p.personId}` }, "Review") : act("Remove", async () => {
+    return one(cap(k.word), k, h("div", {}, standing(k)), k.status === "provisional" ? h("a", { href: `#/case/${p.personId}` }, "Review") : h("div", { class: "row" }, act("Kind", () => editKind(p, k), { class: "link quiet", "aria-label": `Say what kind of parent ${k.name} is` }), act("Remove", async () => {
       if (confirm(`Remove ${k.name} as the ${role}? You can undo this in History.`)) await change(() => api("link/" + k.id, { method: "DELETE" }), "Removed.");
-    }, { class: "link quiet", "aria-label": `Remove the link to ${k.name}` }));
+    }, { class: "link quiet", "aria-label": `Remove the link to ${k.name}` })));
   };
-  const drop = (r) => r.kin_id && act("Remove", async () => {
+  const drop = (r) => r.kin_id && h("div", {}, act("Remove", async () => {
     if (confirm(`Remove this relationship with ${r.name}? You can undo this in History.`)) await change(() => api("kin/" + r.kin_id, { method: "DELETE" }), "Removed.");
-  }, { class: "link quiet", "aria-label": `Remove the relationship with ${r.name}` });
+  }, { class: "link quiet", "aria-label": `Remove the relationship with ${r.name}` }));
   const SIBLINGS = ["sibling_of", "half_sibling_of", "shares_parent"];
   const siblings = p.relatives.filter((r) => SIBLINGS.includes(r.type)), others = p.relatives.filter((r) => !SIBLINGS.includes(r.type));
   const kinOf = (r) => one(KIN[r.type] + (r.deduced ? ", worked out from the tree" : ""), r, drop(r));
@@ -146,11 +127,11 @@ function family(p, single) {
   const rest = p.children.filter((c) => !p.spouses.some((s) => c.with.includes(s.id)));
   const list = (items) => h("ul", { class: "list" }, items);
   return h("section", { class: "family" }, h("div", { class: "row between column-head" }, h("h2", {}, "Family"), p.trees.length ? h("a", { class: "button", href: `#/tree/${p.trees[0].treeId}/${p.personId}` }, "Add in the tree") : null),
-    h("h3", {}, "Parents"), list([parent("father"), parent("mother")]),
+    h("h3", {}, "Parents"), list([parent("father"), parent("mother"), ...p.other_parents.map((k) => one(cap(k.word), k, otherActions(k)))]), act("Add an adoptive, step or other parent", () => addOther(p), { class: "link small" }),
     h("h3", {}, "Brothers and sisters"), siblings.length ? list(siblings.map(kinOf)) : h("p", { class: "soft" }, told(p, "siblings") === "no brothers or sisters" ? "None" : "None known"),
     h("h3", {}, "Marriage and children"), told(p, "marriage") && h("p", {}, inWords(p, "marriage")), p.spouses.map((s) => list([one(!(s.date || s.place) && (single || theirs(s).length) ? "Partner" : "Married", s), theirs(s).map(child)])), rest.length ? list(rest.map(child)) : null,
     told(p, "children") === "no children" ? h("p", {}, "No children") : !p.spouses.length && !p.children.length && !told(p, "marriage") ? h("p", { class: "soft" }, "None known") : null,
-    others.length ? [h("h3", {}, "Other relatives"), list(others.map(kinOf))] : null);
+    others.length || p.other_children.length ? [h("h3", {}, "Other relatives"), list([...p.other_children.map((k) => one(`Child, as ${k.word}`, k)), ...others.map(kinOf)])] : null);
 }
 
 // The other pages of the profile -------------------------------------------------------------
@@ -229,7 +210,8 @@ const otherNames = (p, box) => p.names.length ? h("ul", { class: "list small gap
   act("Remove", () => change(() => api("name/" + n.id, { method: "DELETE" }), "Removed.", box()), { class: "link quiet", "aria-label": `Remove the name ${n.given} ${n.surname}` })))) : null;
 
 const eventFields = (type, f = {}) => h("div", { class: "fields two" }, field("Date", "date", { ...DATE, value: f.date || "" }), field("Place", "place", { ...PLACE, value: f.place || "" }),
-  event(type)[2] || f.value ? field(event(type)[2] || "Detail", "value", { wide: true, value: f.value || "" }) : null, field("Where you know it from", "source", { wide: true, value: f.source === "Entered by you" ? "" : f.source || "", placeholder: "Family Bible, a letter, told by an aunt" }));
+  event(type)[2] || f.value ? field(event(type)[2] || "Detail", "value", { wide: true, value: f.value || "" }) : null, field("Where you know it from", "source", { wide: true, value: f.source === "Entered by you" ? "" : f.source || "", placeholder: "Family Bible, a letter, told by an aunt" }),
+  field("Note", "note", { type: "textarea", wide: true, value: f.note || "" }));
 
 function addFact(p) {
   const part = h("div", { class: "stack" });
@@ -277,7 +259,7 @@ function editFact(f) {
 
 function editMarriage(p, s) {
   const box = dialog(`Marriage to ${s.name}`, form({ class: "stack" }, (el) => change(() => api("couple/" + s.couple, { method: "PATCH", json: values(el) }), "Saved.", box),
-    h("div", { class: "fields two" }, field("Date", "date", { ...DATE, value: s.date }), field("Place", "place", { ...PLACE, value: s.place })),
+    h("div", { class: "fields two" }, field("Date", "date", { ...DATE, value: s.date }), field("Place", "place", { ...PLACE, value: s.place }), field("Where you know it from", "source", { wide: true, value: s.source }), field("Note", "note", { type: "textarea", wide: true, value: s.note })),
     buttons("Save", () => box, act("Remove the marriage", () => change(() => api("couple/" + s.couple, { method: "DELETE" }), "Removed.", box), { class: "danger" }))));
 }
 

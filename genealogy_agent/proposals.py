@@ -12,7 +12,18 @@ from .db import Change, Database, now
 from .matching import Match, agrees, birth_years, parent_name
 from .names import fold, full, words
 from .reading import FACTS
-from .tree import Known, find_couple, find_partner, is_ancestor, is_settled, known, link_parent, parents, sought
+from .tree import (
+    Known,
+    find_couple,
+    find_partner,
+    is_ancestor,
+    is_settled,
+    known,
+    known_beside,
+    link_parent,
+    parents,
+    sought,
+)
 
 ROLES = ("father", "mother")
 
@@ -182,7 +193,11 @@ def _beside_tree(db: Database, p: Any) -> dict[str, tuple[Any, bool | None, tupl
         theirs, named_ = (q["given"], q["surname"]), ours[role]
         if role == "mother":
             named_, theirs = (parent_name(ours["father"][1], *x) for x in (named_, theirs))
-        found[role] = link, agrees(named_, theirs), (q["given"], q["surname"])
+        verdict = agrees(named_, theirs)
+        if verdict is False and any(agrees(named_, parent_name(ours["father"][1], *x) if role == "mother" else x)
+                                    for x in known_beside(db, p["child_id"], role)):
+            verdict = True  # a birth parent, say, of someone whose adoptive line is researched
+        found[role] = link, verdict, (q["given"], q["surname"])
     return found
 
 
@@ -203,6 +218,10 @@ def moot(db: Database, p: Any, check: bool = False) -> str:
         return ""
     ours, beside = names(p), _beside_tree(db, p)
     said = [role for role in ROLES if ours[role][0]]
+    if said and all(any(agrees(parent_name(ours["father"][1], *ours[role]) if role == "mother" else ours[role],
+                               parent_name(ours["father"][1], *x) if role == "mother" else x)
+                        for x in known_beside(db, p["child_id"], role)) for role in said):
+        return "These parents are already in your tree, beside the ones whose line is researched."
     if any(not is_settled(beside[role][0] if role in beside else None) for role in said):
         return ""
     if any(beside[role][1] is False for role in said):

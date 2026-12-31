@@ -1,6 +1,7 @@
 // The family tree: a canvas to drag and zoom, a toolbar down its left side, and a panel for whoever is selected.
 import { api, h, plural } from "./core.js";
 import { icon } from "./icons.js";
+import { face } from "./person-more.js";
 import { FAN, fan } from "./tree-fan.js";
 import { branches, graph, H, horizontal, kinship, maiden, shown, vertical, W } from "./tree-graph.js";
 import { adding, editing, finding, profile } from "./tree-person.js";
@@ -78,7 +79,7 @@ export async function drawTree(tid, personId = "") {
     const look = id === g.data.base ? "root" : claim ? "claim" : link?.settled ? "justified" : "";
     const says = [shown(p), maiden(p), p.life, claim && "suggested, waiting for you", link && !claim && !link.settled && "still looking for proof", tie].filter(Boolean).join(", ");
     return h("div", { class: `node ${look} ${typeof key === "string" ? "relative" : ""} ${chosen === id ? "chosen" : ""}` },
-      h("button", { type: "button", class: "node-main", title: says, "aria-label": says, onclick: () => choose(id) }, h("span", { class: "face" }, icon("person")),
+      h("button", { type: "button", class: "node-main", title: says, "aria-label": says, onclick: () => choose(id) }, face(p.photo),
         h("span", { class: "node-words" }, h("span", { class: "node-name" }, shown(p)), maiden(p) && h("span", { class: "node-maiden" }, maiden(p)), h("span", { class: "node-life" }, [p.life, claim ? "Suggested" : tie].filter(Boolean).join(", ")))));
   }
 

@@ -43,6 +43,7 @@ def in_query(table: str, name: str) -> Any:
 PersonPath = Annotated[int, in_path("person", "pid")]
 ArtifactPath = Annotated[int, in_path("artifact", "did")]
 TreePath = Annotated[int, in_path("tree", "tid")]
+PhotoPath = Annotated[int, in_path("photo", "uid")]
 RequestPath = Annotated[int, in_path("request", "rid")]
 PersonQuery = Annotated[int | None, in_query("person", "person_id")]
 ArtifactQuery = Annotated[int | None, in_query("artifact", "did")]

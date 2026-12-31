@@ -34,13 +34,14 @@ Every Python module starts with a line that says what it is for. In `genealogy_a
 | The agent | `agent/`: `core.py` runs the loop, and the other modules are mixins that each hold one part of the work |
 | Sources | `connectors/`. `docs/CONNECTORS.md` explains how to add one, and `policies.py` holds what each site's terms say |
 | Database, undo and format changes | `db.py`, `migrations.py` |
-| Trees and people | `tree.py`, `relatives.py`, `suggestions.py`, `stated.py`, `gedcom.py` |
+| Trees and people | `tree.py`, `relatives.py`, `suggestions.py`, `stated.py`, `families.py` (further parents), `merging.py`, `photos.py` |
+| Family files and the report | `gedcom.py`, `report.py` |
 | Records and reading them | `artifacts.py`, `inbox.py`, `reading.py`, `extraction.py`, `pasted.py`, `printed.py`, `ocr.py` |
 | Who the parents were | `matching.py`, `court.py`, `proposals.py` |
 | Other questions and contradictions | `questions.py`, `conflicts.py`, `deductions.py`, `estimates.py` |
 | What waits for the user | `waiting.py`, `review.py` |
 | Models, settings, backups | `llm.py`, `settings.py`, `backup.py` |
-| Tests of the models | `modeltest.py`, `judgetest.py`, `benchmark.py` |
+| Tests of the models | `modeltest.py`, `judgetest.py`, `benchmark.py`, `scorecard.py` |
 | The browser code | `static/`: `app.js` has the menu and screens, `core.js` the shared helpers |
 
 Tests are in `tests/`, with shared fixtures in `tests/conftest.py`. They use a stand-in model and never the internet.
