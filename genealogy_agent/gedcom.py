@@ -20,6 +20,7 @@ EVENTS = {"BIRT": "birth", "BAPM": "baptism", "CHR": "baptism", "DEAT": "death",
 TAGS = {"birth": "BIRT", "baptism": "BAPM", "death": "DEAT", "burial": "BURI", "residence": "RESI",
         "occupation": "OCCU", "immigration": "IMMI", "naturalization": "NATU", "probate": "PROB",
         "education": "EDUC", "religion": "RELI"}
+UNTAGGED = {"divorce", "military", "other", *stated.KINDS}  # the app's types that GEDCOM has no tag for
 _LINE = re.compile(r"^\s*(\d+) +(?:(@[^@]+@) +)?([A-Za-z0-9_]+)(?: (.*))?$")
 _QUIET = {"CHAN", "RIN", "_UID", "UID", "OBJE", "_APID", "GIVN", "SURN", "REFN", "_TREE", "EXID", "FAMC", "FAMS"}
 
@@ -54,6 +55,7 @@ def decode(data: bytes) -> str:
 
 def parse(text: str) -> list[Node]:
     records: list[Node] = []
+    nodes: list[Node] = []
     stack: list[Node] = []
     for number, line in enumerate(text.splitlines(), 1):
         if not line.strip():
@@ -72,11 +74,14 @@ def parse(text: str) -> list[Node]:
             continue
         if level > 0 and not stack:
             raise GedcomError(f"Line {number} is out of place, so the file may be damaged.")
-        node = Node(level, xref, tag, value.replace("@@", "@"))
+        node = Node(level, xref, tag, value)
         (stack[-1].children if stack else records).append(node)
         stack.append(node)
+        nodes.append(node)
     if not records or records[0].tag != "HEAD":
         raise GedcomError("This is not a GEDCOM family file: it does not begin with a header.")
+    for node in nodes:  # only now, because a long value may be cut between the two signs
+        node.value = node.value.replace("@@", "@")
     return records
 
 
@@ -136,9 +141,9 @@ def import_file(db: Database, c: Change, data: bytes) -> dict[str, object]:
                 if date or place or value:
                     c.insert("fact", person_id=pid, type=EVENTS[node.tag], date=date, place=place, value=value,
                              source=source(node), status="imported")
-            elif node.tag == "EVEN" and (kind := node.get("TYPE").strip().lower()) in (*stated.KINDS, "divorce"):
+            elif node.tag == "EVEN" and (kind := node.get("TYPE").strip().lower()) in UNTAGGED:
                 c.insert("fact", person_id=pid, type=kind, date=node.get("DATE").strip(),
-                         place=node.get("PLAC").strip(), source=source(node), status="imported")
+                         place=node.get("PLAC").strip(), value=node.value, source=source(node), status="imported")
             elif node.tag not in {"NAME", "SEX", "NOTE", "SNOTE", "SOUR"} | _QUIET:
                 skipped[node.tag] += 1
 
@@ -269,7 +274,7 @@ def export(db: Database, *, provisional: bool = False, living: bool = False, onl
             chunks = [line[j:j + 200] for j in range(0, len(line), 200)] or [""]
             for k, chunk in enumerate(chunks):
                 if i == 0 and k == 0:
-                    out.append(f"{level} {tag} {chunk}".rstrip())
+                    out.append(f"{level} {tag} {chunk}" if chunk else f"{level} {tag}")
                 else:
                     out.append(f"{level + 1} {'CONC' if k else 'CONT'} {chunk}")
 

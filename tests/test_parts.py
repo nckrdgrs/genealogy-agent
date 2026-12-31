@@ -99,6 +99,28 @@ def test_the_family_file_round_trip(world: World) -> None:
     assert "2 DATE 6 SEP 1888" in first
 
 
+def test_every_fact_survives_an_export_and_a_new_import(world: World, tmp_path: Path) -> None:
+    pid = world.person("Thomas", "Hawthorne", "M", birth="12 Mar 1842", death="1910")
+    cut_in_sign = "x" * 199 + "@" + "y" * 250 + "\n\nwrite to a@b.example\n  and indented"
+    cut_at_space = "x" * 199 + " then more"
+    facts = [("military", "1862", "Camp Chase, Ohio", "Private, 5th Ohio Infantry", "Muster roll"),
+             ("other", "1870", "", cut_in_sign, cut_at_space),
+             ("divorce", "1880", "Ohio", "Granted to her", ""),
+             ("never married", "", "", "", ""),
+             ("occupation", "", "", cut_at_space, "")]
+    with world.db.change("you", "edit", "Facts") as c:
+        for kind, date, place, value, source in facts:
+            c.insert("fact", person_id=pid, type=kind, date=date, place=place, value=value, source=source,
+                     status="confirmed")
+    text = gedcom.export(world.db)
+    assert "@\n2 CONC @" in text  # the two signs that stand for one are on different lines
+    new = World(tmp_path / "new")
+    with new.db.change("you", "tree", "Import") as c:
+        assert gedcom.import_file(new.db, c, text.encode())["warnings"] == []
+    found = new.db.all("SELECT * FROM fact WHERE type NOT IN ('birth', 'death') ORDER BY id")
+    assert [(f["type"], f["date"], f["place"], f["value"], f["source"]) for f in found] == facts
+
+
 def test_family_file_problems(world: World) -> None:
     with world.db.change("you", "tree", "Import") as c, pytest.raises(gedcom.GedcomError):
         gedcom.import_file(world.db, c, b"hello there")

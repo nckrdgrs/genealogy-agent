@@ -60,7 +60,7 @@ Rules for every phase:
   - **Verify:** Add tests to `tests/test_app.py`: a wrong current password is refused and keeps the old one, a right one works, and ten wrong tries lead to a pause. Then run all checks, and try the form in the browser.
   - **Effort:** S
 
-- [ ] **2.4** (F7) Keep every fact through an export and a new import
+- [x] **2.4** (F7) Keep every fact through an export and a new import
   - **Where:** `genealogy_agent/gedcom.py`, `parse()`, `import_file()` and, in `export()`, `text()`
   - **Change:** In `import_file()`, accept an `EVEN` whose `TYPE` is one of the app's own types without a tag: `divorce`, `military`, `other` and those in `stated.KINDS`. Keep its value too. In `parse()`, collect the raw values, including those of `CONT` and `CONC`, and replace `@@` with `@` in every node once all lines are read. In `text()`, keep a space that falls at the end of the first cut, which `rstrip()` drops, joining two words.
   - **Depends on:** nothing
