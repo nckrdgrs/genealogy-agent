@@ -83,6 +83,7 @@ MOST_SIBLINGS = 6  # searched for, for any one person
 SIBLING_SEARCHES = 2  # in each source, for each surname of each sibling
 MOST_PAGES = 3  # of the results of one search
 SPELLING_SEARCHES = 2  # in each source, for each other spelling
+BACKUP_RETRY = timedelta(hours=1)  # after a daily backup that failed
 HELD_UP = timedelta(days=1)  # a model or an appeal that cannot go on for this long calls for the user
 SOURCE_DOWN = timedelta(days=3)
 MANY = 5  # pieces of work that keep failing before the user hears of it
@@ -216,6 +217,7 @@ class Agent:
         self._begun: dict[tuple[str, int, int], extraction.Work] = {}  # readings that a model left half done
         self._working: tuple[int, tuple[str, str, str]] | None = None  # the person and job under way
         self._began: dict[str, datetime] = {}  # when each worker began the step it is on
+        self._backup_after: datetime | None = None  # no new try before this, because the last backup failed
 
     # Running --------------------------------------------------------------------
 
@@ -295,10 +297,19 @@ class Agent:
         return self.db.get("paused", False) or not self._working_hours()
 
     def _daily_backup(self) -> None:
+        """Back up once a day. One that fails is tried again later and never holds up the work."""
+        if self._backup_after and self.clock() < self._backup_after:
+            return
         last = self.db.get("last_backup")
         if last and self.clock() - datetime.fromisoformat(last) < timedelta(days=1):
             return
-        self.backups.run("daily")
+        try:
+            self.backups.run("daily")
+        except (OSError, sqlite3.Error):
+            log.exception("The daily backup failed")
+            self._backup_after = self.clock() + BACKUP_RETRY
+            return
+        self._backup_after = None
         self.db.set("last_backup", self.clock().isoformat())
 
     def _weekly_summary(self) -> None:

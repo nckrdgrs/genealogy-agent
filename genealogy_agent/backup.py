@@ -36,9 +36,16 @@ class Backups:
         self._busy = threading.Lock()  # the daily backup and "Back up now" may meet
 
     def run(self, label: str) -> Path:
-        """Back up everything. A problem with the records is noted, never allowed to cost the database backup."""
+        """Back up everything. A problem with the records is noted, never allowed to cost the database backup.
+
+        A database that cannot be copied is noted as well, and then raised.
+        """
         with self._busy:
-            target = self.db.backup(label)
+            try:
+                target = self.db.backup(label)
+            except (OSError, sqlite3.Error) as exc:
+                self._note(f"The database could not be backed up ({getattr(exc, 'strerror', None) or exc}).")
+                raise
             try:
                 problem = self._save_originals()
                 self._prune()

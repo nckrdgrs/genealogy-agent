@@ -117,3 +117,26 @@ def test_a_full_disk_still_gets_the_database_backup(world: World, monkeypatch: p
     space(monkeypatch, 10**12)
     world.agent.backups.run("daily")
     assert copies(world) == {file} and not world.agent.backups.status()["problem"]
+
+
+def test_a_failed_daily_backup_does_not_stop_the_work(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    tries = 0
+
+    def full(self: Database, label: str = "", keep: int = 14) -> Path:
+        nonlocal tries
+        tries += 1
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as m:
+        m.setattr(Database, "backup", full)
+        world.agent._daily_backup()
+        assert "could not be backed up (No space left" in world.agent.backups.status()["problem"]
+        world.time += timedelta(minutes=59)
+        world.agent._daily_backup()  # too soon for another try
+        assert tries == 1 and not world.db.get("last_backup")
+        with pytest.raises(OSError):  # whoever presses "Back up now" is told
+            world.agent.backups.run("manual")
+    world.time += timedelta(minutes=1)
+    world.agent._daily_backup()
+    assert world.db.get("last_backup") and not world.agent.backups.status()["problem"]
+    assert list(world.db.backup_dir.glob("*-daily.sqlite3"))

@@ -23,7 +23,7 @@ Rules for every phase:
   - **Verify:** Add tests to `tests/test_from_inbox.py`. A file uploaded with the `request_id` of someone who may be living has `mentions_living = 1`. One for someone known to have died has 0. The user's own mark is never removed. Do the same for `/found` and `/api/artifacts/link` with only a `request_id`. Then run all checks.
   - **Effort:** S
 
-- [ ] **1.2** (F2) Let work go on when the daily backup fails
+- [x] **1.2** (F2) Let work go on when the daily backup fails
   - **Where:** `genealogy_agent/agent.py`, `Agent._daily_backup()`; `genealogy_agent/backup.py`, `Backups.run()` and `_note()`
   - **Change:** In `Backups.run()`, wrap `self.db.backup(label)` so that an `OSError` or `sqlite3.Error` is first noted with `_note("The database could not be backed up (…).")` and then raised again. The manual backup needs the error. In `_daily_backup()`, catch the same two errors, log them, and set a time in memory one hour ahead, before which no new try is made. Leave `last_backup` as it was. A later success clears the problem, because `run()` calls `_note()` with an empty text.
   - **Depends on:** nothing
