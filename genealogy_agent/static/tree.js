@@ -4,15 +4,19 @@ import { icon } from "./icons.js";
 import { FAN, fan } from "./tree-fan.js";
 import { branches, graph, H, horizontal, kinship, maiden, shown, vertical, W } from "./tree-graph.js";
 import { adding, editing, finding, profile } from "./tree-person.js";
+import { listing, offer, place, switchedOn } from "./tree-suggest.js";
 
 const LAYOUTS = [["vertical", "Vertical", "Everyone, with ancestors above and descendants below"], ["horizontal", "Horizontal", "Ancestors only, from left to right"], ["fan", "Fan", "Seven generations of ancestors"]];
 const STATE = { unresolved: "Stuck for now", waiting: "Waiting for you", searching: "Being researched", review: "Parents suggested" };
 const opened = new Map(); // branches opened or closed by hand, kept while the app is open
-const kept = { key: "", at: null, select: null }; // so a change to the family leaves the tree where it was
+const kept = { key: "", at: null, select: null, list: false }; // so a change to the family leaves the tree where it was
 
 export async function drawTree(tid, personId = "") {
-  const data = await api(`tree/${tid}${personId ? `?person_id=${personId}` : ""}`);
+  const from = personId ? `?person_id=${personId}` : "";
+  const [data, suggested] = await Promise.all([api(`tree/${tid}${from}`), api(`tree/${tid}/suggestions${from}`)]);
   for (const p of data.people) if (!p.life && p.estimate) p.life = `est. b. ${p.estimate}`; // worked out from their family, not a fact
+  const count = data.people.length;
+  if (switchedOn()) place(data, suggested);
   const g = graph(data);
   if (!g.data.base) return h("p", {}, "This tree has no starting person yet. ", h("a", { href: `#/start/root/${tid}` }, "Choose one"));
   const canvas = h("div", { class: "tree-canvas" });
@@ -69,12 +73,20 @@ export async function drawTree(tid, personId = "") {
 
   function card(id, key) {
     const p = g.people.get(id), link = typeof key === "number" ? g.slot(key).link : null, tie = drawn.ties.get(id);
+    if (p.suggestion) return hint(p, key, tie);
     const claim = link ? link.status === "provisional" : p.status === "provisional";
     const look = id === g.data.base ? "root" : claim ? "claim" : link?.settled ? "justified" : "";
     const says = [shown(p), maiden(p), p.life, claim && "suggested, waiting for you", link && !claim && !link.settled && "still looking for proof", tie].filter(Boolean).join(", ");
     return h("div", { class: `node ${look} ${typeof key === "string" ? "relative" : ""} ${chosen === id ? "chosen" : ""}` },
       h("button", { type: "button", class: "node-main", title: says, "aria-label": says, onclick: () => choose(id) }, h("span", { class: "face" }, icon("person")),
         h("span", { class: "node-words" }, h("span", { class: "node-name" }, shown(p)), maiden(p) && h("span", { class: "node-maiden" }, maiden(p)), h("span", { class: "node-life" }, [p.life, claim ? "Suggested" : tie].filter(Boolean).join(", ")))));
+  }
+
+  // Someone a record names who is not in the tree. Opening the card is how they are added.
+  function hint(p, key, tie) {
+    const says = [p.name, p.life, "found in a record, not in the tree", tie || (typeof key === "number" && kinship(key))].filter(Boolean).join(", ");
+    return h("div", { class: `node hint ${chosen === p.id ? "chosen" : ""}` }, h("button", { type: "button", class: "node-main", title: says, "aria-label": says, onclick: () => choose(p.id) }, h("span", { class: "face" }, icon("in")),
+      h("span", { class: "node-words" }, h("span", { class: "node-name" }, p.name), h("span", { class: "node-life" }, [p.life, tie].filter(Boolean).join(", ")), h("span", { class: "node-life node-ask" }, "Add to the tree?"))));
   }
 
   // A place for someone not known yet. The agent may already be on it, so the case is one step away.
@@ -134,7 +146,20 @@ export async function drawTree(tid, personId = "") {
 
   const close = () => { chosen = null; panel.classList.add("hide"); paint(); };
   const fill = (parts) => { panel.replaceChildren(...parts.flat().filter(Boolean)); panel.classList.remove("hide"); panel.scrollTop = 0; };
+  // Suggestions: the list behind the person icon, and one of them opened from there or from its card.
+  const redraw = (more) => { Object.assign(kept, more); window.dispatchEvent(new Event("redraw")); };
+  const about = { list: suggested, close, open: offering, all: () => { chosen = null; paint(); fill(listing(about)); },
+    drawAll: (on) => { localStorage.setItem("tree-suggestions", on ? "on" : "off"); redraw({ list: true }); },
+    added: () => redraw({ list: suggested.length > 1 }),
+    turnDown: async (s) => { await api(`tree/${tid}/suggestions/${s.id}/dismiss${from}`, { method: "POST" }); redraw({ list: suggested.length > 1 }); } };
+  function offering(s) {
+    chosen = -s.id;
+    paint();
+    fill(offer(about, s));
+    reveal(nodes.get(keyOf(chosen)));
+  }
   async function choose(id, mode = "profile", extra) {
+    if (g.people.get(id)?.suggestion) return offering(g.people.get(id).suggestion);
     chosen = id;
     paint();
     const key = keyOf(id);
@@ -231,24 +256,27 @@ export async function drawTree(tid, personId = "") {
     if (personId && g.data.base !== g.data.root?.id) location.hash = `#/tree/${tid}`;
     else { begin(); reveal(nodes.get(1), true); }
   };
+  const waiting = suggested.length ? `${plural(suggested.length, "person", "people")} found in records, not in the tree` : "People found in records";
+  const people = tool("person", waiting, about.all);
+  if (suggested.length) people.append(h("span", { class: "count", "aria-hidden": "true" }, suggested.length > 99 ? "99+" : String(suggested.length)));
   const tools = h("div", { class: "tree-tools", role: "toolbar", "aria-label": "Tree tools" }, views,
     tool("home", `Go to the starting person${g.data.root ? `, ${g.data.root.name}` : ""}`, home),
     tool("find", "Find a person in this tree", () => { chosen = null; paint(); fill(finding({ g, show, close })); panel.querySelector("input").focus(); }),
-    h("hr", {}), tool("in", "Zoom in", () => zoom(1.25)), tool("out", "Zoom out", () => zoom(1 / 1.25)), tool("fit", "Fit the whole tree", () => fit()), h("hr", {}),
-    menu(["key", "What the colors mean"], h("div", { class: "key" }, [["justified", "Known"], ...(g.data.links.some((l) => !l.settled && l.status !== "provisional") ? [["", "Still looking for proof"]] : []), ["claim", "Suggested, waiting for you"], ["missing", "Unknown"], ["relative", "Other relatives"]]
+    people, h("hr", {}), tool("in", "Zoom in", () => zoom(1.25)), tool("out", "Zoom out", () => zoom(1 / 1.25)), tool("fit", "Fit the whole tree", () => fit()), h("hr", {}),
+    menu(["key", "What the colors mean"], h("div", { class: "key" }, [["justified", "Known"], ...(g.data.links.some((l) => !l.settled && l.status !== "provisional") ? [["", "Still looking for proof"]] : []), ["claim", "Suggested, waiting for you"], ...(g.people.size > count ? [["hint", "Found in a record, not in the tree"]] : []), ["missing", "Unknown"], ["relative", "Other relatives"]]
       .map(([c, t]) => h("span", {}, h("i", { class: c }), t)))));
 
   paint();
-  const key = `${tid}/${personId}/${layout}`, back = kept.key === key && kept.at, select = kept.select;
-  Object.assign(kept, { key, select: null });
+  const key = `${tid}/${personId}/${layout}`, back = kept.key === key && kept.at, select = kept.select, list = kept.list;
+  Object.assign(kept, { key, select: null, list: false });
   new ResizeObserver((_, watcher) => {
     if (!view.clientWidth) return;
     watcher.disconnect();
     if (back) move(back.x, back.y, back.k); else { begin(); reveal(nodes.get(1)); }
-    if (select && keyOf(select)) choose(select);
+    if (select && keyOf(select)) choose(select); else if (list) about.all();
   }).observe(view);
   const base = g.people.get(g.data.base), away = g.data.root && g.data.root.id !== g.data.base;
   return h("div", { class: "tree-stage" }, view,
-    h("div", { class: "tree-title" }, h("h1", {}, g.data.tree.name), h("p", { class: "soft small" }, `${plural(g.people.size, "person", "people")}. ${away ? "Viewing the tree of" : "Starting from"} ${base.name}. `,
+    h("div", { class: "tree-title" }, h("h1", {}, g.data.tree.name), h("p", { class: "soft small" }, `${plural(count, "person", "people")}. ${away ? "Viewing the tree of" : "Starting from"} ${base.name}. `,
       away && h("a", { href: `#/tree/${tid}` }, `Back to ${g.data.root.name}`))), tools, panel);
 }

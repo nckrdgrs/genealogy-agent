@@ -34,7 +34,8 @@ function entry(p, artifact, reload) {
   p.person_id && !p.proposed.length ? null : h("details", { class: "gap" }, h("summary", {}, p.person_id ? "Add these relationships" : p.alike.length ? "Say who this is" : "Add to the tree"), adding(p, artifact, reload)));
 }
 
-function adding(p, artifact, reload) {
+// The form that adds someone a record names. Afterwards `done` gets the person who is now in the tree.
+export function adding(p, artifact, done) {
   const rows = h("div", {});
   const none = h("p", { class: "soft" }, "The record does not tie them to anyone in the tree. Choose a relationship below, or they will not appear in any tree.");
   const add = (r) => {
@@ -51,7 +52,7 @@ function adding(p, artifact, reload) {
   const send = async (who) => {
     const made = await api(`artifact/${artifact}/people/${p.id}`, { method: "POST", json: { ...who, relations: relations() } });
     toast(`${made.name} is in the tree. Undo is in History.`);
-    await reload();
+    await done(made);
   };
   const other = h("details", { class: "gap", onkeydown: (e) => { if (e.key === "Enter" && e.target.type === "search") e.preventDefault(); } }, h("summary", {}, "Add another relationship"));
   other.addEventListener("toggle", () => {

@@ -178,6 +178,7 @@ progress { width: 100%; height: .5rem; accent-color: var(--accent); }
 .line-title:focus-visible::after { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 .line-side { display: flex; flex-wrap: wrap; gap: .2rem 1rem; }
 .pick { white-space: normal; display: block; width: 100%; text-align: left; border: 0; border-radius: 6px; padding: .6rem .7rem; font-weight: 400; background: none; }
+.pick-under { padding: 0 .7rem .3rem; }
 .pick:hover { background: var(--fill); }
 .pick[aria-current=true] { background: var(--fill); box-shadow: inset 3px 0 var(--accent); }
 
@@ -229,6 +230,7 @@ main:has(.tree-stage) { padding: 0; min-height: 0; }
 .tree-canvas path { fill: none; stroke: var(--soft); stroke-width: 1.5; }
 .tree-canvas path.justified { stroke: var(--accent); }
 .tree-canvas path.claim { stroke: var(--warn); stroke-dasharray: 6 5; }
+.tree-canvas path.hint { stroke: var(--accent); stroke-dasharray: 6 5; }
 .tree-canvas path.missing { stroke: var(--soft); stroke-dasharray: 2 4; }
 .tree-canvas path.loose { stroke-dasharray: 1 5; stroke-linecap: round; }
 .tree-canvas path.path { stroke-width: 3.5; }
@@ -249,6 +251,9 @@ main:has(.tree-stage) { padding: 0; min-height: 0; }
 .node.root .node-main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .node.root .node-life { color: inherit; }
 .node.claim .node-main { border: 1.5px dashed var(--warn); }
+.node.hint .node-main { border: 1.5px dashed var(--accent); background: var(--bg); }
+.node.hint .node-main:hover { background: var(--fill); }
+.node.hint .face, .node-ask { color: var(--accent); }
 .node.chosen .node-main { outline: 3px solid var(--accent); outline-offset: 2px; }
 .node.missing { display: flex; flex-direction: column; align-items: stretch; justify-content: center; border: 1.5px dotted var(--soft);
   border-radius: 8px; background: var(--bg); padding: 0 .5rem; }
@@ -266,6 +271,7 @@ main:has(.tree-stage) { padding: 0; min-height: 0; }
 .fan .wedge path { fill: var(--card); stroke: var(--line); stroke-dasharray: none; stroke-width: 1.5; }
 .fan .wedge.justified path { fill: var(--good-bg); }
 .fan .wedge.claim path { fill: var(--warn-bg); }
+.fan .wedge.hint path { fill: color-mix(in srgb, var(--accent) 12%, var(--bg)); }
 .fan .wedge.missing path { fill: var(--bg); }
 .fan .wedge.root path { fill: var(--accent); }
 .fan .wedge.root text, .fan .wedge.root .life { fill: var(--on-accent); }
@@ -277,12 +283,15 @@ main:has(.tree-stage) { padding: 0; min-height: 0; }
 .fan .wedge:focus { outline: none; }
 .fan text { fill: var(--ink); text-anchor: middle; font-weight: 600; pointer-events: none; }
 .fan .life { fill: var(--soft); font-weight: 400; }
+.fan .hint text { fill: var(--accent); }
 .fan .missing text { fill: var(--accent); font-weight: 550; }
 
 .tree-tools { position: absolute; left: 1rem; top: 4.6rem; display: grid; background: var(--card); border: 1px solid var(--line); border-radius: 8px;
   padding: .25rem; z-index: 2; }
 .tree-tools hr { width: 100%; margin: .25rem 0; border: 0; border-top: 1px solid var(--line); }
 .tool { width: 40px; height: 40px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 6px; background: none; color: var(--ink); cursor: pointer; }
+.tool { position: relative; }
+.tool > .count { position: absolute; top: 0; right: 0; min-width: 1.15rem; padding: 0 .25rem; font-size: .7rem; line-height: 1.15rem; }
 .tool:hover, .tool-menu[open] > .tool { background: var(--fill); }
 .tool-menu { position: relative; }
 .tool-menu > summary { list-style: none; color: var(--ink); }
@@ -309,6 +318,7 @@ main:has(.tree-stage) { padding: 0; min-height: 0; }
 .key .justified { border-color: var(--accent); }
 .key .claim { border: 1.5px dashed var(--warn); }
 .key .relative { border-color: var(--line); }
+.key .hint { border: 1.5px dashed var(--accent); background: none; }
 .key .missing { border: 1.5px dotted var(--soft); background: none; }
 
 /* A profile: who they are across the top, then the facts by year, their sources and the family side by side. */
