@@ -157,14 +157,14 @@ Needs phase 4, whose checks catch a name that did not move along. Every step mov
 
 Needs phase 4. It does not need phase 5. Every step moves code without changing what it does.
 
-- [ ] **6.1** (G2, first part) Turn `agent.py` into a package, and move models, reading and comparing
+- [x] **6.1** (G2, first part) Turn `agent.py` into a package, and move models, reading and comparing
   - **Where:** `genealogy_agent/agent.py` becomes `genealogy_agent/agent/core.py`; new `agent/__init__.py`, `agent/models.py`, `agent/reading.py`, `agent/comparing.py`
   - **Change:** Use `git mv`, so that the history is kept. `agent/__init__.py` exports `Agent` and whatever else is imported from `.agent` today; search for it first. Relative imports go one level deeper (`.tree` becomes `..tree`). Move the methods under the headings "Models", "Reading" and "Comparing" into mixin classes. Constants and prompts go with the code that uses them. A shared base class declares the attributes set in `Agent.__init__()`, so that mypy can check the mixins. In `tests/test_loop.py`, the line `monkeypatch.setattr(agent, "compare", flaky)` must name the module that now holds `_compare()`.
   - **Depends on:** 4.2
   - **Verify:** mypy and all checks pass. `from genealogy_agent.agent import Agent` still works in `app.py`, `benchmark.py` and the tests.
   - **Effort:** M
 
-- [ ] **6.2** (G2, second part) Move ruling, planning, searching and requests
+- [x] **6.2** (G2, second part) Move ruling, planning, searching and requests
   - **Where:** `genealogy_agent/agent/core.py`; new `agent/ruling.py`, `agent/planning.py`, `agent/searching.py`, `agent/requests.py`
   - **Change:** Move "Ruling", "Advising" and "Answering" to `ruling.py`. Move what chooses the person and the next search, from `_research_one()` to `_open()`, `_sources()` and `_hints()`, to `planning.py`. Move `call_source()`, `_search()`, `keep()`, `_fetch()` and the methods around them to `searching.py`. Move `_wanted()`, `_ask_for()`, `_next_request()`, `_ask_about()` and `_ask_for_records()` to `requests.py`. Workers, steps, alarms, backup and summary stay in `core.py`.
   - **Depends on:** 6.1
@@ -206,3 +206,5 @@ Needs phase 4. It does not need phase 5. Every step moves code without changing 
 - 2026-12-31, phase 4: done. Steps 4.1 and 4.2 are complete and all checks pass (826 tests). mypy covers every module, with none excluded. "All checks" now also means `mypy genealogy_agent` and `npx eslint@10.16.0 genealogy_agent/static`. Phases 5 and 6 can start once this is merged. Step 2.6 still waits for its manual check.
 - 2026-12-31, 9f260b9, phase 5: usable. Steps 5.1, 5.2 and 5.3 are all valid. Nothing outside this plan has touched `app.py` since the base commit.
 - 2026-12-31, phase 5: done. Steps 5.1, 5.2 and 5.3 are complete and all checks pass (827 tests). `app.py` went from 2,781 to 171 lines. Shared code that is not part of `Context` is in `sign_in.py` (passwords and sessions) and `downloads.py`. FastAPI leaves the routes of an included router out of `app.routes`, so tests list them with `addresses()` in `tests/conftest.py`. Phase 6 can start once this is merged. Step 2.6 still waits for its manual check.
+- 2026-12-31, 09a3257, phase 6: usable. Steps 6.1 and 6.2 are both valid. Only this plan's own steps (1.2, 3.2 and 4.2) have touched `agent.py` since the base commit, and its headings and importers are as described.
+- 2026-12-31, phase 6: done. Steps 6.1 and 6.2 are complete and all checks pass (827 tests). `agent/core.py` has under 300 lines, down from 2,024 in `agent.py`. The parts are mixin classes that build on each other, from `AgentBase` in `agent/base.py` up to `PlanningMixin`, and `Agent` in `core.py` builds on that one. Four methods that a lower part calls and a higher one holds are declared in the lower one, with a comment that names where the real one is. Phase 7 can start once this is merged. Step 2.6 still waits for its manual check.
