@@ -710,7 +710,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
         words = q.strip().casefold()
         jobs = [x for x in s.agent.queue() if (not person_id or x["person_id"] == person_id)
                 and words in x["label"].casefold()]
-        return {"jobs": jobs[:limit], "total": len(jobs)}
+        return {"jobs": jobs[:limit], "total": len(jobs), "held": s.agent.held_back() if jobs else ""}
 
     # Trees ------------------------------------------------------------------------------
 

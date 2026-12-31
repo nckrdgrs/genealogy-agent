@@ -99,7 +99,7 @@ def test_nobody_who_may_be_living_is_queued(world: World) -> None:
 
 
 def test_the_queue_can_be_filtered(inside: TestClient) -> None:  # noqa: F811
-    assert inside.get("/api/queue").json() == {"jobs": [], "total": 0}
+    assert inside.get("/api/queue").json() == {"jobs": [], "total": 0, "held": ""}
     start(inside)
     registry = inside.app.state.services.agent.registry  # type: ignore[attr-defined]
     for connector in registry.connectors.values():

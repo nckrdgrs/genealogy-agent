@@ -544,6 +544,7 @@ def test_easy_interrogations_go_to_the_small_model_and_its_doubts_to_the_main_on
 
 def test_a_slow_model_does_not_hold_up_a_search(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     thomas(world)
+    world.settings.update({"reads_per_search": 0})  # otherwise the record is read first
     searched, answered = threading.Event(), threading.Event()
     busy: list[str] = []
 

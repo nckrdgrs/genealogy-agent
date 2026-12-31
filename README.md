@@ -91,7 +91,9 @@ When a person's own records do not name the parents, the agent also looks for th
 
 **Second thoughts.** When something new speaks against parents you approved, such as a better record that names others, the question's page says so and asks whether to keep your approval or open the question again. The tree does not change until you answer, and the same evidence is not brought up twice.
 
-**What the agent does first.** It opens the search results that look most like the person before the rest, and leaves the other results of a search once three in a row were about strangers, until its fresh searches are done. Searches and model work go on side by side, so neither a slow model nor a large pile of records holds up the searches.
+**What the agent does first.** It opens the search results that look most like the person before the rest, and leaves the other results of a search once three in a row were about strangers, until its fresh searches are done.
+
+**Reading and searching keep step.** Searches and model work go on side by side, but a fast search could bury a slow model in records. So while any wait to be read, the agent reads three before each new search. A long file counts once for each part read. With 50 waiting, it stops searching and downloading until 25 are left. If nothing can be read, for example because the model is down or the spending limit is reached, it goes on searching until 50 are waiting. Records you add yourself are always accepted and are read first, and they count toward the 50. Change both numbers under Settings, Research, or in `.env`.
 
 **A question for you.** When an answer from the family would help more than another search, such as whether someone has died, when they were born or a maiden name, the home page asks for the one that would help most. "I don't know" is an answer too, and it is not asked again.
 
@@ -452,6 +454,8 @@ cp .env.example .env
 | `CHECK_KNOWN` | Look for proof of parents you entered, imported or approved as well | false |
 | `RECHECK_DAYS` | Days before an old search is repeated. One that keeps finding nothing new waits twice as long each time, up to a year | 30 |
 | `OPEN_REQUESTS` | Most prepared searches waiting for you | 5 |
+| `READS_PER_SEARCH` | Records read for each new search while any are waiting. 0 lets searches run freely | 3 |
+| `UNREAD_LIMIT` | Records waiting to be read that stop new searches and downloads, until half of them are left. 0 means no limit | 50 |
 | `SOURCES_ON`, `SOURCES_OFF` | Source ids, separated by commas | see `.env.example` |
 | `SOURCES_OVERRIDE` | Source ids whose usage rules are set aside | none |
 | `USER_AGENT` | The user-agent sent to the sites the app visits. `robots.txt` is still followed. | `genealogy-agent/` and the version |

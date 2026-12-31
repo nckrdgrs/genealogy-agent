@@ -233,7 +233,7 @@ export async function log(person = "") {
     if (mine !== asked || queueMark === JSON.stringify(page)) return;
     queueMark = JSON.stringify(page);
     queueName.textContent = `Up next (${page.total.toLocaleString()})`;
-    queueBody.replaceChildren(...page.jobs.length ? page.jobs.map((x) => h("div", { class: "job-line queued" }, h("span", { class: "job-title" }, x.label), h("span", { class: "job-about" }, h("a", { href: `#/case/${x.personId}` }, x.person),
+    queueBody.replaceChildren(page.held ? h("p", { class: "soft jobs-none" }, page.held) : "", ...page.jobs.length ? page.jobs.map((x) => h("div", { class: "job-line queued" }, h("span", { class: "job-title" }, x.label), h("span", { class: "job-about" }, h("a", { href: `#/case/${x.personId}` }, x.person),
         x.resting_until && h("span", { class: "soft" }, `Waiting until ${new Date(x.resting_until).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })} to ask ${x.source} again. ${x.error}`))))
         : [h("p", { class: "soft jobs-none" }, "No searches are waiting.")],
       page.total > page.jobs.length && limit + MORE <= 1000 ? h("button", { type: "button", class: "link jobs-more", onclick: () => { limit += MORE; refreshQueue().catch((error) => toast(error.message)); } }, "Show more") : "");

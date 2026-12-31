@@ -45,6 +45,7 @@ from . import (
 from .actions import ActionLog
 from .artifacts import PAGES_PER_READ, ArtifactError, Library
 from .backup import Backups
+from .balance import Balance, Hold, resume_at
 from .connectors import Registry
 from .connectors.base import Connector, Lead, Query, SourceError
 from .court import Wanted, same_record
@@ -197,6 +198,8 @@ class Agent:
         self._turns: defaultdict[str, threading.RLock] = defaultdict(threading.RLock)  # one request at a time per model
         self._doubted: int | None = None  # the last change looked at for doubts about what the user approved
         self._reads = 0  # depositions since other work had a turn
+        self.balance = Balance()  # between reading and new searches
+        self._waits = False  # whether the last look for a search found one that must wait for reading
         self._begun: dict[tuple[str, int, int], extraction.Work] = {}  # readings that a model left half done
         self._working: tuple[int, tuple[str, str, str]] | None = None  # the person and job under way
         self._began: dict[str, datetime] = {}  # when each worker began the step it is on
@@ -297,7 +300,8 @@ class Agent:
     def activity(self) -> dict[str, Any]:
         """What the agent is doing, which may be two things at once."""
         found = [self._activities[x] for x in sorted(self._activities)]
-        busy = [x for x in found if not x["idle"]] or found[:1]
+        # With both idle, the one that searches knows best whether anything is left to look for.
+        busy = [x for x in found if not x["idle"]] or found[-1:]
         if not busy:
             return {"text": "Starting", "person_id": None, "since": now()}
         text = " Meanwhile: ".join(x["text"] if x is busy[-1] else x["text"].rstrip(".") + "." for x in busy)
@@ -335,6 +339,8 @@ class Agent:
                 return True
         if not slots(self.db, 1):
             self._doing("Waiting for an active tree with a starting person", idle=True)
+        elif self._waits and (why := self.held_back()):
+            self._doing(why, idle=True)
         else:
             self._doing("Watching for new records. Everything that can be opened now has been.", idle=True)
         return False
@@ -494,8 +500,10 @@ class Agent:
     # Reading ------------------------------------------------------------------------
 
     def _read_one(self) -> bool:
-        # A certificate goes before a long file, which would otherwise hold it up for hours.
-        waiting = self.db.all("SELECT * FROM artifact WHERE status = 'new' ORDER BY kind = 'clue', "
+        # What the user added goes first, and a certificate before a long file, which would hold it up for hours.
+        waiting = self.db.all("SELECT * FROM artifact WHERE status = 'new' ORDER BY id NOT IN (SELECT artifact_id "
+                              "FROM event WHERE kind = 'artifact' AND actor != 'agent' AND artifact_id NOT NULL), "
+                              "kind = 'clue', "
                               "(pages - pages_read + ?) / ?, id", PAGES_PER_READ - 1, PAGES_PER_READ)
         self.blockers.pop("reading", None)
         if not waiting or not self._model_ready("read"):
@@ -515,6 +523,38 @@ class Agent:
                 return True
             return self._read(doc)
         return False
+
+    def _can_read(self) -> bool:
+        """Whether any waiting record could be read now. Unlike a real attempt, looking changes nothing."""
+        if self.health.resting("_read_one"):
+            return False
+        able: dict[bool, bool] = {}
+        for doc in self.db.all("SELECT id, mentions_living FROM artifact WHERE status = 'new'"):
+            private = bool(doc["mentions_living"])
+            if private not in able:
+                able[private] = any(self.health.ready(x) and not self._barred("read", x, private)
+                                    and not self.model.share_spent(x) for x in self._choices("read"))
+            if able[private] and not self.health.resting(("read", doc["id"])):
+                return True
+        return False
+
+    def _unread(self) -> int:
+        return self.db.value("SELECT count(*) FROM artifact WHERE status = 'new'")
+
+    def _hold(self) -> Hold:
+        """What must wait until more of the records found so far are read."""
+        s = self.settings.get()
+        return self.balance.hold(self._unread(), self._can_read(), s.reads_per_search, s.unread_limit)
+
+    def held_back(self) -> str:
+        """Why searches wait for reading, in words. Empty when they do not."""
+        if (hold := self._hold()) is Hold.NONE:
+            return ""
+        if hold is Hold.SEARCHES:
+            return "Records found so far are read before the next search."
+        left, unread = resume_at(self.settings.get().unread_limit), self._unread()
+        return (f"{unread} {'record is' if unread == 1 else 'records are'} waiting to be read, so searches and "
+                f"downloads wait until {f'only {left}' if left else 'none'} {'is' if left == 1 else 'are'} left.")
 
     def _leaf_through(self, doc: Any) -> None:
         """Find the pages of a long file that name the family: in its own text, or else with the small model."""
@@ -563,6 +603,7 @@ class Agent:
             # An answer that did not fit twice will not fit the next time either.
             if attempts >= (2 if exc.too_long else MAX_ATTEMPTS) or self.health.tries(item) >= MAX_ATTEMPTS:
                 self._set_doc(doc["id"], status="failed", error=str(exc))
+                self.balance.read()  # it is off the pile
                 self._begun.pop(("read", doc["id"], first), None)
                 self.db.log("agent", "error", f"Could not read {doc['title']}: {exc}", artifact_id=doc["id"])
             else:
@@ -583,6 +624,7 @@ class Agent:
             c.conn.execute("UPDATE artifact SET pages_read = ?, status = ?, attempts = 0, error = '' WHERE id = ?",
                            (done := doc["pages_read"] + last - first + 1,
                             "read" if done >= doc["pages"] else "new", doc["id"]))
+        self.balance.read()  # each part of a long file counts, or one book would stop the searches for days
         return True
 
     def _extend_one(self) -> bool:
@@ -1126,6 +1168,7 @@ class Agent:
 
     def _research_one(self) -> bool:
         s = self.settings.get()
+        self._waits = False
         self.tidy()
         waiting, justified = self._lines()
         for person_id, approved in justified.items():
@@ -1217,6 +1260,9 @@ class Agent:
                 if not self._source_ready(job.connector):
                     later = True
                     continue
+                if self._must_wait(job):
+                    self._state(person_id, "searching", "Records found so far are read first.")
+                    return False
                 self._touch(person_id)
                 self._work(person, job)
                 return True
@@ -1229,7 +1275,7 @@ class Agent:
         if self._ask_for_records(person, living, s.open_requests):
             return True
         open_count = self.db.value("SELECT count(*) FROM request WHERE person_id = ? AND status = 'open'", person_id)
-        unread = self.db.value("SELECT count(*) FROM artifact WHERE status = 'new'")
+        unread = self._unread()
         if open_count:
             what = "1 prepared search is" if open_count == 1 else f"{open_count} prepared searches are"
             state, reason = "waiting", f"{what} waiting for you."
@@ -1294,6 +1340,13 @@ class Agent:
         strategy.enter(self.db, person, heard, review, reviewer, private)
         return True
 
+    def _must_wait(self, job: Job) -> bool:
+        """Whether reading comes before this job. What would come after it waits as well, to keep to the order."""
+        hold = self._hold()
+        if wait := hold is Hold.ALL or (hold is Hold.SEARCHES and job.query is not None):
+            self._waits = True
+        return wait
+
     def _work(self, person: Known, job: Job) -> None:
         self._working = person.id, job.key
         self._here.item = "job", person.id, job.key
@@ -1313,6 +1366,8 @@ class Agent:
         person = replace(known(self.db, person_id), seeking=False)
         for job in self._jobs(person, s, errand=True):
             if self._source_ready(job.connector) and not self._held(job.connector):
+                if self._must_wait(job):
+                    return False
                 self._work(person, job)
                 return True
         return self._ask_for_records(person, False, s.open_requests, errand=True)
@@ -1569,6 +1624,7 @@ class Agent:
                      json.dumps(lead.data), status, sibling.key if sibling else "")).rowcount
             if fresh:
                 c.conn.execute("UPDATE search SET barren = 0 WHERE id = ?", (search_id,))
+        self.balance.searched()
 
     def _fetch(self, connector: Connector, row: Any, person: Known) -> None:
         self._doing(f"Opening {row['title']}", person.id)
