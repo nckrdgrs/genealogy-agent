@@ -45,6 +45,8 @@ class Assisted(Connector):
         if not self.overridden or not self.applies(person):
             return []
         url = self.link(person)
+        if url == self.website:
+            return []  # only a page to type the name into
         names: dict[str, Any] = {"given": person.given, "surname": person.surname}
         return [Query(fold(url), f"“{person.name}”, opened by the agent", {"url": url, **names})]
 
@@ -136,7 +138,8 @@ class FindAGrave(Assisted):
     name = "Find a Grave"
     about = "Gravestone photos and family links. A photo of a stone is a record; the family links are clues."
     sites = ("findagrave",)
-    rules = "It is under Ancestry's terms, which bar AI, bots and scrapers and allow accounts to be suspended or closed"
+    rules = ("It is under Ancestry's terms, which bar programs from using it more than a person would, and bar using "
+             "its content to train AI")
     unlocks = UNLOCKS
     website = "https://www.findagrave.com/memorial/search"
     order = 35
@@ -161,7 +164,7 @@ class Ancestry(Paid):
     name = "Ancestry"
     about = "Large record collections. Many public libraries offer it free on their computers."
     sites = ("ancestry", "fold3")
-    rules = "Its terms bar AI, bots and scrapers and allow accounts to be suspended or closed"
+    rules = ("Its terms bar programs from using it more than a person would, and bar using its content to train AI")
     website = "https://www.ancestry.com/search/"
     order = 70
     records = (*VITAL, "obituary")
@@ -178,10 +181,12 @@ class NewspapersCom(Paid):
     name = "Newspapers.com"
     about = "Newspaper pages, including the years after 1963 that free sources lack."
     sites = ("newspapers",)
-    rules = "It is under Ancestry's terms, which bar AI, bots and scrapers and allow accounts to be suspended or closed"
+    rules = ("It is under Ancestry's terms, which bar programs from using it more than a person would, and its "
+             "copyright page bars using AI on it")
     website = "https://www.newspapers.com/search/"
     order = 80
     records = ("marriage", "divorce", "death", "burial", "obituary")
+    holds = (*records, "newspaper")
     ai_allowed = False
 
     def link(self, person: Known) -> str:
@@ -200,6 +205,7 @@ class MyHeritage(Paid):
              "legal action")
     website = "https://www.myheritage.com/research"
     order = 90
+    ai_allowed = False
     records = VITAL
 
     def link(self, person: Known) -> str:
@@ -213,7 +219,6 @@ class MyHeritage(Paid):
 class Abroad(Assisted):
     """A free site for one country, prepared only for people with a place there."""
 
-    places: tuple[str, ...] = ()
     years = (1500, 2100)
     born: tuple[int, int] | None = None  # when those it helps with were born, if not in ``years``
     why = "Birth, marriage and church records there usually name both parents."
@@ -256,6 +261,8 @@ class FreeReg(Abroad):
     id = "freereg"
     name = "FreeREG"
     about = "Baptisms, marriages and burials from UK parish registers, typed in by volunteers."
+    limits = "Its terms allow searches only by hand, so type the names in yourself"
+    sites = ("freereg",)
     website = "https://www.freereg.org.uk/"
     places = ("england", "wales", "scotland")
     years = (1530, 1900)
@@ -268,6 +275,7 @@ class FreeBmd(Abroad):
     name = "FreeBMD"
     about = "The index of births, marriages and deaths in England and Wales from 1837."
     limits = "Its terms allow searches only by hand, so type the names in yourself"
+    sites = ("freebmd",)
     website = "https://www.freebmd.org.uk/search"
     places = ("england", "wales")
     years = (1837, 1995)
@@ -304,6 +312,10 @@ class Matricula(Abroad):
     name = "Matricula"
     about = "Free images of church books from Germany, Austria and neighboring countries."
     limits = "Has no name index, so you need the parish"
+    sites = ("matricula-online",)
+    rules = "Its terms bar scripts and AI agents, bulk downloads, and text and data mining"
+    unlocks = "What you bring from it can go to your model. The agent still does not open the site itself"
+    ai_allowed = False
     website = "https://data.matricula-online.eu/en/"
     places = ("germany", "austria")
     years = (1550, 1940)
@@ -361,7 +373,9 @@ class OldFulton(Assisted):
     about = "Millions of free newspaper pages, mostly from New York, including years after 1963."
     website = "https://www.fultonhistory.com/Fulton.html"
     order = 41
+    places = ("new york",)
     records = ("marriage", "divorce", "death", "burial", "obituary")
+    holds = (*records, "newspaper")
 
     def applies(self, person: Known) -> str:
         died = person.death_year

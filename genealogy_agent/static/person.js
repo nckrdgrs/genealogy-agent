@@ -17,7 +17,7 @@ const event = (type) => EVENTS.find(([id]) => id === type) || [type, cap(type)];
 const LAST = { death: 9997, burial: 9998, probate: 9999 };
 const yearOf = (date) => Number(/\b(1[0-9]|20)\d\d\b/.exec(date || "")?.[0]) || 0;
 
-function dialog(title, ...content) {
+export function dialog(title, ...content) {
   const box = h("dialog", { class: "dialog", "aria-label": title }, h("div", { class: "row between nowrap" }, h("h2", {}, title), h("button", { type: "button", class: "link", onclick: () => box.close() }, "Close")), content);
   const leave = () => box.close();
   box.addEventListener("close", () => { window.removeEventListener("hashchange", leave); box.remove(); });

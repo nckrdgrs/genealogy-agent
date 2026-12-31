@@ -221,7 +221,23 @@ The test was one handwritten 1950 census sheet, so small differences mean little
 
 ## Sources
 
-Turn each one on or off under Agent, Sources. Select a source's name for its key, usage rules and details.
+Agent, Sources lists every source with a switch. Select a source's name for its key, terms, limits and details.
+
+- **Access:** your own records, free and open, free with an account, free with an API key, or paid.
+- **Usage policy:** whether the site's terms allow AI, programs and bulk download, each taken from the site's own terms, with a link and the date they were read. "Terms not checked" means nobody has read them for this app, and "not mentioned" means they say nothing about it. Terms change, so read them yourself before you rely on a tag.
+- **Good for:** the kinds of record it holds, such as death, marriage or immigration records.
+- **Status:** working, slow, blocked, having trouble, needs a key or limit reached. **Test** tries it now.
+- **Track record:** searches run, records found, how many you accepted a fact or parent from, and when it last worked.
+- **Your tree:** how many people each source fits, and **Coverage gaps**, which lists the birth, marriage, death and census records no source you have on covers, with the sources that could.
+
+Select any tag to see only the sources that have it, and group the list by access, kind of record, country, usage policy or status.
+
+| To | Do this |
+|---|---|
+| Change many at once | Choose a set (**Free only**, **No AI restrictions**, **Everything I have access to**), or **Turn all on** or **off** above a group. That changes the sources shown, so filter first to change fewer |
+| Decide what is tried first | Group by the order they are tried in, choose **My own order**, then drag. Otherwise the track record decides |
+| Limit one source | Open it and set the most searches a day, the hours, and whether it is for everyone, one branch (a person and their ancestors) or one person |
+| Add a site of your own | **Add a source**. Give its address, what it holds and its rules, and the agent prepares searches there for the people it fits |
 
 | Source | How it works |
 |---|---|
@@ -247,7 +263,7 @@ These are used only for people with a place in that country:
 | Italy, Germany, Austria, Poland, Norway | | Antenati, Matricula, Geneteka, Digitalarkivet |
 | Any of these in Europe | | Statue of Liberty passenger lists |
 
-A login does not make the prepared sources automatic, because those sites do not permit programs or offer no connection for them. FamilySearch and Newspapers.com also bar AI use, so you [paste or type in](#bring-in-what-you-found) what those records say and it never goes to a model.
+A login does not make the prepared sources automatic, because those sites do not permit programs or offer no connection for them. FamilySearch, Newspapers.com, MyHeritage and Matricula also bar AI use, so you [paste or type in](#bring-in-what-you-found) what those records say and it never goes to a model.
 
 ### Bring in what you found
 
@@ -283,7 +299,7 @@ The agent opens up to five pages from each search and keeps the part near the na
 
 ### Override a source's usage rules
 
-FamilySearch, Find a Grave, Ancestry, Newspapers.com, MyHeritage and the National Archives Catalog each have a switch under Sources, off by default. It shows what the site's terms ask and what changes:
+FamilySearch, Find a Grave, Ancestry, Newspapers.com, MyHeritage, Matricula and the National Archives Catalog each have a switch under Sources, off by default. It shows what the site's terms ask and what changes:
 
 - What you bring from the source can go to your model. This applies to what you add while the switch is on.
 - The agent opens the prepared search itself and reads what it finds, as clues. If it gets anything, that search is not prepared for you.
@@ -291,7 +307,7 @@ FamilySearch, Find a Grave, Ancestry, Newspapers.com, MyHeritage and the Nationa
 
 It does not sign in, solve puzzles or hide that it is a program. Most of these sites need a sign-in or a real browser, so expect many searches to come back to you. The site may act on a breach of its terms, such as by blocking your address or closing your account, and that risk is yours.
 
-To add a source, see [docs/CONNECTORS.md](docs/CONNECTORS.md).
+To add a source the agent searches by itself, see [docs/CONNECTORS.md](docs/CONNECTORS.md).
 
 ## What it will and will not do
 
@@ -369,6 +385,8 @@ The backups sit on the same disk as the app, so **copy `data/backups` and `secre
 **To version 3.8 or 3.9:** the database changes format at the first start, after a backup. Earlier versions cannot open it afterwards, so going back needs your copy of `data`.
 
 **To version 4.0:** the pages are arranged differently and use plain words, so a case is now a question, a deposition is what was read, and a ruling is the agent's answer. Links you saved still work, and entries made in History before the update keep the old words. The database changes format at the first start, after a backup. Earlier versions cannot open it afterwards, so going back needs your copy of `data`.
+
+**To version 4.5:** the database changes format at the first start, after a backup. Earlier versions cannot open it afterwards, so going back needs your copy of `data`. Records from MyHeritage and Matricula are now kept from models, because their terms bar AI, and web search leaves the pages of FreeREG, FreeBMD and Matricula for you to open.
 
 ## Settings in a .env file
 

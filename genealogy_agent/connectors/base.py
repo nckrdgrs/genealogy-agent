@@ -13,6 +13,7 @@ import httpx
 from ..court import Wanted
 from ..settings import user_agent
 from ..tree import Known
+from .policies import Policy
 
 USER_AGENT = user_agent()  # sent to every site; .env can replace it
 MAX_BYTES = 12 * 1024 * 1024
@@ -150,6 +151,9 @@ class Connector:
     # woman is searched for under her married name first.
     birth_name: bool = False
     records: tuple[str, ...] = ()  # kinds of record it is known to hold, from court.RECORDS
+    holds: tuple[str, ...] = ()  # what it is good for, if that is more than ``records`` or not in it. Only shown
+    places: tuple[str, ...] = ()  # the countries or states it is limited to, in lower case
+    policy: Policy | None = None  # what its terms say. Built-in sources have theirs in policies.py
     stones: bool = False  # it holds only what is on gravestones
     years: tuple[int, int] = (0, 9999)  # the first and last year its records are from
     american: bool = False  # True when it is only about the United States

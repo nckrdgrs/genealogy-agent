@@ -37,6 +37,7 @@ class WebSearch(Connector):
              "What it finds shows where to look, and is never proof.")
     limits = "Off until you turn it on in Settings. Sends names, years and places to the search engine"
     kind = "clue"
+    holds = ("obituary", "family tree", "book")
     order = 66
     interval = 6.0
     enabled_by_default = False
