@@ -56,7 +56,7 @@ export function branches(g, chosen) {
 
 // Missing parents get a place while the line is within the generations being researched.
 const asks = (g, n) => generation(n) < g.data.generations;
-const lookOf = (links) => links.some((l) => l.status === "provisional") ? "claim" : links.every((l) => l.settled) ? "justified" : "";
+const lookOf = (links) => links.some((l) => l.status === "suggested") ? "hint" : links.some((l) => l.status === "provisional") ? "claim" : links.every((l) => l.settled) ? "justified" : "";
 
 // Boxes are placed by the middle of their top edge. The person looked up from is always at 0, 0.
 const box = (key, level) => ({ boxes: [{ key, x: 0, level }], left: new Map([[level, -W / 2]]), right: new Map([[level, W / 2]]) });
@@ -249,9 +249,9 @@ function join(g, open, place, ties, folds) {
       // The parent who has several partners comes first, so the line comes down beside the right partner.
       const ps = links.sort((a, b) => g.partnersOf(b.a).length - g.partnersOf(a.a).length).map((l) => at.get(l.a));
       const turn = links.length === 2 ? Math.max(0, g.partnersOf(links[0].a).indexOf(links[1].a)) : 0;
-      down(p, ps, links.some((l) => l.status === "provisional") ? "claim" : "", pair ? 24 : 34 + 7 * (turn % 2), pair ? null : undefined);
+      down(p, ps, links.some((l) => l.status === "suggested") ? "hint" : links.some((l) => l.status === "provisional") ? "claim" : "", pair ? 24 : 34 + 7 * (turn % 2), pair ? null : undefined);
     }
-    if (person.beyond && !(drawnAbove && g.parents.has(id))) folds.push({ x: mid(p), y: p.y - 12, up: true, go: id, what: `the family ${person.name} came from` });
+    if (person.beyond && !person.suggestion && !(drawnAbove && g.parents.has(id))) folds.push({ x: mid(p), y: p.y - 12, up: true, go: id, what: `the family ${person.name} came from` });
     const own = !drawnAbove || id === g.data.base;
     if (own && g.childrenOf(id).length && (!open.down(id) || g.childrenOf(id).some((c) => at.get(c)?.y > p.y))) {
       const shownBy = g.partnersOf(id).find((o) => at.get(o)?.y === p.y && at.get(o).x < p.x && g.childrenOf(id).every((c) => g.childrenOf(o).includes(c)));
@@ -260,7 +260,7 @@ function join(g, open, place, ties, folds) {
   }
   for (const c of g.data.couples) {
     const a = at.get(c.a), b = at.get(c.b);
-    if (a && b && a.y === b.y && !wed.has([c.a, c.b].sort().join())) wedding(a, b, "");
+    if (a && b && a.y === b.y && !wed.has([c.a, c.b].sort().join())) wedding(a, b, g.people.get(c.a).suggestion || g.people.get(c.b).suggestion ? "hint" : "");
   }
   const words = new Map();
   for (const t of ties) {
@@ -269,7 +269,7 @@ function join(g, open, place, ties, folds) {
     if (!a || !b) continue;
     const shared = Object.values(g.parents.get(t.from) || {}).some((l) => at.has(l.a) && g.childrenOf(l.a).includes(t.to));
     if (t.type === "sibling_of" && shared) continue; // joined through a parent
-    const look = SAME.has(t.type) ? "" : "loose", [low, high] = a.y > b.y ? [a, b] : [b, a];
+    const look = [t.from, t.to].some((x) => g.people.get(x).suggestion) ? "hint" : SAME.has(t.type) ? "" : "loose", [low, high] = a.y > b.y ? [a, b] : [b, a];
     lines.push({ look, d: a.y === b.y ? `M${mid(a)} ${a.y} V${a.y - 34} H${mid(b)} V${b.y}` : `M${mid(low)} ${low.y} V${low.y - 44} H${mid(high)} V${high.y + H}` });
   }
   return { lines, folds, ties: words };

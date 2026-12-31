@@ -129,6 +129,14 @@ The home page raises an alarm when something has been stuck for long, such as a 
 
 **Add the relatives a record names.** An obituary often lists brothers, sisters, aunts and uncles. Open the record, or what it says in a question, and choose **People this names**. Anyone not in the tree can be added there, filled in from the record and tied to your family by the relationships it gives. Check the names and relationships first, because you are the one confirming them. This works for secondhand sources too, and it can be undone under History. An obituary read before version 3.3 may lack brothers, sisters and other relatives, so add those relationships yourself, or have it read again.
 
+**People found in records are suggested on the tree page.** When a record ties someone to your family who is not in the tree, they appear there on a dashed card marked **Add to the tree?**, and the person icon in the tree tools shows how many are waiting. Choose the icon for the list. Opening a card or a name shows what the record says, ready to correct and add, with the relationships it gives.
+
+- Nobody is added until you press **Add to the tree**, and it can be undone under History.
+- **Don't suggest again** keeps someone away, whichever record names them next.
+- A record the agent fetched counts only once someone in it is matched to your family, because it may be about a namesake.
+- One person named in several records is one suggestion. Someone who may already be here under another name is only in the list, with the question of whether it is the same person.
+- **Show them on the tree** in the list turns the dashed cards off.
+
 ### A person's profile
 
 Each person has a profile with three tabs. **Facts** has their life in order of time, with the sources and the family beside it. **Records** has what is linked to them, and **Research** has the questions the agent is working on.

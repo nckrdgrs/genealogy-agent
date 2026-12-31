@@ -3,7 +3,7 @@ import { maiden, shown } from "./tree-graph.js";
 import { act, api, chooser, field, form, h, KIN, meta, personFields, plural, RELATIONS, standing, toast, values } from "./core.js";
 
 const cap = (s) => s && s[0].toUpperCase() + s.slice(1);
-const head = (title, close) => h("div", { class: "row between nowrap" }, h("h2", {}, title), h("button", { type: "button", class: "link", onclick: close }, "Close"));
+export const head = (title, close) => h("div", { class: "row between nowrap" }, h("h2", {}, title), h("button", { type: "button", class: "link", onclick: close }, "Close"));
 
 // ctx: g (the family), tid, person (the selected one), about (what they are to the starting person), link (theirs to their child),
 // show(id, personId) to select someone, close(), done(id) after a change, to(mode, role) to change what the panel shows.
@@ -29,7 +29,7 @@ const KINDS = [["father", "Father"], ["mother", "Mother"], ["spouse", "Spouse"],
 const TYPE = { father: "parent_of", mother: "parent_of", spouse: "spouse_of", child: "child_of", sibling: "sibling_of" };
 
 export function adding(ctx, role) {
-  const { g, person } = ctx, held = g.parents.get(person.id) || {};
+  const { g, person } = ctx, held = Object.fromEntries(Object.entries(g.parents.get(person.id) || {}).filter(([, l]) => l.status !== "suggested"));
   const start = [head(role ? `Add ${role === "other" ? "a relative" : KINDS.find(([k]) => k === role)[1].toLowerCase()}` : "Add relative", ctx.close),
     h("p", { class: "soft" }, "For ", h("button", { type: "button", class: "link", onclick: () => ctx.show(person.id) }, person.name))];
   if (!role) {
@@ -37,7 +37,7 @@ export function adding(ctx, role) {
       h("div", { class: "choices" }, KINDS.filter(([k]) => !held[k] && !(person.beyond && (k === "father" || k === "mother")))
         .map(([k, t]) => h("button", { type: "button", onclick: () => ctx.to("add", k) }, t)))];
   }
-  const partners = g.partnersOf(person.id).map((id) => g.people.get(id)).filter(Boolean);
+  const partners = g.partnersOf(person.id).map((id) => g.people.get(id)).filter((p) => p && !p.suggestion);
   const other = role === "child" && partners.length ? field(person.sex === "F" ? "Father" : person.sex === "M" ? "Mother" : "Other parent", "other",
     { value: partners[0].id, options: [...partners.map((p) => [p.id, p.name]), ["", "Someone else, or not known"]] }) : null;
   const type = role === "other" ? field(`What they are to ${person.name}`, "type", { value: "cousin_of", options: RELATIONS }) : null;
@@ -92,7 +92,7 @@ export function finding(ctx) {
   const list = h("ul", { class: "list" });
   const show = (q) => {
     const want = q.toLowerCase().split(/\s+/).filter(Boolean);
-    const found = [...ctx.g.people.values()].filter((p) => want.every((w) => `${p.name} ${p.married}`.toLowerCase().includes(w)));
+    const found = [...ctx.g.people.values()].filter((p) => !p.suggestion && want.every((w) => `${p.name} ${p.married}`.toLowerCase().includes(w)));
     list.replaceChildren(...found.slice(0, 50).map((p) => h("li", {}, h("button", { type: "button", class: "pick", onclick: () => ctx.show(p.id) }, h("span", { class: "name" }, shown(p)), " ", h("span", { class: "soft" }, meta([maiden(p), p.life]))))));
     if (!found.length) list.replaceChildren(h("li", { class: "soft" }, "No one by that name in this tree."));
     else if (found.length > 50) list.append(h("li", { class: "soft" }, `${plural(found.length - 50, "more person", "more people")}. Type more of the name.`));

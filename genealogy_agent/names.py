@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from functools import lru_cache
 
 # Everyday short forms in US records. Each group is one name for matching.
 _GROUPS = """
@@ -38,6 +39,7 @@ _TITLES = {"mr", "mrs", "miss", "ms", "dr", "rev", "hon", "sir", "capt", "col", 
            "ii", "iii", "iv", "junior", "senior", "the", "late", "judge", "mayor", "senator", "president"}
 
 
+@lru_cache(65536)
 def fold(text: str) -> str:
     """Lower case, no accents or punctuation, single spaces."""
     text = unicodedata.normalize("NFKD", text or "")
@@ -91,6 +93,7 @@ def _edit_distance(a: str, b: str) -> int:
     return row[-1]
 
 
+@lru_cache(65536)
 def same_surname(a: str, b: str) -> bool:
     x, y = fold(a).replace(" ", ""), fold(b).replace(" ", "")
     if not x or not y:
@@ -114,6 +117,7 @@ def _same_word(a: str, b: str) -> bool:
     return min(len(a), len(b)) >= 5 and distance <= 1
 
 
+@lru_cache(65536)
 def same_given(a: str, b: str) -> bool:
     """First names agree, allowing initials, short forms and one slip.
 

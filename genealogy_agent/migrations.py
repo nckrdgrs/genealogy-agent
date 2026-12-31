@@ -397,6 +397,14 @@ def _court(conn: sqlite3.Connection) -> None:
     conn.execute("DELETE FROM kv WHERE key = 'root'")
 
 
+_PASSED_OVER = """
+-- People found in records whom the user does not want in the tree beside this person.
+CREATE TABLE passed_over (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, person_id INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+  name TEXT NOT NULL);
+"""
+
+
 def _remember(conn: sqlite3.Connection, table: str, extra: dict[str, Any]) -> None:
     """Undo compares whole rows, so remembered rows need the new columns too."""
     for change_id, *sides in conn.execute("SELECT id, before, after FROM change WHERE tbl = ?", (table,)).fetchall():
@@ -492,4 +500,4 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (20, _runs(_CORRECTIONS)), (21, _runs(_THEORIES)), (22, _runs(_INFORMANTS)),
     (23, _second), (24, _runs(_DOUBTS)), (25, _runs(_DETAILS)),
     (26, _runs(_EXCHANGES)), (27, _runs(_SOURCES)),
-    (28, _addresses)]
+    (28, _addresses), (29, _runs(_PASSED_OVER))]

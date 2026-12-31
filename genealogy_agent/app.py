@@ -49,6 +49,7 @@ from . import (
     sourcebook,
     stated,
     strategy,
+    suggestions,
     track,
     tree,
 )
@@ -852,6 +853,27 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                 "people": [x[2] for x in sorted(found, key=lambda x: x[:2])],  # eldest first
                 "links": ties(links), "couples": ties(db.all("SELECT a_id AS a, b_id AS b FROM couple ORDER BY id")),
                 "kin": ties(db.all("SELECT a_id AS a, type, b_id AS b FROM kin ORDER BY id"))}
+
+    @app.get("/api/tree/{tid}/suggestions", dependencies=private)
+    def suggested(tid: TreePath, person_id: PersonQuery = None) -> list[dict[str, Any]]:
+        """People found in records who belong beside those the tree page shows, but are not in the tree."""
+        t = row("SELECT * FROM tree WHERE id = ?", tid)
+        return [{**x, "alike": [{"id": i, "personId": public_id(i), "name": person_name(i), "life": life(i)}
+                                for i in x["alike"]],
+                 "proposed": [{**k, "name": person_name(k["person_id"])} for k in x["proposed"]]}
+                for x in suggestions.find(db, person_id or t["root_id"])]
+
+    @app.post("/api/tree/{tid}/suggestions/{rid}/dismiss", dependencies=private)
+    def dismiss_suggestion(tid: TreePath, rid: int, person_id: PersonQuery = None) -> dict[str, bool]:
+        """Never suggest this person beside these relatives again."""
+        t = row("SELECT * FROM tree WHERE id = ?", tid)
+        one = next((x for x in suggestions.find(db, person_id or t["root_id"]) if x["id"] == rid), None)
+        if one is None:
+            raise HTTPException(404, "That no longer exists.")
+        with db.change("you", "edit", f"Turned down adding {full(one['given'], one['surname'])} to the tree",
+                       person_id=one["proposed"][0]["person_id"], artifact_id=one["records"][0]["artifact_id"]) as c:
+            suggestions.pass_over(c, one)
+        return {"ok": True}
 
     @app.post("/api/people", dependencies=private)
     def add_relative(body: RelativeIn) -> dict[str, Any]:

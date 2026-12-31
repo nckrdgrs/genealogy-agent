@@ -35,8 +35,9 @@ def _name(db: Database, person_id: int) -> str:
 # Who is who --------------------------------------------------------------------------------
 
 
-def identified(db: Database, artifact_id: int) -> dict[int, int]:
-    """Names in a record that are settled as people in the tree. Your own word comes last, so it wins."""
+def identified(db: Database, artifact_id: int | None = None) -> dict[int, int]:
+    """Names in a record, or in all of them, that are settled as people in the tree. Your own word comes last, so it
+    wins."""
     return {r["rp"]: r["person_id"] for r in db.all(
         "SELECT rp, person_id FROM ("
         "SELECT 1 AS n, f.record_person_id AS rp, f.person_id FROM fact f "
@@ -46,16 +47,17 @@ def identified(db: Database, artifact_id: int) -> dict[int, int]:
         "UNION SELECT 3, e.child_rp, p.child_id FROM evidence e "
         "  JOIN proposal p ON p.id = e.proposal_id AND p.status IN ('pending', 'approved') WHERE e.sibling = '' "
         "UNION SELECT 4, record_person_id, person_id FROM record_link) x "
-        "JOIN record_person q ON q.id = x.rp JOIN reading r ON r.id = q.reading_id WHERE r.artifact_id = ? ORDER BY n",
-        artifact_id)}
+        "JOIN record_person q ON q.id = x.rp JOIN reading r ON r.id = q.reading_id "
+        "WHERE ?1 IS NULL OR r.artifact_id = ?1 ORDER BY n", artifact_id)}
 
 
-class _Registry:
+class Names:
     """Everyone here under each name they are known by, for finding the one a record may mean."""
 
     def __init__(self, db: Database) -> None:
         self.db = db
         self.by_surname: dict[str, list[tuple[int, str, str, str]]] = {}
+        self.spelled: dict[str, list[tuple[int, str, str, str]]] = {}  # everyone whose surname fits a spelling
         for r in db.all(
             "SELECT id, given, surname, sex FROM person UNION "
             "SELECT p.id, n.given, n.surname, p.sex FROM person_name n JOIN person p ON p.id = n.person_id UNION "
@@ -68,23 +70,24 @@ class _Registry:
     def alike(self, rp: Any, record_date: str) -> list[int]:
         low, high, _ = birth_years(rp, record_date)
         found: dict[int, None] = {}
-        for surname, people in self.by_surname.items():
-            if not same_surname(surname, rp["surname"]):
+        spelling = rp["surname"]
+        if spelling not in self.spelled:
+            self.spelled[spelling] = [x for surname, people in self.by_surname.items()
+                                      if same_surname(surname, spelling) for x in people]
+        for person_id, given, _, sex in self.spelled[spelling]:
+            if person_id in found or (sex and rp["sex"] and sex != rp["sex"]) or not same_given(given, rp["given"]):
                 continue
-            for person_id, given, _, sex in people:
-                if person_id in found or (sex and rp["sex"] and sex != rp["sex"]) or not same_given(given, rp["given"]):
-                    continue
-                born = known(self.db, person_id).birth
-                if low and high and born[0] and born[1] and max(born[0] - high, low - born[1]) > 3:
-                    continue
-                found[person_id] = None
+            born = known(self.db, person_id).birth
+            if low and high and born[0] and born[1] and max(born[0] - high, low - born[1]) > 3:
+                continue
+            found[person_id] = None
         return list(found)
 
 
 def named(db: Database, artifact_id: int) -> list[dict[str, Any]]:
     """Everyone a record names, whether they are in the tree, and how the record ties them to people who are."""
     settled = identified(db, artifact_id)
-    registry = _Registry(db)
+    registry = Names(db)
     result = []
     for reading in db.all("SELECT * FROM reading WHERE artifact_id = ? ORDER BY page_from, id", artifact_id):
         people = db.all("SELECT * FROM record_person WHERE reading_id = ? ORDER BY id", reading["id"])
@@ -93,14 +96,14 @@ def named(db: Database, artifact_id: int) -> list[dict[str, Any]]:
                  for p in people if p["id"] not in settled}
         # One person of the same name is probably the one meant, but the screen says it is only by name.
         meant = settled | {rp: found[0] for rp, found in alike.items() if len(found) == 1}
-        ties = _ties(db.all("SELECT * FROM record_relation WHERE reading_id = ? ORDER BY id", reading["id"]), people,
-                     meant)
+        tied = ties(db.all("SELECT * FROM record_relation WHERE reading_id = ? ORDER BY id", reading["id"]), people,
+                    meant)
         for p in people:
             here = settled.get(p["id"])
             proposed = []
-            for tie in ties.get(p["id"], []):
+            for tie in tied.get(p["id"], []):
                 other = meant[tie["rp"]]
-                if other == here or (here and (tie["inferred"] or _held(db, here, tie["type"], other))):
+                if other == here or (here and (tie["inferred"] or held(db, here, tie["type"], other))):
                     continue
                 proposed.append({"type": tie["type"], "person_id": other, "name": _name(db, other),
                                  "sure": tie["rp"] in settled, "stated": tie["stated"], "quote": tie["quote"],
@@ -111,12 +114,12 @@ def named(db: Database, artifact_id: int) -> list[dict[str, Any]]:
     return result
 
 
-def _ties(relations: list[Any], people: list[Any], meant: dict[int, int]) -> dict[int, list[dict[str, Any]]]:
+def ties(relations: list[Any], people: list[Any], meant: dict[int, int]) -> dict[int, list[dict[str, Any]]]:
     """For each name, its relationships to names known to be people in the tree, told from its own side."""
-    ties: dict[int, list[dict[str, Any]]] = {}
+    found: dict[int, list[dict[str, Any]]] = {}
 
     def tie(rp: int, kind: str, other: int, stated: bool, quote: str = "", inferred: str = "") -> None:
-        mine = ties.setdefault(rp, [])
+        mine = found.setdefault(rp, [])
         if other in meant and not any(meant[x["rp"]] == meant[other] and (inferred or x["type"] == kind) for x in mine):
             mine.append({"type": kind, "rp": other, "stated": stated, "quote": quote, "inferred": inferred})
 
@@ -134,10 +137,10 @@ def _ties(relations: list[Any], people: list[Any], meant: dict[int, int]) -> dic
             for b in listed:
                 if a != b:
                     tie(a, "sibling_of", b, False, inferred=f"Both are listed as children of {names[parent]}.")
-    return ties
+    return found
 
 
-def _held(db: Database, a: int, kind: str, b: int) -> bool:
+def held(db: Database, a: int, kind: str, b: int) -> bool:
     """Whether the tree already has this relationship, approved or claimed."""
     a, kind, b = _forward(a, kind, b)
     if kind == "parent_of":
@@ -157,7 +160,7 @@ def _kin(db: Database, a: int, kind: str, b: int) -> bool:
 
 def alike(db: Database, rp_ids: Iterable[int]) -> dict[int, list[int]]:
     """People already here who may be the ones named, for each name in a record."""
-    registry = _Registry(db)
+    registry = Names(db)
     return {i: registry.alike(rp, rp["record_date"]) for i in rp_ids if (rp := db.one(
         "SELECT rp.*, r.record_date FROM record_person rp JOIN reading r ON r.id = rp.reading_id WHERE rp.id = ?", i))}
 
@@ -263,4 +266,5 @@ def relatives(db: Database, person_id: int) -> list[dict[str, Any]]:
     return found
 
 
-__all__ = ["alike", "flip", "identified", "identify", "keep_name", "named", "relate", "relatives", "share_parent"]
+__all__ = ["Names", "alike", "flip", "held", "identified", "identify", "keep_name", "named", "relate", "relatives",
+           "share_parent", "ties"]
