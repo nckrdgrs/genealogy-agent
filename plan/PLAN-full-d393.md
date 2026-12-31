@@ -84,7 +84,7 @@ Rules for every phase:
 
 ## Phase 3: Small clean-ups and speed
 
-- [ ] **3.1** (R1) Delete leftover code
+- [x] **3.1** (R1) Delete leftover code
   - **Where:** `genealogy_agent/waiting.py`, `LEVELS`; `genealogy_agent/static/questions.js`, `waitingFor`; `genealogy_agent/static/style.css`, `.with-side` and `.set-aside`
   - **Change:** Delete the four. In the list of selectors near the end of `style.css`, remove only `.with-side`. Keep `LEVELS` in `static/run.js`, which is in use.
   - **Depends on:** nothing

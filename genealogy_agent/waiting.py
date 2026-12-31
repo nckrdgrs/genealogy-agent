@@ -21,7 +21,6 @@ from .deductions import FILLS, Conclusion
 from .names import fold, full, same_name, same_surname, split_full
 from .review import Review
 
-LEVELS = ("strong", "likely", "weak", "disagrees")
 MATTERS = ("Different", "New", "More detail")  # what the page opens with. The rest is folded.
 FAR = 999  # steps from the starting person, for someone nothing ties to them
 
