@@ -25,6 +25,7 @@ from .artifacts import Library
 from .db import Database
 
 log = logging.getLogger(__name__)
+KEPT = "(SELECT file, sha256 FROM artifact UNION ALL SELECT file, sha256 FROM attachment)"  # every file to keep
 SPARE = 1024**3  # copying stops before the disk has less than this left, because a full disk would stop the app
 
 
@@ -56,7 +57,7 @@ class Backups:
     def restore_missing(self) -> int:
         """Put back any original the library has lost, such as after a database backup was restored."""
         restored = 0
-        for a in self.db.all("SELECT file, sha256 FROM artifact"):
+        for a in self.db.all(f"SELECT * FROM {KEPT}"):
             original, copy = self.library.folder / a["file"], self.folder / a["file"]
             if original.exists() or not copy.is_file():
                 continue
@@ -74,7 +75,9 @@ class Backups:
     def _save_originals(self) -> str:
         """Copy the originals that have no copy yet. Returns what went wrong, or nothing."""
         lost: list[str] = []
-        for a in self.db.all("SELECT id, title, file, sha256 FROM artifact ORDER BY id"):
+        for a in self.db.all(
+                "SELECT id, title, file, sha256 FROM artifact UNION ALL SELECT a.id, a.title, x.file, x.sha256 "
+                "FROM attachment x JOIN artifact a ON a.id = x.artifact_id ORDER BY id"):
             original, copy = self.library.folder / a["file"], self.folder / a["file"]
             if copy.is_file():
                 continue
@@ -95,7 +98,7 @@ class Backups:
 
     def _prune(self) -> None:
         """Drop copies of deleted records once no kept database backup mentions them."""
-        wanted = {a["file"] for a in self.db.all("SELECT file FROM artifact")}
+        wanted = {a["file"] for a in self.db.all(f"SELECT file FROM {KEPT}")}
         extra = [p for p in (self.folder / "originals").rglob("*")
                  if p.is_file() and p.relative_to(self.folder).as_posix() not in wanted]
         if not extra:
@@ -104,8 +107,10 @@ class Backups:
             # A backup never changes, and "immutable" keeps SQLite from leaving helper files beside it.
             with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro&immutable=1", uri=True)) as old:
                 # Backups from version 2 have no artifact table. Their files were never copied here.
-                if old.execute("SELECT 1 FROM sqlite_master WHERE name = 'artifact'").fetchone():
-                    wanted |= {r[0] for r in old.execute("SELECT file FROM artifact")}
+                # The files beside a record came later still, so a backup may lack that table too.
+                for table in ("artifact", "attachment"):
+                    if old.execute("SELECT 1 FROM sqlite_master WHERE name = ?", (table,)).fetchone():
+                        wanted |= {r[0] for r in old.execute(f"SELECT file FROM {table}")}
         for path in extra:
             if path.relative_to(self.folder).as_posix() not in wanted:
                 path.unlink(missing_ok=True)

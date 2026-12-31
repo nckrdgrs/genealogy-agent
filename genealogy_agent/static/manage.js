@@ -74,7 +74,7 @@ async function personLeads(id) {
     x.artifact_id ? h("a", { href: `#/artifacts/item/${x.assetId}` }, x.title) : outside(x.url, x.title) || x.title,
     x.detail && h("div", { class: "small" }, x.detail),
     h("div", { class: "soft small" }, meta([x.source_name, x.search && `Found by searching for ${x.search}`]))),
-  x.status === "open" ? dismiss(x, said) : x.status === "dismissed" ? act("Reopen", async () => { await api(`lead/${x.id}/dismiss`, { method: "DELETE" }); said("Reopened."); }) : null);
+  h("div", { class: "row nowrap end" }, saveCopy(x), x.status === "open" ? dismiss(x, said) : x.status === "dismissed" ? act("Reopen", async () => { await api(`lead/${x.id}/dismiss`, { method: "DELETE" }); said("Reopened."); }) : null));
   const group = (status, title, about, shut) => {
     const found = p.leads.filter((x) => x.status === status);
     if (!found.length) return null;
@@ -106,6 +106,13 @@ const dismiss = (x, finish, key) => act("Dismiss", async () => {
   finish("Dismissed.");
 }, { key });
 
+// Has the app copy a page that was found, on the sources that allow it, and opens the record.
+const saveCopy = (x, attrs = {}) => x.can_save ? act("Save a copy", async () => {
+  const saved = await api(`lead/${x.id}/save`, { method: "POST" });
+  toast("Saved. The agent will read it.");
+  location.hash = `#/artifacts/item/${saved.assetId}`;
+}, { busy: "Saving…", ...attrs }) : null;
+
 // One search to run by hand: what to look for, where, and what came of it. With `keys`, the letter R says that nothing was found.
 export function lookup(r, finish, keys = false) {
   const add = r.source === "census-1940" ? h("a", { class: "button", href: "#/artifacts/add/1940" }, "Get the page")
@@ -118,7 +125,7 @@ export function lookup(r, finish, keys = false) {
 
 // One page the agent found but could not open.
 export const lookupPage = (x, finish, keys = false) => h("section", { class: "sheet" }, h("h3", { class: "question" }, x.title), h("p", { class: "soft" }, x.source_name), x.detail && h("p", {}, x.detail),
-  h("div", { class: "row" }, outside(x.url, "Open the page", { class: "button main" }), h("a", { class: "button", href: `#/artifacts/paste/person/${x.personId}` }, "Paste what I found"), dismiss(x, finish, keys && "r")));
+  h("div", { class: "row" }, outside(x.url, "Open the page", { class: "button main" }), saveCopy(x), h("a", { class: "button", href: `#/artifacts/paste/person/${x.personId}` }, "Paste what I found"), dismiss(x, finish, keys && "r")));
 
 // Settings ------------------------------------------------------------------------------------
 

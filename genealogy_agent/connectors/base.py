@@ -69,6 +69,15 @@ class Lead:
 
 
 @dataclass
+class Attached:
+    """A file kept beside a record, to look at or download. No model reads it."""
+
+    name: str
+    data: bytes
+    url: str = ""
+
+
+@dataclass
 class Found:
     """The content behind a lead. Give ``text`` or ``file`` to be read, or ``reading`` if already structured."""
 
@@ -78,6 +87,8 @@ class Found:
     file: bytes = b""
     reading: dict[str, Any] | None = None
     kind: str = ""  # record, newspaper or clue, when it differs from the source's own kind
+    attached: list[Attached] = field(default_factory=list)
+    note: str = ""  # what could not be saved, for the history
 
 
 class Http:
@@ -88,15 +99,16 @@ class Http:
         self.transport = transport
         self.watch: Callable[[str], AbstractContextManager[Any]] | None = None  # the agent's action log
 
-    def get(self, url: str, params: dict[str, Any] | None = None, headers: dict[str, str] | None = None) -> bytes:
+    def get(self, url: str, params: dict[str, Any] | None = None, headers: dict[str, str] | None = None,
+            most: int = MAX_BYTES) -> bytes:
         address = httpx.URL(url).copy_merge_params(params or {})
         with self.watch(f"GET {address}") if self.watch else nullcontext() as action:
-            body = self._get(address, headers)
+            body = self._get(address, headers, most)
             if action:
                 action.detail = f"{len(body) / 1024:,.0f} KB"
             return body
 
-    def _get(self, address: httpx.URL, headers: dict[str, str] | None) -> bytes:
+    def _get(self, address: httpx.URL, headers: dict[str, str] | None, most: int) -> bytes:
         try:
             with (
                 httpx.Client(timeout=75, follow_redirects=True, transport=self.transport,
@@ -115,7 +127,7 @@ class Http:
                 body, started = bytearray(), time.monotonic()
                 for chunk in r.iter_bytes():
                     body += chunk
-                    if len(body) > MAX_BYTES:
+                    if len(body) > most:
                         raise SourceError(f"An item from {self.name} is too large.", permanent=True)
                     if time.monotonic() - started > MAX_SECONDS:
                         raise SourceError(f"{self.name} is answering too slowly.")
@@ -145,6 +157,7 @@ class Connector:
     kind: Literal["record", "newspaper", "clue"] = "record"
     credentials: tuple[Credential, ...] = ()
     interval: float = 5.0  # seconds between requests
+    pause: float = 1.0  # and between the files of one item
     enabled_by_default: bool = True
     same_for_everyone: bool = False  # True when a lead's content does not depend on who it was found for
     # True where women are listed under their name at birth, such as a census of children at home. Everywhere else a
@@ -199,6 +212,25 @@ class Connector:
     def fetch(self, lead: Lead, person: Known) -> Found | None:
         """Content for a lead. ``None`` means there is nothing the agent may read, so the user is shown the link."""
         return None
+
+    def item(self, url: str) -> Lead | None:
+        """The item a link leads to, if it is one of this source's. The user can then save it from the link alone."""
+        return None
+
+    def save(self, lead: Lead, person: Known | None) -> Found:
+        """Copy an item the user chose. Unlike ``fetch`` it also keeps one that does not name the person."""
+        raise NotImplementedError
+
+    def can_save(self) -> bool:
+        """Whether the user can have an item of this source copied."""
+        return type(self).save is not Connector.save
+
+    def files(self, url: str) -> list[Attached]:
+        """The scans of an item that was saved without them. Empty where there is nothing to add."""
+        return []
+
+    def rest(self) -> None:
+        time.sleep(self.pause)
 
     def test(self) -> str:
         """Make one harmless request and describe the result."""

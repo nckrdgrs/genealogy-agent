@@ -1,5 +1,5 @@
 // Records: every piece of evidence, what was read in it, and the people it is linked to.
-import { act, api, check, field, form, h, heading, highlighted, line, menu, meta, outside, plural, scan, tabs, toast, values, when } from "./core.js";
+import { act, api, check, copyText, field, form, h, heading, highlighted, line, menu, meta, outside, plural, scan, tabs, toast, values, when } from "./core.js";
 import { readingForm } from "./reading.js";
 import { paste, readAgain } from "./paste.js";
 import { ocrReading } from "./ocr.js";
@@ -93,8 +93,32 @@ async function artifact(id) {
     d.status === "new" ? h("p", { class: "gap soft" }, "Waiting to be read.") : null,
     d.status === "new" && !d.readings.length ? (scan(d) || highlighted(d.text, [])) : null,
     d.readings.some((r) => r.people.length) ? namedPeople(id, true) : null,
+    savedFiles(d, id, after),
     people(d),
     h("p", { class: "soft small" }, meta([h("span", {}, "Record ID ", h("code", {}, d.assetId)), d.original_name !== d.title && d.original_name]))];
+}
+
+// The record's own file and those kept beside it, such as the scan of a newspaper page, to copy or download.
+const KINDS = { "application/pdf": "PDF", "text/plain": "Text", "image/jpeg": "JPEG image", "image/png": "PNG image", "image/tiff": "TIFF image", "image/webp": "WebP image", "image/gif": "GIF image" };
+const size = (n) => n < 1e6 ? `${Math.max(1, Math.round(n / 1000))} KB` : `${(n / 1e6).toFixed(1)} MB`;
+function savedFiles(d, id, after) {
+  const said = d.text || d.readings.map((r) => r.transcription).filter(Boolean).join("\n\n");
+  const base = `/api/artifact/${id}/`;
+  const item = (name, about, ...actions) => h("li", { class: "row between" }, h("div", {}, name, h("div", { class: "soft small" }, about)), h("div", { class: "row nowrap end" }, actions));
+  return h("section", { class: "block" }, h("div", { class: "row between" }, h("h2", {}, "Files"),
+    d.more_files ? act("Download the scan", async () => {
+      await api(`artifact/${id}/files`, { method: "POST" });
+      after("The scan is saved with this record.");
+    }, { busy: "Downloading…" }) : null),
+  h("ul", { class: "list" },
+    item(d.mime === "text/plain" ? "The text that was saved" : "The record", KINDS[d.mime] || d.mime,
+      said ? act(d.text ? "Copy" : "Copy what it says", () => copyText(said)) : null, h("a", { class: "button", href: base + "file", download: "" }, "Download")),
+    d.attached.map((x) => {
+      const href = `${base}files/${x.uid}`;
+      return item(x.name, `${KINDS[x.mime] || x.mime}, ${size(x.size)}`,
+        x.mime === "text/plain" ? act("Copy", async () => copyText(await (await fetch(href)).text())) : h("a", { class: "button", href: href + "?show=true", target: "_blank", rel: "noopener" }, "Open"),
+        h("a", { class: "button", href, download: "" }, "Download"));
+    })));
 }
 
 // The people an artifact is about. The agent links those it testified for; anyone else can be linked by hand.

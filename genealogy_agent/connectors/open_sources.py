@@ -5,14 +5,18 @@ from __future__ import annotations
 import json
 import re
 from typing import Any
-from urllib.parse import quote, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
-from ..artifacts import passages
+from ..artifacts import MAX_TEXT, ArtifactError, passages, sniff
 from ..court import Wanted
 from ..names import fold, full, search_forms
 from ..places import states
 from ..tree import Known
-from .base import Connector, Credential, Found, Lead, Query, SourceError
+from .base import Attached, Connector, Credential, Found, Lead, Query, SourceError
+
+_PAGE = re.compile(r"/(?:resource|item)/(\w+)/(\d{4}-\d\d-\d\d)/ed-(\d+)/?$")
+_OLD_PAGE = re.compile(r"/lccn/(\w+)/(\d{4}-\d\d-\d\d)/ed-(\d+)(?:/seq-(\d+))?(?:[/.]|$)")  # before the site moved
+SCAN_BYTES = 40 * 1024 * 1024
 
 
 def _first(value: Any) -> str:
@@ -24,12 +28,14 @@ def _first(value: Any) -> str:
 class Newspapers(Connector):
     id = "loc-newspapers"
     name = "Library of Congress newspapers"
-    about = "US newspaper pages through 1963. Obituaries and wedding notices often name parents."
+    about = ("US newspaper pages through 1963. Obituaries and wedding notices often name parents. The agent copies the "
+             "text and downloads the scan of the page.")
     limits = "20 searches a minute"
     website = "https://www.loc.gov/collections/chronicling-america/"
     kind = "newspaper"
     order = 40
     interval = 4.0
+    pause = 3.0
     records = ("marriage", "divorce", "death", "burial", "obituary")
     american = True
     LAST_YEAR = 1963
@@ -105,19 +111,85 @@ class Newspapers(Connector):
                               {"names": p["names"]} if p.get("names") else {}))
         return leads
 
-    def fetch(self, lead: Lead, person: Known) -> Found | None:
-        data = self.http.json(lead.url, {"fo": "json"})
+    def item(self, url: str) -> Lead | None:
+        parts = urlsplit(url)
+        host = (parts.hostname or "").removeprefix("www.")
+        if host == "loc.gov" and (m := _PAGE.search(parts.path)):
+            sheet = (parse_qs(parts.query).get("sp") or ["1"])[0]
+        elif host == "chroniclingamerica.loc.gov" and (m := _OLD_PAGE.match(parts.path)):
+            sheet = m[4] or "1"
+        else:
+            return None
+        sheet = str(int(sheet)) if re.fullmatch(r"[0-9]{1,4}", sheet) else "1"
+        address = f"https://www.loc.gov/resource/{m[1]}/{m[2]}/ed-{m[3]}/?sp={sheet}"
+        return Lead(address, "", address)
+
+    def _open(self, url: str) -> tuple[dict[str, Any], str]:
+        """A page's description and its whole text."""
+        data = self.http.json(url, {"fo": "json"})
         text = _find(data, "full_text")
         if not text:
             address = _find(data, "fulltext_file")
             if address.startswith(("https://tile.loc.gov/", "https://www.loc.gov/")):
                 text = self._text(address)
+        return data if isinstance(data, dict) else {}, text
+
+    def fetch(self, lead: Lead, person: Known) -> Found | None:
+        data, text = self._open(lead.url)
+        return self._near(lead, person, data, text)
+
+    def _near(self, lead: Lead, person: Known, data: dict[str, Any], text: str) -> Found | None:
         # A notice about a parent may call the children by first name only, so look near whoever was searched for.
         names = person.names + [(given, surname) for given, surname in lead.data.get("names", [])]
         near = passages(text, names) if text else ""
         if not near:
             return None
-        return Found(lead.title, lead.url, text=f"{lead.title}\n\n{near}")
+        scan, note = self._scan(data, lead.url)
+        return Found(lead.title, lead.url, text=f"{lead.title}\n\n{near}", note=note, attached=[
+            *([scan] if scan else []), _whole(lead.title, text, lead.url)])
+
+    def save(self, lead: Lead, person: Known | None) -> Found:
+        data, text = self._open(lead.url)
+        if not lead.title:
+            about = data.get("item")
+            paper = _first(about.get("title")) if isinstance(about, dict) else ""
+            m = _PAGE.search(urlsplit(lead.url).path)
+            sheet = (parse_qs(urlsplit(lead.url).query).get("sp") or ["1"])[0]
+            lead.title = f"{paper or 'Newspaper, ' + (m[2] if m else 'undated')}, page {sheet}"
+        if person and (found := self._near(lead, person, data, text)):
+            return found
+        scan, note = self._scan(data, lead.url)
+        if scan:
+            return Found(lead.title, lead.url, file=scan.data, attached=[
+                _whole(lead.title, text, lead.url)] if text else [])
+        if not text:
+            raise SourceError(note or f"{self.name} has neither the text nor a scan of this page.", permanent=True)
+        return Found(lead.title, lead.url, text=f"{lead.title}\n\n{text}".encode()[:MAX_TEXT].decode("utf-8", "ignore"),
+                     note=note)
+
+    def files(self, url: str) -> list[Attached]:
+        page = self.item(url)
+        if page is None:
+            return []
+        data, text = self._open(page.url)
+        scan, note = self._scan(data, page.url)
+        if scan is None:
+            raise SourceError(note, permanent=True)
+        return [scan, *([_whole("", text, page.url)] if text else [])]
+
+    def _scan(self, data: dict[str, Any], url: str) -> tuple[Attached | None, str]:
+        """The page as an image, or else as a PDF. A scan that cannot be had never costs the text."""
+        note = "This page has no scan to download."
+        for address in _scans(data, url):
+            self.rest()
+            try:
+                body = self.http.get(address, most=SCAN_BYTES)
+                if sniff(body) != "text/plain":
+                    return Attached("Scan of the page", body, address), ""
+                note = "The scan could not be downloaded."
+            except (SourceError, ArtifactError) as exc:
+                note = f"The scan could not be downloaded: {exc}"
+        return None, note
 
     def _text(self, address: str) -> str:
         raw = self.http.get(address).decode("utf-8", "replace")
@@ -131,6 +203,38 @@ class Newspapers(Connector):
     def test(self) -> str:
         found = self.search(Query("", "", {"q": "town council", "from": 1910, "to": 1910, "state": "ohio"}))
         return f"Connected. Pages found by a sample search: {len(found)}."
+
+
+def _whole(title: str, text: str, url: str) -> Attached:
+    return Attached("Text of the whole page", f"{title}\n{url}\n\n{text}".strip().encode(), url)
+
+
+def _scans(data: dict[str, Any], url: str) -> list[str]:
+    """Where the image and the PDF of this one page are.
+
+    The image comes first because the site puts its PDFs behind a check for people, which the app does not try to pass.
+    """
+    sheet = int((parse_qs(urlsplit(url).query).get("sp") or ["1"])[0] or 1)
+    page = data.get("page")
+    if not page:  # the whole issue is described, one list of files to a page
+        resources = data.get("resources")
+        first = resources[0] if isinstance(resources, list) and resources else {}
+        files = first.get("files") if isinstance(first, dict) else None
+        page = files[sheet - 1] if isinstance(files, list) and 0 < sheet <= len(files) else None
+    found: list[str] = []
+
+    def look(item: Any) -> None:
+        for x in item.values() if isinstance(item, dict) else item if isinstance(item, list) else [item]:
+            if isinstance(x, dict | list):
+                look(x)
+            elif isinstance(x, str) and re.match(r"(https?:)?//(tile|www)\.loc\.gov/", x):
+                found.append("https://" + x.split("//", 1)[1])
+
+    look([page, data.get("resource")])
+    pdfs = [x for x in found if urlsplit(x).path.lower().endswith(".pdf")]
+    images = [re.sub(r"/full/[^/]+/0/", "/full/pct:50/0/", x) for x in found
+              if "/image-services/iiif/" in x and x.lower().split("#")[0].endswith(".jpg")]
+    return [*dict.fromkeys(images)][:1] + [*dict.fromkeys(pdfs)][:1]
 
 
 def _find(data: Any, key: str) -> str:

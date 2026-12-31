@@ -195,6 +195,20 @@ export const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many
 export const outside = (url, text, attrs = {}) => /^https?:\/\//.test(url || "")
   ? h("a", { href: url, target: "_blank", rel: "noopener noreferrer", ...attrs }, text) : null;
 
+// Browsers offer the clipboard only over https or on this computer, so elsewhere the old way is used.
+export async function copyText(text) {
+  if (navigator.clipboard && isSecureContext) await navigator.clipboard.writeText(text);
+  else {
+    const area = h("textarea", { value: text, readOnly: true, style: { position: "fixed", opacity: "0" } });
+    document.body.append(area);
+    area.select();
+    const done = document.execCommand("copy");
+    area.remove();
+    if (!done) throw new Error("Your browser did not allow copying. Download the file instead.");
+  }
+  toast("Copied.");
+}
+
 // The transcription with some quoted words highlighted.
 export function highlighted(text, quotes) {
   const box = h("div", { class: "words", tabIndex: 0 });

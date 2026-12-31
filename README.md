@@ -274,10 +274,10 @@ Select any tag to see only the sources that have it, and group the list by acces
 
 | Source | How it works |
 |---|---|
-| Library of Congress newspapers | The agent searches it |
+| Library of Congress newspapers | The agent searches it, copies the text and downloads the scan of each page that names the person |
 | National Archives Catalog | The agent searches it with your free key, and you open what it finds |
 | WikiTree, Wikidata, Internet Archive books | The agent searches them for clues, which never count as proof |
-| Digital Public Library of America | The agent searches it with your free key, and you open what it finds |
+| Digital Public Library of America | The agent searches it with your free key and [copies what it finds](#copies-from-the-library-of-congress-and-the-dpla) |
 | Web search | The agent searches the web and reads what it finds, for clues. [Off until you turn it on](#web-search) |
 | 1950 census | The agent searches the names and downloads the pages that fit |
 | 1940 census | You look up where the family is listed, and the agent downloads the page |
@@ -317,6 +317,20 @@ A FamilySearch page is taken down whole: every label with its value, the citatio
 If an update reads such pages better than before, open a page you already saved and press **Read the file again**. It fills in the form anew, and nothing changes until you save it.
 
 If a linked page is not laid out as a record, the part that names the person is kept as a secondhand source instead.
+
+### Copies from the Library of Congress and the DPLA
+
+Paste a link to a newspaper page at `loc.gov` or to an item at `dp.la`, or choose **Save a copy** beside a page listed under To look up. The agent saves the same things by itself for the pages it opens:
+
+| Source | What is saved |
+|---|---|
+| Library of Congress newspapers | The part of the text that names the person, for the agent to read. Beside it, the scan of the page as an image and the text of the whole page. The site keeps its PDFs for people, so for one of those choose **Open the source**. If you save a page that does not name the person, the scan itself is the record |
+| Digital Public Library of America | The item's scans as one file, with the library's description beside them. If there are none to download, the description alone, as a secondhand source |
+
+- A record's page lists its **Files**. Copy the text or download any of them. Newspaper records saved before version 4.11 have **Download the scan** there.
+- The DPLA lists items that thousands of libraries hold. Each file comes from the library's own site, so it is saved only if the DPLA lists it or the item's page is the file, the site needs no sign-in, and its `robots.txt` lets programs open it. Items of more than 40 pages, such as a whole yearbook, are left for you to open.
+- The rights the library states are kept with the description. Read them before you publish a copy.
+- A newspaper scan is often several megabytes, and [backups](#backups) hold a second copy.
 
 ### Web search
 
@@ -424,6 +438,8 @@ The backups sit on the same disk as the app, so **copy `data/backups` and `secre
 **To version 4.0:** the pages are arranged differently and use plain words, so a case is now a question, a deposition is what was read, and a ruling is the agent's answer. Links you saved still work, and entries made in History before the update keep the old words. The database changes format at the first start, after a backup. Earlier versions cannot open it afterwards, so going back needs your copy of `data`.
 
 **To version 4.5:** the database changes format at the first start, after a backup. Earlier versions cannot open it afterwards, so going back needs your copy of `data`. Records from MyHeritage and Matricula are now kept from models, because their terms bar AI, and web search leaves the pages of FreeREG, FreeBMD and Matricula for you to open.
+
+**To version 4.11:** the database changes format at the first start, after a backup. Earlier versions cannot open it afterwards, so going back needs your copy of `data`. Pages from the Digital Public Library of America that were left for you to open go back to the agent, which now saves them.
 
 ## Settings in a .env file
 
