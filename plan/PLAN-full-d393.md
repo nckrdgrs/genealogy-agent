@@ -105,7 +105,7 @@ Rules for every phase:
   - **Verify:** Add tests: a hand edit to `config.yaml` is noticed by the next `get()`, changing a returned object does not change the next one, and `ready()` calls `SettingsFile.get` once. Then run all checks.
   - **Effort:** S
 
-- [ ] **3.4** (O3) Serve the menu counts by themselves
+- [x] **3.4** (O3) Serve the menu counts by themselves
   - **Where:** `genealogy_agent/app.py`, `home()`; `genealogy_agent/static/app.js`, `badges()`
   - **Change:** Move the `waiting` part of the answer into a helper `waiting_counts()`. Use it in `home()` and in a new `GET /api/counts` that needs a login and answers `{"waiting": {...}}`. Let `badges()` ask for `counts` when it is given no data. The answer of `/api/home` stays the same.
   - **Depends on:** nothing

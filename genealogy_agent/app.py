@@ -617,6 +617,23 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                  "name": full(p["given"], p["surname"]) if (p := known.get(x.person_id)) else "",
                  "personId": p["uid"] if p else "", "child_id": x.child_id} for x in found]
 
+    def waiting_counts(here: set[int]) -> dict[str, int]:
+        """How much waits for the user, by kind. The menu shows these numbers."""
+        return {
+            "claims": len(claims := proposals.undecided(db, here, s.settings.get().check_known)),
+            # With a claim open, the case is counted above already.
+            "doubts": len({x for x in reopen.waiting(db) if x in here} - {p["child_id"] for p in claims}),
+            "answers": sum(len(q.answers) for asked in s.agent.questions().values() for q in asked
+                           if q.status == "decide"),
+            "readings": db.value("SELECT count(*) FROM reading r JOIN artifact d ON d.id = r.artifact_id "
+                                 "WHERE r.checked = 0 AND d.kind = 'record'"),
+            "requests": sum(r["person_id"] in here for r in db.all(
+                "SELECT person_id FROM request WHERE status = 'open'")),
+            "leads": sum(r["person_id"] in here for r in db.all(
+                "SELECT person_id FROM lead WHERE status = 'open'")),
+            "conflicts": len(review.conflicts()), "deductions": len(review.deductions()),
+            "failed": db.value("SELECT count(*) FROM artifact WHERE status = 'failed'")}
+
     @app.get("/api/home", dependencies=private)
     def home() -> dict[str, Any]:
         config = s.settings.get()
@@ -652,20 +669,7 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
             "alarms": s.agent.alarms(), "digest": next(iter(digest.recent(db, 1)), None),
             "slots": {k: sum(x.state == k for x in found) for k in ("settled", "open", "missing")},
             "total": len(found), "chart": pedigree(config.generations),
-            "waiting": {
-                "claims": len(claims := proposals.undecided(db, here, config.check_known)),
-                # With a claim open, the case is counted above already.
-                "doubts": len({x for x in reopen.waiting(db) if x in here} - {p["child_id"] for p in claims}),
-                "answers": sum(len(q.answers) for asked in s.agent.questions().values() for q in asked
-                               if q.status == "decide"),
-                "readings": db.value("SELECT count(*) FROM reading r JOIN artifact d ON d.id = r.artifact_id "
-                                     "WHERE r.checked = 0 AND d.kind = 'record'"),
-                "requests": sum(r["person_id"] in here for r in db.all(
-                    "SELECT person_id FROM request WHERE status = 'open'")),
-                "leads": sum(r["person_id"] in here for r in db.all(
-                    "SELECT person_id FROM lead WHERE status = 'open'")),
-                "conflicts": len(review.conflicts()), "deductions": len(review.deductions()),
-                "failed": db.value("SELECT count(*) FROM artifact WHERE status = 'failed'")},
+            "waiting": waiting_counts(here),
             "queue": db.value("SELECT count(*) FROM artifact WHERE status = 'new'"),
             "week": {"searches": counts.get("search", 0), "records": counts.get("artifact", 0),
                      "readings": counts.get("reading", 0), "claims": counts.get("proposal", 0),
@@ -677,6 +681,11 @@ def create_app(data: Path | None = None, inbox: Path | None = None, key_file: Pa
                 "ORDER BY r.worked_at DESC") if r["person_id"] in here],
             "recent": trail_rows("SELECT * FROM event ORDER BY id DESC LIMIT 8"),
             "spent": s.model.spent(), "limit": config.monthly_limit}
+
+    @app.get("/api/counts", dependencies=private)
+    def counts() -> dict[str, Any]:
+        """Only what the menu shows, which every open page asks for again and again."""
+        return {"waiting": waiting_counts(tree_people())}
 
     @app.post("/api/agent", dependencies=private)
     def pause(body: Paused) -> dict[str, bool]:

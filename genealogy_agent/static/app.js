@@ -92,7 +92,7 @@ async function pick() {
 async function badges(data) {
   if (document.hidden) return;
   let info = data;
-  try { info ||= await api("home"); } catch { return; }
+  try { info ||= await api("counts"); } catch { return; }
   if (!links) return;
   const w = info.waiting;
   waiting = { cases: w.claims + w.doubts + w.answers, conflicts: w.conflicts, deductions: w.deductions, leads: w.requests + w.leads };
