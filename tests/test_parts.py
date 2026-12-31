@@ -29,7 +29,7 @@ from genealogy_agent.db import Database
 from genealogy_agent.llm import ModelClient, NotAvailable, parse_json
 from genealogy_agent.names import same_given, same_name, search_forms, split_full
 from genealogy_agent.reading import Reading, ReadPerson, flags
-from genealogy_agent.settings import Endpoint, Settings, looks_local
+from genealogy_agent.settings import Endpoint, Settings, SettingsFile, looks_local
 from genealogy_agent.tree import Known, known, maybe_living
 
 
@@ -145,9 +145,34 @@ def test_settings_survive_a_bad_edit(world: World) -> None:
     world.settings.update({"recheck_days": 12})
     good = world.settings.path.read_text()
     world.settings.path.write_text("recheck_days: [oops")
-    assert world.settings.get().recheck_days == 12 and world.settings.error
+    assert world.settings.get().recheck_days == 12 and "last good settings" in world.settings.error
     world.settings.path.write_text(good.replace("12", "20"))
     assert world.settings.get().recheck_days == 20 and not world.settings.error
+
+
+def test_a_settings_file_that_cannot_be_read_is_kept(tmp_path: Path) -> None:
+    def broken() -> list[str]:
+        return [p.read_text() for p in sorted(tmp_path.glob("config.yaml.broken-*"))]
+
+    path = tmp_path / "config.yaml"
+    path.write_text("recheck_days: [first")
+    settings = SettingsFile(path, env={})
+    assert settings.get().recheck_days == Settings().recheck_days and "default settings" in settings.error
+    with pytest.raises(ValueError):
+        settings.update({"recheck_days": "often"})
+    assert broken() == [] and path.read_text() == "recheck_days: [first"  # nothing was saved
+    assert settings.update({"recheck_days": 12}).recheck_days == 12
+    assert broken() == ["recheck_days: [first"] and not settings.error
+    settings.update({"recheck_days": 13})
+    assert len(broken()) == 1  # a good file is not copied
+
+    for copy in tmp_path.glob("config.yaml.broken-*"):
+        copy.unlink()
+    path.write_text("recheck_days: [later")
+    assert settings.get().recheck_days == 13 and "last good settings" in settings.error
+    settings.update({"generations": 4})
+    assert broken() == ["recheck_days: [later"]
+    assert (settings.get().recheck_days, settings.get().generations, settings.error) == (13, 4, "")
 
 
 def test_keys_are_encrypted_and_kept_out_of_the_settings_file(world: World) -> None:

@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import shutil
 import threading
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
@@ -345,6 +347,7 @@ class SettingsFile:
         self._lock = threading.RLock()
         self._mtime = 0
         self._saved = Settings()
+        self._good = False  # whether what is in use was ever loaded from the file or saved to it
         self.error = ""
         if not path.exists():
             self.save(self._saved)
@@ -357,9 +360,11 @@ class SettingsFile:
                 if mtime != self._mtime:
                     self._mtime = mtime
                     self._saved = Settings.model_validate(yaml.safe_load(self.path.read_text()) or {})
+                    self._good = True
                     self.error = ""
             except (OSError, ValueError, yaml.YAMLError) as exc:
-                self.error = f"config.yaml could not be read, so the last good settings are in use: {exc}"
+                used = "last good" if self._good else "default"
+                self.error = f"config.yaml could not be read, so the {used} settings are in use: {exc}"
             return self._saved.model_copy(deep=True)
 
     def get(self) -> Settings:
@@ -374,15 +379,20 @@ class SettingsFile:
             partial.replace(self.path)
             self._mtime = self.path.stat().st_mtime_ns
             self._saved = settings.model_copy(deep=True)
+            self._good = True
             self.error = ""
 
     def update(self, changes: dict[str, Any]) -> Settings:
-        """Save changes, leaving out whatever the environment decides."""
+        """Save changes, leaving out whatever the environment decides. A file that cannot be read is copied first."""
         with self._lock:
             changes = {k: v for k, v in changes.items() if k not in self.env.fixed}
             if "endpoints" in changes:
                 changes["endpoints"] = [e for e in changes["endpoints"] if e.get("id") != "env"]
-            self.save(Settings.model_validate({**self.saved().model_dump(), **changes}))
+            settings = Settings.model_validate({**self.saved().model_dump(), **changes})
+            if self.error and self.path.exists():
+                stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+                shutil.copy2(self.path, self.path.with_name(f"{self.path.name}.broken-{stamp}"))
+            self.save(settings)
             return self.get()
 
 

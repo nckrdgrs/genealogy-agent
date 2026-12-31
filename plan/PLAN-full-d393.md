@@ -30,7 +30,7 @@ Rules for every phase:
   - **Verify:** Add a test to `tests/test_backup.py`: with `Database.backup` replaced by one that raises `OSError`, `_daily_backup()` does not raise, `backups.status()["problem"]` is set, a second call within the hour does not try again, and a good backup an hour later clears the problem. Then run all checks.
   - **Effort:** S
 
-- [ ] **1.3** (F3) Never overwrite a `config.yaml` that could not be read
+- [x] **1.3** (F3) Never overwrite a `config.yaml` that could not be read
   - **Where:** `genealogy_agent/settings.py`, `SettingsFile.__init__()`, `saved()`, `save()`, `update()`
   - **Change:** Remember whether any good settings have been loaded or saved. When loading fails, `error` says "the default settings are in use" if none have, and "the last good settings are in use" otherwise. In `update()`, after calling `self.saved()` and before `self.save()`, copy the current file to `config.yaml.broken-<YYYYmmdd-HHMMSS>` beside it if `self.error` is set.
   - **Depends on:** nothing
