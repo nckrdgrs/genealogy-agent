@@ -140,3 +140,30 @@ def test_a_failed_daily_backup_does_not_stop_the_work(world: World, monkeypatch:
     world.agent._daily_backup()
     assert world.db.get("last_backup") and not world.agent.backups.status()["problem"]
     assert list(world.db.backup_dir.glob("*-daily.sqlite3"))
+
+
+def test_settings_and_added_sources_are_copied(world: World) -> None:
+    data, saved = world.db.backup_dir.parent, world.db.backup_dir / "settings"
+    (data / "connectors" / "__pycache__").mkdir(parents=True)
+    (data / "connectors" / "parish.py").write_text("# a source")
+    world.settings.update({"monthly_limit": 7})
+    world.agent.backups.run("daily")
+    good = (saved / "config.yaml").read_text()
+    assert "monthly_limit: 7" in good and (saved / "connectors" / "parish.py").read_text() == "# a source"
+    for broken in ("endpoints: [", "monthly_limit: lots", ""):
+        world.settings.path.write_text(broken)
+        world.agent.backups.run("daily")
+        assert (saved / "config.yaml").read_text() == good
+    world.settings.path.write_text("monthly_limit: 8")
+    world.agent.backups.run("daily")
+    assert (saved / "config.yaml").read_text() == "monthly_limit: 8"
+    assert {p.name for p in saved.rglob("*")} == {"config.yaml", "connectors", "parish.py"}
+    assert not world.agent.backups.status()["problem"]
+
+
+def test_settings_that_cannot_be_copied_are_reported(world: World) -> None:
+    world.db.backup_dir.mkdir(exist_ok=True)
+    (world.db.backup_dir / "settings").write_text("in the way")
+    file = add(world, "Birth record")
+    world.agent.backups.run("daily")
+    assert copies(world) == {file} and "settings could not be backed up" in world.agent.backups.status()["problem"]

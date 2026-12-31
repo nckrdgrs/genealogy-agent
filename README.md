@@ -416,10 +416,11 @@ Once a day the app backs up to `data/backups`:
 
 - **Trees and research:** a full copy each day. The last 14 daily copies are kept.
 - **Original records:** one copy of each, made once and checked against the original, so the records take up twice their size on disk. Previews are left out because the app makes them again.
+- **Settings and added sources:** the newest `data/config.yaml` and the files in `data/connectors`, in `data/backups/settings`. A `config.yaml` with a mistake in it does not replace the last good copy. Keys are not in it. They are stored encrypted with your trees and research.
 
 A record you delete stays in the backups until every kept backup that mentions it is gone. Backups you make with **Back up now** are kept until you delete them from the folder.
 
-The backups sit on the same disk as the app, so **copy `data/backups` and `secrets` to another drive** now and then, and store the two apart. `data/config.yaml` holds your settings and `data/connectors` any sources you added. Neither is in the backups, so copy them too if you want to keep them.
+The backups sit on the same disk as the app, so **copy `data/backups` and `secrets` to another drive** now and then, and store the two apart.
 
 **Restore a backup:**
 
@@ -427,7 +428,8 @@ The backups sit on the same disk as the app, so **copy `data/backups` and `secre
 2. On a new computer, first put your copies of `backups` and `secrets` in place, as `data/backups` and `secrets`.
 3. Delete `data/genealogy.sqlite3-wal` and `data/genealogy.sqlite3-shm` if they exist.
 4. Copy the file you want from `data/backups` to `data/genealogy.sqlite3`.
-5. Run `docker compose up -d`. The app puts back any original record that is missing.
+5. To bring back your settings and added sources as well, copy `config.yaml` and the `connectors` folder from `data/backups/settings` to `data`.
+6. Run `docker compose up -d`. The app puts back any original record that is missing.
 
 **Update:** run `docker compose down`, copy the `data` folder, then `git pull` and `docker compose up -d --build`.
 

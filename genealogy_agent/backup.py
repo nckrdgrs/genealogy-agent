@@ -1,12 +1,14 @@
-"""Backups of the database and of every original record.
+"""Backups of the database, of every original record, and of the settings and added sources.
 
 The database is copied whole each time. Originals never change once stored, so each is copied once and then left alone:
 
     backups/genealogy-<time>-daily.sqlite3
     backups/originals/ab/cd/<assetId>.jpg
+    backups/settings/config.yaml, and connectors/ with the sources the user added
 
 A copy stays for as long as the library or any kept database backup mentions it, so every backup listed can be restored
-in full. Previews are left out because the app makes them again.
+in full. Previews are left out because the app makes them again. Of the settings and added sources, only the newest is
+kept.
 """
 
 from __future__ import annotations
@@ -21,8 +23,11 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from .artifacts import Library
 from .db import Database
+from .settings import Settings
 
 log = logging.getLogger(__name__)
 KEPT = "(SELECT file, sha256 FROM artifact UNION ALL SELECT file, sha256 FROM attachment)"  # every file to keep
@@ -36,7 +41,7 @@ class Backups:
         self._busy = threading.Lock()  # the daily backup and "Back up now" may meet
 
     def run(self, label: str) -> Path:
-        """Back up everything. A problem with the records is noted, never allowed to cost the database backup.
+        """Back up everything. A problem with the files is noted, never allowed to cost the database backup.
 
         A database that cannot be copied is noted as well, and then raised.
         """
@@ -52,6 +57,11 @@ class Backups:
             except (OSError, sqlite3.Error) as exc:
                 log.exception("Could not back up the records")
                 problem = f"Some records could not be backed up ({getattr(exc, 'strerror', None) or exc})."
+            try:
+                self._save_settings()
+            except OSError as exc:
+                log.exception("Could not back up the settings")
+                problem = f"{problem} The settings could not be backed up ({exc.strerror or exc}).".strip()
             self._note(problem)
             return target
 
@@ -103,6 +113,22 @@ class Backups:
         more = f" and {len(lost) - 3} more" if len(lost) > 3 else ""
         return f"These records are missing or damaged, so they could not be backed up: {', '.join(lost[:3])}{more}."
 
+    def _save_settings(self) -> None:
+        """Copy config.yaml and the sources the user added, from the folder that holds the backups."""
+        data, target = self.folder.parent, self.folder / "settings"
+        config = data / "config.yaml"
+        if config.is_file():
+            content = config.read_bytes()
+            try:
+                Settings.model_validate(yaml.safe_load(content))
+            except (ValueError, yaml.YAMLError):
+                log.warning("config.yaml has a mistake in it, so its last good copy was kept")
+            else:
+                _put(target / "config.yaml", content)
+        for path in sorted((data / "connectors").glob("*")):
+            if path.is_file():
+                _put(target / "connectors" / path.name, path.read_bytes())
+
     def _prune(self) -> None:
         """Drop copies of deleted records once no kept database backup mentions them."""
         wanted = {a["file"] for a in self.db.all(f"SELECT file FROM {KEPT}")}
@@ -126,6 +152,17 @@ class Backups:
         if problem and problem != self.db.get("backup_problem", ""):
             self.db.log("app", "error", problem)
         self.db.set("backup_problem", problem)
+
+
+def _put(target: Path, content: bytes) -> None:
+    """Write a file under another name first, so that a failure leaves the earlier copy whole."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    partial = target.with_name(target.name + ".partial")
+    try:
+        partial.write_bytes(content)
+        partial.replace(target)
+    finally:
+        partial.unlink(missing_ok=True)
 
 
 def _copy(source: Path, target: Path, sha256: str) -> bool:

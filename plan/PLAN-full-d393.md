@@ -67,7 +67,7 @@ Rules for every phase:
   - **Verify:** Add a test to `tests/test_parts.py`: export a person with a military fact and a fact whose text is over 200 characters, has several lines and has an `@` at the point where a line is cut. Import it into an empty database and compare the facts. Then run all checks.
   - **Effort:** S
 
-- [ ] **2.5** (F8) Back up the settings and the added sources
+- [x] **2.5** (F8) Back up the settings and the added sources
   - **Where:** `genealogy_agent/backup.py`, `Backups.run()`; `README.md`, the part "Backups"
   - **Change:** After saving the originals, copy `config.yaml` and the files in `connectors` from the data folder to `data/backups/settings/`, writing to a temporary name and then renaming. Skip `config.yaml` if it is not valid YAML, so that a good copy is not replaced by a broken one. A failure is noted like any other backup problem. Change the README lines that say neither is included, and explain how to put them back.
   - **Depends on:** nothing. Step 1.2 changes the same method, so start from the merged phase 1.
