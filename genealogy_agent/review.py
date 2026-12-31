@@ -45,6 +45,13 @@ class Review:
                                       sorted(everyone), everyone)
         return self._get(f"deductions {about}", work)
 
+    def steps(self) -> dict[int, int]:
+        """How many ties lie between the starting person and each of the others."""
+        def work() -> dict[int, int]:
+            root, family = tree.root_id(self.db), self.family()
+            return family.steps(root) if root else {}
+        return self._get("steps", work)
+
     def estimates(self) -> dict[int, list[estimates.Estimate]]:
         """Estimates for everyone who has any, whichever tree they are in."""
         return self._get("estimates", lambda: estimates.find(self.db, self.family()))

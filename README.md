@@ -28,7 +28,7 @@ Open <http://localhost:8080>, choose a password, then:
 | Page | What it is for |
 |---|---|
 | **Home** | What waits for you, the ancestors found so far, and what the agent did last |
-| **Review** | Four lists that need your decision: Questions, Conflicts, Relationships and To look up. Each item opens on a page of its own |
+| **Review** | Four lists that need your decision: Questions, Conflicts, Relationships and To look up. Decide from the list, or [go through them one at a time](#reviewing) |
 | **Tree, People, Records** | Your family, and the scans, pages and typed records about them |
 | **Agent** | Activity, History, Results and Sources |
 | **Settings** | Models, research, privacy, spending and the rest |
@@ -189,6 +189,29 @@ The agent helps with each one, but only you settle it:
 These follow fixed rules, not a model's opinion, and never rest on parents you have not approved. The page starts with your starting person. Another tab covers everyone in the tree, which can be a long list. Every decision on both pages can be undone under History.
 
 **Estimated dates,** the third tab, gives likely years for people whose dates are missing, worked out from their parents, brothers and sisters, marriage and children. They are marked as estimates on the person's page and the tree. They are never stored, never shown to a model or used as evidence, and go away once a date is known.
+
+## Reviewing
+
+Nothing enters your tree until you approve it. **Review one at a time**, on Home and above each list, shows one decision per screen: a sentence that sums it up, the record with the matching words highlighted, and only the details that are new or different. What already matches, the reasoning and the research notes are folded away. After each decision the next one opens.
+
+| Key | What it does |
+|---|---|
+| **A** | Approve |
+| **R** | Reject, or "Found nothing" under To look up |
+| **S** | Skip, which leaves it waiting |
+| **U** | Undo the last decision and go back to it |
+| **1, 2, 3** | Choose a side of a conflict |
+
+Each item says how sure the agent is, and why in a few words:
+
+- **Strong:** the records are clear and nothing speaks against them, or a relationship follows from your tree. Only these can be approved or rejected from the list, or approved several at once.
+- **Likely:** probably right, but something is missing, such as a second record.
+- **Weak:** not enough to go on yet.
+- **Disagrees:** sources, or your tree, say something else. Open it and compare.
+
+The lists can be put in order (easiest first, closest family first, or by name) and cut down to one label, such as only what disagrees. **By person** puts every question, conflict and relationship about someone on one card.
+
+The highlight sits on the page itself for a PDF that holds text. For a picture of a record, the words read from it are shown above it and highlighted there.
 
 ## Models
 

@@ -7,7 +7,7 @@ is deduced from a claim you have not decided. A conclusion lasts only as long as
 from __future__ import annotations
 
 import json
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
@@ -152,6 +152,21 @@ class Family:
                 seen.add(at)
                 todo += [k["parent_id"] for k in self.parents.get(at, {}).values()]
         return False
+
+    def steps(self, root: int) -> dict[int, int]:
+        """How many ties lie between one person and everyone they are connected to."""
+        found, todo = {root: 0}, deque([root])
+        while todo:
+            at = todo.popleft()
+            near = [k["parent_id"] for k in self.parents.get(at, {}).values()]
+            near += [k["child_id"] for k in self.children.get(at, [])]
+            near += [r["b_id"] if r["a_id"] == at else r["a_id"]
+                     for r in (*self.kin.get(at, []), *self.couples.get(at, []))]
+            for x in near:
+                if x not in found:
+                    found[x] = found[at] + 1
+                    todo.append(x)
+        return found
 
     # Conclusions ------------------------------------------------------------------------
 
