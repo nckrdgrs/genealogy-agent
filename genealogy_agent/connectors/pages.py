@@ -20,6 +20,7 @@ import httpx
 import pypdfium2 as pdfium
 
 from .base import MAX_BYTES, USER_AGENT, Http, SourceError
+from .browser import BrowserDown
 
 log = logging.getLogger(__name__)
 
@@ -96,19 +97,21 @@ class _Text(HTMLParser):
                 self._link[1].append(data)
 
 
-def parse(page: Page) -> Page:
-    """Fill in the title, text and links of an HTML page."""
+def source(page: Page) -> str:
+    """The HTML of a page as text."""
     for charset in (page.charset, "utf-8", "cp1252"):
         try:
-            source = page.body.decode(charset) if charset else None
+            if charset:
+                return page.body.decode(charset)
         except (LookupError, UnicodeDecodeError):
-            source = None
-        if source is not None:
-            break
-    else:
-        source = page.body.decode("utf-8", "replace")
+            pass
+    return page.body.decode("utf-8", "replace")
+
+
+def parse(page: Page) -> Page:
+    """Fill in the title, text and links of an HTML page."""
     reader = _Text()
-    reader.feed(source)
+    reader.feed(source(page))
     reader.close()
     raw = "".join(reader.parts).splitlines()
     lines = (" ".join(line.split()) for line in raw)
@@ -185,16 +188,64 @@ def _transport(http: Http, url: str) -> httpx.BaseTransport | None:
     return _PublicTransport()
 
 
-def open_page(http: Http, url: str, allowed: Callable[[str], None]) -> Page:
+def open_page(http: Http, url: str, allowed: Callable[[str], None],
+              lacks: Callable[[Page], bool] | None = None) -> Page:
     """Download one page. ``allowed`` sees every address first, redirects included, and raises to refuse it.
+
+    ``lacks`` tells whether a page is without what was looked for. If so, and the user turned on the browser container,
+    the page's scripts are run there. Without ``lacks`` they never are.
 
     One bad page says nothing about the others, so every failure here is permanent for that page alone.
     """
     with http.watch(f"GET {url}") if http.watch else nullcontext() as action:
         page = _open(http, url, allowed)
+        ran = ""
+        if lacks and _needs_browser(http, page, lacks):
+            page, ran = _in_browser(http, page, allowed, lacks), ", after trying its scripts"
         if action:
-            action.detail = f"{len(page.body) / 1024:,.0f} KB"
+            action.detail = f"{len(page.body) / 1024:,.0f} KB{ran}"
         return page
+
+
+def _needs_browser(http: Http, page: Page, lacks: Callable[[Page], bool]) -> bool:
+    return (http.browser is not None and http.browser.on and page.mime == "text/html"
+            and b"<script" in page.body.lower() and lacks(page))
+
+
+def _in_browser(http: Http, page: Page, allowed: Callable[[str], None], lacks: Callable[[Page], bool]) -> Page:
+    """The page once its scripts have run. Where they lead to another address, that one is checked like any other.
+
+    Unless that is a sign-in page or a puzzle, whatever goes wrong gives back the page as it was.
+    """
+    assert http.browser
+    for _ in range(3):
+        host = urlsplit(page.url).hostname or ""
+        try:
+            html, moved = http.browser.render(page.url, source(page), USER_AGENT)
+        except BrowserDown as exc:
+            log.warning("The scripts of a page on %s were not run: %s", host, exc)
+            return page
+        if not moved:
+            if _CHALLENGE.search(html[:200_000]):
+                raise TurnedAway(host)
+            page = parse(Page(page.url, "text/html", html.encode("utf-8", "replace"), "utf-8"))
+            log.info("Ran the scripts of a page on %s, which %s", host,
+                     "still lacks what was looked for" if lacks(page) else "then had what was looked for")
+            return page
+        if _LOGIN.search(urlsplit(moved).path):
+            raise TurnedAway(host)
+        if urldefrag(moved).url == urldefrag(page.url).url:
+            return page  # it only loads itself again
+        try:
+            page = _open(http, moved, allowed)
+        except TurnedAway:
+            raise
+        except SourceError as exc:
+            log.info("A page on %s led to an address that was not opened: %s", host, exc)
+            return page
+        if not _needs_browser(http, page, lacks):
+            return page
+    return page
 
 
 def _open(http: Http, url: str, allowed: Callable[[str], None]) -> Page:

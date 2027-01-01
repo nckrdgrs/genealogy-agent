@@ -56,6 +56,8 @@ services:
       WEB_SEARCH_PROVIDER: ${WEB_SEARCH_PROVIDER:-}
       SEARXNG_URL: ${SEARXNG_URL:-}
       BRAVE_API_KEY: ${BRAVE_API_KEY:-}
+      BROWSER: ${BROWSER:-}
+      BROWSER_URL: ${BROWSER_URL:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"   # lets the app reach Ollama or SearXNG running on this computer
 
@@ -69,7 +71,7 @@ services:
       - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
 
   # Optional: docker compose --profile web-scrape up -d --build web-scrape
-  # It runs the scripts of pages that are empty without them. It has no password, so give it no ports.
+  # Then turn it on in Settings, Web search. It runs the scripts of pages that are empty without them. It has no password, so give it no ports.
   # See web-scrape/README.md.
   web-scrape:
     build: ./web-scrape

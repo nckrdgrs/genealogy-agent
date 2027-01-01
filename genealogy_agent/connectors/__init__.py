@@ -12,6 +12,7 @@ from ..settings import Secrets, Settings, SettingsFile
 from ..tree import Known
 from . import assisted, census, library, listed, military, nations, open_sources, own, web, world
 from .base import Connector, Lead, on_site
+from .browser import Browser
 from .policies import POLICIES, Policy
 
 log = logging.getLogger(__name__)
@@ -35,6 +36,7 @@ class Registry:
         self.settings, self.secrets = settings, secrets
         self.connectors: dict[str, Connector] = {}
         self.errors: list[str] = []
+        self.browser = Browser(settings.get)
         for cls in BUILT_IN:
             self.add(cls())
         for entry in listed.catalog():
@@ -54,7 +56,8 @@ class Registry:
         """Take in the sites the user added. The whole list is replaced at once, because the agent may be reading it."""
         found = {k: c for k, c in self.connectors.items() if not isinstance(c, own.OwnSite)}
         for site in self.settings.get().own_sources:
-            found.setdefault(site.id, _ruled(own.OwnSite(site)))
+            added = found.setdefault(site.id, _ruled(own.OwnSite(site)))
+            added.http.browser = self.browser
             log.debug("Took in your own source %s", site.id)
         self.connectors = found
 
@@ -63,6 +66,7 @@ class Registry:
             raise ValueError(f"a connector needs its own id (got {connector.id!r})")
         if connector.policy is None:
             connector.policy = POLICIES.get(connector.id, Policy())
+        connector.http.browser = self.browser
         self.connectors[connector.id] = _ruled(connector)
         if isinstance(connector, web.WebSearch | world.PublicLibrary):
             connector.barred = self.barred

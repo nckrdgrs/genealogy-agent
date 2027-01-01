@@ -464,7 +464,8 @@ class PublicLibrary(Connector):
     def _shown(self, url: str, person: Known | None) -> tuple[bytes, str]:
         """The item's own page at the library: the file itself if it is one, or the part that names the person."""
         try:
-            page = open_page(self.http, url, self._allowed)
+            page = open_page(self.http, url, self._allowed, (
+                lambda p: not passages(p.text, person.names, whole=WHOLE_PAGE)) if person else None)
         except SourceError:
             return b"", ""
         if page.mime == "application/pdf" or page.mime.startswith("image/"):

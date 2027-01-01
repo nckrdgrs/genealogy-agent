@@ -142,10 +142,11 @@ class WebSearch(Connector):
     def fetch(self, lead: Lead, person: Known) -> Found | None:
         if self.barred(lead.url):
             return None  # shown as a link for the user to open
-        page = open_page(self.http, lead.url, self._allowed)
+        names = person.names + [(g, s) for g, s in lead.data.get("names", [])]
+        page = open_page(self.http, lead.url, self._allowed,
+                         lambda p: not passages(p.text, names, whole=WHOLE_PAGE))
         if self.barred(page.url):
             return None
-        names = person.names + [(g, s) for g, s in lead.data.get("names", [])]
         near = passages(page.text, names, whole=WHOLE_PAGE)
         if not near:
             raise SourceError("The person is not named on this page.", permanent=True)
