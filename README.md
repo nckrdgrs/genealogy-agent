@@ -297,7 +297,7 @@ The test was one handwritten 1950 census sheet, so small differences mean little
 
 ## Sources
 
-Agent, Sources lists every source with a switch. Select a source's name for its key, terms, limits and details.
+Agent, Sources lists every source on one line with a switch, grouped by how it is used. Select a line for its key, terms, limits and details, which open beside the list. Select a heading to collapse or expand its group, which your browser remembers. Two start collapsed: sites used only when a record is needed, and those for you to open. The list keeps up with what the agent does while it is open.
 
 - **Access:** your own records, free and open, free with an account, free with an API key, or paid.
 - **Usage policy:** whether the site's terms allow AI, programs and bulk download, each taken from the site's own terms, with a link and the date they were read. "Terms not checked" means nobody has read them for this app, and "not mentioned" means they say nothing about it. Terms change, so read them yourself before you rely on a tag.
@@ -306,7 +306,7 @@ Agent, Sources lists every source with a switch. Select a source's name for its 
 - **Track record:** searches run, records found, how many you accepted a fact or parent from, and when it last worked.
 - **Your tree:** how many people each source fits, and **Coverage gaps**, which lists the birth, marriage, death and census records no source you have on covers, with the sources that could.
 
-Select any tag to see only the sources that have it, and group the list by access, kind of record, country, usage policy or status.
+Filter with the menus above the list, whose numbers follow what you have chosen, or select a tag beside it. The list can also be grouped by access, kind of record, country, usage policy or status.
 
 | To | Do this |
 |---|---|

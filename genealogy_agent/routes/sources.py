@@ -48,7 +48,8 @@ def routes(ctx: Context) -> APIRouter:
     @router.get("/api/sources/setup")
     def source_setup() -> dict[str, Any]:
         config = s.settings.get()
-        return {"access": sourcebook.ACCESS, "good_for": sourcebook.GOOD_FOR, "order": config.source_order,
+        return {"access": sourcebook.ACCESS, "how": sourcebook.HOW, "good_for": sourcebook.GOOD_FOR,
+                "order": config.source_order,
                 "profiles": sourcebook.profiles(s.registry, config), "records": court.RECORDS,
                 "timezone": config.timezone}
 
