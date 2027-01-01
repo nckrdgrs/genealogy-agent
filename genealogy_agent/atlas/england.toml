@@ -1,5 +1,6 @@
 name = "England"
 forms = ["england", "united kingdom", "uk", "great britain"]
+wider = ["united kingdom", "uk", "great britain"]  # Scotland, Wales and Northern Ireland have files of their own
 birth = [1837, 1837]
 death = [1837, 1837]
 keeper = "the General Register Office"

@@ -27,7 +27,7 @@ class _Try:
     regions: set[str]
     born: int | None
     record: str  # the kind of record sought, where that is known
-    helped: bool
+    helped: float  # 1 or 0, or the usual rate where the user has yet to open what was found
 
 
 def _regions(places: Iterable[str]) -> set[str]:
@@ -54,14 +54,17 @@ class Payoff:
                 people[person_id] = _regions(person.places), person.birth_year or person.birth_guess
             return people[person_id]
 
-        # A search whose leads have yet to be opened or deposed has not had its say.
-        found = [_Try(r["source"], *about(r["person_id"]), "", bool(r["helped"])) for r in self.db.all(
-            "SELECT s.person_id, s.source, max(coalesce(c.outcome = 'match', 0)) AS helped FROM search s "
+        # A search whose leads the agent has yet to open or read has not had its say. Where they wait for the user it
+        # counts as usual, or a source that only gives links would be judged by its empty searches alone.
+        found = [_Try(r["source"], *about(r["person_id"]), "", 1 if r["helped"] else HELPED / TRIED if r["left"] else 0)
+                 for r in self.db.all(
+            "SELECT s.person_id, s.source, max(coalesce(c.outcome = 'match', 0)) AS helped, "
+            "max(coalesce(l.status = 'open', 0)) AS left FROM search s "
             "LEFT JOIN lead l ON l.search_id = s.id LEFT JOIN artifact a ON a.id = l.artifact_id "
             "LEFT JOIN reading r ON r.artifact_id = l.artifact_id "
             "LEFT JOIN comparison c ON c.reading_id = r.id AND c.person_id = s.person_id "
             "WHERE s.outcome != 'failed' GROUP BY s.id "
-            "HAVING helped OR NOT max(coalesce(l.status IN ('new', 'open') OR a.status = 'new', 0))")]
+            "HAVING helped OR NOT max(coalesce(l.status = 'new' OR a.status = 'new', 0))")]
         found += [_Try(r["source"], *about(r["person_id"]), r["key"].split("|")[0], r["status"] == "done")
                   for r in self.db.all("SELECT * FROM request WHERE status != 'open'")]
         self._tries = found

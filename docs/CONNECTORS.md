@@ -59,11 +59,11 @@ These fill in its tags on the Sources page:
 
 Set `cost` to `"open"`, `"free"` (needs an account or key) or `"paid"`. Paid sources come after all others.
 
-If the site's terms keep the agent out, say so in `rules`, say in `unlocks` what changes when they are set aside, and list the site's names in `sites`, such as `sites = ("ancestry",)`. The user then gets a switch to override the rules, and web search leaves the site's pages alone until they do. While it is on, `self.overridden` is true and the agent opens `link` by itself.
+If the site's terms keep the agent out, say so in `rules`, say in `unlocks` what changes when they are set aside, and list the site's names in `sites`, such as `sites = ("ancestry",)`. A name stands for that site under any ending and its subdomains. For one host alone, give it in full, such as `"catalog.archives.gov"`. The user then gets a switch to override the rules, and web search leaves the site's pages alone until they do. While it is on, `self.overridden` is true and the agent opens `link` by itself.
 
 ## Countries
 
-A source is matched with people by its `places`, `years` and `records`, so write down only what it really covers. What each country kept, and from when, is in a file of its own in `genealogy_agent/atlas/`. To add a country, copy one of those files. No code needs to change. `birth` and `death` hold the earliest year anywhere there and the year from which every place kept such records, or 0 if you do not know it. Say in `basis` where each fact comes from, and leave out what you could not confirm.
+A source is matched with people by its `places`, `years` and `records`, so write down only what it really covers. What each country kept, and from when, is in a file of its own in `genealogy_agent/atlas/`. To add a country, copy one of those files. No code needs to change. If one of its `forms` also takes in other countries, as "United Kingdom" does, list it in `wider`, so that the country written before it counts. `birth` and `death` hold the earliest year anywhere there and the year from which every place kept such records, or 0 if you do not know it. Say in `basis` where each fact comes from, and leave out what you could not confirm.
 
 ## Automatic
 
@@ -108,6 +108,7 @@ CONNECTOR = StateArchive
 - Set `same_for_everyone = True` if a lead holds the same content no matter who it was found for, such as a census page. The agent then reuses the record instead of fetching it again.
 - To leave what a search finds for the user to open, do not write `fetch`, or return `False` from `can_open`.
 - Set `kind = "clue"` for family trees and published books. Clues never count as proof.
+- If its code fails while searches are planned, History says so once, the Sources page shows it as having trouble, and the other sources carry on.
 - Use `self.http` for requests. It sets a timeout and a size limit, and turns failures into errors the agent waits out. Raise `SourceError` for anything else that goes wrong.
 
 The built-in ones are in `genealogy_agent/connectors/`.

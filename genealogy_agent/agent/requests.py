@@ -9,6 +9,7 @@ from ..connectors.base import Connector
 from ..court import Wanted, same_record
 from ..db import insert, now
 from ..names import fold, full
+from ..places import states
 from ..tree import GENERATION, LIVING_SPAN, Known, off_limits, parents
 from .ruling import RulingMixin
 
@@ -72,8 +73,12 @@ class RequestsMixin(RulingMixin):
 
     def _holds(self, connector: Connector, person: Known, w: Wanted) -> bool:
         """Whether a source can have this record, by place, by year and by whether its subject is living."""
-        return connector.covers(_subject(person, w)) and (w.who == "associate" or fitting.fits(
-            connector, fitting.subject(self.db, person, w), (w.record,), w.low, w.high, w.place))
+        if connector.american and fitting.stayed_abroad(person) and not states([w.place]):
+            return False  # nor does it have their parents, of whose places less is known
+        if not self._safely(connector, False, connector.covers, _subject(person, w)):
+            return False
+        return w.who == "associate" or fitting.fits(
+            connector, fitting.subject(self.db, person, w), (w.record,), w.low, w.high, w.place)
 
     def _ask_for(self, person: Known, wanted: list[Wanted], asked: dict[tuple[str, str], str], why: str,
                  for_judge: bool) -> Ask | None:
@@ -82,7 +87,10 @@ class RequestsMixin(RulingMixin):
             tried = {source: status for (source, key), status in asked.items() if key and same_record(key, w.key)}
             if any(status != "nothing" for status in tried.values()):
                 continue  # already found, or still being looked for in one source
-            connector = next((c for c in self._sources("assisted", person, w.record)
+            sources = self._sources("assisted", person, w.record)
+            if w.low and self.settings.get().source_order != "mine":  # one for just these years goes first
+                sources.sort(key=lambda c: c.years != (w.low, w.high))
+            connector = next((c for c in sources
                               if w.record in c.records and c.id not in tried and self._holds(c, person, w)), None)
             if connector:
                 span = "" if not w.low else str(w.low) if w.low == w.high else f"{w.low}–{w.high}"
@@ -113,7 +121,7 @@ class RequestsMixin(RulingMixin):
             if connector.overridden and self.db.one("SELECT 1 FROM search WHERE person_id = ? AND source = ? "
                                                     "AND results > 0", person.id, connector.id):
                 continue  # the agent opened this one itself
-            why = fitting.fits(connector, subject) and connector.applies(subject)
+            why = fitting.fits(connector, subject) and self._safely(connector, "", connector.applies, subject)
             if why:
                 searched = f", searched as {subject.name}" if key else ""
                 return Ask(connector, subject, f"{missing} of {person.name}{searched}", why, key)
@@ -122,7 +130,8 @@ class RequestsMixin(RulingMixin):
             if sibling.off_limits or any(status != "nothing" for (_, k), status in asked.items() if k == key):
                 continue
             other = next((c for c in self._open("assisted", person) if c.id != "own-papers"
-                          and "death" in c.records and (c.id, key) not in asked and c.covers(sibling.known)
+                          and "death" in c.records and (c.id, key) not in asked
+                          and self._safely(c, False, c.covers, sibling.known)
                           and fitting.fits(c, sibling.known, fitting.OF_SIBLINGS)), None)
             if other:
                 what = " or ".join(x for x in fitting.OF_SIBLINGS if fitting.span(x, sibling.known)) + " record"
@@ -187,10 +196,11 @@ class RequestsMixin(RulingMixin):
         terms += [f"{spouse}: {full(*n)}" for n in subject.spouses[:2]]
         if chosen.key and not chosen.key.startswith("name|") and subject.children:
             terms.append(f"Child: {', '.join(full(*n) for n in subject.children[:3])}")
+        url = self._safely(connector, connector.website, connector.link, subject)
         with self.db.change("agent", "request", f"Prepared a search for you on {connector.name}: {title.lower()[:1]}"
                                                 f"{title[1:]}", person_id=person.id, source=connector.name) as c:
             insert(c.conn, "request", person_id=person.id, source=connector.id, key=chosen.key, title=title,
-                   why=chosen.why, terms="\n".join(terms), url=connector.link(subject), created_at=now())
+                   why=chosen.why, terms="\n".join(terms), url=url, created_at=now())
         return True
 
     def _missing(self, person_id: int) -> str:

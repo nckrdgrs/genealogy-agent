@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -18,6 +19,25 @@ from .policies import Policy
 USER_AGENT = user_agent()  # sent to every site; .env can replace it
 MAX_BYTES = 12 * 1024 * 1024
 MAX_SECONDS = 300  # for one whole item, because a site that sends a trickle never times out
+
+
+_SHARED = {"ac", "co", "com", "edu", "gov", "net", "org"}  # what comes before a country, as in ancestry.co.uk
+
+
+def on_site(url: str, sites: Iterable[str]) -> bool:
+    """Whether a web page is on one of these sites.
+
+    A name such as "ancestry" stands for ancestry.com, search.ancestry.com and ancestry.co.uk, but not for
+    ancestry.example.org. One with a dot, such as "catalog.archives.gov", is that host and those below it.
+    """
+    try:
+        host = (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return False
+    parts = host.split(".")
+    ending = 2 if len(parts) > 2 and len(parts[-1]) == 2 and parts[-2] in _SHARED else 1
+    name = parts[-ending - 1] if len(parts) > ending else ""
+    return any(host == s or host.endswith(f".{s}") if "." in s else s == name for s in sites)
 
 
 class SourceError(Exception):
@@ -183,12 +203,13 @@ class Connector:
     complete: str = ""
     ai_allowed: bool = True  # False keeps this source's records away from every model
     cost: Literal["open", "free", "paid"] = "open"  # free needs an account or key. Paid sources always come last
-    sites: tuple[str, ...] = ()  # names of its web sites, such as "ancestry", which web search leaves alone
+    sites: tuple[str, ...] = ()  # its web sites, as ``on_site`` takes them, which web search leaves alone
     # What the source's terms ask that this app respects. Shown beside the switch that lets the user override it.
     # Leave it empty when there is nothing to override.
     rules: str = ""
     unlocks: str = ""  # what overriding them lets the agent do
     overridden: bool = False  # set by the registry from the user's settings
+    fault: str = ""  # set by the agent when its own code failed, which only an add-on's should
 
     def __init__(self, transport: httpx.BaseTransport | None = None) -> None:
         self.http = Http(self.name, transport)

@@ -102,6 +102,8 @@ def status(db: Database, registry: Registry, settings: Settings, c: Connector, n
     if missing := registry.missing(c):
         return say("key", "Needs a key" if c.credentials and c.id != "web-search" else "Needs setting up", "warn",
                    f"Fill in: {', '.join(missing)}.")
+    if c.fault:
+        return say("trouble", "Having trouble", "bad", c.fault)
     if over := limits.held(db, settings, c.id, now):
         until, why = over
         return say("limit", "Limit reached" if "limit" in why else "Outside its hours", "warn", why) | {

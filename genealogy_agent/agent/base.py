@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 from collections import defaultdict
 from collections.abc import Callable, Hashable
@@ -14,6 +15,7 @@ from ..artifacts import Library
 from ..backup import Backups
 from ..balance import Balance
 from ..connectors import Registry
+from ..connectors.base import Connector
 from ..db import Database, now
 from ..health import Health
 from ..judgetest import JudgeTest
@@ -21,6 +23,8 @@ from ..llm import Model
 from ..payoff import Payoff
 from ..review import Review
 from ..settings import SettingsFile
+
+log = logging.getLogger(__name__)
 
 
 class Later(Exception):
@@ -71,3 +75,16 @@ class AgentBase:
         name = self._here.name
         if self._activities.get(name, {}).get("text") != text:
             self._activities[name] = {"text": text, "person_id": person_id, "since": now(), "idle": idle}
+
+    def _safely[**P, T](self, connector: Connector, otherwise: T, work: Callable[P, T], *args: P.args,
+                        **kwargs: P.kwargs) -> T:
+        """Ask a source's own code something. An add-on may fail in any way, which must not hold up the others."""
+        try:
+            return work(*args, **kwargs)
+        except Exception as exc:
+            if not connector.fault:  # said once, and again after a restart
+                log.exception("Source %s failed while its searches were planned", connector.id)
+                connector.fault = f"The connector failed ({type(exc).__name__}) while its searches were planned."
+                self.db.log("agent", "source", f"{connector.name} is left out where its code fails: {connector.fault} "
+                                               "Details are in the container log.", source=connector.name)
+            return otherwise

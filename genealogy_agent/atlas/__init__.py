@@ -46,6 +46,7 @@ class Part(_Strict):
 class Country(_Strict):
     name: str
     forms: list[str] = Field(min_length=1)  # how the last part of a place says it, in lower case
+    wider: list[str] = []  # those of ``forms`` that take in other countries too, so the part before is looked at first
     birth: Kept | None = None
     death: Kept | None = None
     church_beside: bool = False  # church books are worth a search until civil records were kept everywhere
@@ -76,11 +77,16 @@ def world() -> dict[str, Country]:
 def abroad(places: Iterable[str]) -> list[str]:
     """Countries other than the United States named at the end of some places, in order.
 
-    "New Holland, Pennsylvania" is not in Holland.
+    "New Holland, Pennsylvania" is not in Holland, and "Leith, Scotland, United Kingdom" is in Scotland.
     """
+    forms = {x for c in world().values() for x in c.forms}
+    wider = {x for c in world().values() for x in c.wider}
     found: list[str] = []
     for place in places:
-        last = fold(place.split(",")[-1])
+        parts = [fold(x) for x in place.split(",")]
+        while len(parts) > 1 and parts[-1] in wider and parts[-2] in forms:
+            parts.pop()
+        last = parts[-1]
         found += [k for k, c in world().items() if not c.home and last in c.forms and k not in found]
     return found
 

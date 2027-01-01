@@ -131,10 +131,14 @@ class SearchingMixin(AgentBase):
         self.balance.searched()
 
     def keep(self, c: Change, connector: Connector, found: Found, private: bool) -> tuple[int, bool]:
-        """Store what a source gave, with the files that go beside it. Returns its id and whether it is new."""
+        """Store what a source gave, with the files that go beside it. Returns its id and whether it is new.
+
+        Web search and the DPLA open pages of other sites, so the rules of the site a page is on count as well.
+        """
+        readable = self.registry.ai_allowed(connector) and self.registry.page_ai_allowed(found.url)
         doc_id, fresh = self.library.add(
             c, found.file or found.text.encode(), found.title, source=connector.name, url=found.url,
-            kind=found.kind or connector.kind, ai_allowed=self.registry.ai_allowed(connector), mentions_living=private)
+            kind=found.kind or connector.kind, ai_allowed=readable, mentions_living=private)
         for x in found.attached:
             self.library.attach(c, doc_id, x.name, x.data, x.url)
         c.conn.execute("UPDATE event SET artifact_id = ?, message = message || ? WHERE id = ?",
