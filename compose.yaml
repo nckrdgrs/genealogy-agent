@@ -68,5 +68,21 @@ services:
     volumes:
       - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
 
+  # Optional: docker compose --profile web-scrape up -d --build web-scrape
+  # It runs the scripts of pages that are empty without them. It has no password, so give it no ports.
+  # See web-scrape/README.md.
+  web-scrape:
+    build: ./web-scrape
+    image: genealogy-web-scrape
+    profiles: [web-scrape]
+    restart: unless-stopped
+    init: true
+    mem_limit: 1500m
+    pids_limit: 500
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+      - seccomp:./web-scrape/seccomp_profile.json   # lets Chromium build its sandbox as an ordinary user
+
 volumes:
   models:
