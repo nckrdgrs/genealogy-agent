@@ -39,7 +39,8 @@ def main() -> None:
     except RuntimeError as exc:
         sys.exit(str(exc))
     uvicorn.run(app, host=os.environ.get("GENEALOGY_BIND", "127.0.0.1"),
-                port=int(os.environ.get("GENEALOGY_PORT", "8080")), timeout_graceful_shutdown=5, access_log=False)
+                port=int(os.environ.get("GENEALOGY_PORT", "8080")), timeout_graceful_shutdown=5, access_log=False,
+                log_config=None)  # logs.py takes in what the server reports
 
 
 if __name__ == "__main__":

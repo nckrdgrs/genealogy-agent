@@ -7,6 +7,7 @@ database, so that a restart does not spend an evening failing at it again.
 from __future__ import annotations
 
 import json
+import logging
 import threading
 from collections import Counter
 from collections.abc import Callable, Hashable
@@ -17,6 +18,8 @@ from .db import Database
 
 MAX_ATTEMPTS = 4
 FORGET = timedelta(days=30)  # work left alone this long starts afresh
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -52,6 +55,7 @@ class Health:
 
     def reset(self) -> None:
         """Forget every failure, because the settings have changed or the user asked to try again."""
+        log.info("Forgot all earlier failures, so everything is tried again")
         with self._lock:
             self._forget()
             if self.db:
@@ -90,7 +94,8 @@ class Health:
     def worked(self, service: str, item: Hashable) -> None:
         with self._lock:
             self._rest.pop(service, None)
-            self._failures.pop(service, None)
+            if self._failures.pop(service, None):
+                log.info("%s works again", service)
             self._done[service] += 1
             if self._items.pop(_key(item), None):
                 self._save(_key(item), None)
@@ -105,10 +110,12 @@ class Health:
             trouble.tries += 1
             if trouble.tries >= MAX_ATTEMPTS and self._done[service] > trouble.since:
                 self._save(_key(item), trouble)
+                log.warning("%s failed %d times while other work on %s went well", _key(item), trouble.tries, service)
                 return True
             self._failures[service] += 1
             wait = timedelta(seconds=min(30 * 2 ** min(self._failures[service], 10), 3600))
             self._rest[service] = self.clock() + wait
+            log.warning("%s failed on %s, so it rests for %s", service, _key(item), wait)
             trouble.until = None if spare else self.clock() + 2 * wait  # other work goes first once the service is back
             self._save(_key(item), trouble)
             return False
@@ -119,4 +126,5 @@ class Health:
             trouble = self._items.setdefault(_key(item), _Trouble(0))
             trouble.tries += 1
             trouble.until = self.clock() + timedelta(hours=min(4 ** min(trouble.tries - 1, 5), 168))
+            log.info("Set %s aside until %s", _key(item), trouble.until.isoformat(timespec="minutes"))
             self._save(_key(item), trouble)

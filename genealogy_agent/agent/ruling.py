@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from functools import partial
 from typing import Any
 
@@ -11,6 +12,8 @@ from ..llm import ModelError, NotAvailable
 from ..tree import Known, known, maybe_living
 from .base import Later
 from .comparing import ComparingMixin
+
+log = logging.getLogger(__name__)
 
 
 class RulingMixin(ComparingMixin):
@@ -118,8 +121,10 @@ class RulingMixin(ComparingMixin):
                 problem, failed = str(exc), True
                 why = f"The model gave no answer, so the fixed rules decided. {exc}"
         if ruling:
-            proposals.rule(self.db, claim["id"], heard, ruling, judge, appeal)
+            if not proposals.rule(self.db, claim["id"], heard, ruling, judge, appeal):
+                log.info("The evidence on %s changed meanwhile, so the answer is dropped", heard["claim"])
             return True
+        log.info("No model answered on %s as the parents of %s. %s", heard["claim"], child.name, why or problem)
         if failed and not waits:
             self.health.set_aside(item)  # a judge that just failed on this is not asked again at once
         if again:
@@ -216,6 +221,7 @@ class RulingMixin(ComparingMixin):
             except ModelError as exc:
                 given = {"side": None, "justification": f"The model could not weigh this. {exc}",
                          "leads": advice.by_rules(x)}
+                log.warning("The conflict “%s” could not be weighed: %s", x.title, exc)
             advice.enter(self.db, x, case.heard, given, judge)
             return True
         self.unadvised = unadvised
@@ -267,6 +273,7 @@ class RulingMixin(ComparingMixin):
                     continue
                 except ModelError as exc:
                     ruling = questions.parse({"justification": f"The model gave no answer. {exc}"}, q)
+                    log.warning("No answer to “%s”: %s", q.title, exc)
                 questions.rule(self.db, q, ruling, judge)
                 return True
         self.unheard = unheard

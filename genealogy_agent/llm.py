@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import re
 import time
 from calendar import monthrange
@@ -19,6 +20,8 @@ import httpx
 from .actions import ActionLog
 from .db import Database, now
 from .settings import Chosen, Endpoint, Secrets, SettingsFile
+
+log = logging.getLogger(__name__)
 
 
 class ModelError(Exception):
@@ -113,6 +116,7 @@ def _openai(endpoint: Chosen, key: str, system: str, prompt: str, images: list[b
             url = f"{endpoint.base_url}/chat/completions"
             r = client.post(url, json=body, headers=headers)
             if r.status_code == 400 and "response_format" in r.text:
+                log.info("%s does not take the JSON setting, so it is asked again without", endpoint.name)
                 body.pop("response_format")
                 r = client.post(url, json=body, headers=headers)
     except httpx.HTTPError as exc:
@@ -217,6 +221,7 @@ def list_models(endpoint: Endpoint, key: str) -> list[dict[str, Any]]:
             prices = prices if isinstance(prices, dict) else {}
             found[name] = {"name": name, "price_in": _price(prices.get("prompt")),
                            "price_out": _price(prices.get("completion"))}
+    log.info("%s offers %d models", endpoint.name, len(found))
     return sorted(found.values(), key=lambda m: m["name"].lower())
 
 
@@ -317,6 +322,8 @@ class ModelClient:
             return None
         able, lasts = _asks_ollama(endpoint, self.secrets.get(f"endpoint:{endpoint.endpoint_id}"))
         self._sight[endpoint.id] = able, time.monotonic() + lasts
+        log.debug("Whether %s on %s accepts images: %s", endpoint.model, endpoint.name,
+                  {True: "yes", False: "no"}.get(able, "not known"))  # type: ignore[arg-type]
         return able
 
     def forget(self) -> None:
@@ -356,6 +363,8 @@ class ModelClient:
         key = self.secrets.get(f"endpoint:{endpoint.endpoint_id}")
         call = _anthropic if endpoint.provider == "anthropic" else _openai
         address = endpoint.base_url or "https://api.anthropic.com"
+        log.debug("Asking %s on %s to %s: %s characters of instructions, %s of text and %d images", endpoint.model,
+                  endpoint.name, purpose, f"{len(system):,}", f"{len(prompt):,}", len(images))
         with self.actions.run("Request", f"POST {address} · {endpoint.model}") as action:
             self.actions.sent(action, purpose, endpoint.model, system, prompt, len(images))
             try:
@@ -370,6 +379,8 @@ class ModelClient:
             self.actions.answered(action, reply.text, reply.tokens_in, reply.tokens_out)
             action.detail = f"{reply.tokens_in:,} tokens in, {reply.tokens_out:,} out" + ", estimated" * estimated
         cost = (reply.tokens_in * endpoint.price_in + reply.tokens_out * endpoint.price_out) / 1e6
+        log.debug("%s answered with %s characters%s%s", endpoint.model, f"{len(reply.text):,}",
+                  ", cut short" if reply.truncated else "", f", for ${cost:.4f}" if cost else "")
         with self.db.tx() as conn:
             conn.execute("INSERT INTO usage (at, endpoint, model, purpose, tokens_in, tokens_out, cost, person_id, "
                          "artifact_id) VALUES (?,?,?,?,?,?,?,?,?)", (
@@ -393,6 +404,8 @@ class ModelClient:
             try:
                 return parse_json(reply.text)
             except ValueError:
+                log.warning("%s did not reply with usable JSON%s", endpoint.model,
+                            ", so it is asked once more" if attempt == 0 else "")
                 if attempt == 0:
                     self.check(purpose, private=private, endpoint_id=endpoint_id)
                     prompt += "\n\nReply with one JSON object only."

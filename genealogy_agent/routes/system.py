@@ -1,11 +1,11 @@
-"""Settings, models, OCR, the password, export and backups."""
+"""Settings, models, OCR, the password, export, backups and the log."""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 
 from .. import gedcom, modeltest, scorecard, tree
@@ -188,6 +188,18 @@ def routes(ctx: Context) -> APIRouter:
     def backup() -> dict[str, str]:
         name = s.backups.run("manual").name
         return {"name": name, "problem": db.get("backup_problem", "")}
+
+    @router.get("/api/logs")
+    def log_entries(level: str = "", area: str = "", q: str = "", before: int = 0, after: int = 0,
+                    limit: Annotated[int, Query(ge=1, le=500)] = 200) -> dict[str, Any]:
+        """What the app reported, newest first. ``after`` asks only for what is new."""
+        return s.logs.page(level=level, area=area, text=q, before=before, after=after, limit=limit)
+
+    @router.get("/api/logs/file")
+    def log_file(level: str = "", area: str = "", q: str = "") -> Response:
+        """The same entries as a text file."""
+        return Response(s.logs.as_text(level=level, area=area, text=q), media_type="text/plain; charset=utf-8",
+                        headers={"Content-Disposition": 'attachment; filename="genealogy-agent-log.txt"'})
 
     @router.get("/api/backup/{name}")
     def get_backup(name: str) -> FileResponse:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Callable, Iterable
 from contextlib import AbstractContextManager, nullcontext
@@ -19,6 +20,8 @@ from .policies import Policy
 USER_AGENT = user_agent()  # sent to every site; .env can replace it
 MAX_BYTES = 12 * 1024 * 1024
 MAX_SECONDS = 300  # for one whole item, because a site that sends a trickle never times out
+
+log = logging.getLogger(__name__)
 
 
 _SHARED = {"ac", "co", "com", "edu", "gov", "net", "org"}  # what comes before a country, as in ancestry.co.uk
@@ -143,6 +146,10 @@ class Http:
                              headers={"User-Agent": USER_AGENT, **(headers or {})}) as client,
                 client.stream("GET", address) as r,
             ):
+                # Only the host, because the rest of an address may hold a key.
+                log.debug("%s (%s) answered with %d, %s%s", self.name, r.url.host, r.status_code,
+                          r.headers.get("content-type", "no type given"),
+                          f", after {len(r.history)} redirects" if r.history else "")
                 if r.status_code in (404, 410):
                     raise SourceError(f"{self.name} no longer has this item.", permanent=True)
                 if r.status_code in (401, 403) and headers:

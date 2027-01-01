@@ -92,10 +92,12 @@ class ModelsMixin(AgentBase):
         """Have a model do some work. Raises Later when its endpoint is the trouble, which then rests."""
         try:
             with self._turns[endpoint]:
+                log.debug("It is the turn of %s, on %s", endpoint, item)
                 result = work()
         except ModelError as exc:
             if not exc.temporary:
                 raise
+            log.warning("%s could not work on %s: %s", endpoint, item, exc)
             self._here.fell_back = any(x != endpoint and self.health.ready(x) for x in self._spares())
             if self.health.failed(endpoint, item, spare=self._here.fell_back):
                 tries = self.health.tries(item)

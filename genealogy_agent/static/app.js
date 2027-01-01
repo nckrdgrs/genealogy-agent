@@ -5,6 +5,7 @@ import { act, api, check, chooser, field, form, h, heading, linked, listing, men
 import { deck } from "./deck.js";
 import { icon } from "./icons.js";
 import { agentStatus, log } from "./log.js";
+import { logs } from "./logs.js";
 import { leads, settings, trail } from "./manage.js";
 import { twins } from "./person-more.js";
 import { person } from "./person.js";
@@ -20,8 +21,8 @@ const app = document.getElementById("app");
 // The menu across the top. Review and Agent hold several pages, which show as a second row while one of them is open.
 const NAV = [["home", "Home"], ["todo", "Review"], ["tree", "Tree"], ["people", "People"], ["artifacts", "Records"], ["log", "Agent"], ["settings", "Settings"]];
 const PAGES = { todo: [["todo", "For you"], ["cases", "Questions"], ["conflicts", "Conflicts"], ["deductions", "Relationships"], ["leads", "To look up"], ["underway", "With the agent"]],
-  log: [["log", "Activity"], ["trail", "History"], ["results", "Results"], ["sources", "Sources"]] };
-const SCREENS = { home, tree, trees, case: oneCase, cases, conflicts, deductions, leads, log, artifacts, people, person, review: deck, trail, results, sources, settings, start, bring, report, todo, underway };
+  log: [["log", "Activity"], ["trail", "History"], ["results", "Results"], ["sources", "Sources"], ["logs", "Logs"]] };
+const SCREENS = { home, tree, trees, case: oneCase, cases, conflicts, deductions, leads, log, logs, artifacts, people, person, review: deck, trail, results, sources, settings, start, bring, report, todo, underway };
 const UNDER = { person: "people", report: "tree", case: "cases", trees: "tree", start: "tree", bring: "artifacts" }; // which page a screen belongs to
 let main, links, poll, picker, second, waiting = {}, drawing = 0;
 

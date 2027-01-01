@@ -64,6 +64,7 @@ class Backups:
             except OSError as exc:
                 log.exception("Could not back up the settings")
                 problem = f"{problem} The settings could not be backed up ({exc.strerror or exc}).".strip()
+            log.info("The backup is done. %s", problem or "All went well.")
             self._note(problem)
             return target
 
@@ -83,6 +84,7 @@ class Backups:
             try:
                 if _copy(copy, original, a["sha256"]):
                     restored += 1
+                    log.info("Restored %s from its backup", a["file"])
                 else:
                     log.error("The backup of %s is damaged, so it was not restored", a["file"])
             except OSError:
@@ -107,6 +109,7 @@ class Backups:
                 if shutil.disk_usage(copy.parent).free - original.stat().st_size < SPARE:
                     return "The disk is almost full, so some records are not backed up. Free some space."
                 good = _copy(original, copy, a["sha256"])
+                log.debug("Backed up %s", a["file"]) if good else log.warning("%s is damaged", a["file"])
             except FileNotFoundError:
                 good = False
             # It may have been deleted on purpose while this was running.
@@ -152,6 +155,7 @@ class Backups:
         for path in extra:
             if path.relative_to(self.folder).as_posix() not in wanted:
                 path.unlink(missing_ok=True)
+                log.debug("Deleted the copy of %s, which no backup mentions", path.name)
 
     def _note(self, problem: str) -> None:
         if problem and problem != self.db.get("backup_problem", ""):

@@ -562,6 +562,21 @@ button.job-line:hover { background: color-mix(in srgb, var(--accent) 9%, var(--c
 .told-list { margin: .2rem 0; padding-left: 1.2rem; }
 .log-address { font: .82rem/1.5 ui-monospace, Menlo, Consolas, monospace; }
 .log-why { color: var(--failed); }
+/* Logs. One line for each thing the app reports, in columns where there is room. */
+.logs { border: 1px solid var(--rule); border-radius: 7px; background: var(--card); font-size: .87rem; }
+.logs:empty { display: none; }
+.log-line { display: grid; grid-template-columns: 9.5rem 4.5rem 5.5rem minmax(0, 1fr); gap: 0 .9rem; padding: .35rem 1rem; border-top: 1px solid var(--line); }
+.log-line:first-child { border-top: 0; }
+.log-line time { color: var(--soft); font-variant-numeric: tabular-nums; }
+.log-line .log-text { overflow-wrap: anywhere; white-space: pre-wrap; }
+.log-line.level-detail .log-level, .log-line.level-detail .log-text { color: var(--soft); }
+.log-line.level-warning .log-level { color: var(--warn); font-weight: 650; }
+.log-line.level-error .log-level { color: var(--failed); font-weight: 650; }
+.log-trace { max-height: 50vh; overflow: auto; margin: .4rem 0; font: .82rem/1.5 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; }
+@media (max-width: 700px) {
+  .log-line { grid-template-columns: auto auto 1fr; }
+  .log-line .log-text { grid-column: 1 / -1; }
+}
 .status { font-weight: 650; }
 .status.running { color: var(--running); }
 .status.success { color: var(--success); }

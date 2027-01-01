@@ -40,7 +40,7 @@ Every Python module starts with a line that says what it is for. In `genealogy_a
 | Who the parents were | `matching.py`, `court.py`, `proposals.py` |
 | Other questions and contradictions | `questions.py`, `conflicts.py`, `deductions.py`, `estimates.py` |
 | What waits for the user | `waiting.py`, `review.py` |
-| Models, settings, backups | `llm.py`, `settings.py`, `backup.py` |
+| Models, settings, backups, the log | `llm.py`, `settings.py`, `backup.py`, `logs.py` |
 | Tests of the models | `modeltest.py`, `judgetest.py`, `benchmark.py`, `scorecard.py` |
 | The browser code | `static/`: `app.js` has the menu and screens, `core.js` the shared helpers |
 
@@ -61,6 +61,7 @@ The code and the database keep older words that the screens no longer use: a cas
 - **People who may be living** are not searched for online, and are kept from hosted models, unless the user allows it.
 - **Models never supply facts.** What a model reads must be quoted from the record, and plain code checks it.
 - **A new setting** needs a default in `settings.py`, a variable in `ENV_SETTINGS` there (`ENV_SECRETS` for a key), and lines in `.env.example`, `compose.yaml` and the table in `README.md`.
+- **Say what the code does in the log.** Use `log = logging.getLogger(__name__)`, and plain words, because the Logs page shows it. Details go to `debug`, what was done to `info`, and trouble to `warning` or `exception`. Never log a password, a key, or what was sent to a model.
 - **No build step for the browser code.** It is plain ES modules, served as they are. Text is set as text, never as HTML.
 - **No Docker image build in CI**, and no published image. People build it themselves.
 - **When behavior changes,** update `README.md`, and raise `__version__` in `genealogy_agent/__init__.py`.

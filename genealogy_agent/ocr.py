@@ -135,6 +135,7 @@ class LocalModel:
         except OSError as exc:
             self.output.close()
             raise OcrError(f"The OCR program could not start: {exc.strerror or exc}.") from exc
+        log.info("Started %s for OCR, as process %d", model.name, self.process.pid)
         self.client = httpx.Client(base_url=f"http://127.0.0.1:{self.port}", timeout=1800, trust_env=False)
 
     def wait(self, active: Callable[[], bool]) -> None:
@@ -146,6 +147,7 @@ class LocalModel:
                                f"memory. {self._why()}")
             try:
                 if self.client.get("/health", timeout=5).status_code == 200:
+                    log.info("%s is ready to read", self.model.name)
                     return
             except httpx.HTTPError:
                 pass
@@ -175,6 +177,7 @@ class LocalModel:
             raise OcrError(f"{self.model.name} could not read a page ({type(exc).__name__}).") from exc
 
     def stop(self) -> None:
+        log.info("Stopping %s", self.model.name)
         self.process.terminate()
         try:
             self.process.wait(5)
@@ -252,6 +255,7 @@ class SecondReader:
         if self._using == model.id:
             raise OcrError("The model is still being put away. Try again in a moment.")
         shutil.rmtree(self.folder / model.id, ignore_errors=True)
+        log.info("Deleted the OCR model %s", model.name)
 
     # The work
 
@@ -271,9 +275,10 @@ class SecondReader:
                 pause = 0.5
             except (OcrError, ModelError) as exc:
                 self.error, pause = str(exc), RETRY
+                log.warning("OCR stopped: %s. The next try is in %d s", exc, pause)
             except Exception as exc:  # OCR is an extra, so it must never take the app down with it
                 log.exception("OCR failed")
-                self.error, pause = f"OCR failed ({type(exc).__name__}). Details are in the container log.", RETRY
+                self.error, pause = f"OCR failed ({type(exc).__name__}). Details are on the Logs page.", RETRY
             self._wake.wait(pause)
             self._wake.clear()
 
@@ -338,14 +343,17 @@ class SecondReader:
             self._keep(doc, ocr_text=text, ocr_by=name)
         except NoPictures:  # no record can be read with it, so the user is told
             raise
-        except NotAvailable:  # this record may not go to that model, or not now; it stays waiting
+        except NotAvailable as exc:  # this record may not go to that model, or not now; it stays waiting
+            log.info("OCR leaves %s for later: %s", doc["title"], exc)
             return
         except ModelError as exc:
             if exc.temporary:
                 raise
             self._keep(doc, ocr_error=str(exc))
+            log.warning("OCR could not read %s: %s", doc["title"], exc)
         except (OSError, ValueError) as exc:
             self._keep(doc, ocr_error=f"The image could not be opened ({type(exc).__name__}).")
+            log.warning("OCR could not open %s: %s", doc["title"], exc)
         finally:
             self.reading = ""
 
@@ -396,6 +404,8 @@ class SecondReader:
         if shutil.disk_usage(path.parent).free < file.size - have + SPARE:
             raise OcrError(f"There is not enough disk space. {file.name} needs {file.size / 1e9:.1f} GB, with 1 GB "
                            "left over.")
+        log.info("Downloading %s, %.2f GB%s", file.name, file.size / 1e9,
+                 f", going on from {have / 1e9:.2f} GB" if have else "")
         if have < file.size:
             try:
                 with httpx.Client(timeout=60, follow_redirects=True) as client, client.stream(
@@ -421,6 +431,7 @@ class SecondReader:
         if digest != file.sha256:
             partial.unlink()
             raise OcrError(f"{file.name} did not arrive as expected, so it was thrown away.")
+        log.info("%s arrived whole", file.name)
         partial.replace(path)
 
     @staticmethod

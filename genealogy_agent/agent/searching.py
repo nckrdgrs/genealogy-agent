@@ -5,15 +5,15 @@ from __future__ import annotations
 import json
 import logging
 import time
-from collections.abc import Callable, Hashable, Iterable
+from collections.abc import Callable, Hashable
 from datetime import datetime, timedelta
 from typing import Any
-from urllib.parse import quote, quote_plus
 
 from .. import limits, siblings
 from ..artifacts import ArtifactError, sniff
 from ..connectors.base import Connector, Found, Lead, Query, SourceError
 from ..db import Change
+from ..logs import hide
 from ..private import guard
 from ..reading import Reading, save
 from ..settings import SecretError
@@ -22,14 +22,6 @@ from ..tree import Known, maybe_living
 from .base import AgentBase
 
 log = logging.getLogger(__name__)
-
-
-def _hide(text: str, secrets: Iterable[str]) -> str:
-    """Take keys out of an address before it is written down."""
-    for secret in secrets:
-        for form in {secret, quote(secret, safe=""), quote_plus(secret)} - {""}:
-            text = text.replace(form, "•••")
-    return text
 
 
 class SearchingMixin(AgentBase):
@@ -54,11 +46,12 @@ class SearchingMixin(AgentBase):
         began = time.monotonic()
         try:
             self.registry.load_secrets(connector)
-            connector.http.watch = lambda label: self.actions.run("Request", _hide(label, connector.secrets.values()))
+            connector.http.watch = lambda label: self.actions.run("Request", hide(label, connector.secrets.values()))
             result = work()
             took = time.monotonic() - began
             seconds = (seconds + took) / 2 if worked else took  # so that one slow answer does not decide it
             worked = self.clock().isoformat(timespec="seconds")
+            log.debug("%s answered in %.1f s. It is asked again after %.0f s", connector.name, took, wait)
             return result
         except SourceError as exc:
             # A page of the open web that refuses says nothing of the search itself.
@@ -67,9 +60,11 @@ class SearchingMixin(AgentBase):
                 failures = (row["failures"] if row else 0) + 1
                 wait = exc.retry_after or min(60 * 4**failures, 6 * 3600)
                 error = str(exc)
+            log.warning("%s: %s%s", connector.name, exc, "" if exc.permanent else f" It rests for {wait:.0f} s")
             raise
         except SecretError as exc:
             failures, wait, error = 1, 3600, str(exc)
+            log.warning("The key of %s could not be used: %s", connector.name, exc)
             raise SourceError(str(exc)) from exc
         except Exception as exc:  # an add-on connector may fail in any way
             log.exception("Source %s failed", connector.id)
@@ -129,6 +124,7 @@ class SearchingMixin(AgentBase):
                      json.dumps(lead.data), status, sibling.key if sibling else "")).rowcount
             if fresh:
                 c.conn.execute("UPDATE search SET barren = 0 WHERE id = ?", (search_id,))
+        log.debug("%d of %d results from %s are new", fresh, len(leads), connector.name)
         self.balance.searched()
 
     def keep(self, c: Change, connector: Connector, found: Found, private: bool) -> tuple[int, bool]:
@@ -161,6 +157,7 @@ class SearchingMixin(AgentBase):
             return connector.save(lead, person)
         except SourceError as exc:
             if exc.permanent:
+                log.debug("%s could not be copied: %s", lead.title, exc)
                 return None  # there is nothing to copy, so the link is left for the user
             raise
 
@@ -180,6 +177,7 @@ class SearchingMixin(AgentBase):
         if subject is None:  # the record that named this sibling was corrected or removed
             with self.db.tx() as conn:
                 conn.execute("UPDATE lead SET status = 'dismissed' WHERE id = ?", (row["id"],))
+            log.info("Dropped %s, because the sibling it was found for is no longer known", row["title"])
             return
         item = person.id, (connector.id, "lead", str(row["id"]))
         lead = Lead(row["external_id"], row["title"], row["url"], row["detail"], json.loads(row["data"]))

@@ -170,6 +170,7 @@ class JudgeTest:
                 raise ModelError("A test of deciding is already running. Wait for it to finish.")
             self._running = (endpoint.id, 0)
             self._errors.pop(endpoint.id, None)
+        log.info("Testing whether %s can decide", endpoint.model)
         thread = threading.Thread(target=self._run, args=(endpoint,), name="judge-test", daemon=True)
         thread.start()
         return thread
@@ -194,11 +195,14 @@ class JudgeTest:
                 raise ModelError(unusable)
             self.db.set(f"judgetest:{endpoint.id}", {"model": endpoint.model, "fingerprint": fingerprint(),
                                                      "at": now(), **score(verdicts)})
+            log.info("%s passed %d of %d cases of the test of deciding", endpoint.model, score(verdicts)["passed"],
+                     len(CASES))
         except ModelError as exc:
+            log.warning("The test of deciding broke off: %s", exc)
             self._errors[endpoint.id] = str(exc)
         except Exception as exc:
             log.exception("The test of deciding failed")
-            self._errors[endpoint.id] = f"The test failed ({type(exc).__name__}). Details are in the container log."
+            self._errors[endpoint.id] = f"The test failed ({type(exc).__name__}). Details are on the Logs page."
         finally:
             self._running = None
 

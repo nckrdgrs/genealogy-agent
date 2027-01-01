@@ -89,6 +89,8 @@ ROUTES = """
 /api/link/{lid} PATCH
 /api/login POST
 /api/logout POST
+/api/logs GET
+/api/logs/file GET
 /api/name/{nid} DELETE
 /api/ocr GET
 /api/ocr POST

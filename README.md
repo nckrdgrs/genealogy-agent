@@ -30,7 +30,7 @@ Open <http://localhost:8080>, choose a password, then:
 | **Home** | What waits for you, the ancestors found so far, and what the agent did last |
 | **Review** | **For you** has everything that needs you, sorted by what you have to do. Questions, Conflicts, Relationships and To look up show one kind each, and **With the agent** shows what it is still working on. Decide from a list, or [go through them one at a time](#reviewing) |
 | **Tree, People, Records** | Your family, and the scans, pages and typed records about them |
-| **Agent** | Activity, History, Results and Sources |
+| **Agent** | Activity, History, Results, Sources and [Logs](#logs) |
 | **Settings** | Models, research, privacy, spending and the rest |
 
 The agent then works by itself. **Agent, Activity** shows each job as it happens, with the ones still waiting above the finished ones. Click a heading in the list to fold that group away. Select a job to see its steps, and click a step to open it. For each request to a model, the page shows **what was sent to the model** beside **the model's answer**, laid out for reading or as the exact text. The answer page of a question links to the job behind it. The app keeps this for the latest 1,000 requests, in your `data` folder. It never keeps API keys, and it says how many pictures went along without storing them again. Deleting a record also deletes what was sent about it.
@@ -570,7 +570,16 @@ The app answers only on this computer. To open it from elsewhere, put it behind 
 - **An endpoint refuses its key, is out of credit or does not know the model**: Home says so, and nothing is lost. The work waits and carries on once the endpoint answers. Work given to your other endpoints goes on meanwhile.
 - **One record or search keeps failing**: it is set aside and the rest carries on. History says which. A search is given up only if its source answers others in the meantime.
 - **Records were checked or answers given by the rules alone**, because no model was set or the spending limit was reached: open suggestions are put to the model once it is available.
-- **Anything else**: `docker compose logs app`
+- **Anything else**: open [**Agent, Logs**](#logs), and show only warnings and errors. If the app does not start, use `docker compose logs app`.
+
+### Logs
+
+**Agent, Logs** shows what the app itself does, as it happens: every job and how long it took, every request to a model or a site, each change to the database, what was set aside and when it is tried again, sign-ins, settings, and every error with the place in the code. Choose how much to see and which part of the app, or search. **Hold still** stops new lines from moving the page, and **Download** saves the lines you chose as a text file.
+
+- The page shows the latest 20,000 lines. They are also in `data/logs`, in at most three files of 5 MB, and are not in the backups.
+- The lines name people and records, so look through a file before you share it. Saved keys are blanked out. Passwords, and what was sent to a model, are never in it. For the latter, see **Agent, Activity**.
+- What open pages ask for every few seconds is left out, unless it fails or is slow.
+- Errors also go to `docker compose logs app`.
 
 ## Work on the code
 

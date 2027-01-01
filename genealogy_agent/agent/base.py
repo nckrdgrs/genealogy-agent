@@ -75,6 +75,7 @@ class AgentBase:
         name = self._here.name
         if self._activities.get(name, {}).get("text") != text:
             self._activities[name] = {"text": text, "person_id": person_id, "since": now(), "idle": idle}
+            log.info("Now: %s", text)
 
     def _safely[**P, T](self, connector: Connector, otherwise: T, work: Callable[P, T], *args: P.args,
                         **kwargs: P.kwargs) -> T:
@@ -86,5 +87,5 @@ class AgentBase:
                 log.exception("Source %s failed while its searches were planned", connector.id)
                 connector.fault = f"The connector failed ({type(exc).__name__}) while its searches were planned."
                 self.db.log("agent", "source", f"{connector.name} is left out where its code fails: {connector.fault} "
-                                               "Details are in the container log.", source=connector.name)
+                                               "Details are on the Logs page.", source=connector.name)
             return otherwise

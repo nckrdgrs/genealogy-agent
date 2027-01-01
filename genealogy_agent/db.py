@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -15,6 +17,9 @@ from uuid import uuid4
 from .migrations import MIGRATIONS
 
 SCHEMA_VERSION = MIGRATIONS[-1][0]
+SLOW = 0.5  # seconds after which a question or a change is worth a line in the log
+
+log = logging.getLogger(__name__)
 
 # Format 1, kept as it was. New databases start here too and run every step in migrations.py, so there is one path.
 # AUTOINCREMENT matters: undo relies on a deleted row's id never being used again.
@@ -175,6 +180,10 @@ class Change:
         return dict(row) if row else None
 
     def _log(self, table: str, row_id: int, before: Any, after: Any) -> None:
+        if before != after:
+            done = "Added" if before is None else "Deleted" if after is None else "Changed"
+            fields = [k for k in after if before[k] != after[k]] if before and after else []
+            log.debug("%s %s %d%s", done, table, row_id, f": {', '.join(fields)}" if fields else "")
         if table in TRACKED and before != after:
             self.conn.execute(
                 "INSERT INTO change (event_id, tbl, row_id, before, after) VALUES (?,?,?,?,?)",
@@ -275,6 +284,7 @@ class Database:
                 f"This database was written by a newer version (format {version}). "
                 "Update the app instead of opening it with this one."
             )
+        log.debug("Opened %s, format %d", self.path, version)
         if version == 0:
             self.conn.executescript(f"BEGIN; {SCHEMA} PRAGMA user_version = 1; COMMIT;")
         elif version < SCHEMA_VERSION:
@@ -284,12 +294,24 @@ class Database:
                 with self.tx() as conn:
                     upgrade(conn)
                     conn.execute(f"PRAGMA user_version = {number}")
+                log.info("Brought the database to format %d", number)
 
     def all(self, sql: str, *args: Any) -> list[sqlite3.Row]:
-        return self.conn.execute(sql, args).fetchall()
+        began = time.monotonic()
+        rows = self.conn.execute(sql, args).fetchall()
+        self._slow(began, sql)
+        return rows
 
     def one(self, sql: str, *args: Any) -> sqlite3.Row | None:
-        return self.conn.execute(sql, args).fetchone()
+        began = time.monotonic()
+        row = self.conn.execute(sql, args).fetchone()
+        self._slow(began, sql)
+        return row
+
+    @staticmethod
+    def _slow(began: float, what: str) -> None:
+        if (took := time.monotonic() - began) >= SLOW:
+            log.info("The database took %.1f s over: %s", took, what)
 
     def need(self, sql: str, *args: Any) -> sqlite3.Row:
         """The same for a row that must be there."""
@@ -308,13 +330,18 @@ class Database:
         if conn.in_transaction:  # nested: join the outer transaction
             yield conn
             return
+        began = time.monotonic()
         conn.execute("BEGIN IMMEDIATE")
+        self._slow(began, "waiting for its turn to write")
+        began = time.monotonic()
         try:
             yield conn
-        except BaseException:
+        except BaseException as exc:
             conn.execute("ROLLBACK")
+            log.info("A change was taken back before it was saved (%s: %s)", type(exc).__name__, exc)
             raise
         conn.execute("COMMIT")
+        self._slow(began, "one change")
 
     @contextmanager
     def change(self, actor: str, kind: str, message: str, **refs: Any) -> Iterator[Change]:
@@ -322,6 +349,11 @@ class Database:
         with self.tx() as conn:
             event_id = insert(conn, "event", at=now(), actor=actor, kind=kind, message=message, **refs)
             yield Change(conn, event_id)
+            # The work may have put the message in other words, or taken the entry out again.
+            said = conn.execute("SELECT kind, message FROM event WHERE id = ?", (event_id,)).fetchone()
+        if said:
+            log.log(logging.WARNING if said["kind"] == "error" else logging.INFO, "History, %s, %s: %s", actor,
+                    said["kind"], said["message"])
 
     def log(self, actor: str, kind: str, message: str, **refs: Any) -> None:
         with self.change(actor, kind, message, **refs):
@@ -334,6 +366,7 @@ class Database:
     def set(self, key: str, value: Any) -> None:
         with self.tx() as conn:
             conn.execute("INSERT OR REPLACE INTO kv VALUES (?, ?)", (key, json.dumps(value)))
+        log.debug("Noted %s", key)
 
     def undo(self, event_id: int) -> None:
         """Reverse one event's changes, refusing if anything later depends on them."""
@@ -395,6 +428,8 @@ class Database:
             dest.close()
             partial.unlink(missing_ok=True)
         routine = sorted(self.backup_dir.glob("genealogy-*-daily.sqlite3"))
+        log.info("Backed up the database to %s, %.1f MB", target.name, target.stat().st_size / 1e6)
         for old in routine[:-keep]:
             old.unlink()
+            log.debug("Deleted the old backup %s", old.name)
         return target

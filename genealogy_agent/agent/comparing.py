@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Hashable
 from typing import Any
 
@@ -14,6 +15,8 @@ from ..siblings import Sibling
 from ..tree import Known, Slot, known, maybe_living, slots, told_kin
 from .base import Later
 from .models import ModelsMixin
+
+log = logging.getLogger(__name__)
 
 CHECK_SYSTEM = """You interrogate a record that is offered as evidence in a genealogy case, and look hard for reasons \
 it is about someone else. Same-name strangers are \
@@ -93,6 +96,8 @@ class ComparingMixin(ModelsMixin):
         outcome, sibling = self._weigh(person, reading), None
         if not done and outcome.kind in ("silent", "unnamed"):
             outcome, sibling = self._about_a_sibling(person, reading) or (outcome, None)
+        log.debug("Compared reading %d with %s: %s%s", reading["id"], person.name, outcome.kind,
+                  f". {outcome.detail}" if outcome.detail else "")
         doc = self.db.need("SELECT * FROM artifact WHERE id = ?", reading["artifact_id"])
         if done or outcome.match is None:
             kind = "match" if done else outcome.kind
@@ -130,11 +135,14 @@ class ComparingMixin(ModelsMixin):
                 return False
             except NotAvailable as exc:
                 opinion = f"It was not double-checked. {exc}"
+                log.info("%s was not double-checked: %s", doc["title"], exc)
             except ModelError as exc:
                 opinion = f"The double-check failed. {exc}"
+                log.warning("The double-check of %s failed: %s", doc["title"], exc)
         current = self.db.one("SELECT version FROM reading WHERE id = ?", reading["id"])
         child = self.db.one("SELECT * FROM person WHERE id = ?", person.id)
         if current is None or current["version"] != reading["version"] or child is None:
+            log.info("%s changed while it was being checked, so it is compared afresh", doc["title"])
             return True  # corrected or removed meanwhile; it will be compared afresh
         match.against += against
         with self.db.tx() as conn:
@@ -218,7 +226,8 @@ class ComparingMixin(ModelsMixin):
                     found = self._interrogate(item, person, reading, doc, match, sibling)
                 except Later:
                     return False
-                except ModelError:
+                except ModelError as exc:
+                    log.warning("The double-check of %s failed: %s", doc["title"], exc)
                     self.health.set_aside(item)
                     continue
                 proposals.interrogated(self.db, e, reading["version"], person.id, doc["title"], *found)
@@ -237,6 +246,7 @@ class ComparingMixin(ModelsMixin):
             return False
         proposals.siblings_changed(self.db, person.id, {x.known.name for x in found})
         self.db.set(key, seen)
+        log.info("The siblings of %s have changed. Now known: %d", person.name, len(found))
         return True
 
     def _about_a_sibling(self, person: Known, reading: Any) -> tuple[Outcome, Sibling] | None:
@@ -289,6 +299,7 @@ class ComparingMixin(ModelsMixin):
             answer = self._quick_answer("check", CHECK_SYSTEM, asked, private) if easy else {}
             if (str(answer.get("same_person", "")).strip().lower() != "yes" or answer.get("against")
                     or answer.get("relationship_shown") is not True):  # any doubt goes to the main model
+                log.debug("The main model is asked about %s", doc["title"])
                 answer = self._consult(by, item, lambda: self.model.ask(
                     "check", CHECK_SYSTEM, asked, private=private, endpoint_id=by))
             verdict = str(answer.get("same_person", "")).strip().lower()
