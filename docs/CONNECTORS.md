@@ -134,5 +134,6 @@ CONNECTOR = StateArchive
 - Set `kind = "clue"` for family trees and published books. Clues never count as proof.
 - If its code fails while searches are planned, History says so once, the Sources page shows it as having trouble, and the other sources carry on.
 - Use `self.http` for requests. It sets a timeout and a size limit, and turns failures into errors the agent waits out. Raise `SourceError` for anything else that goes wrong.
+- To read an ordinary web page, use `open_page(self.http, url, allowed, lacks)` from `genealogy_agent.connectors.pages`. `allowed(url)` raises to refuse an address. `lacks(page)` is optional and says whether the page is without what you need. If so, and the user turned on the browser container, the page comes back with its scripts run.
 
 The built-in ones are in `genealogy_agent/connectors/`.

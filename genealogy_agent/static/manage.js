@@ -180,7 +180,7 @@ export async function settings(view = "models", id = "") {
     fixed.untested_judge ? h("p", { class: "soft" }, `A model that has not passed Test deciding may ${s.untested_judge ? "" : "not "}decide. Set by ${fixed.untested_judge} in .env.`)
       : [check("Let a model decide that has not passed Test deciding", "untested_judge", s.untested_judge), h("p", { class: "soft" }, "Off, fixed rules decide until a model passes, and no parents are proven by them alone. The agent tests a new model by itself. On, a model that is easily fooled can put strangers forward as well supported.")],
     h("button", { type: "submit" }, "Save"))),
-    web: () => webSearch(s, web, setting, save),
+    web: () => webSearch(s, web, fixed, setting, save),
     app: () => [h("section", { class: "block" }, h("h2", {}, "Appearance"), field("Theme", "theme", { value: document.documentElement.dataset.theme, options: [["dark", "Dark"], ["light", "Light"]], onchange: (e) => {
       localStorage.setItem("theme", e.target.value);
       document.documentElement.dataset.theme = e.target.value;
@@ -202,7 +202,7 @@ export async function settings(view = "models", id = "") {
   return [heading("Settings"), tabs("Settings", SECTIONS.map(([key, name]) => ["#/settings/" + key, name, key === here])), h("div", { class: "steps" }, parts[here]())];
 }
 
-function webSearch(s, web, setting, save) {
+function webSearch(s, web, fixed, setting, save) {
   const address = h("div", { class: "fields" }, setting("SearXNG address", "web_address", { value: s.web_address, wide: true, placeholder: "http://host.docker.internal:8888",
     hint: "Inside Docker, host.docker.internal means this computer. Its settings.yml must list json under search, formats." }));
   const key = h("div", { class: "fields" }, field("Brave Search API key", "brave_key", { type: "password", autocomplete: "off", wide: true, disabled: Boolean(web.key_fixed),
@@ -222,6 +222,23 @@ function webSearch(s, web, setting, save) {
       await store(el);
       toast((await api("source/web-search/test", { method: "POST" })).message);
     }, { busy: "Testing…" })));
-  return h("section", {}, h("h2", {}, "Web search"),
-    h("p", {}, "Lets the agent search the open web and read the pages it finds. A web page shows where to look, and is never proof. Names, years and places go to the search engine."), el);
+  return [h("section", { class: "block" }, h("h2", {}, "Web search"),
+    h("p", {}, "Lets the agent search the open web and read the pages it finds. A web page shows where to look, and is never proof. Names, years and places go to the search engine."), el), browserSection(s, fixed, setting, save)];
+}
+
+// The optional container that runs the scripts of pages.
+function browserSection(s, fixed, setting, save) {
+  const store = (el) => {
+    const v = values(el);
+    return save({ browser: v.browser ?? s.browser, browser_address: v.browser_address });
+  };
+  const el = form({ class: "stack" }, async (f) => { await store(f); redraw(); },
+    fixed.browser ? h("p", { class: "soft" }, `The browser container is ${s.browser ? "on" : "off"}. Set by ${fixed.browser} in .env.`) : check("Use the browser container", "browser", s.browser),
+    h("div", { class: "fields" }, setting("Browser address", "browser_address", { value: s.browser_address, wide: true, placeholder: "http://web-scrape:8090", hint: "Change it only if the container runs elsewhere. To start it, see web-scrape/README.md." })),
+    h("div", { class: "row" }, h("button", { type: "submit" }, "Save"), act("Save and test", async () => {
+      await store(el);
+      toast((await api("browser/test", { method: "POST" })).message);
+    }, { busy: "Testing…" })));
+  return h("section", { class: "block" }, h("h2", {}, "Pages that need a browser"),
+    h("p", {}, "Some pages are empty until their scripts run. The agent can open those in a browser that runs beside the app. It does not sign in or solve puzzles, and it follows each site's robots.txt. Other companies whose scripts are on a page can see that page's address."), el);
 }

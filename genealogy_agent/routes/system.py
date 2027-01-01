@@ -10,6 +10,8 @@ from fastapi.responses import FileResponse
 
 from .. import gedcom, modeltest, scorecard, tree
 from ..addresses import TreeQuery
+from ..connectors.base import USER_AGENT, SourceError
+from ..connectors.browser import BrowserDown
 from ..db import now
 from ..forms import ModelIn, NewPassword, OcrIn, SettingsIn
 from ..llm import list_models
@@ -61,6 +63,16 @@ def routes(ctx: Context) -> APIRouter:
         s.ocr.changed()
         db.log("you", "settings", "Changed the settings")
         return {"ok": True}
+
+    @router.post("/api/browser/test")
+    def test_browser() -> dict[str, str]:
+        """Let the browser container finish a small page, whether or not the agent may use it yet."""
+        if not s.settings.get().browser_address:
+            raise SourceError("Enter the browser's address first.")
+        try:
+            return {"message": s.registry.browser.test(USER_AGENT)}
+        except BrowserDown as exc:
+            raise SourceError(str(exc)) from exc
 
     @router.get("/api/address-kind")
     def address_kind(url: str) -> dict[str, bool]:

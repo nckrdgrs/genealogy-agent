@@ -2,7 +2,7 @@
 
 Some web pages are empty until their scripts run. This optional container opens such a page in a real browser, headless Chromium, lets its scripts run, and gives back the finished page. It runs beside the app, as SearXNG can.
 
-**The app does not use it yet.** That is phase 2 of [the plan](plan/initial_plan.md), which adds a switch to the app's settings.
+Once it runs, turn on **Use the browser container** in the app under Settings, Web search. How the two work together is in [the plan](plan/initial_plan.md).
 
 ## Start and stop
 

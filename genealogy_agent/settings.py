@@ -219,11 +219,13 @@ class Settings(BaseModel):
     check_known: bool = False  # look for proof of parents the user entered, imported or approved as well
     web_provider: Literal["searxng", "brave"] = "searxng"
     web_address: str = Field("", description="Where SearXNG answers")
+    browser: bool = False  # open pages that need their scripts run in the browser container
+    browser_address: str = Field("http://web-scrape:8090", description="Where the browser container answers")
     sources: dict[str, SourceConfig] = {}
     source_order: Literal["track record", "mine"] = "track record"
     own_sources: list[OwnSource] = []
 
-    @field_validator("web_address")
+    @field_validator("web_address", "browser_address")
     @classmethod
     def _web(cls, value: str) -> str:
         value = value.strip().rstrip("/").removesuffix("/search")
@@ -283,7 +285,8 @@ ENV_SETTINGS = {"MONTHLY_LIMIT": "monthly_limit", "SPREAD_BUDGET": "spread_budge
                 "READS_PER_SEARCH": "reads_per_search", "UNREAD_LIMIT": "unread_limit",
                 "CHECK_KNOWN": "check_known", "UNTESTED_JUDGE": "untested_judge", "GUIDED": "guided",
                 "OCR": "ocr", "OCR_MODEL": "ocr_model",
-                "WEB_SEARCH_PROVIDER": "web_provider", "SEARXNG_URL": "web_address"}
+                "WEB_SEARCH_PROVIDER": "web_provider", "SEARXNG_URL": "web_address",
+                "BROWSER": "browser", "BROWSER_URL": "browser_address"}
 ENV_SECRETS = {"endpoint:env": "MODEL_API_KEY", "source:nara-catalog:api_key": "NARA_API_KEY",
                "source:web-search:brave_key": "BRAVE_API_KEY", "source:trove:api_key": "TROVE_API_KEY",
                "source:dpla:api_key": "DPLA_API_KEY", "source:europeana:api_key": "EUROPEANA_API_KEY"}

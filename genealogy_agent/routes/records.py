@@ -17,7 +17,7 @@ from ..addresses import ArtifactPath, ArtifactQuery, PersonPath, RequestQuery
 from ..artifacts import CHOSEN_PAGE, MAX_BYTES, ArtifactError, passages
 from ..connectors.base import Connector, SourceError
 from ..connectors.census import page_1940
-from ..connectors.pages import open_page
+from ..connectors.pages import Page, open_page
 from ..connectors.web import WebSearch
 from ..downloads import download
 from ..forms import Address, CensusPage, Closed, Found, LinkIn, NamedIn, PageLink, Pasted, Private, Typed
@@ -334,17 +334,24 @@ def routes(ctx: Context) -> APIRouter:
                 raise SourceError(f"{urlsplit(url).hostname} does not let programs open its pages.", permanent=True)
             web._allowed(url)
 
+        who = tree.known(db, body.person_id) if body.person_id is not None else None
+
+        def drafted(page: Page) -> Draft | None:
+            try:
+                draft = read_page(page.cells or page.text, page.url, page.title)
+            except PasteError:
+                return None
+            return draft if draft.details >= 3 else None
+
+        def about(page: Page) -> str:
+            return passages(page.text, who.names, whole=CHOSEN_PAGE) if who else ""
+
         try:
-            page = open_page(web.http, body.url, allowed)
+            page = open_page(web.http, body.url, allowed, lambda p: drafted(p) is None and not about(p))
             if page.mime == "text/html" or page.mime == "text/plain":
-                try:
-                    draft = read_page(page.cells or page.text, page.url, page.title)
-                    if draft.details >= 3:
-                        return {"draft": shown(draft)}
-                except PasteError:
-                    pass
-                who = tree.known(db, body.person_id) if body.person_id is not None else None
-                near = passages(page.text, who.names, whole=CHOSEN_PAGE) if who else ""
+                if draft := drafted(page):
+                    return {"draft": shown(draft)}
+                near = about(page)
                 if not near:
                     raise SourceError(f"The app opened the page but could not find {who.name if who else 'a record'} "
                                       "on it.", permanent=True)

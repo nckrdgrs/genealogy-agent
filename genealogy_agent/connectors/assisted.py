@@ -15,7 +15,7 @@ from ..atlas import abroad
 from ..names import fold, same_name, split_full
 from ..tree import Known
 from .base import Connector, Found, Lead, Query, SourceError, on_site
-from .pages import Robots, open_page, public
+from .pages import Page, Robots, open_page, public
 
 VITAL = ("birth", "baptism", "marriage", "divorce", "death", "burial", "census", "probate", "military", "immigration",
          "naturalization")
@@ -53,24 +53,30 @@ class Assisted(Connector):
 
     def search(self, query: Query) -> list[Lead]:
         p = query.params
-        page = open_page(self.http, p["url"], self._own)
+        page = open_page(self.http, p["url"], self._own, lambda x: not self._leads(x, p["given"], p["surname"]))
+        leads = self._leads(page, p["given"], p["surname"])
+        if not leads and len(page.text) < 1500 and fold(p["surname"]) not in fold(page.text):
+            needs = "a sign-in" if self.http.browser and self.http.browser.on else "a browser or a sign-in"
+            raise SourceError(f"{self.name} shows nothing without {needs}, so this is left for you.", permanent=True)
+        return list(leads.values())[:5]
+
+    def _leads(self, page: Page, given: str, surname: str) -> dict[str, Lead]:
+        """The links on a page of results that have the person's name."""
         leads: dict[str, Lead] = {}
         for url, label in page.links:
             if not url.startswith("https://") or not on_site(url, self.sites):
                 continue
             words = " ".join(label.split()[:6])
-            if any(same_name(split_full(" ".join(words.split()[:n])), (p["given"], p["surname"]))
+            if any(same_name(split_full(" ".join(words.split()[:n])), (given, surname))
                    for n in range(2, 1 + len(words.split()))):
                 leads.setdefault(url, Lead(url, f"{words}, {self.name}", url))
-        if not leads and len(page.text) < 1500 and fold(p["surname"]) not in fold(page.text):
-            raise SourceError(f"{self.name} shows nothing without a browser or a sign-in, so this is left for you.",
-                              permanent=True)
-        return list(leads.values())[:5]
+        return leads
 
     def fetch(self, lead: Lead, person: Known) -> Found | None:
         if not self.overridden:
             return None
-        page = open_page(self.http, lead.url, self._own)
+        page = open_page(self.http, lead.url, self._own,
+                         lambda p: not passages(p.text, person.names, whole=WHOLE_PAGE))
         near = passages(page.text, person.names, whole=WHOLE_PAGE)
         # A web page about a record is not the record, so it can only be a clue.
         return Found(lead.title, page.url, text=f"{lead.title}\n\n{near}", kind="clue") if near else None

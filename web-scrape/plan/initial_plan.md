@@ -253,12 +253,12 @@ It can be built, run and tested alone. The app does not use it yet.
 
 Needs phase 1 merged: the service `web-scrape` at `http://web-scrape:8090`, and its `POST /render` as in the interface table.
 
-- [ ] **2.1** Add the switch and the address in `genealogy_agent/settings.py`, class `Settings` and `ENV_SETTINGS`
+- [x] **2.1** Add the switch and the address in `genealogy_agent/settings.py`, class `Settings` and `ENV_SETTINGS`
   - Details: after `web_address`, add `browser: bool = False  # open pages that need their scripts run in the browser container` and `browser_address: str = Field("http://web-scrape:8090", description="Where the browser container answers")`. Add `"browser_address"` to the `field_validator("web_address")` on `_web`. Add `"BROWSER": "browser", "BROWSER_URL": "browser_address"` to `ENV_SETTINGS`. Pass `BROWSER: ${BROWSER:-}` and `BROWSER_URL: ${BROWSER_URL:-}` on in `compose.yaml` after `BRAVE_API_KEY`. In `.env.example`, at the end of the Web search part: `# Let the app use the optional browser container, for pages that are empty until their scripts run. See web-scrape/README.md`, `#BROWSER=false` and `#BROWSER_URL=http://web-scrape:8090`.
   - Depends on: none
   - Verify: a new test in `tests/test_browser.py` (new): with an empty environment `browser` is false. `{"BROWSER": "true", "BROWSER_URL": "http://localhost:8090/"}` gives true and `http://localhost:8090`. `{"BROWSER_URL": "localhost"}` is reported in `env.errors` -> passes
 
-- [ ] **2.2** Add the client in `genealogy_agent/connectors/browser.py` (new), and hand it to every source
+- [x] **2.2** Add the client in `genealogy_agent/connectors/browser.py` (new), and hand it to every source
   - Details: constant `SECONDS = 90`, which covers one page waiting and one being rendered.
     - `class BrowserDown(Exception)`.
     - `class Browser` with `__init__(self, settings: Callable[[], Settings], transport: httpx.BaseTransport | None = None)`, a property `on` (true if `settings().browser` is true and `browser_address` is not empty, read afresh each time so that the switch works at once), `render(self, url: str, html: str, user_agent: str) -> tuple[str, str]` giving the HTML and the address it moved to, and `test(self, user_agent: str) -> str`.
@@ -269,7 +269,7 @@ Needs phase 1 merged: the service `web-scrape` at `http://web-scrape:8090`, and 
   - Depends on: 2.1
   - Verify: tests in `tests/test_browser.py`: a good answer, a refused connection, a 502 and a malformed answer, with `httpx.MockTransport`, and every connector in `World.registry`, one added by `load_own()` included, has the registry's browser -> pass
 
-- [ ] **2.3** Let `open_page()` use it, in `genealogy_agent/connectors/pages.py`
+- [x] **2.3** Let `open_page()` use it, in `genealogy_agent/connectors/pages.py`
   - Details: the new signature is `open_page(http, url, allowed, lacks: Callable[[Page], bool] | None = None)`. `lacks` says whether a page is without what the caller wanted. Without it the browser is never used.
     - Move the decoding at the top of `parse()` into `def source(page: Page) -> str`, and call it there.
     - `def _needs_browser(http, page, lacks) -> bool`: `lacks` is given, `http.browser` is set and `on`, `page.mime == "text/html"`, `b"<script"` is in `page.body.lower()`, and `lacks(page)` is true, tested in that order.
@@ -315,7 +315,7 @@ Needs phase 1 merged: the service `web-scrape` at `http://web-scrape:8090`, and 
   - Depends on: 2.2
   - Verify: tests in `tests/test_browser.py`, with a stand-in browser and the `site()` and `names` helpers copied from `tests/test_reach.py`: not used without `lacks`, with the switch off (the stand-in records no call), without an address, without a script, for a PDF, or when nothing is lacking. Used otherwise, and the new text is returned. `moved` to `/login` and a puzzle in the HTML raise `TurnedAway`. `moved` to a private address or one barred by `robots.txt` is never asked for, and the plain page comes back. A page that loads itself again is rendered once. Three moves in a row end with the last page. `BrowserDown` returns the plain page -> pass
 
-- [ ] **2.4** Say what is lacking, in the callers of `open_page()`
+- [x] **2.4** Say what is lacking, in the callers of `open_page()`
   - Details:
     - `WebSearch.fetch()` in `web.py`: work out `names` before the call, and pass `lambda p: not passages(p.text, names, whole=WHOLE_PAGE)`.
     - `Assisted.search()` in `assisted.py`: move the loop that fills `leads` into `def _leads(self, page: Page, given: str, surname: str) -> dict[str, Lead]`, importing `Page` from `.pages`, and pass `lambda q: not self._leads(q, p["given"], p["surname"])`. Change its error to `f"{self.name} shows nothing without a sign-in, so this is left for you."` if `self.http.browser` is set and `on`, and keep today's words otherwise.
@@ -325,13 +325,13 @@ Needs phase 1 merged: the service `web-scrape` at `http://web-scrape:8090`, and 
   - Depends on: 2.3
   - Verify: one test for each of the five callers in `tests/test_browser.py`, where the plain page has an empty `<div>` and a script and the stand-in browser returns the made-up Hawthorne page -> the record, lead or draft is found. `pytest -q` -> all pass
 
-- [ ] **2.5** Add the switch, the address and a test to Settings, in `genealogy_agent/routes/system.py` and `genealogy_agent/static/manage.js`
+- [x] **2.5** Add the switch, the address and a test to Settings, in `genealogy_agent/routes/system.py` and `genealogy_agent/static/manage.js`
   - Details: `POST /api/browser/test` in `system.py`, in the router that already needs a sign-in. Without an address it raises `SourceError("Enter the browser's address first.")`. It returns `{"message": s.registry.browser.test(USER_AGENT)}` and turns `BrowserDown` into `SourceError(str(exc))`, which `app.py` already shows to the user.
     - In `manage.js`, `webSearch()` returns an array with its section and a second one: the heading "Pages that need a browser", the text "Some pages are empty until their scripts run. The agent can open those in a browser that runs beside the app. It does not sign in or solve puzzles, and it follows each site's robots.txt. Other companies whose scripts are on a page can see that page's address.", a form that starts with `check("Use the browser container", "browser", s.browser)`, or, where `fixed.browser` is set, the sentence "The browser container is on." or "is off." followed by "Set by BROWSER in .env.", as `guided` does. Then `setting("Browser address", "browser_address", { value: s.browser_address, wide: true, placeholder: "http://web-scrape:8090", hint: "Change it only if the container runs elsewhere. To start it, see web-scrape/README.md." })`, and the buttons **Save** and **Save and test**, made as in the form above it. Both save `{ browser: v.browser ?? s.browser, browser_address: v.browser_address }`. The test works with the switch off too.
   - Depends on: 2.2
   - Verify: a test in `tests/test_browser.py` that the route needs a sign-in, explains a missing address and returns the message -> passes. ESLint -> no errors. In the running app, Settings, Web search -> both forms show and save on their own, the switch is off at first and keeps its state after a reload, and a wrong address gives a readable message
 
-- [ ] **2.6** Update the docs and the version
+- [x] **2.6** Update the docs and the version
   - Details: in `README.md`, add "### Pages that need a browser" after "### Web search": what it does, the start command, the switch, the address, what it will not do, that the container is optional and about 1.5 GB of memory at most, and that pages which failed earlier are not tried again. Add `BROWSER` (default false) and `BROWSER_URL` (default `http://web-scrape:8090`) to the `.env` table. In "Override a source's usage rules", change "Most of these sites need a sign-in or a real browser" to say that the browser container helps with the second only. In `docs/CONNECTORS.md`, after the line on `self.http`, add one on `open_page(self.http, url, allowed, lacks)`. In `CLAUDE.md`, add `web-scrape/` to the table and its test command to Commands. Raise `__version__` in `genealogy_agent/__init__.py` from `4.25.0` to `4.26.0`, or the next minor version if it has moved.
   - Depends on: 2.4, 2.5
   - Verify: `grep -n BROWSER README.md .env.example compose.yaml genealogy_agent/settings.py` -> both variables in each of the four files
@@ -378,3 +378,4 @@ Still open until there is a Docker daemon: the image, the sandbox under the secc
 - 2027-01-01: Reviewed, with two blockers, three gaps and a minor point fixed
 - 2027-01-01: Phase 1 written. Steps 1.5 and 1.6 wait for the image to be built on the user's computer. Each site now has its own lock in `rules.py`, and a tunnel in `guard.py` ends when either side does
 - 2027-01-01: The first build showed `"sandbox": false`. The seccomp profile allows `chroot` only with the right `SYS_CHROOT`, which `cap_drop: [ALL]` takes away, so step 1.6 now gives it back
+- 2027-01-01: The sandbox started on the user's Mac. Phase 2 written

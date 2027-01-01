@@ -15,6 +15,7 @@ import httpx
 from ..court import Wanted
 from ..settings import user_agent
 from ..tree import Known
+from .browser import Browser
 from .policies import Policy
 
 USER_AGENT = user_agent()  # sent to every site; .env can replace it
@@ -128,6 +129,7 @@ class Http:
         self.name = name
         self.transport = transport
         self.watch: Callable[[str], AbstractContextManager[Any]] | None = None  # the agent's action log
+        self.browser: Browser | None = None  # for pages that need their scripts run. Set by the registry
 
     def get(self, url: str, params: dict[str, Any] | None = None, headers: dict[str, str] | None = None,
             most: int = MAX_BYTES) -> bytes:
