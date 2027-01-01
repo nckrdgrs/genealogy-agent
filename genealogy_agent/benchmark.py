@@ -475,6 +475,7 @@ class Benchmark:
             self._running = family, 0
             self._errors.pop(family, None)
             self._stop.clear()
+        log.info("Starting the benchmark “%s”", family)
         thread = threading.Thread(target=self._run, args=(family,), name="benchmark", daemon=True)
         thread.start()
         return thread
@@ -499,10 +500,11 @@ class Benchmark:
                 before = self.db.get(f"benchmark:{family}", [])
                 self.db.set(f"benchmark:{family}", [found, *before][:10])
         except ModelError as exc:
+            log.warning("The benchmark broke off: %s", exc)
             self._errors[family] = str(exc)
         except Exception as exc:
             log.exception("The benchmark failed")
-            self._errors[family] = f"The benchmark failed ({type(exc).__name__}). Details are in the container log."
+            self._errors[family] = f"The benchmark failed ({type(exc).__name__}). Details are on the Logs page."
         finally:
             self._running = None
 

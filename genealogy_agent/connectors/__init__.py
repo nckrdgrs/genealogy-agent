@@ -42,16 +42,20 @@ class Registry:
         for path in sorted(extra.glob("*.py")) if extra and extra.is_dir() else []:
             try:
                 self._load(path)
+                log.info("Loaded the added source %s", path.name)
             except Exception as exc:  # one bad add-on must not stop the app
                 log.exception("Could not load connector %s", path.name)
                 self.errors.append(f"{path.name} could not be loaded: {exc}")
         self.load_own()
+        log.info("%d sources are known, of which %d are on", len(self.connectors),
+                 sum(self.enabled(c) for c in self.connectors.values()))
 
     def load_own(self) -> None:
         """Take in the sites the user added. The whole list is replaced at once, because the agent may be reading it."""
         found = {k: c for k, c in self.connectors.items() if not isinstance(c, own.OwnSite)}
         for site in self.settings.get().own_sources:
             found.setdefault(site.id, _ruled(own.OwnSite(site)))
+            log.debug("Took in your own source %s", site.id)
         self.connectors = found
 
     def add(self, connector: Connector) -> None:

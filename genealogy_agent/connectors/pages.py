@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import logging
 import re
 import socket
 from collections.abc import Callable, Iterable
@@ -19,6 +20,8 @@ import httpx
 import pypdfium2 as pdfium
 
 from .base import MAX_BYTES, USER_AGENT, Http, SourceError
+
+log = logging.getLogger(__name__)
 
 _SKIP = {"script", "style", "noscript", "template", "svg", "head"}
 _BLOCK = {"p", "div", "br", "li", "tr", "table", "section", "article", "h1", "h2", "h3", "h4", "h5", "h6", "dt", "dd",
@@ -204,9 +207,12 @@ def _open(http: Http, url: str, allowed: Callable[[str], None]) -> Page:
                   as client, client.stream("GET", url) as r):
                 if r.is_redirect:
                     url = urljoin(url, r.headers["location"])
+                    log.debug("%s sends us on to %s", host, urlsplit(url).hostname)
                     if _LOGIN.search(urlsplit(url).path):
                         raise TurnedAway(host)
                     continue
+                log.debug("%s answered with %d, %s", host, r.status_code,
+                          r.headers.get("content-type", "no type given"))
                 if r.status_code in (401, 403, 407, 429, 451):
                     raise TurnedAway(host)
                 body = bytearray()
@@ -258,6 +264,7 @@ class Robots:
             self._known[site] = self._read(site)
         # Another name in .env does not set aside a rule that names this app.
         if not all(self._known[site].can_fetch(name, url) for name in (USER_AGENT, "genealogy-agent")):
+            log.info("%s asks programs not to open a page, so it was left alone", parts.hostname)
             raise SourceError(f"{parts.hostname} asks programs not to open this page.", permanent=True)
 
     def _read(self, site: str) -> RobotFileParser:
@@ -283,5 +290,6 @@ class Robots:
             raise SourceError(f"{urlsplit(site).hostname} is not answering properly.", permanent=True)
         text = body.decode(r.encoding or "utf-8", "replace")
         html = text.lstrip()[:1] == "<"
+        log.debug("Read the robots.txt of %s (%d)", urlsplit(site).hostname, r.status_code)
         rules.parse(text.splitlines() if r.status_code == 200 and not html else [])
         return rules

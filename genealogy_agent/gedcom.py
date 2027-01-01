@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import sqlite3
 import zipfile
@@ -18,6 +19,8 @@ from .dates import DateParseError, parse_date
 from .db import Change, Database
 from .names import fold, split_full
 from .tree import is_ancestor, maybe_living
+
+log = logging.getLogger(__name__)
 
 EVENTS = {"BIRT": "birth", "BAPM": "baptism", "CHR": "baptism", "DEAT": "death", "BURI": "burial",
           "RESI": "residence", "CENS": "residence", "OCCU": "occupation", "IMMI": "immigration",
@@ -320,6 +323,8 @@ def import_file(db: Database, c: Change, data: bytes) -> dict[str, Any]:
     if beside:
         warnings.append(f"{beside} adoptive, step or second parent{'s were' if beside > 1 else ' was'} kept beside the "
                         "ones whose line is researched. Open a person to choose another line")
+    log.info("Took in a family file of %s KB: %d people, %d of them already here, %d photos. %s",
+             f"{len(data) / 1024:,.0f}", len(ids), reused, len(media), ". ".join(warnings))
     return {"people": len(ids), "reused": reused, "ids": list(ids.values()), "warnings": warnings, "media": media}
 
 
@@ -371,6 +376,7 @@ def export(db: Database, *, provisional: bool = False, living: bool = False, onl
               if only is None or p["id"] in only}
     if not provisional:
         people = {i: p for i, p in people.items() if p["status"] == "confirmed"}
+    log.info("Exporting %d people to a family file", len(people))
     kin: dict[int, list[sqlite3.Row]] = {}
     for k in db.all("SELECT * FROM kin ORDER BY id"):
         if k["a_id"] in people and k["b_id"] in people:

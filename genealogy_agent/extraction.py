@@ -8,6 +8,7 @@ looks for lines that nothing in the answer accounts for, and the model is asked 
 from __future__ import annotations
 
 import json
+import logging
 import re
 import sqlite3
 from collections.abc import Iterable
@@ -32,6 +33,8 @@ from .reading import (
     in_text,
     instructions,
 )
+
+log = logging.getLogger(__name__)
 
 PART = 8000  # characters of a text asked about at once
 LEAST = 1500  # a text shorter than this is not divided again
@@ -230,6 +233,7 @@ def read(model: Model, library: Library, doc: Any, first: int, last: int, *, end
             if not exc.too_long or not (halves := part.halves()):
                 raise
             work.parts[:1], whole = halves, False
+            log.info("The answer on a part of %s did not fit, so the part is halved", doc["title"])
             continue
         text = _after(work.reading.transcription, new.transcription, part.top > 0)
         if part.text:
@@ -238,6 +242,8 @@ def read(model: Model, library: Library, doc: Any, first: int, last: int, *, end
         if not typed:
             work.reading.transcription += ("\n\n" if work.reading.transcription and text else "") + text
         work.parts.pop(0)
+        log.debug("Read a part of %s: %d people so far, %d parts left", doc["title"], len(work.reading.people),
+                  len(work.parts))
         work.unchecked = text, part.image
     if typed:
         # The page is already text, so quotes are checked against it, not against the model's copy.

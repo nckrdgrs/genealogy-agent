@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from functools import partial
 from typing import Any
 
@@ -15,6 +16,8 @@ from ..llm import ModelError, NoPictures, NotAvailable
 from ..reading import guess, save
 from .base import Later
 from .comparing import ComparingMixin
+
+log = logging.getLogger(__name__)
 
 
 def _pictured(doc: Any) -> bool:
@@ -132,10 +135,12 @@ class ReadingMixin(ComparingMixin):
         except (Later, NotAvailable) as exc:
             self._set_doc(doc["id"], attempts=doc["attempts"])
             if isinstance(exc, NotAvailable):
+                log.info("%s waits to be read: %s", doc["title"], exc)
                 self.health.set_aside(item)
                 self.blockers["reading"] = f"{doc['title']} is waiting to be read. {exc}"
             return False
         except ModelError as exc:
+            log.warning("Try %d at reading %s failed: %s", attempts, doc["title"], exc)
             # An answer that did not fit twice will not fit the next time either.
             if attempts >= (2 if exc.too_long else MAX_ATTEMPTS) or self.health.tries(item) >= MAX_ATTEMPTS:
                 self._set_doc(doc["id"], status="failed", error=str(exc))
@@ -155,6 +160,7 @@ class ReadingMixin(ComparingMixin):
                             artifact_id=doc["id"], source=doc["source"]) as c:
             # The record may have been deleted or typed in by hand while the model was reading it.
             if not self.db.one("SELECT 1 FROM artifact WHERE id = ? AND status = 'new'", doc["id"]):
+                log.info("%s was deleted or typed in meanwhile, so what was read is dropped", doc["title"])
                 return True
             save(c.conn, doc["id"], reading, endpoint.model if endpoint else "model", pages=(first, last))
             c.conn.execute("UPDATE artifact SET pages_read = ?, status = ?, attempts = 0, error = '' WHERE id = ?",
@@ -202,6 +208,7 @@ class ReadingMixin(ComparingMixin):
             except (Later, NotAvailable):
                 continue
             except ModelError as exc:
+                log.warning("%s could not be read again: %s", doc["title"], exc)
                 self.health.set_aside(item)
                 if self.health.tries(item) >= MAX_ATTEMPTS:
                     self._begun.pop(key, None)
@@ -240,7 +247,8 @@ class ReadingMixin(ComparingMixin):
                     return True
             except (Later, NotAvailable):
                 continue
-            except ModelError:
+            except ModelError as exc:
+                log.warning("%s could not be looked at again: %s", doc["title"], exc)
                 self.health.set_aside(item)
                 if self.health.tries(item) >= MAX_ATTEMPTS:
                     with self.db.tx() as conn:

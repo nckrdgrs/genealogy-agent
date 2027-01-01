@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Iterable
 from typing import Any
@@ -10,6 +11,8 @@ from .artifacts import Library
 from .db import Change, Database
 from .names import full, words
 from .tree import maybe_living
+
+log = logging.getLogger(__name__)
 
 PAGES = 60  # of the text inside a PDF that are looked at
 NEAR = 3  # words between a first name and a surname that belong together
@@ -48,6 +51,7 @@ def guard(db: Database, library: Library, c: Change, artifact_id: int, more: Ite
         parts += library.page_texts(doc)[:PAGES]
     who = named(db, "\n".join(parts))
     if who:
+        log.info("%s may be about someone living, so it is kept from hosted models", doc["title"])
         c.conn.execute("UPDATE artifact SET mentions_living = 1 WHERE id = ?", (artifact_id,))
         c.conn.execute("UPDATE event SET message = message || ? WHERE id = ?",
                        (f". It names {who}, who may be living, so it is kept from hosted models", c.event_id))

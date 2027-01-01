@@ -7,6 +7,7 @@ compose.yaml), what was saved in the browser, and the default written in ``Setti
 from __future__ import annotations
 
 import ipaddress
+import logging
 import os
 import shutil
 import threading
@@ -23,7 +24,10 @@ from pydantic import BaseModel, Field, ValidationError, field_validator, model_v
 
 from . import __version__
 from .db import Database
+from .logs import protect
 from .ocrmodels import MODELS
+
+log = logging.getLogger(__name__)
 
 
 def looks_local(url: str) -> bool:
@@ -384,9 +388,13 @@ class SettingsFile:
                 self._used = None
                 self._good = True
                 self.error = ""
+                log.info("Loaded the settings from %s", self.path)
         except (OSError, ValueError, yaml.YAMLError) as exc:
             used = "last good" if self._good else "default"
-            self.error = f"config.yaml could not be read, so the {used} settings are in use: {exc}"
+            error = f"config.yaml could not be read, so the {used} settings are in use: {exc}"
+            if error != self.error:  # the settings are asked for all the time
+                log.error("%s", error)
+            self.error = error
 
     def saved(self) -> Settings:
         """What the file says, before the environment has its say."""
@@ -404,6 +412,8 @@ class SettingsFile:
 
     def save(self, settings: Settings) -> None:
         with self._lock:
+            old, new = self._saved.model_dump(), settings.model_dump()
+            log.info("Saving the settings. Changed: %s", ", ".join(k for k in new if new[k] != old[k]) or "nothing")
             header = ("# Genealogy agent settings. Keys and passwords are not stored here.\n"
                       "# Variables set in .env win over what is written here.\n")
             partial = self.path.with_suffix(".partial")
@@ -436,6 +446,8 @@ class Secrets:
         self.db = db
         env = os.environ if env is None else env
         self.fixed = {name: env[var].strip() for name, var in ENV_SECRETS.items() if env.get(var, "").strip()}
+        for value in self.fixed.values():
+            protect(value)
         key = os.environ.get("GENEALOGY_SECRET_KEY", "").encode()
         if not key:
             if not key_file.exists():
@@ -458,6 +470,8 @@ class Secrets:
                              (name, self._fernet.encrypt(value.encode())))
             else:
                 conn.execute("DELETE FROM secret WHERE key = ?", (name,))
+        protect(value)
+        log.info("%s the key for %s", "Saved" if value else "Removed", name)
 
     def get(self, name: str) -> str:
         if name in self.fixed:
@@ -466,7 +480,9 @@ class Secrets:
         if blob is None:
             return ""
         try:
-            return self._fernet.decrypt(blob).decode()
+            value = self._fernet.decrypt(blob).decode()
+            protect(value)
+            return value
         except InvalidToken as exc:
             raise SecretError(
                 "A saved key cannot be decrypted because the encryption key has changed. "

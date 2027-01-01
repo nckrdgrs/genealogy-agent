@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
 from .db import Database, insert, now
+
+log = logging.getLogger(__name__)
 
 KEEP = 10000
 EXCHANGES = 1000  # how many requests to models are kept word for word, because each can fill many pages
@@ -32,8 +36,10 @@ class ActionLog:
         self.db = db
         self._local = threading.local()
         with db.tx() as conn:
-            conn.execute("UPDATE action SET status = 'failed', detail = 'Stopped when the app closed.', "
-                         "finished_at = ? WHERE status = 'running'", (now(),))
+            cut = conn.execute("UPDATE action SET status = 'failed', detail = 'Stopped when the app closed.', "
+                               "finished_at = ? WHERE status = 'running'", (now(),)).rowcount
+        if cut:
+            log.warning("%d jobs were cut short when the app last closed", cut)
 
     @contextmanager
     def run(self, phase: str, label: str, person_id: int | None = None,
@@ -44,7 +50,8 @@ class ActionLog:
             row = insert(conn, "action", parent_id=parent, phase=phase, label=label[:600], status="running",
                          person_id=person_id, started_at=now())
             conn.execute("DELETE FROM action WHERE id <= ?", (row - KEEP,))
-        action = Action(row)
+        action, began = Action(row), time.monotonic()
+        log.debug("Began %s: %s", phase, label)
         self._local.current = row
         self._local.about = person_id or about[0], artifact_id or about[1]
         try:
@@ -55,6 +62,9 @@ class ActionLog:
         finally:
             self._local.current, self._local.about = parent, about
             self._finish(row, action)
+            log.log(logging.WARNING if action.failed else logging.INFO, "%s %s: %s, in %.1f s%s",
+                    "Failed" if action.failed else "Finished", phase, label, time.monotonic() - began,
+                    f". {action.detail}" if action.detail else "")
 
     def about(self) -> tuple[int | None, int | None]:
         """The person and the artifact that the work under way in this thread is about."""
@@ -93,8 +103,8 @@ class ActionLog:
             with self.db.tx() as conn:
                 conn.execute("UPDATE action SET status = ?, detail = ?, finished_at = ? WHERE id = ?",
                              ("failed" if action.failed else "success", action.detail[:600], now(), row))
-        except sqlite3.Error:  # the log must never break the work it describes
-            pass
+        except sqlite3.Error as exc:  # the log must never break the work it describes
+            log.warning("The end of a job could not be saved: %s", exc)
 
     def page(self, *, status: str = "", phase: str = "", person_id: int = 0, text: str = "", before: int = 0,
              limit: int = 60) -> dict[str, Any]:

@@ -80,6 +80,7 @@ class Inbox:
         self._thread: threading.Thread | None = None
 
     def start(self) -> None:
+        log.info("Watching the inbox at %s", self.folder)
         self._thread = threading.Thread(target=self._run, name="inbox", daemon=True)
         self._thread.start()
 
@@ -154,6 +155,8 @@ class Inbox:
                 return Dropped(name, "problem", seen["problem"]), False
         elif self._sizes.get(name) != stamp:  # still being copied; look again next time round
             self._sizes[name] = stamp
+            log.info("Saw %s in the inbox, %s KB. It is taken in once it stops changing", name,
+                     f"{stat.st_size / 1024:,.0f}")
             return Dropped(name, "waiting"), False
         now = self._bring_in(path, name, seen["problem"] if seen else "")
         self.db.set(f"inbox:{name}", {"stamp": stamp, **now})
@@ -183,6 +186,7 @@ class Inbox:
                     return Dropped(name, "waiting")  # it changed just now, and the next look adds the new version
                 else:
                     path.unlink()
+                    log.info("Took %s out of the inbox, now that it is stored", name)
             except OSError as exc:
                 problem = ("It was added, but the stored copy could not be compared or this one not removed "
                            f"({exc.strerror or type(exc).__name__}).")
@@ -213,6 +217,7 @@ class Inbox:
                 for x in inside:
                     x.unlink()
                 folder.rmdir()
+                log.debug("Removed the empty folder %s from the inbox", folder.name)
                 self._emptied.discard(folder)
                 self._emptied.add(folder.parent)
             except OSError:  # an empty folder does no harm

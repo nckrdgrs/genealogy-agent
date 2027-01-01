@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import logging
 from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont
@@ -10,6 +11,8 @@ from PIL import Image, ImageDraw, ImageFont
 from .llm import Model, ModelError
 from .names import fold
 from .reading import PROMPT, SYSTEM, Reading, in_text
+
+log = logging.getLogger(__name__)
 
 CERTIFICATE = [
     "STATE OF OHIO - CERTIFICATE OF DEATH", "", "County of Harlan        Registered No. 2219", "",
@@ -89,6 +92,7 @@ def run(model: Model, endpoint_id: str) -> dict[str, Any]:
     checks = _checks(*readings)
     passed = sum(ok for _, ok in checks)
     good = passed >= 11
+    log.info("%s passed %d of %d checks of reading", endpoint_id, passed, len(checks))
     return {"passed": passed, "total": len(checks), "good": good,
             "checks": [{"label": label, "ok": ok} for label, ok in checks],
             "summary": ("Good enough to read clear printed records. Handwriting is harder, so check its first few "

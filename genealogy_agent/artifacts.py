@@ -162,6 +162,7 @@ class Library:
         digest = hashlib.sha256(data).hexdigest()
         existing = self.db.value("SELECT id FROM artifact WHERE sha256 = ?", digest)
         if existing:
+            log.info("%s is already here", title)
             return existing, False
         pages = count_pages(data, mime)
         if pages > MAX_PAGES:
@@ -174,6 +175,8 @@ class Library:
                           source=source, url=url, kind=kind, ai_allowed=int(ai_allowed),
                           mentions_living=int(mentions_living), pages=pages,
                           status="manual" if manual or not ai_allowed else "new", created_at=now())
+        log.info("Stored %s: %s, %s KB, %d pages%s", title, mime, f"{len(data) / 1024:,.0f}", pages,
+                 "" if ai_allowed else ". No model may read it")
         return doc_id, True
 
     @staticmethod
@@ -201,6 +204,7 @@ class Library:
         uid = str(uuid4())
         file = original_path(uid, mime)
         self._write(self.folder / file, data)
+        log.info("Stored %s beside record %d, %s KB", name, artifact_id, f"{len(data) / 1024:,.0f}")
         c.insert("attachment", uid=uid, artifact_id=artifact_id, name=name, file=file, mime=mime, sha256=digest,
                  size=len(data), url=url, created_at=now())
         return True
@@ -210,6 +214,7 @@ class Library:
 
     def delete(self, doc: Any, attached: Iterable[Any] = ()) -> None:
         """Remove an artifact's original, everything made from it and the files kept beside it."""
+        log.info("Deleting the files of %s", doc["title"])
         for x in (doc, *attached):
             (self.folder / x["file"]).unlink(missing_ok=True)
         self._remove_previews(doc)
@@ -226,6 +231,7 @@ class Library:
         path = self.folder / nested("thumbs", doc["asset_id"], f"{doc['asset_id']}_{kind}.jpg")
         if path.exists():
             return path.read_bytes()
+        log.debug("Drawing %s of %s", kind.replace("_", " "), doc["title"])
         data = self._render(doc, page, side)
         self._write(path, data)
         return data

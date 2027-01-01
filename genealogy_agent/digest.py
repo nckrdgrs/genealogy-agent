@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -10,6 +11,8 @@ from zoneinfo import ZoneInfo
 from . import proposals, tree
 from .db import Database, now
 from .names import full
+
+log = logging.getLogger(__name__)
 
 MOST = 8  # names listed under each heading
 
@@ -34,6 +37,7 @@ def make(db: Database, clock: datetime, timezone: str, check: bool = False) -> b
         with db.tx() as conn:
             conn.execute("INSERT OR REPLACE INTO digest VALUES (?,?,?)",
                          (week, json.dumps(_facts(db, span, done, check), ensure_ascii=False), now()))
+    log.info("Summed up the week of %s%s", week, "" if done else ", in which nothing was done")
     db.set("digest_week", week)
     return bool(done)
 

@@ -64,7 +64,7 @@ export function undoing(...made) {
 }
 
 // Turns the name of a screen in a message into a link to it, so "Undo is in History" leads there.
-const PLACES = { "History": "#/trail", "Settings": "#/settings", "Records page": "#/artifacts", "Conflicts": "#/conflicts", "Sources": "#/sources" };
+const PLACES = { "History": "#/trail", "Settings": "#/settings", "Records page": "#/artifacts", "Conflicts": "#/conflicts", "Sources": "#/sources", "Logs page": "#/logs" };
 export const linked = (message) => message.split(new RegExp(`\\b(${Object.keys(PLACES).join("|")})\\b`))
   .map((part) => (PLACES[part] ? h("a", { href: PLACES[part] }, part) : part));
 

@@ -37,6 +37,7 @@ BACKUP_RETRY = timedelta(hours=1)  # after a daily backup that failed
 HELD_UP = timedelta(days=1)  # a model or an appeal that cannot go on for this long calls for the user
 SOURCE_DOWN = timedelta(days=3)
 MANY = 5  # pieces of work that keep failing before the user hears of it
+SLOW_LOOK = 1.0  # seconds a stage may look for work, and find none, before the log mentions it
 
 
 def _whole_app(exc: Exception) -> bool:
@@ -90,13 +91,17 @@ class Agent(PlanningMixin):  # which builds on all the other parts
             self._threads[name] = threading.Thread(target=self._run, args=(name, stages), name=name, daemon=True)
         for thread in self._threads.values():
             thread.start()
+        log.info("The agent started")
 
     def stop(self, timeout: float = 8) -> None:
+        log.info("Stopping the agent")
         self._stop.set()
         self.wake()
         until = time.monotonic() + timeout
         for thread in self._threads.values():
             thread.join(max(0, until - time.monotonic()))
+            if thread.is_alive():
+                log.warning("%s was still at work when the app closed", thread.name)
 
     def wake(self) -> None:
         """Look for work now instead of waiting out the pause between checks."""
@@ -137,11 +142,12 @@ class Agent(PlanningMixin):  # which builds on all the other parts
                 failures += 1
                 log.exception("Research step failed")
                 pause = min(30 * 2**failures, 1800)
+                log.info("The next try is in %d s", pause)
                 self._doing("A step failed. Trying again shortly.")
                 if failures in (1, 5):
                     try:
-                        self.db.log("app", "error", f"A research step failed ({type(exc).__name__}). Details are in "
-                                                    "the container log.")
+                        self.db.log("app", "error", f"A research step failed ({type(exc).__name__}). Details are on "
+                                                    "the Logs page.")
                     except Exception:
                         log.exception("Could not record the failure")
             self._wakes[name].wait(pause)
@@ -240,14 +246,20 @@ class Agent(PlanningMixin):  # which builds on all the other parts
         self._here.item, self._here.fell_back = None, False
         try:
             # When a model turns out to be down and another can take over, there is work to do at once.
-            return stage() or self._here.fell_back
+            began = time.monotonic()
+            done = stage() or self._here.fell_back
+            took = time.monotonic() - began
+            if done or took >= SLOW_LOOK:
+                log.debug("%s %s in %.2f s%s", name.strip("_"), "did some work" if done else "found nothing to do",
+                          took, f", on {self._here.item}" if done and self._here.item else "")
+            return done
         except Exception as exc:
             if _whole_app(exc):
                 raise
             log.exception("Research step %s failed on %s", name, self._here.item)
             self.health.set_aside(self._here.item or name)
             self.db.log("app", "error", f"“{self.activity['text']}” failed ({type(exc).__name__}). It is set aside for "
-                                        "a while and the other work goes on. Details are in the container log.")
+                                        "a while and the other work goes on. Details are on the Logs page.")
             return True
 
     # Alarms ---------------------------------------------------------------------------
@@ -258,6 +270,7 @@ class Agent(PlanningMixin):  # which builds on all the other parts
         found = {*list(self.blockers), *(f"source {r['source']}" for r in self.db.all(
             "SELECT source FROM source_state WHERE failures > 0"))}
         if found != set(held):
+            log.info("Held up now: %s", ", ".join(sorted(found)) or "nothing")
             self.db.set("held_up", {k: held.get(k, self.clock().isoformat()) for k in sorted(found)})
 
     def alarms(self) -> list[str]:

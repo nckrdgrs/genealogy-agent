@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 import secrets as tokens
 import time
 from collections import deque
@@ -14,6 +15,8 @@ from fastapi import HTTPException, Request, Response
 from .db import Database, now
 
 SESSION_DAYS = 30
+
+log = logging.getLogger(__name__)
 
 
 def hash_password(password: str) -> str:
@@ -51,15 +54,18 @@ class SignIn:
         with self.db.tx() as conn:
             conn.execute("DELETE FROM session WHERE expires_at < ?", (now(),))
             conn.execute("INSERT INTO session VALUES (?, ?)", (hashlib.sha256(token.encode()).hexdigest(), expires))
+        log.info("Signed in from %s", request.client.host if request.client else "an unknown address")
         response.set_cookie("session", token, max_age=SESSION_DAYS * 86400, httponly=True, samesite="strict",
                             secure=request.url.scheme == "https")
 
     def require_password(self, password: str, status: int, wrong: str) -> None:
         """Refuse a wrong password, and everything for a while after too many of them."""
         if len(self.failures) == self.failures.maxlen and time.monotonic() - self.failures[0] < 300:
+            log.warning("Too many wrong passwords, so none is looked at for five minutes")
             raise HTTPException(429, "Too many attempts. Wait five minutes.")
         stored = self.db.get("password")
         if not stored or not check_password(password, stored):
             self.failures.append(time.monotonic())
+            log.warning("A wrong password was entered")
             raise HTTPException(status, wrong)
         self.failures.clear()

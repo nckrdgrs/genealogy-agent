@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
@@ -27,6 +28,8 @@ SIBLING_SEARCHES = 2  # in each source, for each surname of each sibling
 MOST_PAGES = 3  # of the results of one search
 SPELLING_SEARCHES = 2  # in each source, for each other spelling
 PACING = timedelta(minutes=1)  # a source that waits longer than this between requests is resting, not pacing itself
+log = logging.getLogger(__name__)
+
 SOON = timedelta(minutes=30)  # a source back within this is waited for, before the next person gets a turn
 LONGEST_STAY = timedelta(hours=2)  # with one person while nothing at all gets done
 SOURCE_WAIT = "Waiting for a source to be ready again."
@@ -154,6 +157,7 @@ class PlanningMixin(RequestsMixin, SearchingMixin, ReadingMixin):
         if self.db.get("focus") == person_id:
             return
         self.db.set("focus", person_id)
+        log.info("Turning to %s", known(self.db, person_id).name)
         with self.db.tx() as conn:  # nobody else is being searched for any more
             conn.execute("UPDATE research SET reason = 'Its turn comes after the person being researched now.' WHERE "
                          "state = 'searching' AND person_id != ? AND reason IN ('', ?, ?)",
@@ -234,6 +238,8 @@ class PlanningMixin(RequestsMixin, SearchingMixin, ReadingMixin):
             conn.execute("INSERT INTO research VALUES (?,?,?,?) ON CONFLICT (person_id) DO UPDATE SET "
                          "state = excluded.state, reason = excluded.reason",
                          (person_id, state, reason, row["worked_at"] if row else ""))
+        if person_id:
+            log.info("The research on %s is now “%s”. %s", known(self.db, person_id).name, state, reason)
 
     def _touch(self, person_id: int) -> None:
         with self.db.tx() as conn:
@@ -347,9 +353,11 @@ class PlanningMixin(RequestsMixin, SearchingMixin, ReadingMixin):
                 chosen, why = guided.parse(self._consult(by, item, lambda: self.model.ask(
                     "plan", guided.SYSTEM, asked, private=private, endpoint_id=by)), len(options))
                 action.detail = f"{options[chosen[0]].label}. {why}" if chosen else "It chose none of them"
-        except (Later, NotAvailable):
+        except (Later, NotAvailable) as exc:
+            log.info("No model can choose the next search now: %s", exc)
             return []
-        except ModelError:
+        except ModelError as exc:
+            log.warning("The model chose no search: %s", exc)
             self.health.set_aside(item)
             return []
         if not chosen:
@@ -390,7 +398,8 @@ class PlanningMixin(RequestsMixin, SearchingMixin, ReadingMixin):
                 action.detail = f"{len(review['searches'])} suggestions"
         except Later:
             return False
-        except ModelError:
+        except ModelError as exc:
+            log.warning("The search for the parents of %s could not be looked back over: %s", person.name, exc)
             self.health.set_aside(item)
             return False
         strategy.enter(self.db, person, heard, review, reviewer, private)
@@ -405,6 +414,7 @@ class PlanningMixin(RequestsMixin, SearchingMixin, ReadingMixin):
 
     def _work(self, person: Known, job: Job) -> None:
         self._working = person.id, job.key
+        log.info("Next for %s: %s%s", person.name, job.label, ", once more" if job.again else "")
         self._here.item = "job", person.id, job.key
         try:
             if job.query:
