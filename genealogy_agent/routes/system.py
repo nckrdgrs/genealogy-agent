@@ -8,7 +8,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 
-from .. import gedcom, modeltest, scorecard, tree
+from .. import gedcom, modeltest, scorecard, scripts, tree
 from ..addresses import TreeQuery
 from ..connectors.base import USER_AGENT, SourceError
 from ..connectors.browser import BrowserDown
@@ -42,6 +42,7 @@ def routes(ctx: Context) -> APIRouter:
                         "key_fixed": s.secrets.variable("source:web-search:brave_key"),
                         "searxng_key": s.secrets.has("source:web-search:searxng_key"),
                         "searxng_key_fixed": s.secrets.variable("source:web-search:searxng_key")},
+                "scripts": scripts.summary(db),
                 "spent": s.model.spent(),
                 "usage": [dict(r) for r in db.all(
                     "SELECT endpoint, model, count(*) AS calls, sum(tokens_in) AS tokens_in, sum(tokens_out) AS "
@@ -75,6 +76,17 @@ def routes(ctx: Context) -> APIRouter:
             return {"message": s.registry.browser.test(USER_AGENT)}
         except BrowserDown as exc:
             raise SourceError(str(exc)) from exc
+
+    @router.post("/api/browser/retry")
+    def retry_pages() -> dict[str, int]:
+        """Open again the pages of web searches that did not name the person and may only have needed their scripts."""
+        if not s.registry.browser.on:
+            raise HTTPException(422, "Turn on the browser container first.")
+        if not s.registry.enabled(s.registry.connectors["web-search"]):
+            raise HTTPException(422, "Turn on web search first.")
+        found = scripts.retry(db)
+        s.agent.wake()
+        return {"pages": found}
 
     @router.get("/api/address-kind")
     def address_kind(url: str) -> dict[str, bool]:

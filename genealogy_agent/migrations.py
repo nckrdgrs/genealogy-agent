@@ -469,6 +469,19 @@ DELETE FROM sighting WHERE record_person_id IS NULL;
 """
 
 
+_SCRIPTS = """
+-- What came of each page whose scripts were run in the browser container. Only the site is kept.
+CREATE TABLE script_run (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, host TEXT NOT NULL,
+  outcome TEXT NOT NULL CHECK (outcome IN ('helped', 'lacking', 'stopped', 'down')));
+-- 1 for a page that did not name the person and has scripts that were not run.
+ALTER TABLE lead ADD COLUMN unrun INTEGER NOT NULL DEFAULT 0;
+UPDATE lead SET unrun = 1 WHERE source = 'web-search' AND status = 'failed' AND EXISTS (
+  SELECT 1 FROM event e WHERE e.person_id = lead.person_id AND e.kind = 'source'
+  AND e.message = 'Could not use ' || lead.title || ': The person is not named on this page.');
+"""
+
+
 def _remember(conn: sqlite3.Connection, table: str, extra: dict[str, Any]) -> None:
     """Undo compares whole rows, so remembered rows need the new columns too."""
     for change_id, *sides in conn.execute("SELECT id, before, after FROM change WHERE tbl = ?", (table,)).fetchall():
@@ -587,4 +600,4 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (26, _runs(_EXCHANGES)), (27, _runs(_SOURCES)),
     (28, _addresses), (29, _runs(_PASSED_OVER)),
     (30, _runs(_ATTACHED)), (31, _families), (32, _runs(_COPIES)), (33, _runs(_OUTCOMES)), (34, _levels),
-    (35, _decisions), (36, _runs(_NAMES_AND_DATES))]
+    (35, _decisions), (36, _runs(_NAMES_AND_DATES)), (37, _runs(_SCRIPTS))]

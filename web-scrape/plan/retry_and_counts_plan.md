@@ -95,7 +95,7 @@ none
 
 ### Phase 1: Counts and a second try
 
-- [ ] **1** Add format 37 in `genealogy_agent/migrations.py`
+- [x] **1** Add format 37 in `genealogy_agent/migrations.py`
   - Details: add `_SCRIPTS` after `_NAMES_AND_DATES`, and `(37, _runs(_SCRIPTS))` at the end of `MIGRATIONS`.
 
     ```sql
@@ -112,7 +112,7 @@ none
     `tests/test_extraction.py` upgrades with `MIGRATIONS[:-1]` to reach the format before the last one. Change it to stop before format 36, by number, so that it still tests what it did.
   - Verify: a new test in `tests/test_browser.py` brings a database to format 36, adds a failed lead with that message, one whose message says the site turned the agent away, and a failed lead of `dpla`, and opens it with `Database` -> `unrun` is 1, 0 and 0. `pytest -q tests/test_extraction.py` -> passes
 
-- [ ] **2** Report each outcome, in `connectors/pages.py` and `connectors/browser.py`
+- [x] **2** Report each outcome, in `connectors/pages.py` and `connectors/browser.py`
   - Details: `Page` gains `unrun: bool = False`, commented "it has scripts that were not run". `_open()` sets it for HTML if `b"<script"` is in `page.body.lower()`, and `_needs_browser()` tests `page.unrun` in place of the mime type and the bytes.
     - Rename the present `_in_browser()` to `_run_scripts()`. Where it returns a page whose scripts did run (the page loads itself again, leads to a refused address, or has led on three times), set `page.unrun = False` first. Where the container failed, leave it true. The finished page is a new `Page`, so it is false already.
     - A new `_in_browser()` with the same arguments calls it and reports once for each page opened, under the host of the first address: `stopped` if `TurnedAway` is raised, which goes on to the caller, else `down` if `page.unrun`, `helped` if `lacks(page)` is false, and `lacking` otherwise.
@@ -120,13 +120,13 @@ none
   - Depends on: none
   - Verify: tests in `tests/test_browser.py` with a list as `note`: each of the four outcomes, one entry for a page that leads on and is then read, none with the switch off or when nothing is lacking, and a `note` that raises does not stop the page -> pass
 
-- [ ] **3** Remember on the lead what a second try could help with, in `connectors/web.py` and `agent/searching.py`
+- [x] **3** Remember on the lead what a second try could help with, in `connectors/web.py` and `agent/searching.py`
   - Details: in `web.py` add `class NotNamed(SourceError)`, whose `__init__(self, unrun: bool)` gives the present message with `permanent=True` and keeps `self.unrun`. `WebSearch.fetch()` raises `NotNamed(page.unrun)`. The message must not change, because step 1 looks for it.
     - In `_fetch()`, where a `SourceError` is handled, also set `unrun` to `int(isinstance(exc, NotNamed) and exc.unrun)`.
   - Depends on: 1, 2
   - Verify: tests through `World`, with web search on: a page with scripts and the switch off gives a failed lead with `unrun` 1. With the switch on and the page still lacking it gives 0, and with the container down 1. A page without scripts gives 0, and so does one that answers 403 -> pass
 
-- [ ] **4** Add `genealogy_agent/scripts.py` (new) and the API
+- [x] **4** Add `genealogy_agent/scripts.py` (new) and the API
   - Details: the module starts with "What came of running the scripts of pages in the browser container, and trying failed pages again."
     - `note(db, host, outcome) -> None` adds a row through `db.tx()`.
     - `summary(db) -> dict` gives `pages`, `helped`, `lacking`, `stopped`, `down`, `since` (the first `at`, or an empty text), `waiting` (failed leads with `unrun = 1`) and `sites`: for the 20 hosts with the most pages, `host` and the same five numbers, most pages first and then by name. `pages` leaves out `down`, because nothing was learned from those.
@@ -137,7 +137,7 @@ none
   - Depends on: 1, 3
   - Verify: tests: the numbers of `summary()` with two hosts, both refusals, a good call sets the lead back and writes one line of History, a second call gives 0, and after `world.run()` the lead is `fetched` with the stand-in's page -> pass. The route needs a sign-in -> 401 without one
 
-- [ ] **5** Show it in `browserSection()` in `static/manage.js`
+- [x] **5** Show it in `browserSection()` in `static/manage.js`
   - Details: pass `data.scripts` to `webSearch()` and on to `browserSection()`. Below the form:
     - If `pages` is above 0: "<pages> pages had their scripts run since <date>. <helped> of them then had what was looked for (<percent>%)." If `down` is above 0, add "<down> more could not be tried, because the container did not answer." Otherwise, with the switch on: "No page has needed it yet."
     - If there are `sites`, a `details` with the summary "By site" and a table, made with `table()` from `results.js` as in `spent()` there: Site, Pages, Helped, Still lacking, Sign-in or puzzle.
@@ -146,7 +146,7 @@ none
   - Depends on: 4
   - Verify: ESLint -> no errors. In the running app with a prepared database: the numbers, the table and the button show, the button's message names the count, and the count is then gone. With the switch off, the button is disabled
 
-- [ ] **6** Update the docs and the version
+- [x] **6** Update the docs and the version
   - Details: in `README.md`, "Pages that need a browser", replace "Pages that failed before you turned it on are not tried again." with what the button does, and say where the numbers are. Do the same in `web-scrape/README.md` in one sentence. Raise `__version__` to `4.28.0`, or the next minor version if it has moved. Tick this plan.
   - Depends on: 5
   - Verify: `grep -rn "not tried again" README.md` -> nothing about the browser
@@ -174,3 +174,4 @@ Self-checked against the code, and not independently. Checked: the callers of `o
 ## Change log
 
 - 2027-01-01: Plan created
+- 2027-01-01: Built. The button says **Try again**, and the unfinished pages are counted in `waiting()` of `scripts.py`

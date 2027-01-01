@@ -440,7 +440,8 @@ The app still fetches every page itself. Only if the page lacks what was looked 
 - Pages in the browser cannot reach your own network.
 - Other companies whose scripts are on a page can see that page's address.
 - If the container is not running, the agent goes on with the page as it was.
-- Pages that failed before you turned it on are not tried again.
+- Under the switch, Settings shows how many pages had their scripts run, how often that helped, and the same for each site. Only the site is kept, not the page's address.
+- Pages that web search gave up on earlier, because they did not name the person, can have another try: press **Try again** there. Sites that turned the agent away are left out. The pages are opened in their turn, at the usual pace, and a page is offered again only if the container did not answer.
 
 More is in [web-scrape/README.md](web-scrape/README.md).
 

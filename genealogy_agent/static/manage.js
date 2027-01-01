@@ -2,6 +2,7 @@ import { searching } from "./paste.js";
 import { act, api, check, everyTree, field, form, h, heading, listing, menu, meta, outside, plural, tabs, toast, values, when } from "./core.js";
 import { endpointScreen, modelSection } from "./models.js";
 import { ocrSection } from "./ocr.js";
+import { table } from "./results.js";
 import { forget, told, view } from "./run.js";
 import { lookupBar } from "./waiting.js";
 
@@ -180,7 +181,7 @@ export async function settings(view = "models", id = "") {
     fixed.untested_judge ? h("p", { class: "soft" }, `A model that has not passed Test deciding may ${s.untested_judge ? "" : "not "}decide. Set by ${fixed.untested_judge} in .env.`)
       : [check("Let a model decide that has not passed Test deciding", "untested_judge", s.untested_judge), h("p", { class: "soft" }, "Off, fixed rules decide until a model passes, and no parents are proven by them alone. The agent tests a new model by itself. On, a model that is easily fooled can put strangers forward as well supported.")],
     h("button", { type: "submit" }, "Save"))),
-    web: () => webSearch(s, web, fixed, setting, save),
+    web: () => webSearch(s, web, fixed, setting, save, data.scripts),
     app: () => [h("section", { class: "block" }, h("h2", {}, "Appearance"), field("Theme", "theme", { value: document.documentElement.dataset.theme, options: [["dark", "Dark"], ["light", "Light"]], onchange: (e) => {
       localStorage.setItem("theme", e.target.value);
       document.documentElement.dataset.theme = e.target.value;
@@ -202,7 +203,7 @@ export async function settings(view = "models", id = "") {
   return [heading("Settings"), tabs("Settings", SECTIONS.map(([key, name]) => ["#/settings/" + key, name, key === here])), h("div", { class: "steps" }, parts[here]())];
 }
 
-function webSearch(s, web, fixed, setting, save) {
+function webSearch(s, web, fixed, setting, save, scripts) {
   const address = h("div", { class: "stack" }, h("div", { class: "fields" }, setting("SearXNG address", "web_address", { value: s.web_address, wide: true, placeholder: "http://host.docker.internal:8888",
     hint: "Inside Docker, host.docker.internal means this computer. Its settings.yml must list json under search, formats." }),
   field("SearXNG API key (optional)", "searxng_key", { type: "password", autocomplete: "off", wide: true, disabled: Boolean(web.searxng_key_fixed),
@@ -227,11 +228,11 @@ function webSearch(s, web, fixed, setting, save) {
       toast((await api("source/web-search/test", { method: "POST" })).message);
     }, { busy: "Testing…" })));
   return [h("section", { class: "block" }, h("h2", {}, "Web search"),
-    h("p", {}, "Lets the agent search the open web and read the pages it finds. A web page shows where to look, and is never proof. Names, years and places go to the search engine."), el), browserSection(s, fixed, setting, save)];
+    h("p", {}, "Lets the agent search the open web and read the pages it finds. A web page shows where to look, and is never proof. Names, years and places go to the search engine."), el), browserSection(s, fixed, setting, save, scripts, web.enabled)];
 }
 
 // The optional container that runs the scripts of pages.
-function browserSection(s, fixed, setting, save) {
+function browserSection(s, fixed, setting, save, scripts, searching) {
   const store = (el) => {
     const v = values(el);
     return save({ browser: v.browser ?? s.browser, browser_address: v.browser_address });
@@ -244,5 +245,19 @@ function browserSection(s, fixed, setting, save) {
       toast((await api("browser/test", { method: "POST" })).message);
     }, { busy: "Testing…" })));
   return h("section", { class: "block" }, h("h2", {}, "Pages that need a browser"),
-    h("p", {}, "Some pages are empty until their scripts run. The agent can open those in a browser that runs beside the app. It does not sign in or solve puzzles, and it follows each site's robots.txt. Other companies whose scripts are on a page can see that page's address."), el);
+    h("p", {}, "Some pages are empty until their scripts run. The agent can open those in a browser that runs beside the app. It does not sign in or solve puzzles, and it follows each site's robots.txt. Other companies whose scripts are on a page can see that page's address."), el, scriptRuns(scripts, s.browser), secondTry(scripts.waiting, s.browser && searching));
+}
+
+// How often running the scripts of a page helped.
+function scriptRuns(c, on) {
+  const since = c.since && new Date(c.since).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
+  return [c.pages ? h("p", { class: "gap" }, `${plural(c.pages, "page")} had scripts run since ${since}. ${c.helped} then had what was looked for (${Math.round((100 * c.helped) / c.pages)}%).`) : on && !c.down ? h("p", { class: "soft gap" }, "No page has needed it yet.") : null,
+    c.down ? h("p", { class: "soft" }, `${plural(c.down, "page")} could not be tried, because the container did not answer.`) : null,
+    c.pages ? h("details", { class: "gap" }, h("summary", {}, "By site"), table(["Site", "Pages", "Helped", "Still lacking", "Sign-in or puzzle"], c.sites.filter((x) => x.pages).map((x) => [x.host, x.pages, x.helped, x.lacking, x.stopped]))) : null];
+}
+
+function secondTry(waiting, ready) {
+  return waiting ? h("div", { class: "gap" }, h("p", {}, `${plural(waiting, "page")} from earlier web searches did not name the person, and may only have needed scripts to run.`),
+    ready ? null : h("p", { class: "soft" }, "To try again, turn on both web search and the browser container."),
+    act("Try again", async () => { const { pages } = await api("browser/retry", { method: "POST" }); toast(`${plural(pages, "page")} will be opened again.`); redraw(); }, { disabled: !ready })) : null;
 }
