@@ -248,6 +248,24 @@ def test_so_is_one_from_a_link(inside: Any, monkeypatch: pytest.MonkeyPatch) -> 
     assert s.db.value("SELECT mentions_living FROM artifact WHERE id = ?", saved["id"]) == 1
 
 
+@pytest.mark.parametrize("with_file", [False, True])
+@pytest.mark.parametrize(("given", "kept"), [("Wendy", 1), ("Amos", 0)])
+def test_so_is_one_typed_in(inside: Any, with_file: bool, given: str, kept: int) -> None:  # noqa: F811
+    start(inside)
+    s = inside.app.state.services
+    with s.db.change("you", "edit", "x") as c:
+        c.insert("person", given="Wendy", surname="Hale", sex="F", status="confirmed", origin="you", created_at="")
+    body = {"title": "Notice", "source": "A paper", "url": "", "reading": {
+        "record_type": "obituary", "record_date": "1940", "record_place": "Ohio", "transcription": "A notice.",
+        "people": [{"id": "p1", "given": given, "surname": "Hale"}], "relations": []}}
+    scan = io.BytesIO()
+    Image.new("RGB", (60, 80)).save(scan, "PDF")
+    r = inside.post("/api/artifacts/printed/save", files={"file": ("x.pdf", scan.getvalue())},
+                    data={"body": json.dumps(body)}) if with_file else inside.post("/api/artifacts/typed", json=body)
+    assert r.status_code == 200, r.text
+    assert s.db.value("SELECT mentions_living FROM artifact WHERE id = ?", r.json()["id"]) == kept
+
+
 # Scans with 16 bits ------------------------------------------------------------------------------
 
 

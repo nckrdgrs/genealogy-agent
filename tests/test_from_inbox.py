@@ -179,16 +179,17 @@ def test_a_stored_file_found_for_someone_who_may_be_living_is_marked(
 
 def test_a_typed_record_for_someone_who_may_be_living_is_marked(
         inside: TestClient, thomas: int, grace: int) -> None:  # noqa: F811
-    def typed(title: str, **who: int) -> int:
+    def typed(title: str, given: str = "Grace", **who: int) -> int:
         body = {"title": title, "source": "County clerk", "url": "", **who, "reading": {
-            "transcription": title, "people": [{"id": "p1", "given": "Grace", "surname": "Hawthorne"}]}}
+            "transcription": title, "people": [{"id": "p1", "given": given, "surname": "Hawthorne"}]}}
         r = inside.post("/api/artifacts/typed", json=body)
         assert r.status_code == 200, r.text
         return living(inside, r.json()["id"])
 
     assert typed("One", request_id=search(inside, grace)) == 1
     assert typed("Two", person_id=grace) == 1
-    assert typed("Three", person_id=thomas, request_id=search(inside, thomas)) == 0
+    assert typed("Three", "Thomas", person_id=thomas, request_id=search(inside, thomas)) == 0
+    assert typed("Four", person_id=thomas) == 1  # found for someone else, but it names her
 
 
 def test_a_page_opened_for_someone_who_may_be_living_is_marked(
