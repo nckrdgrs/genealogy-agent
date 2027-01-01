@@ -417,6 +417,8 @@ Turn it on under Settings, Web search. It works with:
   ```
 
   If SearXNG listens only on `127.0.0.1`, Docker cannot reach it on Linux. If you have none, run `docker compose --profile searxng up -d` and use `http://searxng:8080`.
+
+  If yours is behind a proxy that asks for a key, such as nginx, enter it as **SearXNG API key**. It is sent with each search in the `X-API-Key` header, and only to that address. Leave it empty otherwise.
 - **Brave Search API**, with a key. Brave charges for searches beyond its free monthly credit.
 
 The agent opens up to five pages from each search and keeps the part near the name. It follows each site's `robots.txt`, never opens addresses on your own network, and skips people-finder and social sites. Pages of a source whose rules keep programs out are left as links for you, and those of a source that bars AI, one you added included, are kept from every model. A web page is a secondhand source and never proves a parent by itself.
@@ -578,7 +580,7 @@ cp .env.example .env
 | `USER_AGENT` | The user-agent sent to the sites the app visits. `robots.txt` is still followed. | `genealogy-agent/` and the version |
 | `NARA_API_KEY`, `TROVE_API_KEY`, `DPLA_API_KEY`, `EUROPEANA_API_KEY` | Free keys for those sources | none |
 | `WEB_SEARCH` | Search the web | false |
-| `WEB_SEARCH_PROVIDER`, `SEARXNG_URL`, `BRAVE_API_KEY` | `searxng` with its address, or `brave` with its key | `searxng` |
+| `WEB_SEARCH_PROVIDER`, `SEARXNG_URL`, `SEARXNG_API_KEY`, `BRAVE_API_KEY` | `searxng` with its address, and its key if it asks for one, or `brave` with its key | `searxng` |
 | `BROWSER`, `BROWSER_URL` | Use the [browser container](#pages-that-need-a-browser), and its address | false, `http://web-scrape:8090` |
 
 ### Open it from another device

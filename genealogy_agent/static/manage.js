@@ -203,8 +203,11 @@ export async function settings(view = "models", id = "") {
 }
 
 function webSearch(s, web, fixed, setting, save) {
-  const address = h("div", { class: "fields" }, setting("SearXNG address", "web_address", { value: s.web_address, wide: true, placeholder: "http://host.docker.internal:8888",
-    hint: "Inside Docker, host.docker.internal means this computer. Its settings.yml must list json under search, formats." }));
+  const address = h("div", { class: "stack" }, h("div", { class: "fields" }, setting("SearXNG address", "web_address", { value: s.web_address, wide: true, placeholder: "http://host.docker.internal:8888",
+    hint: "Inside Docker, host.docker.internal means this computer. Its settings.yml must list json under search, formats." }),
+  field("SearXNG API key (optional)", "searxng_key", { type: "password", autocomplete: "off", wide: true, disabled: Boolean(web.searxng_key_fixed),
+    placeholder: web.searxng_key ? "Saved. Enter a new one to replace it." : "", hint: web.searxng_key_fixed ? `Set by ${web.searxng_key_fixed} in .env.` : "Only if yours asks for one. It is sent as X-API-Key." })),
+  web.searxng_key && !web.searxng_key_fixed && check("Remove the saved key", "searxng_forget", false));
   const key = h("div", { class: "fields" }, field("Brave Search API key", "brave_key", { type: "password", autocomplete: "off", wide: true, disabled: Boolean(web.key_fixed),
     placeholder: web.key ? "Saved. Enter a new one to replace it." : "", hint: web.key_fixed ? `Set by ${web.key_fixed} in .env.` : "Brave charges for searches beyond its free monthly credit." }));
   const show = (provider) => { address.classList.toggle("hide", provider !== "searxng"); key.classList.toggle("hide", provider !== "brave"); };
@@ -212,7 +215,8 @@ function webSearch(s, web, fixed, setting, save) {
   const store = async (el) => {
     const v = values(el);
     await save({ web_provider: v.web_provider ?? s.web_provider, web_address: v.web_address });
-    await api("source/web-search", { method: "POST", json: { ...(web.fixed ? {} : { enabled: v.web_search }), ...(v.brave_key ? { credentials: { brave_key: v.brave_key } } : {}) } });
+    const given = { ...(v.brave_key ? { brave_key: v.brave_key } : {}), ...(v.searxng_key ? { searxng_key: v.searxng_key } : v.searxng_forget ? { searxng_key: "" } : {}) };
+    await api("source/web-search", { method: "POST", json: { ...(web.fixed ? {} : { enabled: v.web_search }), credentials: given } });
   };
   const el = form({ class: "stack" }, async (f) => { await store(f); redraw(); },
     web.fixed ? h("p", { class: "soft" }, `Web search is ${web.enabled ? "on" : "off"}. Set by ${web.fixed} in .env.`) : check("Search the web", "web_search", web.enabled),

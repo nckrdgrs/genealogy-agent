@@ -41,7 +41,8 @@ class WebSearch(Connector):
     order = 66
     interval = 6.0
     enabled_by_default = False
-    credentials = (Credential("brave_key", "Brave Search API key", "https://brave.com/search/api/"),)
+    credentials = (Credential("brave_key", "Brave Search API key", "https://brave.com/search/api/"),
+                   Credential("searxng_key", "SearXNG API key"))  # only for one behind a proxy that asks for it
     BRAVE = "https://api.search.brave.com/res/v1/web/search"
     SAMPLE = "family history genealogy"
     MOST = 5  # pages opened from one search
@@ -58,7 +59,7 @@ class WebSearch(Connector):
 
     def missing(self, has: Callable[[str], bool]) -> list[str]:
         if self.provider == "brave":
-            return super().missing(has)
+            return [] if has("brave_key") else ["Brave Search API key"]
         return [] if self.address else ["SearXNG address"]
 
     # Searching --------------------------------------------------------------------------
@@ -103,12 +104,18 @@ class WebSearch(Connector):
             web = data.get("web") if isinstance(data, dict) else None
             found = web.get("results", []) if isinstance(web, dict) else []
             return [{"url": x.get("url"), "title": x.get("title"), "content": x.get("description")} for x in found]
+        key = self.secrets.get("searxng_key", "")
         try:
-            data = self.http.json(f"{self.address}/search", {"q": q, "format": "json"})
+            data = self.http.json(f"{self.address}/search", {"q": q, "format": "json"},
+                                  {"X-API-Key": key} if key else None)
         except SourceError as exc:
+            if exc.status == 401:
+                raise SourceError("SearXNG refused the API key. Check it in Settings, Web search." if key else
+                                  "SearXNG asks for an API key. Enter it in Settings, Web search.") from exc
             if exc.status == 403:
-                raise SourceError("SearXNG refused to answer in JSON. In its settings.yml, add json to the list "
-                                  "under search, formats, and restart it.") from exc
+                about = "Check the API key. If it is right," if key else "If it needs an API key, enter it. Otherwise,"
+                raise SourceError(f"SearXNG refused the search. {about} add json to the list under search, formats in "
+                                  "its settings.yml, and restart it.") from exc
             raise
         found = data.get("results") if isinstance(data, dict) else None
         if not isinstance(found, list):

@@ -39,7 +39,9 @@ def routes(ctx: Context) -> APIRouter:
                 "web": {"enabled": s.registry.enabled(s.registry.connectors["web-search"]),
                         "fixed": s.settings.env.fixed.get("source:web-search", ""),
                         "key": s.secrets.has("source:web-search:brave_key"),
-                        "key_fixed": s.secrets.variable("source:web-search:brave_key")},
+                        "key_fixed": s.secrets.variable("source:web-search:brave_key"),
+                        "searxng_key": s.secrets.has("source:web-search:searxng_key"),
+                        "searxng_key_fixed": s.secrets.variable("source:web-search:searxng_key")},
                 "spent": s.model.spent(),
                 "usage": [dict(r) for r in db.all(
                     "SELECT endpoint, model, count(*) AS calls, sum(tokens_in) AS tokens_in, sum(tokens_out) AS "
