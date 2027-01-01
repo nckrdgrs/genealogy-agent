@@ -212,6 +212,7 @@ class Connector:
     ai_allowed: bool = True  # False keeps this source's records away from every model
     cost: Literal["open", "free", "paid"] = "open"  # free needs an account or key. Paid sources always come last
     sites: tuple[str, ...] = ()  # its web sites, as ``on_site`` takes them, which web search leaves alone
+    part_of: str = ""  # the id of the source for the whole site, if this is one collection of it
     # What the source's terms ask that this app respects. Shown beside the switch that lets the user override it.
     # Leave it empty when there is nothing to override.
     rules: str = ""

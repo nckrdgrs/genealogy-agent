@@ -10,7 +10,7 @@ from typing import Any
 from ..names import fold
 from ..settings import Secrets, Settings, SettingsFile
 from ..tree import Known
-from . import assisted, census, library, listed, nations, open_sources, own, web, world
+from . import assisted, census, library, listed, military, nations, open_sources, own, web, world
 from .base import Connector, Lead, on_site
 from .policies import POLICIES, Policy
 
@@ -23,7 +23,7 @@ NO_SEARCH = ("Web search and the links you paste may open its pages. The agent s
 _ANYONE = Known(0, "Ada", "Reed", "", [("Ada", "Reed")], (1880, 1880), True, (1950, 1950), ["Ohio"])
 
 BUILT_IN: tuple[type[Connector], ...] = (
-    assisted.OwnPapers, assisted.FamilySearch, census.Census1950, census.Census1940,
+    assisted.OwnPapers, *military.COLLECTIONS, assisted.FamilySearch, census.Census1950, census.Census1940,
     assisted.FindAGrave, open_sources.Newspapers, library.Directories, library.FamilyHistories,
     open_sources.NationalArchives, open_sources.WikiTree, open_sources.InternetArchive, assisted.Ancestry,
     assisted.NewspapersCom, assisted.MyHeritage, *assisted.FREE, world.OpenArchives, world.Trove, world.UkArchives,
@@ -115,8 +115,8 @@ class Registry:
         return all(self.ai_allowed(c) for c in self._at(url))
 
     def _at(self, url: str) -> list[Connector]:
-        """The sources a web page belongs to."""
-        return [c for c in self.connectors.values() if on_site(url, c.sites)]
+        """The sources a web page belongs to. A part of a site leaves its pages to the source for the whole."""
+        return [c for c in self.connectors.values() if not c.part_of and on_site(url, c.sites)]
 
     def refresh(self, connector: Connector, settings: Settings | None = None) -> None:
         """Bring a connector up to date with the settings."""

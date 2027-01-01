@@ -343,6 +343,7 @@ Filter with the menus above the list, whose numbers follow what you have chosen,
 | 1950 census | The agent searches the names, of children and grown people alike, and downloads the pages that fit. A wife is looked for under her married name |
 | 1940 census | You look up where the family is listed, and the agent downloads the page |
 | Your own papers, FamilySearch, Find a Grave | The agent prepares the search and you bring back the result |
+| US military records on FamilySearch | The same, in the collection that fits when the person was born. First World War draft cards are looked for once for every man born from 1873 to 1900. The pension index, the 1942 draft cards and the Army enlistments are searched only when a question needs a military record |
 | Old Fulton New York Postcards | The same, for people who died in New York |
 | Ancestry, Newspapers.com, MyHeritage | The same, off until you turn them on, and always after the free ones |
 
