@@ -11,7 +11,7 @@ from ..matching import Match, Outcome, compare
 from ..names import full
 from ..reading import in_text
 from ..siblings import Sibling
-from ..tree import Known, Slot, known, maybe_living, slots
+from ..tree import Known, Slot, known, maybe_living, slots, told_kin
 from .base import Later
 from .models import ModelsMixin
 
@@ -47,13 +47,13 @@ Say "no" if a date, age, place or relative contradicts the person above. Say "un
 name agrees. Leave "against" empty if nothing in the record counts against the claim."""
 
 
-def _sibling_facts(sibling: Known, person: Known) -> list[str]:
+def _sibling_facts(sibling: Known, person: Known, spouses: list[tuple[str, str]]) -> list[str]:
     """What is known of a brother or sister, for the interrogation."""
     facts = [f"Name: {sibling.name}"]
     for label, (low, high) in (("Birth", sibling.birth), ("Death", sibling.death)):
         if low or high:
             facts.append(f"{label}: {low if low == high else f'{low or high}–{high or low}'}")
-    facts += [f"Place: {x}" for x in sibling.places[:3]] + [f"Spouse: {full(*n)}" for n in sibling.spouses[:3]]
+    facts += [f"Place: {x}" for x in sibling.places[:3]] + [f"Spouse: {full(*n)}" for n in spouses[:3]]
     return [*facts, f"Sibling: {person.name}" + (f", born {person.birth_year}" if person.birth_year else "")]
 
 
@@ -251,21 +251,28 @@ class ComparingMixin(ModelsMixin):
     def _note_comparison(conn: Any, reading_id: int, person_id: int, outcome: str, detail: str) -> None:
         conn.execute("INSERT OR REPLACE INTO comparison VALUES (?,?,?,?)", (reading_id, person_id, outcome, detail))
 
-    def _facts(self, person: Known) -> list[str]:
-        """What the tree knows of someone, for the interrogation."""
+    def _facts(self, person: Known, private: bool = False) -> list[str]:
+        """What the tree knows of someone, for a model. Relatives who may be living are named only if what is asked is
+        ``private`` anyway, and so kept from hosted models, or if the user lets those know of them."""
+        spouses, children = self._told_kin(person, private)
         facts = [f"Name: {person.name}"]
         facts += [f"Also known as: {full(g, s)}" for g, s in person.names[1:4]]
         facts += questions.told_facts(self.db, person.id)
         facts += ["Still living"] if person.living == "yes" else []
         spouse = "Partner" if stated.UNMARRIED & person.stated else "Spouse"
-        facts += [f"{spouse}: {full(*n)}" for n in person.spouses[:3]]
-        facts += [f"Child: {full(*n)}" for n in person.children[:8]]
+        facts += [f"{spouse}: {full(*n)}" for n in spouses[:3]]
+        facts += [f"Child: {full(*n)}" for n in children[:8]]
         return facts
+
+    def _told_kin(self, person: Known, private: bool) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+        return told_kin(self.db, person, private or not self.settings.get().withhold_living)
 
     def _interrogate(self, item: Hashable, person: Known, reading: Any, doc: Any, m: Match,
                      sibling: Sibling | None = None) -> tuple[str, str, list[str], list[dict[str, str]]]:
         """Ask the model to argue against the match. It can weaken a link but never strengthen one by itself."""
-        facts = _sibling_facts(sibling.known, person) if sibling else self._facts(person)
+        subject, private = sibling.known if sibling else person, self._private(person, doc, sibling)
+        facts = _sibling_facts(subject, person, self._told_kin(subject, private)[0]) if sibling else self._facts(
+            person, private)
         # Parents already in the tree are left out on purpose, so the model cannot simply agree with them.
         claim = " and ".join(f"that the {role} was {full(rp['given'], rp['surname'])}"
                              for role, rp in (("father", m.father), ("mother", m.mother)) if rp)
@@ -276,7 +283,6 @@ class ComparingMixin(ModelsMixin):
         head = f"{reading['record_type']}, {reading['record_date']}, {reading['record_place']}"
         asked = CHECK_PROMPT.format(person="\n".join(facts), title=doc["title"], record=f"({head})\n{text}",
                                     who=full(m.child["given"], m.child["surname"]), claim=claim)
-        subject, private = sibling.known if sibling else person, self._private(person, doc, sibling)
         by = self._endpoint("check", private)
         with self.actions.run("Interrogation", f"{doc['title']}: is this {subject.name}?", person.id) as action:
             easy = m.stated and len(m.supports) >= 2 and not m.against

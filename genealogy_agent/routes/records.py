@@ -95,7 +95,7 @@ def routes(ctx: Context) -> APIRouter:
     @router.post("/api/artifacts/address")
     def from_address(body: Address) -> dict[str, Any]:
         url = body.url.strip()
-        return add_from(download(url), url, body.title.strip() or Path(urlsplit(url).path).stem or "Record")
+        return add_from(url, body.title.strip() or Path(urlsplit(url).path).stem or "Record")
 
     @router.post("/api/artifacts/census")
     def from_census(body: CensusPage) -> dict[str, Any]:
@@ -104,12 +104,24 @@ def routes(ctx: Context) -> APIRouter:
             title, url = page_1940(body.state, body.district, body.sheet)
         except SourceError as exc:
             raise ArtifactError(str(exc)) from exc
-        return add_from(download(url), url, title, "National Archives")
+        return add_from(url, title, "National Archives")
 
-    def add_from(content: bytes, url: str, title: str, source: str = "") -> dict[str, Any]:
+    def add_from(url: str, title: str, source: str = "") -> dict[str, Any]:
+        """Download a record and store it. The rules of each site on the way to it count, redirects included."""
+        visited = [url]
+
+        def allowed(at: str) -> None:
+            if s.registry.barred(at):
+                raise ArtifactError(f"{urlsplit(at).hostname} does not let programs open its pages. Download the "
+                                    "record yourself and upload it.")
+            visited.append(at)
+
+        allowed(url)
+        content = download(url, allowed)
         source = source or urlsplit(url).hostname or ""
         with db.change("you", "artifact", f"Added {title} from {source}", source=source) as c:
-            doc, fresh = s.library.add(c, content, title, source=source, url=url)
+            doc, fresh = s.library.add(c, content, title, source=source, url=url,
+                                       ai_allowed=all(s.registry.page_ai_allowed(x) for x in visited))
             if not fresh:
                 raise ArtifactError("This record is already here.")
             c.conn.execute("UPDATE event SET artifact_id = ? WHERE id = ?", (doc, c.event_id))

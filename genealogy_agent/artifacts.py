@@ -22,7 +22,7 @@ from uuid import uuid4
 
 import pdfplumber
 import pypdfium2 as pdfium
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, ImageSequence
 
 from .db import Change, Database, now
 
@@ -39,6 +39,7 @@ SKIM_SIDE = 1100
 BAND_SIDE = 4000
 THUMB_SIDE = 360
 MODEL_SIDE = 2400  # long side sent to a model; enough for census handwriting
+WHITE_PAGES = "white pages cleared"  # kept in the database once done
 Image.MAX_IMAGE_PIXELS = 250_000_000
 
 
@@ -76,6 +77,16 @@ EXTENSION = {"application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", 
              "image/webp": "webp", "image/gif": "gif", "text/plain": "txt"}
 
 
+def eight_bit(image: Image.Image) -> Image.Image:
+    """A scan with 16 bits for each pixel, brought down to 8. Converted as it is, nearly all of it would be white."""
+    if not image.mode.startswith("I"):
+        return image
+    deep = image.convert("I")
+    if image.mode == "I" and deep.getextrema()[1] <= 255:  # type: ignore[operator]
+        return deep.convert("L")
+    return deep.point(lambda v: v / 256).convert("L")
+
+
 def count_pages(data: bytes, mime: str) -> int:
     try:
         if mime == "application/pdf":
@@ -107,6 +118,22 @@ class Library:
         folder.mkdir(parents=True, exist_ok=True)
         if old and old.is_dir():
             self._move_in(old)
+        self._clear_white_pages()
+
+    def _clear_white_pages(self) -> None:
+        """Remove, once, the previews of scans with 16 bits a pixel. Before version 4.22.1 they came out white."""
+        if self.db.get(WHITE_PAGES):
+            return
+        for a in self.db.all("SELECT * FROM artifact WHERE mime IN ('image/tiff', 'image/png')"):
+            try:
+                with Image.open(self.folder / a["file"]) as image:
+                    deep = any(frame.mode.startswith("I") for frame in ImageSequence.Iterator(image))
+            except Exception as exc:  # a file that is missing or damaged has no preview to put right
+                log.info("The previews of %s were not checked: %s", a["asset_id"], exc)
+                continue
+            if deep:
+                self._remove_previews(a)
+        self.db.set(WHITE_PAGES, True)
 
     def _move_in(self, old: Path) -> None:
         """Bring files over from the version 2 folder. Safe to stop and repeat at any point."""
@@ -185,6 +212,9 @@ class Library:
         """Remove an artifact's original, everything made from it and the files kept beside it."""
         for x in (doc, *attached):
             (self.folder / x["file"]).unlink(missing_ok=True)
+        self._remove_previews(doc)
+
+    def _remove_previews(self, doc: Any) -> None:
         thumbs = (self.folder / nested("thumbs", doc["asset_id"], "x")).parent
         for path in thumbs.glob(f"{doc['asset_id']}_*"):
             path.unlink(missing_ok=True)
@@ -293,6 +323,7 @@ class Library:
                     opened.seek(page - 1)
                 image = ImageOps.exif_transpose(opened)
                 image.load()
+        image = eight_bit(image)
         if image.mode not in ("RGB", "L"):
             rgba = image.convert("RGBA")
             image = Image.new("RGB", rgba.size, "white")

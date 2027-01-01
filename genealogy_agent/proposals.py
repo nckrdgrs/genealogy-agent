@@ -789,13 +789,19 @@ def approve(db: Database, proposal_id: int, corrections: dict[str, str] | None =
                                         "Approve with “replace” to change it, or reject this.")
                 c.delete("parent_link", link["id"])
                 _prune(db, c, link["parent_id"])
-        _place(db, c, proposal_id)
-        # Your approval settles any rival; the strength still reflects the evidence itself.
+            elif link["status"] == "provisional" and link["proposal_id"] is not None:
+                # Another open claim suggested the same parent. They are this one's now, and stay when that goes.
+                c.update("parent_link", link["id"], proposal_id=proposal_id)
+                if current["status"] == "provisional" and any(k.startswith(role) for k in changed):
+                    c.update("person", current["id"], given=ours[role][0], surname=ours[role][1])
+        # Your approval settles any rival; the strength still reflects the evidence itself. Rivals go first, because
+        # what they added would keep the same facts from being added for this claim.
         for rival in db.all("SELECT * FROM proposal WHERE child_id = ? AND id != ? AND status IN "
                             "('pending', 'approved')", p["child_id"], proposal_id):
             if not _compatible(rival, ours):
                 _remove_from_tree(db, c, rival["id"])
                 c.update("proposal", rival["id"], status="denied", placed=0, decided_at=now())
+        _place(db, c, proposal_id)
         strengths = by_role(claim_rows(db, proposal_id), [])
         strength = _weakest(strengths)
         for link in db.all("SELECT * FROM parent_link WHERE proposal_id = ?", proposal_id):

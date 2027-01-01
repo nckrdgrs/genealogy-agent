@@ -273,6 +273,17 @@ def maybe_living(db: Database, person_id: int) -> bool:
     return latest is None or latest > datetime.now(UTC).year - LIVING_SPAN
 
 
+def told_kin(db: Database, person: Known, living: bool) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    """The husbands or wives and the children a model may be told of. Unless ``living``, without those who may be."""
+    if living or not (person.spouses or person.children):
+        return person.spouses, person.children
+    near = db.all("SELECT p.id, p.given, p.surname FROM person p WHERE p.id IN (SELECT CASE WHEN a_id = ?1 THEN b_id "
+                  "ELSE a_id END FROM couple WHERE a_id = ?1 OR b_id = ?1 UNION SELECT child_id FROM parent_link "
+                  "WHERE parent_id = ?1)", person.id)
+    hidden = {(r["given"], r["surname"]) for r in near if maybe_living(db, r["id"])}
+    return [n for n in person.spouses if n not in hidden], [n for n in person.children if n not in hidden]
+
+
 def off_limits(db: Database, person_id: int) -> bool:
     """Whether searches must leave this person out: they may be living, and the user has not said to go ahead.
 

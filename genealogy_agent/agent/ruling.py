@@ -253,7 +253,8 @@ class RulingMixin(ComparingMixin):
                     by = self._endpoint("judge", private)
                     judge = self.model.name("judge", by)
                     with self.actions.run("Ruling", q.title, person_id) as action:
-                        asking = questions.prompt(self.db, q)
+                        asking = questions.prompt(
+                            self.db, q, living=private or not self.settings.get().withhold_living)
                         ruling = questions.parse(self._consult(
                             by, item, partial(
                                 self.model.ask, "judge", questions.SYSTEM, asking, private=private, endpoint_id=by)), q)

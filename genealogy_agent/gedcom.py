@@ -353,16 +353,11 @@ def _date(raw: str) -> str:
         parsed = parse_date(raw)
     except DateParseError:
         return f"({raw})"
-    if parsed.norm.startswith("BET ") and parsed.start and parsed.end:
-        a, b = parsed.norm[4:].split(" AND ")
-        return f"BET {plain(a)} AND {plain(b)}"
     if re.fullmatch(r"\d{4}-Q\d", parsed.norm):
         q = int(parsed.norm[-1])
         year = parsed.norm[:4]
         return f"BET {_MONTHS[3 * q - 3]} {year} AND {_MONTHS[3 * q - 1]} {year}"
-    if re.fullmatch(r"\d{4}(-\d{2}){0,2}", parsed.norm):
-        return plain(parsed.norm)
-    return parsed.norm
+    return re.sub(r"\d{4}(?:-\d{2}){1,2}", lambda m: plain(m[0]), parsed.norm)
 
 
 KIN = {"sibling_of": "brother or sister", "half_sibling_of": "half-brother or half-sister",

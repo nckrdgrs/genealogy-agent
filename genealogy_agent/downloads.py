@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from urllib.parse import urljoin, urlsplit
 
 import httpx
@@ -14,8 +15,11 @@ RECORD_HOSTS = ("archives.gov", "loc.gov", "archive.org", "jfklibrary.org", "wik
                 "nara-1940-census.s3.us-east-2.amazonaws.com", "nara-1950-census.s3.us-east-2.amazonaws.com")
 
 
-def download(url: str) -> bytes:
-    """Fetch a record from a known public archive, checking every redirect against the list too."""
+def download(url: str, allowed: Callable[[str], None] = lambda url: None) -> bytes:
+    """Fetch a record from a known public archive, checking every redirect against the list too.
+
+    ``allowed`` sees every address before it is opened, and raises to refuse it.
+    """
     for _ in range(5):
         parts = urlsplit(url)
         host = (parts.hostname or "").lower()
@@ -24,6 +28,7 @@ def download(url: str) -> bytes:
         ):
             raise ArtifactError("Records can be added by address only from the National Archives, Library of Congress, "
                                 "Internet Archive, JFK Library and Wikimedia. Download others and upload them.")
+        allowed(url)
         try:
             with httpx.Client(timeout=60, headers={"User-Agent": USER_AGENT}) as client, client.stream("GET", url) as r:
                 if r.is_redirect:

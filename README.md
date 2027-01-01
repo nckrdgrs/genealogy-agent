@@ -438,6 +438,7 @@ To add a source the agent searches by itself, see [docs/CONNECTORS.md](docs/CONN
 - Rejected links are remembered. Approvals and rejections can be undone under History.
 - It does not search online for people who may be living, siblings included, and it keeps them from hosted models unless you change that.
 - You can allow research on one such person from their page. The agent then searches for them as widely as for someone who has died, web search included. If you also set Living to Yes, graves, death records, obituaries and wills are left out. The records it finds stay away from hosted models while that privacy setting is on, so they wait for a local model.
+- When a hosted model is asked about someone who has died, a husband, wife or child who may be living is left out of what it is told.
 - Hosted models do receive the records and family details they are asked about. That includes published pages, such as the 1950 census, which can name strangers who are still living. Local models keep them on your network.
 
 ## Your files
@@ -468,7 +469,7 @@ A file dropped into `inbox` is moved into `data/library` within about 10 seconds
 - It takes JPEG, PNG, TIFF, WebP, GIF, PDF and plain text, up to 60 MB each. Hidden and half-downloaded files are skipped.
 - The same file twice is kept once.
 - A page printed to PDF from FamilySearch is read without a model, because FamilySearch bars AI use of its records. A scan or photo does not say where it came from, so upload those from FamilySearch in the browser and tick **Keep it from every model**.
-- A record whose title, file name or own text names someone in your tree who may be living is kept from hosted models, however you add it. A scan can only be told by its name, so for one of those, upload it in the browser and tick the box. You can change either choice on the record's page, under More.
+- A record whose title, file name or own text names someone in your tree who may be living is kept from hosted models, however you add it. So is one the agent finds. A scan can only be told by its name, so for one of those, upload it in the browser and tick the box. You can change either choice on the record's page, under More.
 
 ### Backups
 
