@@ -148,26 +148,26 @@ none
 
 It can be built, run and tested alone. The app does not use it yet.
 
-- [ ] **1.1** Add the network guard in `web-scrape/guard.py` (new)
+- [x] **1.1** Add the network guard in `web-scrape/guard.py` (new)
   - Details: standard library only. Constants: `PORTS = (80, 443)`, `CONNECT_SECONDS = 15`, `HEAD_BYTES = 64 * 1024`.
     - `class Refused(Exception)`.
     - `async def addresses(host: str, port: int) -> list[str]`: raise `Refused` if the port is not in `PORTS`. Look the host up with `loop.getaddrinfo(..., type=socket.SOCK_STREAM)`, and raise `Refused` if it fails. Apply the test in `_addresses()` of `genealogy_agent/connectors/pages.py`: unwrap `ipv4_mapped`, then refuse the whole host if **any** address is not `is_global` or is multicast.
     - `class Guard` with `async start()`, `async stop()` and `address` (such as `http://127.0.0.1:40123`). It uses `asyncio.start_server` on `127.0.0.1`, port 0.
-    - For each connection, read up to the blank line, and answer `400` if that is over `HEAD_BYTES` or malformed. Pass `limit=HEAD_BYTES` to `asyncio.start_server`. For `CONNECT host:port` (IPv6 in brackets), check, connect to one of the **checked IP addresses**, answer `HTTP/1.1 200 Connection Established`, and copy bytes both ways. For `GET http://host/path` and other methods, check and connect the same way, rewrite the first line to `METHOD /path HTTP/1.1`, drop every `Proxy-*` and `Connection` header and add `Connection: close`. Pass on only as much body as `Content-Length` says, and nothing the browser sends after it. In the head of the answer, drop `Connection`, `Keep-Alive` and `Proxy-*`, add `Connection: close`, then copy the rest. Pass any 1xx head on as it is and read the next one. Without that header Chromium reuses the connection, and its next request goes to the wrong host (seen in the review). A `Refused` is answered with `403`, and a failed connection with `502`. Close both sides at the end, and in `stop()` end the connections still open.
+    - For each connection, read up to the blank line, and answer `400` if that is over `HEAD_BYTES` or malformed. Pass `limit=HEAD_BYTES` to `asyncio.start_server`. For `CONNECT host:port` (IPv6 in brackets), check, connect to one of the **checked IP addresses**, answer `HTTP/1.1 200 Connection Established`, and copy bytes both ways until either side ends. For `GET http://host/path` and other methods, check and connect the same way, rewrite the first line to `METHOD /path HTTP/1.1`, drop every `Proxy-*` and `Connection` header and add `Connection: close`. Pass on only as much body as `Content-Length` says, and nothing the browser sends after it. In the head of the answer, drop `Connection`, `Keep-Alive` and `Proxy-*`, add `Connection: close`, then copy the rest. Pass any 1xx head on as it is and read the next one. Without that header Chromium reuses the connection, and its next request goes to the wrong host (seen in the review). A `Refused` is answered with `403`, and a failed connection with `502`. Close both sides at the end, and in `stop()` end the connections still open.
     - `async def connect(ip: str, port: int)` is a module function that wraps `asyncio.open_connection` with `CONNECT_SECONDS`, and is the only place that opens a connection, so that tests can replace it.
     - Log a refusal at `info` with the host only, never the path.
   - Depends on: none
   - Verify: `web-scrape/tests/test_guard.py` from 1.4 -> passes
 
-- [ ] **1.2** Add `robots.txt` for what a page loads in `web-scrape/rules.py` (new)
+- [x] **1.2** Add `robots.txt` for what a page loads in `web-scrape/rules.py` (new)
   - Details: `class Rules` with `__init__(self, fetch)`, where `fetch` is `async (url: str, user_agent: str) -> tuple[int, str]`, and `async def allows(self, url: str, user_agent: str) -> bool`.
-    - An address that is not `http` or `https` is not allowed. Keep one `RobotFileParser` per scheme and host, at most 500, cleared when full, as `Robots` in `pages.py` does. Use an `asyncio.Lock` so that parallel requests to one host read the file once.
+    - An address that is not `http` or `https` is not allowed. Keep one `RobotFileParser` per scheme and host, at most 500, cleared when full, as `Robots` in `pages.py` does. Use one `asyncio.Lock` for each site, so that a slow one holds up no other, and so that parallel requests to one host read the file once.
     - As `Robots._read()` does: cut the text at 500 KB at a line break. A status of 429 or 500 and above, or a failed fetch, means nothing may be opened there, and that answer is not kept. Any other status than 200, or text that starts with `<`, means there are no rules.
     - Return true only if both `user_agent` and `genealogy-agent` may fetch the address.
   - Depends on: none
   - Verify: `web-scrape/tests/test_rules.py` from 1.4 -> passes
 
-- [ ] **1.3** Add the browser in `web-scrape/render.py` (new) and the server in `web-scrape/server.py` (new), with `web-scrape/requirements.txt` (new)
+- [x] **1.3** Add the browser in `web-scrape/render.py` (new) and the server in `web-scrape/server.py` (new), with `web-scrape/requirements.txt` (new)
   - Details: `requirements.txt` holds `playwright==1.66.1`, `starlette==1.11.2` and `uvicorn==0.58.0`.
     - Constants in `render.py`: `LOAD_SECONDS = 20`, `QUIET_SECONDS = 5`, `WHOLE_SECONDS = 40`, `HTML_BYTES = 12 * 1024 * 1024`, `LOADED = {"script", "stylesheet", "xhr", "fetch"}`.
     - `class RenderError(Exception)`, `class TooLarge(RenderError)`, and a frozen dataclass `Rendered(html: str, moved: str = "")`.
@@ -187,7 +187,7 @@ It can be built, run and tested alone. The app does not use it yet.
   - Depends on: 1.1, 1.2
   - Verify: `web-scrape/tests/test_render.py` and `test_server.py` from 1.4 -> pass
 
-- [ ] **1.4** Add `web-scrape/conftest.py` (new), the tests in `web-scrape/tests/` (new), and a CI job in `.github/workflows/ci.yml`
+- [x] **1.4** Add `web-scrape/conftest.py` (new), the tests in `web-scrape/tests/` (new), and a CI job in `.github/workflows/ci.yml`
   - Details: `web-scrape/conftest.py` holds only a docstring. Its place makes pytest put `web-scrape/` on the import path, so that tests can `import guard`. Use `asyncio.run` in the tests, with no pytest plugin. `testpaths` in `pyproject.toml` stays `["tests"]`, so the app's own test run is unchanged. Serve made-up pages from `http.server` on `127.0.0.1`. Where a test needs that server, replace two functions of the module with `monkeypatch`: `guard.addresses`, to give `93.184.216.34` for `family.example` and `data.example` and call the real one for the rest, and `guard.connect`, to open the local server when it is given that address and fail the test for any other. `Guard` calls both through the module, so that this works.
     - `test_guard.py`: refuses `127.0.0.1`, `localhost`, `192.168.1.1`, `169.254.169.254`, `[::1]`, `[::ffff:10.0.0.1]` and port 8080, with `403`, for both `CONNECT` and plain `GET`. Use port 80 for the private addresses, so that the address is what is refused and not the port. Refuses a host with one public and one private address. Connects to the checked IP and does not look the name up again. Passes a plain request and its body on. After an answer with a `Content-Length`, a second request on the same connection is not passed on, and the answer says `Connection: close`.
     - `test_rules.py`: a barred path, a rule that names only `genealogy-agent`, 404, 503, an HTML answer, and one read for two parallel requests.
@@ -241,7 +241,7 @@ It can be built, run and tested alone. The app does not use it yet.
   - Depends on: 1.5
   - Verify: `docker compose config --services` -> does not list `web-scrape`. `docker compose --profile web-scrape up -d --build web-scrape`, then `docker compose exec web-scrape python3 -c "import urllib.request as u; print(u.urlopen('http://127.0.0.1:8090/healthz').read())"` -> `"ok":true` and `"sandbox":true`. `"sandbox":false` on a host that bars user namespaces is the fallback at work: note the host in the README from 1.7
 
-- [ ] **1.7** Write `web-scrape/README.md` (new)
+- [x] **1.7** Write `web-scrape/README.md` (new)
   - Details: in the plain style of the main README: what it is for, how to start and stop it, the two requests and their answers, what it will not do (the list under Out of scope), how it is kept from the home network, what `"sandbox": false` means, the limits at the top of `render.py`, how to run the tests, and how to raise the Playwright version (the image name and `requirements.txt` together, then `seccomp_profile.json`). Say that the container has no password, so its port must not be published, and that scripts from other companies on a page can see that page's address.
   - Depends on: 1.6
   - Verify: every command in it, run as written -> works
@@ -375,3 +375,4 @@ Still open until there is a Docker daemon: the image, the sandbox under the secc
 - 2027-01-01: Plan created
 - 2027-01-01: Added the switch, off by default, at the user's request
 - 2027-01-01: Reviewed, with two blockers, three gaps and a minor point fixed
+- 2027-01-01: Phase 1 written. Steps 1.5 and 1.6 wait for the image to be built on the user's computer. Each site now has its own lock in `rules.py`, and a tunnel in `guard.py` ends when either side does
