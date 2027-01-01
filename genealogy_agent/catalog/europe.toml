@@ -1,0 +1,97 @@
+# Sites for the rest of Europe.
+#
+# What each site holds and what its terms say comes from the owner's source list, checked on 2026-12-31. The app's makers
+# have not read the terms again. A search address marked "untried" in its comment follows the site's usual form and has
+# not been seen to work. Leave ``search`` out where none is known: the site's own page is opened then.
+
+[[source]]
+id = "insee-deaths"
+name = "French death files (INSEE)"
+website = "https://www.insee.fr/fr/information/4190491"
+about = "Deaths registered in France since 1970, with the place and date of birth. It offers files to download, not a search."
+holds = ["death"]
+places = ["france"]
+years = [1970, 2100]
+ai = "allowed"
+programs = "allowed"
+bulk = "allowed"
+note = "Open data. Relatives may object to its being passed on"
+
+[[source]]
+id = "geneanet"
+sites = ["geneanet"]
+name = "Geneanet"
+website = "https://en.geneanet.org/"
+about = "Family trees, indexes and gravestones, strongest for France and its neighbors."
+holds = ["family tree", "birth", "marriage", "death", "burial"]
+places = ["france", "belgium", "netherlands", "germany", "italy", "spain", "portugal"]
+cost = "free"
+kind = "clue"
+programs = "barred"
+bulk = "barred"
+also = ["personal"]
+note = "Its terms allow only an ordinary browser, and bar robots and automatic access"
+
+[[source]]
+id = "riksarkivet"
+name = "Swedish National Archives"
+website = "https://sok.riksarkivet.se/en/digitala-forskarsalen"
+about = "Swedish church books, tax lists, military rolls and estates as free images."
+records = ["birth", "baptism", "marriage", "death", "burial", "probate", "military"]
+places = ["sweden"]
+ai = "allowed"
+programs = "allowed"
+note = "It offers connections for programs, without a key"
+
+[[source]]
+id = "arkivalieronline"
+name = "Danish National Archives"
+website = "https://en.rigsarkivet.dk/guide/search-the-collections"
+about = "Danish church books, censuses, probate and military rolls as free images."
+records = ["birth", "baptism", "marriage", "death", "burial", "census", "probate", "military"]
+places = ["denmark"]
+years = [0, 1960]
+
+[[source]]
+id = "astia"
+name = "National Archives of Finland"
+website = "https://astia.narc.fi/uusiastia/"
+about = "Finnish church books and other records, where they have been copied."
+records = ["birth", "baptism", "marriage", "death", "burial"]
+places = ["finland"]
+
+[[source]]
+id = "pares"
+name = "Spanish State Archives (PARES)"
+website = "https://pares.cultura.gob.es/inicio.html"
+about = "Records of the Spanish state archives, with passengers to the Americas from 1509 to 1790."
+records = ["immigration"]
+holds = ["immigration", "military", "catalog"]
+places = ["spain"]
+
+[[source]]
+id = "digitarq"
+name = "Portuguese archives (DigitArq)"
+website = "https://digitarq.arquivos.pt/"
+about = "Portuguese church and civil registers, notaries and passports as free images, by parish."
+records = ["birth", "baptism", "marriage", "death", "burial", "immigration"]
+places = ["portugal"]
+
+[[source]]
+id = "szukaj"
+name = "Search in the Archives, Poland"
+website = "https://www.szukajwarchiwach.gov.pl/en/"
+about = "Scans of Polish church and civil registers, by parish and place."
+records = ["birth", "baptism", "marriage", "death", "burial"]
+places = ["poland"]
+
+[[source]]
+id = "arolsen"
+name = "Arolsen Archives"
+website = "https://collections.arolsen-archives.org/en/search"
+about = "People persecuted by the Nazis, forced laborers and those displaced after the war."
+holds = ["immigration"]
+places = ["germany", "austria", "poland", "netherlands", "belgium", "france", "italy"]
+years = [1933, 1960]
+bulk = "approval"
+note = "Larger use is arranged on request, and sensitive details are restricted"

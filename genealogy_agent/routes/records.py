@@ -146,7 +146,8 @@ def routes(ctx: Context) -> APIRouter:
         with db.change("you", "artifact", f"Typed in {body.title}", source=body.source) as c:
             doc, fresh = s.library.add(c, file or text.encode(), body.title, source=body.source, url=link,
                                        original_name=file_name,
-                                       ai_allowed=bool(named_source and s.registry.overridden(named_source)),
+                                       ai_allowed=bool(named_source and s.registry.set_aside(named_source)
+                                                       and s.registry.ai_allowed(named_source)),
                                        mentions_living=about_living(body.person_id, body.request_id))
             if not fresh:
                 raise ArtifactError("This record is already here." + (

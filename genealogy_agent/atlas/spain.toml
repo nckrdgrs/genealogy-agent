@@ -1,0 +1,5 @@
+name = "Spain"
+forms = ["spain", "espana"]
+keeper = "the civil registry of the town"
+note = "Look for civil registers, and for church books before them."
+basis = ["https://pares.cultura.gob.es/inicio.html"]

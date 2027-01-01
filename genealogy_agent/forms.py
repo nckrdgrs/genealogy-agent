@@ -279,7 +279,9 @@ class LimitsIn(BaseModel):
 
 class SourceIn(BaseModel):
     enabled: bool | None = None
-    override: bool | None = None  # set the source's own usage rules aside
+    # Allow a use the source's own rules bar.
+    override_ai: bool | None = None
+    override_programs: bool | None = None
     account: bool | None = None
     limits: LimitsIn | None = None
     credentials: dict[str, str] = {}

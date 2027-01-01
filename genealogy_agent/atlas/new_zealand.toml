@@ -1,0 +1,5 @@
+name = "New Zealand"
+forms = ["new zealand", "nz"]
+keeper = "the Registrar-General of Births, Deaths and Marriages"
+note = "Look for official registers, and for church books before them."
+basis = ["https://paperspast.natlib.govt.nz/about/about-papers-past"]

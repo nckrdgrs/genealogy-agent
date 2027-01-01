@@ -125,7 +125,7 @@ export async function sources() {
       h("input", { type: "checkbox", role: "switch", class: "switch", checked: s.enabled, disabled: Boolean(s.fixed), "aria-label": `Use ${s.name}`, "data-switch": s.id, title: s.fixed ? `${s.fixed} in .env decides this.` : "",
         onchange: (e) => { e.target.disabled = true; run(() => post(s, { enabled: e.target.checked }), `[data-switch="${s.id}"]`); } }),
       h("div", { class: "source-main" }, h("div", { class: "source-head" }, name,
-        s.enabled && h("span", { class: `tag ${s.status.tone}`, title: s.status.why || null }, s.status.label), s.overridden && h("span", { class: "tag warn" }, "Rules overridden")),
+        s.enabled && h("span", { class: `tag ${s.status.tone}`, title: s.status.why || null }, s.status.label), s.set_aside.length > 0 && h("span", { class: "tag warn" }, "Rules overridden")),
       h("p", { class: "soft small source-facts" }, meta([s.access !== "own" && fits(s), track(s), s.record.last && `Last worked ${when(s.record.last)}`, s.where[0] !== "Anywhere" && (s.where.length > 4 ? `${s.where.slice(0, 3).join(", ")} and ${s.where.length - 3} more` : s.where.join(", "))])),
       h("div", { class: "source-tags" }, view.group !== "access" && tag("access", s.access, setup.access[s.access]), s.usage.filter((x) => !x.quiet).map((x) => tag("usage", x.id, x.label, x.tone))),
       h("div", { class: "source-tags" }, s.good_for.map((x) => tag("good_for", x, setup.good_for[x], "plain"))), body));
@@ -159,7 +159,7 @@ export async function sources() {
     }, s.credentials.map((c) => h("div", {}, field(c.label, c.name, { type: "password", required: true, disabled: Boolean(c.fixed), hint: c.fixed && `Set by ${c.fixed} in .env.`, autocomplete: "off", placeholder: c.saved ? "Saved. Enter a new one to replace it." : "" }),
       outside(c.help_url, "Get a key", { class: "small" }))), s.credentials.some((c) => !c.fixed) && h("button", { type: "submit" }, "Save and test")) : null;
     const paid = s.access === "paid" || s.access === "account";
-    return part(automatic || s.overridden ? "Connection" : "Getting in", s.enabled && s.status.why && h("p", { class: ["bad", "warn"].includes(s.status.tone) ? "note" : "soft" }, s.status.why, s.status.until && ` It goes on ${new Date(s.status.until).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}.`),
+    return part(automatic || s.set_aside.includes("programs") ? "Connection" : "Getting in", s.enabled && s.status.why && h("p", { class: ["bad", "warn"].includes(s.status.tone) ? "note" : "soft" }, s.status.why, s.status.until && ` It goes on ${new Date(s.status.until).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}.`),
       keys, paid && check(s.access === "paid" ? "I have a subscription or access through a library" : "I have an account there", "account", s.limits.account, (e) => run(() => post(s, { account: e.target.checked }), `[data-source="${s.id}"]`)),
       h("div", { class: "row gap-small" }, automatic && !s.missing.length && act("Test", test, { busy: "Testing…" }), outside(s.website, "Open the site"),
         s.own && [act("Edit", () => ownSource(s)), act("Remove", async () => {
@@ -171,13 +171,14 @@ export async function sources() {
   }
 
   // Off unless the user reads what the source asks and decides otherwise. Kept apart for each source.
-  const usageRules = (s) => s.rules && h("div", { class: s.overridden ? "note" : "" }, s.overridden && h("p", { class: "small" }, h("strong", {}, "Usage rules overridden. "), s.rules + "."),
+  const USES = { ai: ["Let models read its records", "AI"], programs: ["Let the agent open it by itself", "programs"] };
+  const usageRules = (s) => s.rules && h("div", { class: s.set_aside.length ? "note" : "" }, s.set_aside.length > 0 && h("p", { class: "small" }, h("strong", {}, `Its rule on ${s.set_aside.map((x) => USES[x][1]).join(" and on ")} is overridden. `), s.rules + "."),
     s.override_fixed ? h("p", { class: "soft small" }, `${s.override_fixed} in .env decides whether its rules are overridden.`)
-      : check("Override this source’s usage rules", "override", s.overridden, (e) => {
+      : [h("p", { class: "small" }, "Override its rules:"), Object.entries(s.unlocks).map(([use, does]) => check(USES[use][0], `override_${use}`, s.set_aside.includes(use), (e) => {
         const on = e.target.checked;
-        if (on && !confirm(`${s.name}\n\n${s.rules}.\n\nIf you override this: ${s.unlocks}.\n\nAnything the site does about it falls on you. Continue?`)) { e.target.checked = false; return; }
-        run(() => post(s, { override: on }), `[data-source="${s.id}"]`);
-      }));
+        if (on && !confirm(`${s.name}\n\n${s.rules}.\n\nIf you override this: ${does}.\n\nAnything the site does about it falls on you. Continue?`)) { e.target.checked = false; return; }
+        run(() => post(s, { [`override_${use}`]: on }), `[data-source="${s.id}"]`);
+      }))]);
 
   function limits(s) {
     const l = s.limits;
@@ -309,7 +310,7 @@ export async function sources() {
       toast(s ? "Saved." : "Added. The agent prepares searches there, and you open them.");
       unfolded.add(id);
       await refresh(`[data-source="${id}"]`);
-    }, h("p", { class: "soft" }, "The agent prepares searches here for the people it fits. It does not open the site itself."),
+    }, h("p", { class: "soft" }, "The agent prepares searches here for the people it fits. It opens the site itself only if the site bars programs and you override that."),
     h("div", { class: "fields" }, field("Name", "name", { value: x.name || "", required: true, maxLength: 80, wide: true }), field("Address", "website", { value: x.website || "", required: true, type: "url", placeholder: "https://", wide: true }),
       field("Search address, if it has one", "search", { value: x.search || "", wide: true, placeholder: "https://records.example.org/?first={given}&last={surname}", hint: "The app fills in {given}, {surname}, {name}, {birth_year}, {death_year} and {place}." }),
       field("What it has", "about", { value: x.about || "", maxLength: 400, wide: true }), field("States or countries it covers", "places", { value: x.places.join(", "), placeholder: "Ohio, Ireland. Empty means anywhere", wide: true }),
@@ -318,7 +319,7 @@ export async function sources() {
     h("fieldset", { class: "source-kinds" }, h("legend", {}, "Kinds of record"), kinds),
     h("div", { class: "fields" }, stand("May AI read its records?", "ai", "Allowed", "Not allowed"), stand("May programs use it?", "programs", "Allowed", "Not allowed"), stand("Bulk download?", "bulk", "Allowed", "Not allowed"),
       field("Address of its terms", "terms", { value: x.terms || "", type: "url", wide: true })),
-    h("p", { class: "soft small" }, "If AI is not allowed, what you bring from it never goes to a model."), h("button", { type: "submit", class: "main" }, s ? "Save" : "Add")));
+    h("p", { class: "soft small" }, "If AI is not allowed, what you bring from it goes to no model unless you override that."), h("button", { type: "submit", class: "main" }, s ? "Save" : "Add")));
   }
 
   redraw();

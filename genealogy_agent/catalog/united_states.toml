@@ -1,0 +1,197 @@
+# Sites about the United States as a whole.
+#
+# What each site holds and what its terms say comes from the owner's source list, checked on 2026-12-31. The app's makers
+# have not read the terms again. A search address marked "untried" in its comment follows the site's usual form and has
+# not been seen to work. Leave ``search`` out where none is known: the site's own page is opened then.
+
+[[source]]
+id = "reclaim-records"
+name = "Reclaim The Records"
+website = "https://www.nycmarriageindex.com/"
+about = "Indexes freed by public records law, such as New York City marriages from 1950 to 2017. They give the certificate's number, not the certificate."
+records = ["marriage"]
+places = ["new york"]
+years = [1950, 2017]
+ai = "allowed"
+programs = "allowed"
+bulk = "allowed"
+also = ["public"]
+note = "The data is in the public domain and offered whole for download"
+
+[[source]]
+id = "nara-aad"
+name = "National Archives databases (AAD)"
+website = "https://aad.archives.gov/aad/"
+about = "Federal records that were kept as data, such as enlistments, casualties and passengers."
+records = ["military", "immigration"]
+places = ["united states"]
+
+[[source]]
+id = "va-graves"
+name = "Veterans' gravesite locator"
+website = "https://www.cem.va.gov/"
+about = "Burials in veterans' and military cemeteries, and government markers in private ones."
+records = ["burial"]
+places = ["united states"]
+
+[[source]]
+id = "veterans-legacy"
+name = "Veterans Legacy Memorial"
+website = "https://www.cem.va.gov/VLM/"
+about = "A page for each of over 10 million veterans, with where they are buried. Families are not named."
+holds = ["burial", "military"]
+places = ["united states"]
+also = ["personal"]
+
+[[source]]
+id = "abmc"
+name = "American Battle Monuments Commission"
+website = "https://www.abmc.gov/database-search"
+about = "Americans buried or remembered at the military cemeteries overseas."
+records = ["burial"]
+places = ["united states"]
+years = [1917, 2100]
+
+[[source]]
+id = "nps-civil-war"
+name = "Civil War Soldiers and Sailors"
+website = "https://www.nps.gov/civilwar/soldiers-and-sailors-database.htm"
+about = "An index of those who served on both sides. It leads to the service records at the National Archives."
+records = ["military"]
+places = ["united states"]
+years = [1861, 1865]
+
+[[source]]
+id = "dar"
+sites = ["dar.org"]
+name = "DAR Genealogical Research System"
+website = "https://services.dar.org/public/dar_research/search/?tab_id=0"
+about = "Patriots of the Revolutionary War and their proven descendants, with indexes of Bibles and cemeteries."
+holds = ["military", "bible", "family tree"]
+places = ["united states"]
+kind = "clue"
+ai = "barred"
+programs = "barred"
+bulk = "barred"
+note = "Its terms bar copying, assembling or passing on its data, other than citing it"
+
+[[source]]
+id = "castle-garden"
+name = "Castle Garden"
+website = "https://www.castlegarden.org/"
+about = "An index of 11 million arrivals in New York from 1820 to 1892. The lists themselves are at the National Archives."
+records = ["immigration"]
+places = ["united states", "ireland", "england", "wales", "scotland", "italy", "germany", "austria", "poland", "norway", "sweden", "denmark", "netherlands", "belgium", "france"]
+years = [1820, 1892]
+
+[[source]]
+id = "blm-land"
+name = "Federal land patents"
+website = "https://www.blm.gov/services/land-records/glo"
+about = "The first sale or grant of federal land since 1788, with plats."
+holds = ["land"]
+places = ["united states"]
+
+[[source]]
+id = "usgenweb"
+name = "USGenWeb"
+website = "https://www.usgenweb.org/"
+about = "Church, cemetery, Bible and court records typed in by volunteers, by county. Check them against the originals."
+holds = ["baptism", "marriage", "burial", "obituary", "bible", "court"]
+places = ["united states"]
+kind = "clue"
+
+[[source]]
+id = "catholic-news"
+name = "Catholic News Archive"
+website = "https://thecatholicnewsarchive.org/"
+about = "Catholic newspapers from 1831 on, with parish notices, obituaries and weddings."
+holds = ["marriage", "death", "obituary", "newspaper"]
+places = ["united states"]
+years = [1831, 2100]
+search = "https://thecatholicnewsarchive.org/?a=q&txq=%22{name}%22"  # untried
+
+[[source]]
+id = "congregational"
+name = "Congregational Library"
+website = "https://congregationallibrary.quartexcollections.com/"
+about = "New England church records from the 1600s on: baptisms, marriages, deaths and members."
+records = ["baptism", "marriage", "burial"]
+places = ["connecticut", "maine", "massachusetts", "new hampshire", "rhode island", "vermont"]
+also = ["personal"]
+
+[[source]]
+id = "acpl"
+name = "Allen County Public Library"
+website = "https://www.acpl.lib.in.us/genealogy/research-resources"
+about = "PERSI, an index of what genealogy magazines wrote, and family Bible records."
+records = ["bible"]
+holds = ["bible", "book"]
+places = ["united states"]
+kind = "clue"
+
+[[source]]
+id = "archivegrid"
+name = "ArchiveGrid"
+website = "https://researchworks.oclc.org/archivegrid/"
+about = "Finds which library or archive holds a family's papers. It describes them and rarely shows them."
+holds = ["catalog"]
+search = "https://researchworks.oclc.org/archivegrid/?q=%22{name}%22"  # untried
+bulk = "barred"
+note = "It warns that automated harvesting has already cost it features"
+
+[[source]]
+id = "nypl"
+name = "New York Public Library collections"
+website = "https://digitalcollections.nypl.org/"
+about = "New York City directories from 1786 to 1934, maps and photos."
+holds = ["directory", "map"]
+places = ["new york"]
+programs = "allowed"
+note = "Programs may use its connection with a free key, for non-commercial use"
+
+[[source]]
+id = "heritagequest"
+name = "HeritageQuest"
+website = "https://www.heritagequestonline.com/"
+about = "Census pages, Revolutionary War pensions and local histories."
+records = ["census", "military"]
+places = ["united states"]
+cost = "paid"
+limits = "Free through many public libraries"
+
+[[source]]
+id = "gnis"
+name = "US place names (GNIS)"
+website = "https://www.usgs.gov/us-board-on-geographic-names"
+about = "Where a place is or was, and what else it was called."
+holds = ["place"]
+places = ["united states"]
+ai = "allowed"
+programs = "allowed"
+bulk = "allowed"
+also = ["public"]
+note = "In the public domain, offered whole for download"
+
+[[source]]
+id = "county-boundaries"
+name = "Historical county boundaries"
+website = "https://publications.newberry.org/ahcb/"
+about = "Which county a place was in on any date up to 2000, and so which courthouse has its records."
+holds = ["map", "place"]
+places = ["united states"]
+ai = "allowed"
+programs = "allowed"
+bulk = "allowed"
+also = ["public"]
+note = "Free of copyright, offered whole for download"
+
+[[source]]
+id = "sanborn"
+name = "Sanborn fire insurance maps"
+website = "https://www.loc.gov/collections/sanborn-maps/"
+about = "Maps of 12,000 towns from 1867 on, which show each building."
+holds = ["map"]
+places = ["united states"]
+programs = "allowed"
+note = "Open to programs without a key, up to 20 searches a minute"

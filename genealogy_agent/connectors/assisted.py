@@ -8,14 +8,14 @@ user as usual.
 from __future__ import annotations
 
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import quote_plus, urlencode
 
 from ..artifacts import WHOLE_PAGE, passages
 from ..atlas import abroad
 from ..names import fold, same_name, split_full
 from ..tree import Known
 from .base import Connector, Found, Lead, Query, SourceError, on_site
-from .pages import open_page, public
+from .pages import Robots, open_page, public
 
 VITAL = ("birth", "baptism", "marriage", "divorce", "death", "burial", "census", "probate", "military", "immigration",
          "naturalization")
@@ -76,8 +76,33 @@ class Assisted(Connector):
         return Found(lead.title, page.url, text=f"{lead.title}\n\n{near}", kind="clue") if near else None
 
 
-UNLOCKS = ("What you bring from it can go to your model, and the agent opens its searches itself. It does not sign in, "
-           "and it stops at any sign-in page, puzzle or refusal")
+BLANKS = ("given", "surname", "name", "birth_year", "death_year", "place")
+
+
+def filled(search: str, person: Known) -> str:
+    """A search address with what is known of someone in its blanks."""
+    given = {"given": person.given, "surname": person.surname, "name": person.name,
+             "birth_year": person.birth_year or "", "death_year": person.death_year or "",
+             "place": person.places[0] if person.places else ""}
+    for blank in BLANKS:
+        search = search.replace(f"{{{blank}}}", quote_plus(str(given[blank])))
+    return search
+
+
+class RobotsKept(Assisted):
+    """A site whose ``robots.txt`` is followed even when the user set its own rules aside."""
+
+    def __init__(self, transport: Any = None) -> None:
+        super().__init__(transport)
+        self.robots = Robots(self.http)
+
+    def _own(self, url: str) -> None:
+        super()._own(url)
+        self.robots.check(url)
+
+
+UNLOCKS = ("The agent opens its searches itself. It does not sign in, and it stops at any sign-in page, puzzle or "
+           "refusal")
 
 
 class OwnPapers(Assisted):
@@ -201,7 +226,7 @@ class MyHeritage(Paid):
     id = "myheritage"
     name = "MyHeritage"
     about = "Records and trees, strongest for families with European roots."
-    sites = ("myheritage", "geni")
+    sites = ("myheritage",)
     rules = ("Its terms bar AI agents and bots, and say a breach means immediate closing of your account and possible "
              "legal action")
     website = "https://www.myheritage.com/research"
@@ -244,13 +269,13 @@ class IrishGenealogy(Abroad):
 
 class IrishCensus(Abroad):
     id = "irish-census"
-    name = "Irish census 1901 and 1911"
+    name = "Irish census 1901 to 1926"
     about = "Free household forms from the National Archives of Ireland, which list children with their parents."
     website = "https://nationalarchives.ie/collections/search-the-census/"
     places = ("ireland",)
-    years = (1901, 1911)
-    born = (1882, 1911)
-    why = "They were probably a child at home in 1901 or 1911."
+    years = (1901, 1926)
+    born = (1882, 1926)
+    why = "They were probably a child at home in 1901, 1911 or 1926."
     order = 22
     birth_name = True
     records = ("census",)
@@ -313,7 +338,6 @@ class Matricula(Abroad):
     limits = "Has no name index, so you need the parish"
     sites = ("matricula-online",)
     rules = "Its terms bar scripts and AI agents, bulk downloads, and text and data mining"
-    unlocks = "What you bring from it can go to your model. The agent still does not open the site itself"
     ai_allowed = False
     website = "https://data.matricula-online.eu/en/"
     places = ("germany", "austria")

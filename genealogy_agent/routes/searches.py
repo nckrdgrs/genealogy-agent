@@ -7,7 +7,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from .. import waiting
+from .. import sourcebook, tree, waiting
 from ..addresses import PersonPath, RequestPath
 from ..connectors.base import Lead
 from ..forms import Closed, LinkIn
@@ -44,6 +44,14 @@ def routes(ctx: Context) -> APIRouter:
         people = [{"person_id": i, "name": person_name(i), "life": life(i), "distance": steps.get(i, waiting.FAR), **n}
                   for i, n in result.items()]
         return sorted(people, key=lambda x: (not x["prepared"], not x["open"], not x["waiting"], x["name"]))
+
+    @router.get("/api/person/{pid}/elsewhere")
+    def elsewhere(pid: PersonPath) -> list[dict[str, Any]]:
+        """Sites to search by hand, with the name filled in where that is possible. None for who may be living."""
+        row("SELECT 1 FROM person WHERE id = ?", pid)
+        if tree.off_limits(db, pid):
+            return []
+        return sourcebook.elsewhere(s.registry, s.settings.get(), tree.known(db, pid))
 
     @router.get("/api/leads/{pid}")
     def person_leads(pid: PersonPath) -> dict[str, Any]:

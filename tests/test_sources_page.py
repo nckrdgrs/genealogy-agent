@@ -61,7 +61,10 @@ def test_a_claim_about_terms_names_the_page_it_was_read_on(world: World) -> None
     for cid, policy in POLICIES.items():
         assert cid in world.registry.connectors, cid
         assert policy.url.startswith("https://") and policy.note and policy.read, cid
-    unread = [c for c in world.registry.connectors.values() if c.id not in POLICIES and c.id != "own-papers"]
+    others = [c for c in world.registry.connectors.values() if c.id not in POLICIES and c.id != "own-papers"]
+    listed = [c for c in others if c.policy and c.policy.checked]
+    assert listed and all("from a list" in c.policy.note and not c.policy.read for c in listed if c.policy)
+    unread = [c for c in others if c not in listed]
     assert unread
     for c in unread:
         assert "Terms not checked" in {t["label"] for t in sourcebook.usage(c, False)}

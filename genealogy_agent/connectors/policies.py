@@ -31,6 +31,9 @@ class Policy:
 
 ALSO = {"personal": "Personal use only", "store": "No storing of results", "public": "Public domain"}
 
+# Added to what was taken from the owner's list of sources, whose terms the app's makers have not read.
+LISTED = ". This is from a list made in December 2026, not from its terms themselves"
+
 _ANCESTRY = Policy(
     "training", "barred", "barred", (), "Ancestry's terms cover this site. They bar any automated or programmatic use "
     "beyond that of a person, and using its content to train AI", "https://www.ancestry.com/c/legal/termsandconditions",

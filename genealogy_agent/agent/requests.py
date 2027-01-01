@@ -81,17 +81,25 @@ class RequestsMixin(RulingMixin):
             connector, fitting.subject(self.db, person, w), (w.record,), w.low, w.high, w.place)
 
     def _ask_for(self, person: Known, wanted: list[Wanted], asked: dict[tuple[str, str], str], why: str,
-                 for_judge: bool) -> Ask | None:
-        """A search for the first of these records not yet found, in the next source that may hold it."""
+                 for_judge: bool, *, special: bool = False) -> Ask | None:
+        """A search for the first of these records not yet found, in the next source that may hold it.
+
+        With ``special`` only the sources that got no general search are asked, and no more than two for one record.
+        """
         for w in wanted:
             tried = {source: status for (source, key), status in asked.items() if key and same_record(key, w.key)}
             if any(status != "nothing" for status in tried.values()):
                 continue  # already found, or still being looked for in one source
+            if special and len(tried) > 1:
+                continue
             sources = self._sources("assisted", person, w.record)
             if w.low and self.settings.get().source_order != "mine":  # one for just these years goes first
                 sources.sort(key=lambda c: c.years != (w.low, w.high))
+            if special:
+                sources.sort(key=lambda c: "newspaper" in c.holds)  # the record itself before what a paper said of it
             connector = next((c for c in sources
-                              if w.record in c.records and c.id not in tried and self._holds(c, person, w)), None)
+                              if w.record in c.records and c.id not in tried and not (special and c.general)
+                              and self._holds(c, person, w)), None)
             if connector:
                 span = "" if not w.low else str(w.low) if w.low == w.high else f"{w.low}–{w.high}"
                 return Ask(connector, _subject(person, w), w.title, w.why or why, w.key, span, for_judge)
@@ -110,7 +118,7 @@ class RequestsMixin(RulingMixin):
         choices = [(connector, names[n]) for n in range(len(person.by_surname())) for connector in assisted
                    if n < len(names := _named(connector, person))]
         for connector, subject in choices:
-            if living and connector.id != "own-papers":
+            if not connector.general or living and connector.id != "own-papers":
                 continue
             # A woman's other surname is worth a try only where the first found nothing.
             key = "" if subject.surname == person.surname else f"name|{fold(subject.surname)}"
@@ -129,7 +137,7 @@ class RequestsMixin(RulingMixin):
             key = f"sibling|{sibling.key}"
             if sibling.off_limits or any(status != "nothing" for (_, k), status in asked.items() if k == key):
                 continue
-            other = next((c for c in self._open("assisted", person) if c.id != "own-papers"
+            other = next((c for c in self._open("assisted", person) if c.general and c.id != "own-papers"
                           and "death" in c.records and (c.id, key) not in asked
                           and self._safely(c, False, c.covers, sibling.known)
                           and fitting.fits(c, sibling.known, fitting.OF_SIBLINGS)), None)
@@ -143,8 +151,21 @@ class RequestsMixin(RulingMixin):
             return None
         return (self._ask_for(person, self._suggested(person), asked,
                               "The agent thought of this record on looking back over the search.", False)
+                or self._ask_for(person, self._expected(person), asked,
+                                 "This record should exist, and may name the parents.", False, special=True)
                 or self._ask_about(person, asked)
                 or self._ask_for(person, circle.wanted(self.db, person), asked, "They may be kin.", False))
+
+    def _expected(self, person: Known) -> list[Wanted]:
+        """The records that should exist, by place and time, other than the kinds already found for them."""
+        found = {fold(r["record_type"]) for r in self.db.all(
+            "SELECT DISTINCT r.record_type FROM reading r JOIN comparison c ON c.reading_id = r.id WHERE "
+            "c.person_id = ? AND c.outcome = 'match'", person.id)}
+        span = [(n.record, n.low, n.high) for n in coverage.needs(person, self.registry)]
+        if died := person.death_year:
+            span += [("obituary", died, died + 1), ("probate", died, died + 5)]
+        return self._cleared(person, [Wanted(record, "person", person.given, person.surname, low, high, "", "")
+                                      for record, low, high in span if record not in found and person.given])
 
     def _ask_about(self, person: Known, asked: dict[tuple[str, str], str]) -> Ask | None:
         """A search for a record that would answer one of the other questions, in at most two sources."""

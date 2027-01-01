@@ -11,7 +11,7 @@ import pytest
 from conftest import World, certificate
 
 from genealogy_agent.atlas import abroad as countries
-from genealogy_agent.connectors import Registry, pages
+from genealogy_agent.connectors import Registry, pages, unlocks
 from genealogy_agent.connectors.assisted import Ancestry, FindAGrave, FreeReg
 from genealogy_agent.connectors.base import Http, Lead, SourceError
 from genealogy_agent.connectors.open_sources import NationalArchives
@@ -296,9 +296,11 @@ def test_a_country_source_is_not_asked_for_a_record_from_elsewhere(world: World)
 
 def test_every_source_with_rules_says_what_overriding_them_does(world: World) -> None:
     ruled = {c.id for c in world.registry.connectors.values() if c.rules}
-    assert ruled == {"familysearch", "find-a-grave", "ancestry", "newspapers-com", "myheritage", "nara-catalog",
-                     "matricula"}
-    assert all(c.unlocks for c in world.registry.connectors.values() if c.rules)
+    assert ruled >= {"familysearch", "find-a-grave", "ancestry", "newspapers-com", "myheritage", "nara-catalog",
+                     "matricula", "freereg", "freebmd", "geneanet"}
+    assert ruled == {c.id for c in world.registry.connectors.values() if c.policy and "barred" in (
+        c.policy.ai, c.policy.programs)} | {"nara-catalog"}
+    assert all(all(unlocks(c).values()) and unlocks(c) for c in world.registry.connectors.values() if c.rules)
     assert {c.id for c in world.registry.connectors.values() if not c.ai_allowed} <= ruled
 
 
@@ -420,13 +422,13 @@ def test_the_switch_and_the_override_in_the_app(tmp_path: Path) -> None:
         typed = {"title": "Death", "source": "FamilySearch", "reading": certificate()[1]}
         assert not source("familysearch")["ai_allowed"]
         first = c.post("/api/artifacts/typed", json=typed).json()["id"]
-        assert c.post("/api/source/familysearch", json={"override": True}).status_code == 200
+        assert c.post("/api/source/familysearch", json={"override_ai": True}).status_code == 200
         assert source("familysearch")["ai_allowed"] and source("familysearch")["enabled"]
         second = c.post("/api/artifacts/typed", json=typed | {"title": "Death 2"}).json()["id"]
         assert [c.get(f"/api/artifact/{i}").json()["ai_allowed"] for i in (first, second)] == [0, 1]
         c.post("/api/source/familysearch", json={"enabled": False})
-        assert source("familysearch")["overridden"]  # the two switches do not disturb each other
-        assert c.post("/api/source/wikitree", json={"override": True}).status_code == 422
+        assert source("familysearch")["set_aside"] == ["ai"]  # the two switches do not disturb each other
+        assert c.post("/api/source/wikitree", json={"override_ai": True}).status_code == 422
         assert c.get("/api/settings").json()["web"] == {"enabled": False, "fixed": "", "key": False, "key_fixed": ""}
 
 

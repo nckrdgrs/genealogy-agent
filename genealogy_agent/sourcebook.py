@@ -50,7 +50,8 @@ GOOD_FOR = {
     "naturalization": "Naturalization records", "military": "Military records", "probate": "Wills and probate",
     "land": "Land records", "court": "Court records", "bible": "Family Bibles", "yearbook": "Yearbooks",
     "newspaper": "Newspapers", "directory": "Town directories", "book": "Published histories",
-    "family tree": "Family trees"}
+    "family tree": "Family trees", "map": "Maps", "place": "Place names and borders", "catalog": "Archive catalogs",
+    "dna": "DNA matches"}
 
 
 def access(c: Connector) -> str:
@@ -158,6 +159,22 @@ def records(db: Database, registry: Registry) -> dict[str, dict[str, Any]]:
         if source in result:
             result[source]["found"], result[source]["accepted"] = len(ids), len(ids & accepted)
     return result
+
+
+def elsewhere(registry: Registry, settings: Settings, person: Known) -> list[dict[str, Any]]:
+    """The sites that are on and fit someone, each with a link to open now. The agent's own are left out."""
+    found = []
+    for c in sorted(registry.connectors.values(), key=lambda c: registry.place(c, settings)):
+        if c.mode != "assisted" or c.id == YOUR_OWN or not registry.enabled(c, settings) or not c.website:
+            continue
+        try:
+            if fitting.fits(c, person) and c.covers(person):
+                url = c.link(person)
+                found.append({"id": c.id, "name": c.name, "about": c.about, "limits": c.limits, "url": url,
+                              "filled": url != c.website, "good_for": [GOOD_FOR[x] for x in good_for(c)]})
+        except Exception:  # an add-on source may fail in any way
+            log.exception("Could not link to %s", c.id)
+    return found
 
 
 # The sources against the tree -----------------------------------------------------------

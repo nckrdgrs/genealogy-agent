@@ -122,7 +122,8 @@ ROLES = (*JOBS, *BACKUPS, "small_endpoint", "second_judge_endpoint")
 
 class SourceConfig(BaseModel):
     enabled: bool | None = None  # empty means the source's own default
-    override: bool = False  # set this source's own usage rules aside
+    override_ai: bool = False  # let models read its records, although its rules bar that
+    override_programs: bool = False  # let the agent open it, although its rules bar programs
     account: bool = False  # the user has an account or subscription there
     order: int | None = None  # its place in the user's own order
     # Limits the user sets. Empty hours mean the same as the rest of the research.
@@ -131,6 +132,16 @@ class SourceConfig(BaseModel):
     work_to: int | None = Field(None, ge=1, le=24)
     who: Literal["everyone", "branch", "person"] = "everyone"  # a branch is someone and all their ancestors
     who_id: int = 0
+
+    @model_validator(mode="before")
+    @classmethod
+    def _one_switch(cls, data: Any) -> Any:
+        """Up to version 4.19 one switch stood for both."""
+        if isinstance(data, dict) and "override" in data:
+            data = dict(data)
+            if data.pop("override"):
+                data |= {"override_ai": True, "override_programs": True}
+        return data
 
 
 class OwnSource(BaseModel):
@@ -270,7 +281,7 @@ ENV_SETTINGS = {"MONTHLY_LIMIT": "monthly_limit", "SPREAD_BUDGET": "spread_budge
                 "WEB_SEARCH_PROVIDER": "web_provider", "SEARXNG_URL": "web_address"}
 ENV_SECRETS = {"endpoint:env": "MODEL_API_KEY", "source:nara-catalog:api_key": "NARA_API_KEY",
                "source:web-search:brave_key": "BRAVE_API_KEY", "source:trove:api_key": "TROVE_API_KEY",
-               "source:dpla:api_key": "DPLA_API_KEY"}
+               "source:dpla:api_key": "DPLA_API_KEY", "source:europeana:api_key": "EUROPEANA_API_KEY"}
 ENV_ENDPOINT = {"MODEL_PROVIDER": "provider", "MODEL_URL": "base_url", "MODEL_NAME": "model",
                 "MODEL_HOSTED": "hosted", "MODEL_PRICE_IN": "price_in", "MODEL_PRICE_OUT": "price_out",
                 "MODEL_MAX_TOKENS": "max_tokens", "MODEL_TIMEOUT": "timeout"}
@@ -284,7 +295,7 @@ class Overrides:
         self.values: dict[str, Any] = {}
         self.fixed: dict[str, str] = {}  # setting -> the variable that decides it
         self.sources: dict[str, bool] = {}
-        self.overrides: set[str] = set()  # sources whose usage rules are set aside
+        self.overrides: dict[str, set[str]] = {}  # the uses allowed against a source's own rules
         self.errors: list[str] = []
         self.endpoint: Endpoint | None = None
         for name, key in ENV_SETTINGS.items():
@@ -300,9 +311,13 @@ class Overrides:
                     self.sources[source.strip()] = on
                     self.fixed[f"source:{source.strip()}"] = name
         for source in given.get("SOURCES_OVERRIDE", "").split(","):
-            if source.strip():
-                self.overrides.add(source.strip())
-                self.fixed[f"override:{source.strip()}"] = "SOURCES_OVERRIDE"
+            name, _, use = (x.strip() for x in source.partition(":"))
+            if use not in ("", "ai", "programs"):
+                self.errors.append(f"SOURCES_OVERRIDE in .env is not usable for {name}, so that was skipped: after the "
+                                   "colon, use ai or programs.")
+            elif name:
+                self.overrides.setdefault(name, set()).update([use] if use else ["ai", "programs"])
+                self.fixed[f"override:{name}"] = "SOURCES_OVERRIDE"
         if "WEB_SEARCH" in given:
             wanted = given["WEB_SEARCH"].lower()
             if wanted in ("true", "yes", "on", "1", "false", "no", "off", "0"):
@@ -335,8 +350,9 @@ class Overrides:
         data = saved.model_dump() | self.values
         for source, on in self.sources.items():
             data["sources"][source] = data["sources"].get(source, {}) | {"enabled": on}
-        for source in self.overrides:
-            data["sources"][source] = data["sources"].get(source, {}) | {"override": True}
+        for source, uses in self.overrides.items():
+            data["sources"][source] = data["sources"].get(source, {}) | {
+                f"override_{use}": use in uses for use in ("ai", "programs")}
         if self.endpoint:
             data["endpoints"] = [e for e in data["endpoints"] if e["id"] != "env"] + [self.endpoint.model_dump()]
         return Settings.model_validate(data)

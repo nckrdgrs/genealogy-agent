@@ -74,7 +74,7 @@ def routes(ctx: Context) -> APIRouter:
         for x in sorted(s.settings.env.overrides):
             if x not in s.registry.connectors:
                 warnings.append(f"SOURCES_OVERRIDE in .env names a source that does not exist: {x}.")
-            elif not s.registry.connectors[x].rules:
+            elif not s.registry.connectors[x].bars:
                 warnings.append(f"SOURCES_OVERRIDE in .env names a source with no usage rules to override: {x}.")
         if s.settings.error:
             warnings.append(s.settings.error)

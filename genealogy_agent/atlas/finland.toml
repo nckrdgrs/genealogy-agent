@@ -1,0 +1,6 @@
+name = "Finland"
+forms = ["finland", "suomi"]
+church_only = true
+keeper = "the National Archives of Finland"
+note = "Births and deaths are found in the church books, as baptisms and burials."
+basis = ["https://kansallisarkisto.fi/en/archive-services/explore-materials/databases-and-registers/astia-en"]

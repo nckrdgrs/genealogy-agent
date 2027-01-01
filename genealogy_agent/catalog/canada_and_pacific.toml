@@ -1,0 +1,14 @@
+# Sites for Canada, Australia and New Zealand.
+#
+# What each site holds and what its terms say comes from the owner's source list, checked on 2026-12-31. The app's makers
+# have not read the terms again. A search address marked "untried" in its comment follows the site's usual form and has
+# not been seen to work. Leave ``search`` out where none is known: the site's own page is opened then.
+
+[[source]]
+id = "canadiana"
+name = "Canadiana and Héritage"
+website = "https://www.canadiana.ca/"
+about = "Canadian books and newspapers, and microfilm of church, land, military and immigration records."
+holds = ["book", "newspaper", "land", "military", "immigration", "baptism"]
+places = ["canada"]
+search = "https://www.canadiana.ca/search?q=%22{name}%22"
