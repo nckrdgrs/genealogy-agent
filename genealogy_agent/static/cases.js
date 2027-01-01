@@ -4,38 +4,47 @@ import { caseTabs, question, TAB } from "./questions.js";
 import { versus } from "./record.js";
 import { namedPeople } from "./relatives.js";
 import { settled as done } from "./run.js";
-import { grouped, waitingList } from "./waiting.js";
+import { waitingList } from "./waiting.js";
 
 const redraw = () => window.dispatchEvent(new Event("redraw"));
 const full = (p) => p && `${p.given} ${p.surname}`.trim();
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
-const STATES = { settled: ["Closed", "good"], review: ["Waiting for you", "warn"], waiting: ["Waiting for you", "warn"], searching: ["Being researched", ""], unresolved: ["Stuck for now", "bad"] };
 const HELD = { yes: ["Same person", "good"], unsure: ["Maybe someone else", "warn"], "not asked": ["Not double-checked", ""] };
 
-export async function cases(which = "active") {
-  if (which === "people") return grouped("cases");
+// Everyone with a question, one row each, with the questions they are about side by side: who is stuck, who is being researched, and who is answered.
+export async function standings(which = "active") {
   const trees = "?trees=" + (which === "all" ? "all" : "active");
-  const [list, asked, appeals, yours] = await Promise.all([api("cases" + trees), api("questions" + trees), api("appeals" + trees), waitingList(which === "all" ? "cases-all" : "cases", "cases", "Nothing needs your answer. The agent adds more as it finds records.")]);
+  const [list, asked] = await Promise.all([api("cases" + trees), api("questions" + trees)]);
   const lives = new Map([...asked, ...list].map((p) => [p.personId, p]));
-  // The rest take one row for each person, with the questions they are about side by side.
-  const settled = (c) => c.settled;
   const group = (parents, others, look) => [...lives.keys()].flatMap((id) => {
     const p = lives.get(id), c = list.find((x) => x.personId === id && !x.pending && !x.doubted && parents(x));
     const kinds = [c && ["", "Parents"], ...(asked.find((x) => x.personId === id)?.questions || []).filter(others).map((q) => [q.kind, TAB[q.kind]])].filter(Boolean);
-    return kinds.length ? [{ href: `#/case/${id}${kinds[0][0] && "/" + kinds[0][0]}`, title: p.name, about: p.life, cells: [h("div", { class: "row above" }, kinds.map(([kind, name]) => h("a", { href: `#/case/${id}${kind && "/" + kind}` }, name))), look(c)] }] : [];
+    return kinds.length ? [{ href: `#/case/${id}${kinds[0][0] && "/" + kinds[0][0]}`, title: p.name, about: p.life, ...look(c, id, h("div", { class: "row above" }, kinds.map(([kind, name]) => h("a", { href: `#/case/${id}${kind && "/" + kind}` }, name)))) }] : [];
   });
-  const open = group((c) => !settled(c), (q) => q.status === "open", (c) => [c ? mark(STATES[c.state]) || h("span", { class: "tag" }, "Waiting its turn") : h("span", { class: "tag" }, "Being researched"), c?.reason && h("div", { class: "soft small" }, c.reason)]);
-  const done = group(settled, (q) => q.status === "answered" || q.status === "closed", (c) => c?.decided ? h("span", { class: "tag good" }, "Parents approved") : h("span", { class: "tag good" }, c ? "Parents in your tree" : "Answered"));
+  const held = (c) => !c.settled && ["waiting", "unresolved"].includes(c.state);
+  return {
+    any: lives.size > 0,
+    stuck: group(held, () => false, (c, id) => ({ cells: [h("div", {}, c.reason || "Every search the agent can make has been made.")],
+      ...c.state === "waiting" ? { href: `#/leads/person/${id}`, verb: "Look up" } : { href: `#/artifacts/paste/person/${id}`, verb: "Add a record" } })),
+    open: group((c) => !c.settled && !held(c), (q) => q.status === "open", (c, id, kinds) => ({ cells: [kinds, [c && !c.worked_at ? "Waiting its turn" : "Being researched", c?.reason && h("div", { class: "soft small" }, c.reason)]] })),
+    done: group((c) => c.settled, (q) => q.status === "answered" || q.status === "closed", (c, id, kinds) => ({ cells: [kinds, h("span", { class: "tag good" }, c?.decided ? "Parents approved" : c ? "Parents in your tree" : "Answered")] })),
+  };
+}
+
+export async function cases(which = "active") {
+  if (which === "people") { location.replace("#/todo/people"); return []; }
+  const all = which === "all";
+  const [{ any, stuck, open, done }, yours] = await Promise.all([standings(which), waitingList(all ? "cases-all" : "cases", "Nothing needs your answer. The agent adds more as it finds records.")]);
+  const busy = new Set([...stuck, ...open].map((x) => x.title)).size;
   return [heading("Questions", { about: h("p", {}, "The agent found an answer and needs your yes or no.") }),
-    lives.size ? yours : h("p", { class: "nothing" }, "No questions yet. They open once the active tree has a starting person."),
-    rehear(appeals, trees),
-    open.length ? h("section", { class: "block after" }, h("h2", {}, "Still being researched"), h("p", { class: "soft" }, "Nothing for you to do here yet."), listing(["Person", "Looking for", "How it stands"], open, { label: "Still being researched" })) : null,
+    any ? yours : h("p", { class: "nothing" }, "No questions yet. They open once the active tree has a starting person."),
+    busy ? h("p", { class: "after" }, `The agent still has questions open about ${plural(busy, "person", "people")}. `, h("a", { href: "#/underway" + (all ? "/all" : "") }, "See what is with the agent")) : null,
     done.length ? h("details", { class: "block big after" }, h("summary", {}, `Answered (${done.length})`), h("div", { class: "gap" }, listing(["Person", "Questions", "How it stands"], done, { label: "Answered" }))) : null,
-    everyTree("cases", which === "all")];
+    everyTree("cases", all)];
 }
 
 // Answers given before the instructions to the model last changed, which can be asked again together.
-function rehear({ older, waiting }, trees) {
+export function rehear({ older, waiting }, trees) {
   if (!older && !waiting) return null;
   return h("section", { class: "sheet after" }, h("h2", {}, "Second looks"),
     older ? [h("p", {}, `${plural(older, "open question was", "open questions were")} answered before the agent was told who gave the information, which records are copies, what was missing and who else had the name. It can weigh the same records again and give a new answer. Answers that are already well supported are left alone.`),
@@ -150,7 +159,7 @@ function claim(p, titled) {
 
 // Something new speaks against parents you approved. Only you decide what follows from it.
 export function doubt(p, finish = done) {
-  const answer = (what, said) => async () => { await api(`proposal/${p.id}/${what}`, { method: "POST" }); finish(said); };
+  const answer = (what, said) => async () => finish(said, await api(`proposal/${p.id}/${what}`, { method: "POST" }));
   return h("div", { class: "sheet" }, h("h3", {}, "New records speak against this"), h("ul", {}, p.doubt.reasons.map((x) => h("li", {}, x))),
     h("p", { class: "soft" }, "You approved these parents, so they stay in the tree unless you say otherwise. If you open the question again, the agent weighs it afresh and you decide anew."),
     h("div", { class: "row" }, act("Keep my approval", answer("keep", "Kept. The same records are not brought up again."), { class: "main", key: finish !== done && "a" }),
@@ -217,25 +226,23 @@ export function decide(p, finish = done, brief = false) {
   const rejected = { reading: "The agent will read the records again.", known: "Rejected. Add the right parents on this person’s page." };
   const reject = async (only = "") => {
     const said = why();
-    await api(`proposal/${p.id}/deny`, { method: "POST", json: { ...said, only } });
-    finish(rejected[said.code] || "Rejected and remembered.");
+    finish(rejected[said.code] || "Rejected and remembered.", await api(`proposal/${p.id}/deny`, { method: "POST", json: { ...said, only } }));
   };
   const alone = (role, name) => h("div", { class: "row between" }, h("span", {}, `${name}, ${role}`), h("span", { class: "row nowrap" },
-    act("Approve", async () => { await api(`proposal/${p.id}/approve`, { method: "POST", json: { only: role } }); finish(`Approved ${name}. The other parent is a question of its own.`); }),
+    act("Approve", async () => finish(`Approved ${name}. The other parent is a question of its own.`, await api(`proposal/${p.id}/approve`, { method: "POST", json: { only: role } }))),
     act("Reject", () => reject(role), { class: "danger" })));
   const secondhand = p.evidence.every((e) => e.artifact.kind === "clue");
   const verdict = p.rulings[0]?.standing && p.rulings[0].verdict;
   return form({ class: "stack decide" }, async (el) => {
     const { replace = false, reason: _, code: __, ...corrections } = values(el);
-    await api(`proposal/${p.id}/approve`, { method: "POST", json: { corrections, replace } });
-    finish("Approved.");
+    finish("Approved.", await api(`proposal/${p.id}/approve`, { method: "POST", json: { corrections, replace } }));
   }, h("h3", {}, "Your decision"),
   brief && !secondhand ? null : h("p", { class: "soft" }, secondhand ? "This rests only on secondhand sources. If you approve, the parents join the tree and the agent stops looking for others."
     : verdict === "justified" ? "If you approve, they become part of your tree and the agent goes on to their parents." : verdict ? "The agent does not find this proven. You can still approve it." : "You can decide without waiting for the agent."),
   p.replaces && check("Replace the parent already in the tree", "replace", false),
   h("div", { class: "pair" }, h("button", { type: "submit", class: "main", ...keyed(brief && "a") }, "Approve", hint(brief && "a")),
   act("Reject", () => reject(), { class: "danger", key: brief && "r" })),
-  act("Not sure yet", async () => { await api(`proposal/${p.id}/later`, { method: "POST" }); finish("Put off until another record speaks to it."); }, { class: "link" }),
+  act("Not sure yet", async () => finish("Put off until another record speaks to it.", await api(`proposal/${p.id}/later`, { method: "POST" })), { class: "link" }),
   p.father_given && p.mother_given && !p.replaces ? h("details", {}, h("summary", {}, "Decide on one parent"), h("div", { class: "stack gap-small" }, alone("father", `${p.father_given} ${p.father_surname}`.trim()), alone("mother", `${p.mother_given} ${p.mother_surname}`.trim()))) : null,
   h("details", {}, h("summary", {}, "Correct the names first"), h("div", { class: "fields gap" }, [["father_given", "Father’s first names"], ["father_surname", "Father’s surname"], ["mother_given", "Mother’s first names"], ["mother_surname", "Mother’s maiden name"]]
     .map(([name, label]) => field(label, name, { value: p[name] })))),

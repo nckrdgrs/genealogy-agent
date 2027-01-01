@@ -210,6 +210,36 @@ def test_searches_for_you_are_taken_one_at_a_time(inside: TestClient) -> None:  
     assert [x["key"] for x in items(inside, "?page=leads") if x["kind"] == "page"] == [page["key"]]
 
 
+def test_the_menu_counts_each_thing_to_do_once(inside: TestClient) -> None:  # noqa: F811
+    start(inside)
+    # Two records that name different parents make two questions, and a conflict that is settled by answering them.
+    typed(inside, certificate(), "Death record")
+    typed(inside, certificate(father="Josiah Brand", mother="Ruth Cole", kind="obituary", made="6 May 1910"),
+          "Obituary")
+    work(inside)
+    w = inside.get("/api/counts").json()["waiting"]
+    assert w["twice"] == 1 and len(items(inside, "?page=conflicts")) == 1
+    total = sum(w[k] for k in ("claims", "doubts", "answers", "conflicts", "deductions")) - w["twice"]
+    assert total == len(items(inside))
+
+
+def test_what_is_with_the_agent_is_told_apart(inside: TestClient) -> None:  # noqa: F811
+    child = start(inside)
+    services = inside.app.state.services  # type: ignore[attr-defined]
+    with services.db.tx() as conn:
+        for n, status in enumerate(("new", "new", "open")):
+            conn.execute("INSERT INTO lead (person_id, source, external_id, title, url, status) VALUES "
+                         "(?, 'find-a-grave', ?, 'A page', 'https://example.org/a', ?)", (child, str(n), status))
+    services.agent.blockers["reading"] = "No model is set."
+    told = inside.get("/api/underway").json()
+    assert told["pages"] == 2 and told["blockers"] == ["No model is set."] and not told["paused"]
+    assert told["searches"] >= len(told["jobs"]) and all(x["personId"] for x in told["jobs"])
+    [page] = [x for x in items(inside, "?page=leads") if x["kind"] == "page"]
+    assert page["source_name"] == services.registry.connectors["find-a-grave"].name
+    assert inside.post("/api/agent", json={"paused": True}).status_code == 200
+    assert inside.get("/api/underway").json()["paused"] is True
+
+
 def test_words_are_found_on_the_page_of_a_pdf(inside: TestClient) -> None:  # noqa: F811
     with (HERE / "files" / "printed-census.pdf").open("rb") as f:
         r = inside.post("/api/artifacts", files={"files": ("census.pdf", f, "application/pdf")})

@@ -28,7 +28,7 @@ Open <http://localhost:8080>, choose a password, then:
 | Page | What it is for |
 |---|---|
 | **Home** | What waits for you, the ancestors found so far, and what the agent did last |
-| **Review** | Four lists that need your decision: Questions, Conflicts, Relationships and To look up. Decide from the list, or [go through them one at a time](#reviewing) |
+| **Review** | **For you** has everything that needs you, sorted by what you have to do. Questions, Conflicts, Relationships and To look up show one kind each, and **With the agent** shows what it is still working on. Decide from a list, or [go through them one at a time](#reviewing) |
 | **Tree, People, Records** | Your family, and the scans, pages and typed records about them |
 | **Agent** | Activity, History, Results and Sources |
 | **Settings** | Models, research, privacy, spending and the rest |
@@ -236,13 +236,24 @@ These follow fixed rules, not a model's opinion, and never rest on parents you h
 
 ## Reviewing
 
-Nothing enters your tree until you approve it. **Review one at a time**, on Home and above each list, shows one decision per screen: a sentence that sums it up, the record with the matching words highlighted, and only the details that are new or different. What already matches, the reasoning and the research notes are folded away. After each decision the next one opens. To take a decision back, go to **Agent, History**.
+Nothing enters your tree until you approve it. **Review** opens on **For you**, which says how many things need you and puts the quickest first:
+
+1. **Approve or reject:** the agent is sure. Decide on the spot, or approve all the ones shown at once.
+2. **Look and decide:** the agent is not sure, so open it and look at the record.
+3. **Settle what disagrees:** choose which side is right.
+4. **Look up yourself:** records on sites the agent cannot search.
+
+Beside the list is what the agent is doing by itself. If it is paused or held up until you do something, that stands at the top. **With the agent** has the rest: who is stuck without your help, who is being researched, and the next searches.
+
+**Start with the first**, or **Review one at a time** on Home and above each list, shows one decision per screen: a sentence that sums it up, the record with the matching words highlighted, and only the details that are new or different. What already matches, the reasoning and the research notes are folded away. After each decision the next one opens. To take a decision back, press **Undo** in the message that follows it, or go to **Agent, History** later.
 
 | Key | What it does |
 |---|---|
 | **A** | Approve |
 | **R** | Reject, or "Found nothing" under To look up |
 | **S** | Skip, which leaves it waiting |
+| **P** | Go back to the previous one that still waits |
+| **U** | Undo what you just decided, while the message shows |
 | **1, 2, 3** | Choose a side of a conflict |
 
 Each item says how sure the agent is, and why in a few words:
@@ -252,7 +263,7 @@ Each item says how sure the agent is, and why in a few words:
 - **Weak:** not enough to go on yet.
 - **Disagrees:** sources, or your tree, say something else. Open it and compare.
 
-The lists can be put in order (easiest first, closest family first, or by name) and cut down to one label, such as only what disagrees. **By person** puts every question, conflict and relationship about someone on one card.
+The lists can be put in order (easiest first, closest family first, or by name) and cut down to one label, such as only what disagrees. **By person**, on For you, puts everything that needs you about someone on one card.
 
 The highlight sits on the page itself for a PDF that holds text. For a picture of a record, the words read from it are shown above it and highlighted there.
 

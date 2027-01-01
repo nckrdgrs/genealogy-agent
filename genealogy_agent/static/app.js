@@ -13,14 +13,15 @@ import { results } from "./results.js";
 import { conflicts, deductions } from "./review.js";
 import { address, arrange, load } from "./run.js";
 import { sources } from "./sources.js";
+import { todo, underway } from "./todo.js";
 import { drawTree } from "./tree.js";
 
 const app = document.getElementById("app");
 // The menu across the top. Review and Agent hold several pages, which show as a second row while one of them is open.
-const NAV = [["home", "Home"], ["cases", "Review"], ["tree", "Tree"], ["people", "People"], ["artifacts", "Records"], ["log", "Agent"], ["settings", "Settings"]];
-const PAGES = { cases: [["cases", "Questions"], ["conflicts", "Conflicts"], ["deductions", "Relationships"], ["leads", "To look up"]],
+const NAV = [["home", "Home"], ["todo", "Review"], ["tree", "Tree"], ["people", "People"], ["artifacts", "Records"], ["log", "Agent"], ["settings", "Settings"]];
+const PAGES = { todo: [["todo", "For you"], ["cases", "Questions"], ["conflicts", "Conflicts"], ["deductions", "Relationships"], ["leads", "To look up"], ["underway", "With the agent"]],
   log: [["log", "Activity"], ["trail", "History"], ["results", "Results"], ["sources", "Sources"]] };
-const SCREENS = { home, tree, trees, case: oneCase, cases, conflicts, deductions, leads, log, artifacts, people, person, review: deck, trail, results, sources, settings, start, bring, report };
+const SCREENS = { home, tree, trees, case: oneCase, cases, conflicts, deductions, leads, log, artifacts, people, person, review: deck, trail, results, sources, settings, start, bring, report, todo, underway };
 const UNDER = { person: "people", report: "tree", case: "cases", trees: "tree", start: "tree", bring: "artifacts" }; // which page a screen belongs to
 let main, links, poll, picker, second, waiting = {}, drawing = 0;
 
@@ -65,15 +66,18 @@ function shell() {
 // The page that a screen belongs to, which is what the menu marks as open.
 function page() {
   const [name, set = ""] = location.hash.replace(/^#\/?/, "").split("/"), screen = SCREENS[name] ? name : "home";
-  if (screen === "review") return PAGES.cases.find(([id]) => id === set.replace("-all", ""))?.[0] || "review";
+  if (screen === "review") return PAGES.todo.find(([id]) => id === set.replace("-all", ""))?.[0] || "todo";
   return UNDER[screen] || screen;
 }
 
 // The second row: the pages of the section that is open, each with what waits there. Answers with the section.
 function secondRow(here) {
-  const [section, pages] = Object.entries(PAGES).find(([, list]) => list.some(([id]) => id === here)) || (here === "review" ? ["cases", PAGES.cases] : []);
+  const [section, pages] = Object.entries(PAGES).find(([, list]) => list.some(([id]) => id === here)) || [];
   second.replaceChildren(...pages ? [h("nav", { class: "second", "aria-label": NAV.find(([id]) => id === section)[1] }, pages.map(([id, name]) =>
-    h("a", { href: "#/" + id, "aria-current": id === here ? "page" : null }, section === "cases" && id in waiting ? `${name} (${waiting[id]})` : name)))] : []);
+    h("a", { href: "#/" + id, "aria-current": id === here ? "page" : null, class: id === "underway" ? "apart" : "" }, section === "todo" && id in waiting ? `${name} (${waiting[id]})` : name)))] : []);
+  // On a narrow screen the row scrolls sideways, so the open page is brought into sight.
+  const row = second.firstChild, open = row?.querySelector("[aria-current]");
+  if (open) row.scrollLeft = open.offsetLeft - 40;
   return section || here;
 }
 
@@ -98,7 +102,8 @@ async function badges(data) {
   if (!links) return;
   const w = info.waiting;
   waiting = { cases: w.claims + w.doubts + w.answers, conflicts: w.conflicts, deductions: w.deductions, leads: w.requests + w.leads };
-  for (const [id, n] of [["cases", Object.values(waiting).reduce((a, b) => a + b, 0)], ["artifacts", w.readings + w.failed]]) {
+  waiting.todo = Object.values(waiting).reduce((a, b) => a + b, 0) - w.twice;
+  for (const [id, n] of [["todo", waiting.todo], ["artifacts", w.readings + w.failed]]) {
     links[id].querySelector(".count")?.remove();
     if (n) links[id].append(h("span", { class: "count", "aria-label": `${n} waiting` }, String(n)));
   }

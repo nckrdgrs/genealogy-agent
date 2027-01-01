@@ -5,7 +5,7 @@ import { lookup, lookupPage } from "./manage.js";
 import { answerButtons } from "./questions.js";
 import { changes, level, viewer } from "./record.js";
 import { conflictParts } from "./review.js";
-import { address, again, following, forget, keepUp, load, move, setOf, skip, wholePage } from "./run.js";
+import { address, again, following, forget, keepUp, load, move, previous, setOf, skip, told, wholePage } from "./run.js";
 
 const fold = (title, ...body) => h("details", {}, h("summary", {}, title), h("div", { class: "gap-small" }, body));
 const bullets = (list, attrs) => list.map((x) => h("li", attrs || {}, x));
@@ -25,9 +25,10 @@ export async function deck(name = "all", key = "") {
 
   const box = h("div", { class: "deck" });
   // Nothing here can be pressed again once it is decided, while the next one loads.
-  const finish = (message) => { box.inert = true; toast(message); move(key); };
+  const finish = (message, made) => { box.inert = true; told(message, made); move(key); };
   const { left, right, lead = x.summary } = await SHOWN[x.kind](x, finish);
-  box.append(bar(act("Skip", () => skip(key), { key: "s" })),
+  const before = previous(key);
+  box.append(bar(before && act("Previous", () => { location.hash = address(name, before); }, { key: "p" }), act("Skip", () => skip(key), { key: "s" })),
     h("header", { class: "deck-top" }, h("h1", {}, x.title), h("div", { class: "row deck-about" }, h("a", { href: `#/person/${x.person.personId}` }, x.person.name), x.person.life && h("span", { class: "soft" }, x.person.life), level(x)), lead && h("p", { class: "lead" }, lead)),
     h("div", { class: `deck-body ${left ? "" : "alone"}` }, left && h("div", { class: "deck-left" }, left), right));
   return [box];
@@ -38,7 +39,7 @@ function finished(run, bar) {
   forgetWhenEmpty(left);
   return [bar, heading(!run.keys.length ? "Nothing to review" : left ? "That is all of them for now" : "All done"),
     h("p", { class: "lead" }, [gone && `You decided ${gone}.`, left && `You skipped ${left}.`].filter(Boolean).join(" ") || "Nothing here is waiting for you. The agent adds more as it finds records."),
-    h("div", { class: "row" }, left ? act(`Go through the ${plural(left, "skipped one")}`, again, { class: "main" }) : h("a", { class: "button main", href: address("all") }, "Review whatever else is waiting"), h("a", { class: "button", href: "#/home" }, "Go to Home"))];
+    h("div", { class: "row" }, left ? act(`Go through the ${plural(left, "skipped one")}`, again, { class: "main" }) : h("a", { class: "button main", href: "#/todo" }, "See what else needs you"), h("a", { class: "button", href: "#/underway" }, "See what is with the agent"))];
 }
 
 const forgetWhenEmpty = (left) => { if (!left) forget(); };
@@ -80,8 +81,8 @@ async function answer(x, finish) {
 
 function relationship(x, finish) {
   const say = (accept) => async () => {
-    await api("deductions", { method: "POST", json: { a: x.a, type: x.type, b: x.b, accept } });
-    finish(accept ? "Approved." : "Noted as wrong. Go to Conflicts to say which fact is wrong.");
+    const made = await api("deductions", { method: "POST", json: { a: x.a, type: x.type, b: x.b, accept } });
+    finish(accept ? "Approved." : "Noted as wrong. Go to Conflicts to say which fact is wrong.", made);
   };
   return { lead: null, left: h("section", {}, h("h2", {}, "It follows from your tree"), h("ol", { class: "cards" }, x.premises.map((t) => h("li", {}, `${t[0].toUpperCase()}${t.slice(1)}.`)), h("li", { class: "so" }, `So ${x.title}`))),
     right: h("aside", { class: "panel" }, h("section", { class: "stack decide" }, h("h3", {}, "Your decision"), h("p", { class: "soft" }, `${x.fills ? "If it is right, it is added to your tree. " : ""}If it is wrong, one of the facts must be wrong, and it moves to Conflicts.`),

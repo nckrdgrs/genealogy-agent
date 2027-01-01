@@ -57,7 +57,9 @@ def routes(ctx: Context) -> APIRouter:
                 "SELECT person_id FROM request WHERE status = 'open'")),
             "leads": sum(r["person_id"] in here for r in db.all(
                 "SELECT person_id FROM lead WHERE status = 'open'")),
-            "conflicts": len(review.conflicts()), "deductions": len(review.deductions()),
+            "conflicts": len(found := review.conflicts()), "deductions": len(review.deductions()),
+            # Parents in question are also a question, so together they are one thing to do.
+            "twice": sum(bool(x.case and not x.pick) for x in found),
             "failed": db.value("SELECT count(*) FROM artifact WHERE status = 'failed'")}
 
     @router.get("/api/home")
@@ -157,6 +159,17 @@ def routes(ctx: Context) -> APIRouter:
         jobs = [x for x in s.agent.queue() if (not person_id or x["person_id"] == person_id)
                 and words in x["label"].casefold()]
         return {"jobs": jobs[:limit], "total": len(jobs), "held": s.agent.held_back() if jobs else ""}
+
+    @router.get("/api/underway")
+    def underway() -> dict[str, Any]:
+        """What the agent has in hand in the active tree: what it does now, what comes next, and what holds it up."""
+        here, jobs = tree.members(db, tree.root_id(db)), s.agent.queue()
+        return {"activity": s.agent.activity["text"], "paused": db.get("paused", False),
+                "blockers": list(s.agent.blockers.values()), "held": s.agent.held_back() if jobs else "",
+                "jobs": [{**x, "personId": public_id(x["person_id"])} for x in jobs[:8]], "searches": len(jobs),
+                "unread": db.value("SELECT count(*) FROM artifact WHERE status = 'new'"),
+                "pages": sum(r["person_id"] in here for r in db.all(
+                    "SELECT person_id FROM lead WHERE status = 'new'"))}
 
     # Trail ------------------------------------------------------------------------------
 

@@ -400,11 +400,12 @@ class Waiting:
         for r in self.db.all("SELECT * FROM request WHERE status = 'open' ORDER BY id"):
             if here is None or r["person_id"] in here:
                 found.append(self._item("leads", "search", key("search", r["uid"]), r["person_id"], r["title"],
-                                        r["why"], more={"request": r["uid"]}))
+                                        r["why"], more={"request": r["uid"], "source": r["source"]}))
         for x in self.db.all("SELECT * FROM lead WHERE status = 'open' ORDER BY id"):
             if here is None or x["person_id"] in here:
                 found.append(self._item("leads", "page", key("page", self.uids[x["person_id"]], x["id"]),
-                                        x["person_id"], x["title"], x["detail"] or "", more={"lead": x["id"]}))
+                                        x["person_id"], x["title"], x["detail"] or "",
+                                        more={"lead": x["id"], "source": x["source"]}))
         return [x for x in found if x.person_id in self.uids]
 
 

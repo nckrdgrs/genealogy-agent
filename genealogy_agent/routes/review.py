@@ -285,7 +285,9 @@ def routes(ctx: Context) -> APIRouter:
         """Each decision that waits for you, with a sentence on it and how sure the agent is."""
         found = [x.told for x in waiting_items(page, trees, about)]
         people = {x["id"]: x for x in who(sorted({i for x in found for i in (x["person_id"], *x.get("people", []))}))}
-        return {"items": [{**x, "person": people[x["person_id"]], "people": [people[i] for i in x.get("people", [])]}
+        sources = s.registry.connectors
+        return {"items": [{**x, "person": people[x["person_id"]], "people": [people[i] for i in x.get("people", [])],
+                           "source_name": sources[x["source"]].name if x.get("source") in sources else ""}
                           for x in found]}
 
     def carry_out(x: waiting.Item, accept: bool, reason: str) -> list[int]:

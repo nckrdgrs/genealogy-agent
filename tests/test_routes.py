@@ -158,6 +158,7 @@ ROUTES = """
 /api/trees POST
 /api/trees/import POST
 /api/trees/sample POST
+/api/underway GET
 /api/undo/{eid} POST
 /healthz GET
 """
