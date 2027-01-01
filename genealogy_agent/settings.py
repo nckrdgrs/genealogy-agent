@@ -288,7 +288,8 @@ ENV_SETTINGS = {"MONTHLY_LIMIT": "monthly_limit", "SPREAD_BUDGET": "spread_budge
                 "WEB_SEARCH_PROVIDER": "web_provider", "SEARXNG_URL": "web_address",
                 "BROWSER": "browser", "BROWSER_URL": "browser_address"}
 ENV_SECRETS = {"endpoint:env": "MODEL_API_KEY", "source:nara-catalog:api_key": "NARA_API_KEY",
-               "source:web-search:brave_key": "BRAVE_API_KEY", "source:trove:api_key": "TROVE_API_KEY",
+               "source:web-search:brave_key": "BRAVE_API_KEY", "source:web-search:searxng_key": "SEARXNG_API_KEY",
+               "source:trove:api_key": "TROVE_API_KEY",
                "source:dpla:api_key": "DPLA_API_KEY", "source:europeana:api_key": "EUROPEANA_API_KEY"}
 ENV_ENDPOINT = {"MODEL_PROVIDER": "provider", "MODEL_URL": "base_url", "MODEL_NAME": "model",
                 "MODEL_HOSTED": "hosted", "MODEL_PRICE_IN": "price_in", "MODEL_PRICE_OUT": "price_out",

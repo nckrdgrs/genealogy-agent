@@ -100,6 +100,39 @@ def test_searxng_problems_are_explained_and_never_taken_for_a_dead_end() -> None
     assert searx(site(one_down)).search(query) == []
 
 
+def test_searxng_may_ask_for_a_key() -> None:
+    query = WebSearch().plan(THOMAS)[0]
+    sent: list[str | None] = []
+
+    def proxy(request: httpx.Request) -> httpx.Response:
+        sent.append(request.headers.get("x-api-key"))
+        return httpx.Response(200, json={"results": [hit("https://family.example/h")]}) if sent[-1] == "right" else (
+            httpx.Response(401))
+    web = searx(httpx.MockTransport(proxy))
+    assert web.missing(lambda name: False) == []
+    with pytest.raises(SourceError, match="asks for an API key") as problem:
+        web.search(query)
+    assert not problem.value.permanent
+    web.secrets = {"searxng_key": "wrong"}
+    with pytest.raises(SourceError, match="refused the API key"):
+        web.search(query)
+    web.secrets = {"searxng_key": "right"}
+    assert len(web.search(query)) == 1 and sent == [None, "wrong", "right"]
+    # The pages it finds, and a site it sends us on to, never see the key.
+    seen: dict[str, str | None] = {}
+
+    def elsewhere(request: httpx.Request) -> httpx.Response:
+        seen[request.url.host] = request.headers.get("x-api-key")
+        if request.url.path == "/search" and request.url.host != "other.example":
+            return httpx.Response(302, headers={"location": "https://other.example/search"})
+        return httpx.Response(200, json={"results": []}) if request.url.path == "/search" else httpx.Response(
+            404) if request.url.path == "/robots.txt" else httpx.Response(200, html=PAGE)
+    web.http.transport = httpx.MockTransport(elsewhere)
+    web.search(query)
+    web.fetch(Lead("x", "Thomas", "https://family.example/h"), THOMAS)
+    assert seen == {"host.docker.internal": "right", "other.example": None, "family.example": None}
+
+
 def test_brave_is_the_other_choice() -> None:
     web = WebSearch(site({"api.search.brave.com": {"web": {"results": [
         {"url": "https://family.example/h", "title": "Hawthorne", "description": ""}]}}}))
@@ -429,7 +462,8 @@ def test_the_switch_and_the_override_in_the_app(tmp_path: Path) -> None:
         c.post("/api/source/familysearch", json={"enabled": False})
         assert source("familysearch")["set_aside"] == ["ai"]  # the two switches do not disturb each other
         assert c.post("/api/source/wikitree", json={"override_ai": True}).status_code == 422
-        assert c.get("/api/settings").json()["web"] == {"enabled": False, "fixed": "", "key": False, "key_fixed": ""}
+        assert c.get("/api/settings").json()["web"] == {"enabled": False, "fixed": "", "key": False, "key_fixed": "",
+                                                   "searxng_key": False, "searxng_key_fixed": ""}
 
 
 def test_older_data_gets_the_switch_turned_off(tmp_path: Path) -> None:

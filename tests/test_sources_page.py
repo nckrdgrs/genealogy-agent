@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 from conftest import World
@@ -154,6 +155,20 @@ def test_a_source_can_be_kept_for_one_person_or_branch(world: World) -> None:
     assert allowed("everyone") == [child, father, other]
     assert allowed("branch") == [child, father]
     assert allowed("person") == [child]
+
+
+def test_the_searxng_key_is_optional_and_can_be_removed(inside: TestClient) -> None:  # noqa: F811
+    def web() -> dict[str, Any]:
+        r = inside.get("/api/settings")
+        assert "hunter2" not in r.text
+        return r.json()["web"]
+    inside.put("/api/settings", json={"settings": {"web_address": "https://search.example"}})
+    assert web()["searxng_key"] is False and not by_id(inside)["web-search"]["missing"]
+    for key, saved in (("hunter2", True), ("", False)):
+        assert inside.post("/api/source/web-search", json={"credentials": {"searxng_key": key}}).status_code == 200
+        assert web()["searxng_key"] is saved
+    inside.put("/api/settings", json={"settings": {"web_provider": "brave"}})
+    assert by_id(inside)["web-search"]["missing"] == ["Brave Search API key"]
 
 
 def test_limits_are_saved_and_checked(inside: TestClient) -> None:  # noqa: F811
