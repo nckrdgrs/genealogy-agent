@@ -3,21 +3,29 @@
 import { act, api, check, chooser, field, form, h, heading, menu, meta, outside, plural, toast, values, when } from "./core.js";
 import { dialog } from "./person-more.js";
 
-const GROUPS = [["access", "Access"], ["good_for", "Kind of record"], ["where", "Country"], ["usage", "Usage policy"], ["status", "Status"], ["order", "Order they are tried in"]];
+const GROUPS = [["how", "How they are used"], ["access", "Access"], ["good_for", "Kind of record"], ["where", "Country"], ["usage", "Usage policy"], ["status", "Status"], ["order", "Order they are tried in"]];
 const HOURS = (from) => [["", "Any hour"], ...[...Array(24).keys()].map((n) => [n + from, `${String(n + from).padStart(2, "0")}:00`])];
 const ANY = ["access", "status", "where"]; // one of the chosen tags is enough here; in the others a source needs them all
 
-// What is chosen on the page, kept while it is open and when coming back to it.
-const view = { q: "", group: "access", fits: false, on: false, access: new Set(), usage: new Set(), good_for: new Set(), where: new Set(), status: new Set() };
-const unfolded = new Set();
+const FILTERS = [["access", "Access"], ["usage", "Usage policy"], ["good_for", "Good for"], ["where", "Country"], ["status", "Status"]];
+const LIVE = 20000; // how often the page looks for what the agent has done since
+
+// What is chosen on the page, kept while it is open and when coming back to it. ``open`` is the source in the panel.
+const view = { q: "", group: "how", fits: false, on: false, open: "", access: new Set(), usage: new Set(), good_for: new Set(), where: new Set(), status: new Set() };
+// The groups that are folded, remembered by the browser. While a filter is on, groups start open and fold on their own.
+const FOLDED = "sources-folded";
+const folded = new Set((() => { try { return JSON.parse(localStorage.getItem(FOLDED)) || ["how:needed", "how:browse"]; } catch { return ["how:needed", "how:browse"]; } })());
+const foldedNow = new Set();
 
 export async function sources() {
   let [all, setup] = await Promise.all([api("sources"), api("sources/setup")]);
   let tree = null, treeFailed = false;
-  const list = h("div", { "aria-live": "off" }), bar = h("div", { class: "source-bar" }), sets = h("div", {}), gaps = h("div", {});
+  const list = h("div", { class: "source-groups", "aria-live": "off" }), panel = h("aside", { class: "source-panel", "aria-label": "Source" }), layout = h("div", { class: "source-layout" }, list, panel);
+  const filters = h("div", { class: "source-filters" }), sets = h("div", {}), gaps = h("div", {});
 
   // The tags of a source under one heading, each as [id, label].
   const tags = (s, about) => ({
+    how: () => [[s.how, setup.how[s.how]]],
     access: () => [[s.access, setup.access[s.access]]],
     good_for: () => s.good_for.map((x) => [x, setup.good_for[x]]),
     where: () => s.where.map((x) => [x, x]),
@@ -25,23 +33,40 @@ export async function sources() {
     status: () => [[s.status.id, s.status.label]],
   })[about]();
   const people = (s) => tree?.fit[s.id] || [];
-  const shown = () => all.filter((s) => {
+  const shown = (leaveOut = "") => all.filter((s) => {
     const words = `${s.name} ${s.about} ${s.where.join(" ")}`.toLowerCase();
     return view.q.toLowerCase().split(/\s+/).every((w) => words.includes(w)) && (!view.fits || !tree || people(s).length) && (!view.on || s.enabled)
-      && ["access", "usage", "good_for", "where", "status"].every((about) => {
+      && FILTERS.every(([about]) => {
+        if (about === leaveOut) return true;
         const has = new Set(tags(s, about).map(([id]) => id)), chosen = [...view[about]];
         return !chosen.length || (ANY.includes(about) ? chosen.some((x) => has.has(x) || (about === "where" && has.has("Anywhere"))) : chosen.every((x) => has.has(x)));
       });
   });
 
-  const redraw = () => { drawBar(); drawList(); drawSets(); drawGaps(); };
+  const redraw = () => { drawFilters(); drawList(); drawPanel(); drawSets(); drawGaps(); };
   // Reads everything again after a change, and keeps the keyboard where it was.
   const refresh = async (focus = "") => {
+    const held = panel.contains(document.activeElement) && document.activeElement.name;
     [all, setup] = await Promise.all([api("sources"), api("sources/setup")]);
     redraw();
-    if (focus) list.querySelector(focus)?.focus();
+    if (held) panel.querySelector(`[name="${CSS.escape(held)}"]`)?.focus();
+    else if (focus) layout.querySelector(focus)?.focus();
     measure();
   };
+  // The agent works on meanwhile, so the list follows it. The panel and open menus are left alone, as someone may be using them.
+  const follow = () => setTimeout(async () => {
+    if (!layout.isConnected) return;
+    if (!document.hidden && view.group !== "order") {
+      const now = await api("sources").catch(() => null);
+      if (now && layout.isConnected && JSON.stringify(now) !== JSON.stringify(all)) {
+        const el = list.contains(document.activeElement) ? document.activeElement : null, key = el?.dataset.source ? `[data-source="${el.dataset.source}"]` : el?.dataset.switch ? `[data-switch="${el.dataset.switch}"]` : "";
+        all = now;
+        drawList();
+        if (key) list.querySelector(key)?.focus({ preventScroll: true });
+      }
+    }
+    follow();
+  }, LIVE);
   let measuring = 0;
   const measure = async () => {
     const mine = ++measuring;
@@ -52,55 +77,71 @@ export async function sources() {
     } catch { if (mine === measuring) treeFailed = true; }
     if (mine !== measuring) return;
     // Someone may be typing in a source, so only the parts about the tree are drawn again.
-    for (const s of all) for (const el of list.querySelectorAll(`[data-fit="${s.id}"]`)) el.replaceWith(fits(s));
-    for (const s of all) for (const el of list.querySelectorAll(`[data-people="${s.id}"]`)) el.replaceWith(whom(s));
+    for (const s of all) for (const el of list.querySelectorAll(`[data-fit="${s.id}"]`)) el.replaceWith(fit(s));
+    for (const s of all) for (const el of panel.querySelectorAll(`[data-fits="${s.id}"]`)) el.replaceWith(fits(s));
+    for (const s of all) for (const el of panel.querySelectorAll(`[data-people="${s.id}"]`)) el.replaceWith(whom(s));
     if (view.fits) drawList();
     drawGaps();
   };
   const run = async (work, focus) => { try { await work(); } catch (error) { toast(error.message); } await refresh(focus).catch((error) => toast(error.message)); };
 
-  const flip = (about, id) => { if (view[about].has(id)) view[about].delete(id); else view[about].add(id); drawBar(); drawList(); };
-  const clear = () => { for (const x of ["access", "usage", "good_for", "where", "status"]) view[x].clear(); Object.assign(view, { q: "", fits: false, on: false }); drawBar(); drawList(); };
+  const flip = (about, id) => { if (view[about].has(id)) view[about].delete(id); else view[about].add(id); drawFilters(); drawList(); };
+  const clear = () => { for (const [x] of FILTERS) view[x].clear(); Object.assign(view, { q: "", fits: false, on: false }); search.value = ""; drawFilters(); drawList(); };
 
   // Choosing what to see ---------------------------------------------------------------------
 
-  const search = h("input", { type: "search", placeholder: "Name or place", "aria-label": "Find a source", value: view.q, oninput: (e) => { view.q = e.target.value.trim(); drawList(); chips(); } });
+  const search = h("input", { type: "search", placeholder: "Find a name or place", "aria-label": "Find a source", value: view.q, oninput: (e) => { view.q = e.target.value.trim(); drawFilters(); drawList(); } });
   const chosen = h("div", { class: "row source-chosen" });
   function chips() {
-    const picked = ["access", "usage", "good_for", "where", "status"].flatMap((about) => {
+    const picked = FILTERS.flatMap(([about]) => {
       const names = new Map(all.flatMap((s) => tags(s, about)));
       return [...view[about]].map((id) => h("button", { type: "button", class: "tag tag-button", "aria-label": `Stop filtering by ${names.get(id) || id}`, onclick: () => flip(about, id) }, names.get(id) || id, h("span", { "aria-hidden": "true" }, " ×")));
     });
-    const n = shown().length;
-    chosen.replaceChildren(h("span", { class: "soft", role: "status" }, n === all.length ? plural(n, "source") : `${n} of ${plural(all.length, "source")}`), ...picked,
-      ...picked.length || view.q || view.fits || view.on ? [h("button", { type: "button", class: "link", onclick: () => { search.value = ""; clear(); } }, "Clear filters")] : []);
+    const found = shown(), on = found.filter((s) => s.enabled).length;
+    chosen.replaceChildren(h("span", { class: "soft small", role: "status" }, `${found.length === all.length ? plural(all.length, "source") : `${found.length} of ${plural(all.length, "source")}`}, ${on} on`), ...picked,
+      ...narrowed() ? [h("button", { type: "button", class: "link small", onclick: clear }, "Clear filters")] : []);
   }
+  const folds = () => narrowed() ? foldedNow : folded;
+  const fold = (keys, on) => {
+    for (const key of keys) if (on) folds().add(key); else folds().delete(key);
+    try { localStorage.setItem(FOLDED, JSON.stringify([...folded])); } catch { /* a browser that keeps nothing starts afresh */ }
+  };
+  const narrowed = () => Boolean(view.q || view.fits || view.on || FILTERS.some(([x]) => view[x].size));
   const open = new Set(); // menus left open, so several tags can be ticked in a row
-  function drawBar() {
-    const pick = (about, name) => {
+  function drawFilters() {
+    foldedNow.clear();
+    const pick = ([about, name]) => {
       const count = new Map();
-      for (const s of all) for (const [id, label] of tags(s, about)) count.set(id, [label, (count.get(id)?.[1] || 0) + 1]);
-      const order = about === "access" ? Object.keys(setup.access) : about === "good_for" ? Object.keys(setup.good_for) : null;
-      const entries = [...count].sort((a, b) => order ? order.indexOf(a[0]) - order.indexOf(b[0]) : a[1][0].localeCompare(b[1][0]));
-      const box = menu(view[about].size ? `${name} (${view[about].size})` : name, h("div", { class: "options" }, entries.map(([id, [label, n]]) => check(`${label} (${n})`, `${about}-${id}`, view[about].has(id), () => {
+      // The numbers say what each choice would leave, given everything else that is chosen.
+      for (const s of all) for (const [id, label] of tags(s, about)) if (!count.has(id)) count.set(id, [label, 0]);
+      for (const s of shown(about)) for (const [id] of tags(s, about)) count.get(id)[1] += 1;
+      const order = setup[about] ? Object.keys(setup[about]) : null;
+      const entries = [...count].filter(([id, [, n]]) => n || view[about].has(id)).sort((a, b) => order ? order.indexOf(a[0]) - order.indexOf(b[0]) : a[1][0].localeCompare(b[1][0]));
+      const box = menu(view[about].size ? `${name} (${view[about].size})` : name, h("div", { class: "options" }, entries.length ? entries.map(([id, [label, n]]) => check(`${label} (${n})`, `${about}-${id}`, view[about].has(id), () => {
         flip(about, id);
-        bar.querySelector(`[name="${CSS.escape(`${about}-${id}`)}"]`)?.focus();
-      }))));
+        filters.querySelector(`[name="${CSS.escape(`${about}-${id}`)}"]`)?.focus();
+      })) : h("p", { class: "soft small" }, "Nothing left to choose")));
       box.open = open.has(about);
+      box.classList.toggle("chosen", view[about].size > 0);
       box.addEventListener("toggle", () => { if (!box.isConnected) return; if (box.open) open.add(about); else open.delete(about); });
       return box;
     };
-    bar.replaceChildren(h("label", {}, "Find", search), h("label", {}, "Group by", h("select", { onchange: (e) => { view.group = e.target.value; drawList(); } }, GROUPS.map(([id, name]) => h("option", { value: id, selected: view.group === id }, name)))),
-      pick("access", "Access"), pick("usage", "Usage policy"), pick("good_for", "Good for"), pick("where", "Country"), pick("status", "Status"),
-      check("Fits my tree", "fits", view.fits, (e) => { view.fits = e.target.checked; chips(); drawList(); }), check("Turned on", "on", view.on, (e) => { view.on = e.target.checked; chips(); drawList(); }));
+    const toggle = (label, key) => h("button", { type: "button", "aria-pressed": String(view[key]), "data-toggle": key, onclick: () => { view[key] = !view[key]; drawFilters(); drawList(); filters.querySelector(`[data-toggle="${key}"]`).focus(); } }, label);
+    filters.replaceChildren(...FILTERS.map(pick), toggle("Fits my tree", "fits"), toggle("Turned on", "on"));
     chips();
   }
+  const group = h("select", { "aria-label": "Group by", onchange: (e) => { view.group = e.target.value; drawList(); } }, GROUPS.map(([id, name]) => h("option", { value: id, selected: view.group === id }, name)));
+  const bar = h("div", { class: "source-bar" }, h("div", { class: "source-tools" }, search, group, filters), chosen);
 
   // One source -------------------------------------------------------------------------------
 
+  const fit = (s) => {
+    const n = people(s).length;
+    return h("span", { class: `source-fit ${n ? "" : "soft"}`, "data-fit": s.id, title: tree ? `Fits ${plural(n, "person", "people")} in your tree` : null }, !tree || s.access === "own" ? "" : n ? `Fits ${n}` : "Fits none");
+  };
   const fits = (s) => {
     const n = people(s).length;
-    return h("span", { "data-fit": s.id }, treeFailed ? "Could not be compared with your tree" : !tree ? "Comparing with your tree…" : n ? `Fits ${plural(n, "person", "people")} in your tree` : "Fits nobody in your tree");
+    return h("span", { "data-fits": s.id }, treeFailed ? "Could not be compared with your tree" : !tree ? "Comparing with your tree…" : n ? `Fits ${plural(n, "person", "people")} in your tree` : "Fits nobody in your tree");
   };
   const track = (s) => !s.record.searches && !s.record.found ? "Nothing searched yet"
     : [plural(s.record.searches, "search", "searches"), `${plural(s.record.found, "record")} found`, `${s.record.accepted} accepted`].join(", ");
@@ -111,24 +152,55 @@ export async function sources() {
   };
   const post = (s, json) => api("source/" + s.id, { method: "POST", json });
 
+  const say = (words, most = 3) => words.length > most + 1 ? `${words.slice(0, most).join(", ")} and ${words.length - most} more` : words.join(", ");
+  const kinds = (s) => say(s.good_for.map((x, n) => { const word = setup.good_for[x].replace(/ records$/, ""); return n && !/^(Bible|DNA)/.test(word) ? word[0].toLowerCase() + word.slice(1) : word; }));
+  const turnOne = (s, where) => h("input", { type: "checkbox", role: "switch", class: "switch", checked: s.enabled, disabled: Boolean(s.fixed), "aria-label": `Use ${s.name}`, [where]: s.id, title: s.fixed ? `${s.fixed} in .env decides this.` : null,
+    onchange: (e) => { const on = e.target.checked; e.target.disabled = true; run(() => post(s, { enabled: on }), `[${where}="${s.id}"]`); } });
+  const overridden = (s) => s.set_aside.length > 0 && h("span", { class: "tag warn" }, "Overridden");
+
+  // One line of the list. Anywhere on it opens the panel, and the arrow keys go from name to name.
   function row(s) {
-    const body = h("div", { class: "source-body", id: `about-${view.group}-${s.id}`, hidden: !unfolded.has(s.id) });
-    if (unfolded.has(s.id)) body.append(...about(s));
-    const name = h("button", { type: "button", class: "link source-title", "aria-expanded": String(unfolded.has(s.id)), "data-source": s.id, onclick: () => {
-      const show = body.hidden;
-      if (show) { unfolded.add(s.id); body.replaceChildren(...about(s)); } else unfolded.delete(s.id);
-      body.hidden = !show;
-      name.setAttribute("aria-expanded", String(show));
-    } }, s.name);
-    const tag = (about, id, label, tone = "") => h("button", { type: "button", class: `tag tag-button ${tone}`, "aria-pressed": String(view[about].has(id)), title: `Show only sources with this tag`, onclick: () => flip(about, id) }, label);
-    return h("li", { class: `source ${s.enabled ? "" : "off"}` },
-      h("input", { type: "checkbox", role: "switch", class: "switch", checked: s.enabled, disabled: Boolean(s.fixed), "aria-label": `Use ${s.name}`, "data-switch": s.id, title: s.fixed ? `${s.fixed} in .env decides this.` : "",
-        onchange: (e) => { e.target.disabled = true; run(() => post(s, { enabled: e.target.checked }), `[data-switch="${s.id}"]`); } }),
-      h("div", { class: "source-main" }, h("div", { class: "source-head" }, name,
-        s.enabled && h("span", { class: `tag ${s.status.tone}`, title: s.status.why || null }, s.status.label), s.set_aside.length > 0 && h("span", { class: "tag warn" }, "Rules overridden")),
-      h("p", { class: "soft small source-facts" }, meta([s.access !== "own" && fits(s), track(s), s.record.last && `Last worked ${when(s.record.last)}`, s.where[0] !== "Anywhere" && (s.where.length > 4 ? `${s.where.slice(0, 3).join(", ")} and ${s.where.length - 3} more` : s.where.join(", "))])),
-      h("div", { class: "source-tags" }, view.group !== "access" && tag("access", s.access, setup.access[s.access]), s.usage.filter((x) => !x.quiet).map((x) => tag("usage", x.id, x.label, x.tone))),
-      h("div", { class: "source-tags" }, s.good_for.map((x) => tag("good_for", x, setup.good_for[x], "plain"))), body));
+    const barred = Object.keys(s.unlocks).filter((x) => !s.set_aside.includes(x));
+    return h("li", { class: `source ${s.enabled ? "" : "off"} ${view.open === s.id ? "here" : ""}`, onclick: (e) => { if (!e.target.closest("button, input")) choose(s.id); } },
+      turnOne(s, "data-switch"),
+      h("button", { type: "button", class: "link source-title", "aria-expanded": String(view.open === s.id), "data-source": s.id, title: s.about, onclick: () => choose(s.id), onkeydown: step }, s.name),
+      h("span", { class: "source-kinds soft" }, kinds(s)), h("span", { class: "source-where soft" }, s.where[0] === "Anywhere" ? "" : say(s.where, 1)),
+      h("span", { class: "source-rules" }, barred.length > 0 && !s.set_aside.length && h("span", { class: "soft", title: s.rules }, `No ${barred.map((x) => x === "ai" ? "AI" : x).join(" or ")}`), overridden(s)),
+      fit(s), h("span", { class: "source-state" }, s.enabled && s.status.tone && s.status.tone !== "good" ? h("span", { class: `tag ${s.status.tone}`, title: s.status.why || null }, s.status.label)
+        : h("span", { class: "soft" }, s.record.found ? `${s.record.found} found` : s.record.searches ? plural(s.record.searches, "search", "searches") : "")));
+  }
+  function step(e) {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const names = [...list.querySelectorAll(".source-title")], next = names[names.indexOf(e.target) + (e.key === "ArrowDown" ? 1 : -1)];
+    if (!next) return;
+    e.preventDefault();
+    next.focus();
+    if (view.open) choose(next.dataset.source, true);
+  }
+
+  // Open a source in the panel, or close it when it is the one already there.
+  function choose(id, stay = false) {
+    view.open = view.open === id && !stay ? "" : id;
+    for (const el of list.querySelectorAll(".source")) {
+      const name = el.querySelector(".source-title"), here = name.dataset.source === view.open;
+      el.classList.toggle("here", here);
+      name.setAttribute("aria-expanded", String(here));
+    }
+    drawPanel();
+    panel.scrollTop = 0;
+  }
+  function drawPanel() {
+    const s = all.find((x) => x.id === view.open);
+    layout.classList.toggle("split", Boolean(s));
+    panel.hidden = !s;
+    if (!s) return panel.replaceChildren();
+    const close = () => { const id = view.open; choose(id); list.querySelector(`[data-source="${id}"]`)?.focus(); };
+    panel.onkeydown = (e) => { if (e.key === "Escape") close(); };
+    const tag = (about, id, label, tone = "") => h("button", { type: "button", class: `tag tag-button ${tone}`, title: "Show only sources with this tag", onclick: () => { flip(about, id); drawPanel(); }, "aria-pressed": String(view[about].has(id)) }, label);
+    panel.replaceChildren(h("div", { class: "source-panel-head" }, turnOne(s, "data-panel-switch"), h("h2", {}, s.name), h("button", { type: "button", class: "link", onclick: close }, "Close")),
+      h("p", { class: "soft small source-facts" }, meta([setup.access[s.access], s.access !== "own" && fits(s), track(s), s.record.last && `Last worked ${when(s.record.last)}`, s.where[0] !== "Anywhere" && s.where.join(", ")])),
+      h("div", { class: "source-tags" }, s.enabled && tag("status", s.status.id, s.status.label, s.status.tone), overridden(s), s.usage.filter((x) => !x.quiet).map((x) => tag("usage", x.id, x.label, x.tone)), s.good_for.map((x) => tag("good_for", x, setup.good_for[x], "plain"))),
+      ...about(s));
   }
 
   const part = (title, ...content) => h("section", { class: "source-part" }, h("h4", {}, title), content);
@@ -136,12 +208,12 @@ export async function sources() {
   function about(s) {
     const quiet = s.usage.filter((x) => x.quiet).map((x) => x.label);
     return [h("p", {}, s.about, s.limits_note && ` ${s.limits_note}.`), s.fixed && h("p", { class: "soft small" }, `${s.fixed} in .env decides whether this is on.`),
-      h("div", { class: "columns" }, h("div", {}, connection(s),
+      connection(s),
         part("Usage policy", s.usage.length ? h("p", {}, s.policy.note ? s.policy.note + "." : "Nobody has read its terms for this app yet, so nothing is claimed about them.") : h("p", {}, "These are yours, so nobody else’s rules apply."),
           quiet.length ? h("p", { class: "soft small" }, quiet.join(". ") + ".") : null,
           h("p", { class: "small" }, meta([outside(s.policy.url, "Read its terms"), s.policy.read && `Read on ${new Date(s.policy.read + "T12:00").toLocaleDateString([], { dateStyle: "medium" })}`])),
-          usageRules(s)), whom(s)),
-      part("Limits", limits(s)))].filter(Boolean);
+          usageRules(s)), whom(s),
+      part("Limits", limits(s))].filter(Boolean);
   }
 
   // Keys, whether it works, and a way to find out.
@@ -208,26 +280,44 @@ export async function sources() {
     await refresh();
   }
 
+  let keys = [];
+  const everyFold = h("button", { type: "button", class: "link small source-fold-all", onclick: () => { fold(keys, keys.some((k) => !folds().has(k))); drawList(); everyFold.focus(); } });
+  function foldAll() {
+    everyFold.textContent = keys.some((k) => !folds().has(k)) ? "Collapse all" : "Expand all";
+    everyFold.hidden = view.group === "order" || keys.length < 2;
+    if (!everyFold.isConnected || everyFold.parentElement !== chosen) chosen.append(everyFold);
+  }
+
   function drawList() {
-    chips();
     const found = shown();
+    chips();
     if (!found.length) return list.replaceChildren(h("p", { class: "nothing" }, "No source has all of that. Clear a filter to see more."));
-    if (view.group === "order") return list.replaceChildren(ordered(found));
+    if (view.group === "order") { foldAll(); return list.replaceChildren(ordered(found)); }
     const groups = new Map();
     for (const s of found) for (const [id, label] of tags(s, view.group)) {
       if (!groups.has(id)) groups.set(id, [label, []]);
       groups.get(id)[1].push(s);
     }
-    const order = view.group === "access" ? Object.keys(setup.access) : view.group === "good_for" ? Object.keys(setup.good_for) : null;
+    const order = setup[view.group] ? Object.keys(setup[view.group]) : null;
     // While filtering by a tag of this kind, only its own groups are of interest.
-    const wanted = [...groups].filter(([id]) => !view[view.group].size || view[view.group].has(id));
+    const wanted = [...groups].filter(([id]) => !view[view.group]?.size || view[view.group].has(id));
     wanted.sort((a, b) => order ? order.indexOf(a[0]) - order.indexOf(b[0]) : a[1][0].localeCompare(b[1][0]));
-    list.replaceChildren(...wanted.map(([, [label, here]]) => {
-      const on = here.filter((s) => s.enabled).length;
-      return h("section", { class: "block" }, h("div", { class: "row between source-group" }, h("h2", {}, label, h("span", { class: "soft small" }, ` ${on} of ${here.length} on`)),
-        h("div", { class: "row" }, on < here.length && act("Turn all on", () => turn(here.map((s) => s.id), [], label), { "aria-label": `Turn on all under ${label}` }), on > 0 && act("Turn all off", () => turn([], here.map((s) => s.id), label), { "aria-label": `Turn off all under ${label}` }))),
-      h("ul", { class: "list boxed sources" }, here.map(row)));
+    list.replaceChildren(...wanted.map(([id, [label, here]]) => {
+      const key = `${view.group}:${id}`, on = here.filter((s) => s.enabled).length, show = !folds().has(key);
+      const rows = h("ul", { class: "list source-rows", hidden: !show }, show && here.map(row));
+      const title = h("button", { type: "button", class: "link source-fold", "aria-expanded": String(show), onclick: () => {
+        const now = rows.hidden;
+        fold([key], !now);
+        if (now) rows.replaceChildren(...here.map(row));
+        rows.hidden = !now;
+        title.setAttribute("aria-expanded", String(now));
+        foldAll();
+      } }, label);
+      return h("section", { class: "source-group" }, h("div", { class: "source-group-head" }, h("h2", {}, title), h("span", { class: "soft small" }, `${on} of ${here.length} on`),
+        h("div", { class: "row" }, on < here.length && act("Turn all on", () => turn(here.map((s) => s.id), [], label), { class: "link small", "aria-label": `Turn on all under ${label}` }), on > 0 && act("Turn all off", () => turn([], here.map((s) => s.id), label), { class: "link small", "aria-label": `Turn off all under ${label}` }))), rows);
     }));
+    keys = wanted.map(([id]) => `${view.group}:${id}`);
+    foldAll();
   }
 
   // The order they are tried in: drag a source, or use its arrows.
@@ -263,7 +353,7 @@ export async function sources() {
 
   function drawSets() {
     const names = (ids) => ids.map((id) => all.find((s) => s.id === id)?.name).join(", ");
-    sets.replaceChildren(h("div", { class: "row source-sets" }, h("span", { class: "soft" }, "Use a set:"), setup.profiles.map((p) => {
+    sets.replaceChildren(menu("Use a set", setup.profiles.map((p) => {
       const now = !p.on.length && !p.off.length;
       return act(now ? `${p.name} ✓` : p.name, async () => {
         if (now) return toast("Your sources are already set this way.");
@@ -280,7 +370,7 @@ export async function sources() {
     const note = left.length ? h("p", { class: "soft small" }, `Not counted: ${left.join(", and ")}.`) : null;
     if (!tree.gaps.length) return gaps.replaceChildren(h("details", { class: "source-gaps" }, h("summary", {}, "Coverage gaps: none found"),
       h("p", { class: "gap-small" }, "For everyone whose place and years are known, a source you have on can hold their missing birth, marriage, death or census records. It may still not have the one you need."), note));
-    const wasOpen = gaps.querySelector("[data-gaps]")?.open ?? true;
+    const wasOpen = gaps.querySelector("[data-gaps]")?.open ?? false;
     gaps.replaceChildren(h("details", { class: "source-gaps", "data-gaps": "", open: wasOpen }, h("summary", {}, `Coverage gaps (${tree.gaps.length + tree.more_gaps})`),
       h("ul", { class: "list boxed gap-small" }, tree.gaps.map((g) => h("li", {}, h("div", {}, h("strong", {}, g.text + "."), " ", h("span", { class: "soft small" }, g.people.slice(0, 3).map((id) => tree.names[id].name).join(", ") + (g.people.length > 3 ? ` and ${g.people.length - 3} more` : ""))),
         g.could.length ? h("div", { class: "row gap-small" }, h("span", { class: "soft small" }, "Could fill it:"), g.could.map((id) => all.find((s) => s.id === id)).filter(Boolean).map((s) => s.enabled || s.fixed || s.missing.length
@@ -290,7 +380,10 @@ export async function sources() {
   }
 
   function reveal(s) {
-    view.group = "access"; unfolded.add(s.id); search.value = ""; clear();
+    view.open = s.id;
+    for (const [id] of tags(s, view.group === "order" ? "how" : view.group)) folded.delete(`${view.group}:${id}`);
+    clear();
+    drawPanel();
     const el = list.querySelector(`[data-source="${s.id}"]`);
     el?.scrollIntoView({ block: "center" });
     el?.focus();
@@ -308,7 +401,7 @@ export async function sources() {
         places: v.places.split(",").map((p) => p.trim()).filter(Boolean), first: year(v.first), last: year(v.last), cost: v.cost, ai: v.ai, programs: v.programs, bulk: v.bulk, terms: v.terms } });
       box.close();
       toast(s ? "Saved." : "Added. The agent prepares searches there, and you open them.");
-      unfolded.add(id);
+      view.open = id;
       await refresh(`[data-source="${id}"]`);
     }, h("p", { class: "soft" }, "The agent prepares searches here for the people it fits. It opens the site itself only if the site bars programs and you override that."),
     h("div", { class: "fields" }, field("Name", "name", { value: x.name || "", required: true, maxLength: 80, wide: true }), field("Address", "website", { value: x.website || "", required: true, type: "url", placeholder: "https://", wide: true }),
@@ -324,6 +417,7 @@ export async function sources() {
 
   redraw();
   measure();
-  return [heading("Sources", { about: h("p", {}, "Where the agent looks. Select a source for its setup, terms and limits, or a tag to see only sources with it."), actions: act("Add a source", () => ownSource(), { class: "main" }) }),
-    sets, gaps, bar, chosen, list];
+  follow();
+  return [heading("Sources", { about: h("p", {}, "Where the agent looks. Select a source for its setup, terms and limits."), actions: [sets, act("Add a source", () => ownSource(), { class: "main" })] }),
+    gaps, bar, layout];
 }

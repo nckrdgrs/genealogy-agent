@@ -70,6 +70,14 @@ def test_a_claim_about_terms_names_the_page_it_was_read_on(world: World) -> None
         assert "Terms not checked" in {t["label"] for t in sourcebook.usage(c, False)}
 
 
+def test_each_source_says_how_it_is_used(world: World) -> None:
+    found = {c.id: sourcebook.how(c, False) for c in world.registry.connectors.values()}
+    assert set(found.values()) == set(sourcebook.HOW)
+    assert [found[x] for x in ("wikitree", "familysearch", "missouri-deaths", "geni")] == [
+        "agent", "prepared", "needed", "browse"]
+    assert sourcebook.how(world.registry.connectors["geni"], True) == "agent"
+
+
 def test_a_source_that_bars_ai_never_reaches_a_model(world: World) -> None:
     for c in world.registry.connectors.values():
         if c.policy and c.policy.ai == "barred":

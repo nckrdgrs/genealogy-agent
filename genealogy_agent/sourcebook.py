@@ -31,6 +31,9 @@ YOUR_OWN = "own-papers"
 ACCESS = {
     "own": "Your own records", "open": "Free and open (no account or API key)", "account": "Free (account needed)",
     "key": "Free (API key needed)", "setup": "Needs setting up", "paid": "Paid subscription"}
+# What the agent does with it, in the order shown.
+HOW = {"agent": "Searched by the agent", "prepared": "Prepared for everyone it fits",
+       "needed": "Prepared when a record is needed", "browse": "For you to open from a person’s page"}
 STANDS = {
     "ai": {"allowed": ("AI allowed", "good"), "approval": ("AI needs approval", "warn"),
            "training": ("No AI training", "warn"), "barred": ("AI not allowed", "bad"),
@@ -62,6 +65,12 @@ def access(c: Connector) -> str:
     if c.cost == "free":
         return "key" if c.credentials else "account"
     return c.cost
+
+
+def how(c: Connector, overridden: bool) -> str:
+    if c.mode == "automatic" or overridden:
+        return "agent"
+    return "prepared" if c.general else "needed" if c.records else "browse"
 
 
 def good_for(c: Connector) -> list[str]:
@@ -344,7 +353,8 @@ def shown(db: Database, registry: Registry, settings: Settings, now: datetime) -
         overridden = registry.overridden(c)
         c.overridden = overridden
         result.append({
-            "connector": c, "place": place, "access": access(c), "usage": usage(c, overridden),
+            "connector": c, "place": place, "access": access(c), "how": how(c, overridden),
+            "usage": usage(c, overridden),
             "good_for": good_for(c), "where": where(c), "years": [y if y not in (0, 9999) else None for y in c.years],
             "policy": {"note": policy.note, "url": policy.url, "read": policy.read},
             "status": status(db, registry, settings, c, now), "record": done[c.id],
