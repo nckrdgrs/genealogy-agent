@@ -51,6 +51,7 @@ class Page:
     text: str = ""
     links: list[tuple[str, str]] = field(default_factory=list)  # address, words
     cells: str = ""  # the text again, with a tab between the cells of a table
+    unrun: bool = False  # it has scripts that were not run
 
 
 class _Text(HTMLParser):
@@ -208,11 +209,23 @@ def open_page(http: Http, url: str, allowed: Callable[[str], None],
 
 
 def _needs_browser(http: Http, page: Page, lacks: Callable[[Page], bool]) -> bool:
-    return (http.browser is not None and http.browser.on and page.mime == "text/html"
-            and b"<script" in page.body.lower() and lacks(page))
+    return page.unrun and http.browser is not None and http.browser.on and lacks(page)
 
 
 def _in_browser(http: Http, page: Page, allowed: Callable[[str], None], lacks: Callable[[Page], bool]) -> Page:
+    """Run a page's scripts, and tell what came of it under the site it began on."""
+    assert http.browser
+    host = urlsplit(page.url).hostname or ""
+    try:
+        page = _run_scripts(http, page, allowed, lacks)
+    except TurnedAway:
+        http.browser.noted(host, "stopped")
+        raise
+    http.browser.noted(host, "down" if page.unrun else "lacking" if lacks(page) else "helped")
+    return page
+
+
+def _run_scripts(http: Http, page: Page, allowed: Callable[[str], None], lacks: Callable[[Page], bool]) -> Page:
     """The page once its scripts have run. Where they lead to another address, that one is checked like any other.
 
     Unless that is a sign-in page or a puzzle, whatever goes wrong gives back the page as it was.
@@ -232,6 +245,7 @@ def _in_browser(http: Http, page: Page, allowed: Callable[[str], None], lacks: C
             log.info("Ran the scripts of a page on %s, which %s", host,
                      "still lacks what was looked for" if lacks(page) else "then had what was looked for")
             return page
+        page.unrun = False
         if _LOGIN.search(urlsplit(moved).path):
             raise TurnedAway(host)
         if urldefrag(moved).url == urldefrag(page.url).url:
@@ -244,7 +258,8 @@ def _in_browser(http: Http, page: Page, allowed: Callable[[str], None], lacks: C
             log.info("A page on %s led to an address that was not opened: %s", host, exc)
             return page
         if not _needs_browser(http, page, lacks):
-            return page
+            break
+    page.unrun = False  # as far as this page is concerned, they were
     return page
 
 
@@ -284,6 +299,7 @@ def _open(http: Http, url: str, allowed: Callable[[str], None]) -> Page:
             page.text = _pdf_text(page.body)
         elif mime in ("text/html", "application/xhtml+xml", "") or page.body.lstrip()[:1] == b"<":
             page.mime = "text/html"
+            page.unrun = b"<script" in page.body.lower()
             parse(page)
         elif mime == "text/plain":
             page.text = page.body.decode(page.charset or "utf-8", "replace")

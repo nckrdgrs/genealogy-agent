@@ -9,6 +9,7 @@ import os
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from functools import partial
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
@@ -21,7 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as AnyHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import __version__, gedcom, logs, proposals, tree
+from . import __version__, gedcom, logs, proposals, scripts, tree
 from .actions import ActionLog
 from .addresses import answers
 from .agent import Agent
@@ -68,6 +69,7 @@ class Services:
         self.backups.restore_missing()
         self.actions = ActionLog(self.db)
         self.registry = Registry(self.settings, self.secrets, data / "connectors")
+        self.registry.browser.note = partial(scripts.note, self.db)
         self.model = ModelClient(self.db, self.settings, self.secrets, self.actions)
         self.judge_test = JudgeTest(self.db, self.model, self.actions)
         self.benchmark = Benchmark(self.db, self.settings, self.model, self.actions, self.library.folder)

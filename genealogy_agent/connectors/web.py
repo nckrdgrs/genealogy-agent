@@ -30,6 +30,14 @@ def labels(url: str) -> set[str]:
         return set()
 
 
+class NotNamed(SourceError):
+    """The page is there, but not the person. ``unrun`` tells whether running its scripts might still change that."""
+
+    def __init__(self, unrun: bool) -> None:
+        super().__init__("The person is not named on this page.", permanent=True)
+        self.unrun = unrun
+
+
 class WebSearch(Connector):
     id = "web-search"
     name = "Web search"
@@ -156,7 +164,7 @@ class WebSearch(Connector):
             return None
         near = passages(page.text, names, whole=WHOLE_PAGE)
         if not near:
-            raise SourceError("The person is not named on this page.", permanent=True)
+            raise NotNamed(page.unrun)
         return Found(lead.title, page.url, text=f"{lead.title}\n{page.url}\n\n{near}")
 
     def test(self) -> str:

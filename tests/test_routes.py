@@ -54,6 +54,7 @@ ROUTES = """
 /api/backup/{name} GET
 /api/benchmark DELETE
 /api/benchmark/{family} POST
+/api/browser/retry POST
 /api/browser/test POST
 /api/case/{pid} GET
 /api/cases GET

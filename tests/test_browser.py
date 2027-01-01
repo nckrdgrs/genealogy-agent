@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -13,12 +14,15 @@ from numbers_client import TestClient
 from test_app import client, inside, start  # noqa: F401
 from test_reach import PAGE, THOMAS, names, site  # noqa: F401
 
+from genealogy_agent import scripts
 from genealogy_agent.connectors import pages
 from genealogy_agent.connectors.assisted import Ancestry
 from genealogy_agent.connectors.base import USER_AGENT, Http, Lead, SourceError
 from genealogy_agent.connectors.browser import Browser, BrowserDown
 from genealogy_agent.connectors.web import WebSearch
 from genealogy_agent.connectors.world import PublicLibrary
+from genealogy_agent.db import SCHEMA, Database
+from genealogy_agent.migrations import MIGRATIONS
 from genealogy_agent.settings import Settings, SettingsFile
 
 EMPTY = "<body><div id=root></div><script src=/app.js></script></body>"
@@ -221,5 +225,137 @@ def test_a_link_uses_it_and_the_container_can_be_tested(inside: TestClient) -> N
     assert "address first" in inside.post("/api/browser/test").json()["detail"]
 
 
-def test_the_test_needs_a_sign_in(client: TestClient) -> None:  # noqa: F811
-    assert client.post("/api/browser/test").status_code == 401
+def test_both_requests_need_a_sign_in(client: TestClient) -> None:  # noqa: F811
+    assert client.post("/api/browser/test").status_code == client.post("/api/browser/retry").status_code == 401
+
+
+# Counting, and trying failed pages again -------------------------------------------------------
+
+
+def outcome(*answers: str | httpx.Response, settings: Settings = ON, **routes: Any) -> list[tuple[str, str]]:
+    c, noted = Container(*answers, settings=settings), []  # type: ignore[var-annotated]
+    c.browser.note = lambda host, what: noted.append((host, what))
+    try:
+        read(c, {"/h": EMPTY, **{f"/{k}": v for k, v in routes.items()}})
+    except pages.TurnedAway:
+        noted.append(("", "raised"))
+    return noted
+
+
+def test_what_came_of_each_page_is_told_once() -> None:
+    here, other = "family.example", "https://other.example/new"
+    assert outcome(PAGE) == [(here, "helped")]
+    for answer in (EMPTY, "https://family.example/h", "http://192.168.1.1/"):
+        assert outcome(answer) == [(here, "lacking")]
+    assert outcome(httpx.Response(502)) == [(here, "down")]
+    assert outcome("https://family.example/login") == [(here, "stopped"), ("", "raised")]
+    assert outcome(other, new=PAGE) == outcome(other, PAGE, new=EMPTY) == [(here, "helped")]
+    assert outcome(other, new="<p>Nothing</p>") == [(here, "lacking")]
+    assert outcome(other, httpx.Response(502), new=EMPTY) == [(here, "down")]
+    assert outcome(settings=Settings()) == outcome(h=PAGE) == []
+
+
+def test_counting_never_loses_a_page() -> None:
+    c = Container(PAGE)
+    c.browser.note = lambda host, what: 1 / 0  # type: ignore[assignment, return-value]
+    assert "Hawthorne" in read(c, {"/h": EMPTY}).text
+
+
+def failing(world: World, page: Any) -> dict[str, Any]:
+    """A world where web search finds one page for Thomas, which is this one."""
+    world.person("Thomas", "Hawthorne", "M", "12 Mar 1842", "Millbrook, Ohio", "1910", root=True)
+    routes = {"/search": {"results": [{"url": "https://family.example/h", "title": "Thomas Hawthorne"}]},
+              "robots.txt": httpx.Response(404), "family.example/h": page}
+    world.registry.connectors["web-search"].http.transport = site(routes)
+    world.settings.update({"web_address": "http://searxng:8080", "sources": {"web-search": {"enabled": True}}})
+    return routes
+
+
+def lead(world: World) -> tuple[str, int]:
+    [row] = world.db.all("SELECT status, unrun FROM lead")
+    return row["status"], row["unrun"]
+
+
+@pytest.mark.parametrize(("page", "answer", "unrun"), [
+    (EMPTY, None, 1), (EMPTY, EMPTY, 0), (EMPTY, httpx.Response(502), 1), ("<p>Nothing</p>", None, 0),
+    (httpx.Response(403, html=EMPTY), None, 0), (EMPTY, "https://family.example/login", 0)])
+def test_a_failed_page_says_whether_its_scripts_might_help(world: World, page: Any, answer: Any, unrun: int) -> None:
+    failing(world, page)
+    if answer is not None:
+        world.settings.update({"browser": True})
+        world.registry.browser.transport = Container(answer).browser.transport
+    world.run()
+    assert lead(world) == ("failed", unrun) and scripts.waiting(world.db) == unrun
+
+
+def test_failed_pages_are_opened_again_when_asked(world: World) -> None:
+    failing(world, EMPTY)
+    world.run()
+    world.settings.update({"browser": True})
+    container = Container(PAGE)
+    world.registry.browser.transport = container.browser.transport
+    world.run()
+    assert lead(world) == ("failed", 1) and not container.asked  # not by itself
+    assert scripts.retry(world.db) == 1 and scripts.retry(world.db) == 0
+    assert len(world.db.all("SELECT 1 FROM event WHERE message LIKE 'Asked the agent to open 1 web page again,%'")) == 1
+    world.model.readings.append({"transcription": "x"})
+    world.run()
+    assert lead(world) == ("fetched", 0) and len(container.asked) == 1
+
+
+def test_the_numbers(world: World) -> None:
+    nothing = scripts.summary(world.db)
+    assert nothing == {"pages": 0, "helped": 0, "lacking": 0, "stopped": 0, "down": 0, "since": "", "waiting": 0,
+                       "sites": []}
+    for host, what in (("b.example", "helped"), ("b.example", "lacking"), ("b.example", "down"),
+                       ("a.example", "stopped"), ("a.example", "helped"), ("c.example", "down")):
+        scripts.note(world.db, host, what)
+    found = scripts.summary(world.db)
+    assert (found["pages"], found["helped"], found["lacking"], found["stopped"], found["down"]) == (4, 2, 1, 1, 2)
+    assert found["since"] and [(x["host"], x["pages"]) for x in found["sites"]] == [
+        ("a.example", 2), ("b.example", 2), ("c.example", 0)]
+
+
+def test_the_button_needs_both_switches(inside: TestClient) -> None:  # noqa: F811
+    db = inside.app.state.services.db  # type: ignore[attr-defined]
+    start(inside)
+    with db.tx() as conn:
+        conn.execute("INSERT INTO lead (person_id, source, external_id, title, status, unrun) "
+                     "VALUES (1, 'web-search', 'x', 'Thomas', 'failed', 1)")
+    assert inside.get("/api/settings").json()["scripts"]["waiting"] == 1
+
+    def retry() -> Any:
+        return inside.post("/api/browser/retry")
+    assert "browser container first" in retry().json()["detail"]
+    inside.put("/api/settings", json={"settings": {"browser": True}})
+    assert retry().status_code == 422 and "web search first" in retry().json()["detail"]
+    inside.post("/api/source/web-search", json={"enabled": True})
+    assert retry().json() == {"pages": 1} and retry().json() == {"pages": 0}
+    assert db.value("SELECT status FROM lead") == "new"
+
+
+def test_the_app_keeps_count(inside: TestClient) -> None:  # noqa: F811
+    inside.app.state.services.registry.browser.noted("a.example", "helped")  # type: ignore[attr-defined]
+    assert inside.get("/api/settings").json()["scripts"]["helped"] == 1
+
+
+def test_older_failures_can_be_tried_again(tmp_path: Path) -> None:
+    path = tmp_path / "genealogy.sqlite3"
+    old = sqlite3.connect(path, isolation_level=None)
+    old.row_factory = sqlite3.Row
+    old.executescript(SCHEMA)
+    for number, upgrade in MIGRATIONS:
+        if number < 37:
+            upgrade(old)
+    old.execute("INSERT INTO person (id, uid, given, status, origin, created_at) "
+                "VALUES (1, 'u', 'Thomas', 'confirmed', 'you', '')")
+    absent = "The person is not named on this page."
+    for n, (source, why) in enumerate((("web-search", absent), ("web-search", "a.example turned the agent away."),
+                                       ("dpla", absent))):
+        old.execute("INSERT INTO lead (person_id, source, external_id, title, status) VALUES (1, ?, ?, ?, 'failed')",
+                    (source, str(n), f"Page {n}"))
+        old.execute("INSERT INTO event (at, actor, kind, message, person_id) VALUES ('', 'agent', 'source', ?, 1)",
+                    (f"Could not use Page {n}: {why}",))
+    old.execute("PRAGMA user_version = 36")
+    old.close()
+    assert [r["unrun"] for r in Database(path).all("SELECT unrun FROM lead ORDER BY id")] == [1, 0, 0]

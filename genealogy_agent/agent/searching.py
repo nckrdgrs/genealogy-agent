@@ -12,6 +12,7 @@ from typing import Any
 from .. import limits, siblings
 from ..artifacts import ArtifactError, sniff
 from ..connectors.base import Connector, Found, Lead, Query, SourceError
+from ..connectors.web import NotNamed
 from ..db import Change
 from ..logs import hide
 from ..private import guard
@@ -189,8 +190,9 @@ class SearchingMixin(AgentBase):
             gone = self._source_failed(connector, item, exc)
             with self.db.change("agent", "source", f"Could not use {row['title']}: {exc}", person_id=person.id,
                                 source=connector.name) as c:
-                c.conn.execute("UPDATE lead SET attempts = ?, status = ? WHERE id = ?",
-                               (attempts, "failed" if gone else "new", row["id"]))
+                c.conn.execute("UPDATE lead SET attempts = ?, status = ?, unrun = ? WHERE id = ?",
+                               (attempts, "failed" if gone else "new", int(isinstance(exc, NotNamed) and exc.unrun),
+                                row["id"]))
             return
         self.health.worked(f"source {connector.id}", item)
         # Someone cleared for research may still be living, so what is found stays private to local models.

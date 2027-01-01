@@ -26,6 +26,7 @@ class Browser:
     def __init__(self, settings: Callable[[], Settings], transport: httpx.BaseTransport | None = None) -> None:
         self._settings = settings
         self.transport = transport
+        self.note: Callable[[str, str], None] | None = None  # keeps count, given the site and what came of a page
 
     @property
     def on(self) -> bool:
@@ -56,6 +57,14 @@ class Browser:
         if not isinstance(done, str) or not isinstance(moved, str):
             raise BrowserDown("That address answered, but not as the browser container does. Check the address.")
         return done, moved
+
+    def noted(self, host: str, outcome: str) -> None:
+        """Tell what came of a page. Counting must never lose the page itself."""
+        try:
+            if self.note:
+                self.note(host, outcome)
+        except Exception:
+            log.exception("What came of a page on %s could not be counted", host)
 
     def test(self, user_agent: str) -> str:
         """Finish a small page, which needs no internet."""

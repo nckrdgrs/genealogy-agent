@@ -323,7 +323,9 @@ def test_the_upgrade_marks_what_was_read_before(tmp_path: Path) -> None:
     path = tmp_path / "genealogy.sqlite3"
     old = sqlite3.connect(path, isolation_level=None)
     old.executescript(SCHEMA)
-    for number, upgrade in MIGRATIONS[:-1]:
+    for number, upgrade in MIGRATIONS:
+        if number >= 36:
+            break
         old.execute("BEGIN")
         upgrade(old)
         old.execute(f"PRAGMA user_version = {number}")
