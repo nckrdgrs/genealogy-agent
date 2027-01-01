@@ -1,0 +1,6 @@
+name = "Sweden"
+forms = ["sweden", "sverige"]
+church_only = true
+keeper = "the Swedish National Archives"
+note = "Births and deaths are found in the church books, as baptisms and burials."
+basis = ["https://sok.riksarkivet.se/en/digitala-forskarsalen"]

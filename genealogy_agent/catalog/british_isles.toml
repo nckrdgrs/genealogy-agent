@@ -1,0 +1,104 @@
+# Sites for the United Kingdom and Ireland.
+#
+# What each site holds and what its terms say comes from the owner's source list, checked on 2026-12-31. The app's makers
+# have not read the terms again. A search address marked "untried" in its comment follows the site's usual form and has
+# not been seen to work. Leave ``search`` out where none is known: the site's own page is opened then.
+
+[[source]]
+id = "freecen"
+sites = ["freecen"]
+name = "FreeCEN"
+website = "https://www.freecen.org.uk/"
+about = "Censuses of England, Wales and Scotland from 1841 on, typed in by volunteers. Some counties are missing."
+records = ["census"]
+places = ["england", "wales", "scotland"]
+years = [1841, 1911]
+programs = "barred"
+bulk = "barred"
+also = ["personal"]
+note = "Searches may only be typed in by hand on its own page"
+
+[[source]]
+id = "gro"
+name = "General Register Office indexes"
+website = "https://www.gro.gov.uk/gro/content/"
+about = "Births from 1837 to 1934, with the mother's maiden name, and deaths to 1957."
+records = ["birth", "death"]
+places = ["england", "wales"]
+years = [1837, 1957]
+cost = "free"
+limits = "Certificates are paid"
+
+[[source]]
+id = "probate-search"
+name = "England and Wales probate"
+website = "https://probatesearch.service.gov.uk/"
+about = "Wills and grants from 1858. The free entry often names a relative and an address."
+records = ["probate"]
+places = ["england", "wales"]
+years = [1858, 2100]
+limits = "A copy of a will costs £16"
+
+[[source]]
+id = "scotlandspeople"
+name = "ScotlandsPeople"
+website = "https://www.scotlandspeople.gov.uk/"
+about = "Scotland's official births, marriages, deaths, church books, censuses and wills."
+records = ["birth", "marriage", "death", "baptism", "burial", "census", "probate"]
+places = ["scotland"]
+cost = "free"
+limits = "Searching is free, and images are paid for"
+programs = "barred"
+bulk = "barred"
+also = ["personal"]
+note = "It may only be used by hand, for private study"
+
+[[source]]
+id = "gazette"
+name = "The Gazette"
+website = "https://www.thegazette.co.uk/"
+about = "The official notices of the United Kingdom since 1665: estates, promotions, honors and bankruptcies."
+records = ["probate", "military"]
+places = ["england", "wales", "scotland", "ireland"]
+years = [1665, 2100]
+search = "https://www.thegazette.co.uk/all-notices/notice?text=%22{name}%22"
+programs = "allowed"
+note = "Programs may use it at night, up to 5 requests in 10 seconds. Personal details may not be processed again"
+
+[[source]]
+id = "cwgc"
+name = "Commonwealth War Graves"
+website = "https://www.cwgc.org/find-records/"
+about = "1.7 million who died in the two world wars, with where they are buried and often their parents."
+records = ["burial"]
+places = ["england", "wales", "scotland", "ireland", "canada", "australia", "new zealand"]
+years = [1914, 1947]
+
+[[source]]
+id = "welsh-newspapers"
+name = "Welsh Newspapers"
+website = "https://newspapers.library.wales/"
+about = "Nearly 120 newspapers from Wales, mostly up to 1919, in Welsh and English."
+records = ["marriage", "death", "obituary"]
+holds = ["marriage", "death", "obituary", "newspaper"]
+places = ["wales"]
+years = [1804, 1919]
+search = "https://newspapers.library.wales/search?query=%22{name}%22"  # untried
+
+[[source]]
+id = "proni"
+name = "Public Record Office of Northern Ireland"
+website = "https://www.proni.gov.uk/family-and-local-history-archives"
+about = "Wills, property valuations from 1864 to 1933, street directories and the Ulster Covenant."
+records = ["probate"]
+holds = ["probate", "land", "directory"]
+places = ["ireland"]
+limits = "Only for Northern Ireland"
+
+[[source]]
+id = "nls-maps"
+name = "National Library of Scotland maps"
+website = "https://maps.nls.uk/"
+about = "Detailed old maps of Britain and Ireland, to find a farm, street or parish."
+holds = ["map"]
+places = ["england", "wales", "scotland", "ireland"]

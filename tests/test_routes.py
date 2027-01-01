@@ -104,6 +104,7 @@ ROUTES = """
 /api/person/{pid} GET
 /api/person/{pid} PATCH
 /api/person/{pid}/apart POST
+/api/person/{pid}/elsewhere GET
 /api/person/{pid}/facts POST
 /api/person/{pid}/marriage POST
 /api/person/{pid}/merge POST

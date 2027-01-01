@@ -187,6 +187,7 @@ class Connector:
     interval: float = 5.0  # seconds between requests
     pause: float = 1.0  # and between the files of one item
     enabled_by_default: bool = True
+    general: bool = True  # False where a search is prepared only for a record someone needs, not once for everyone
     same_for_everyone: bool = False  # True when a lead's content does not depend on who it was found for
     # True where women are listed under their name at birth, such as a census of children at home. Everywhere else a
     # woman is searched for under her married name first.
@@ -207,8 +208,9 @@ class Connector:
     # What the source's terms ask that this app respects. Shown beside the switch that lets the user override it.
     # Leave it empty when there is nothing to override.
     rules: str = ""
-    unlocks: str = ""  # what overriding them lets the agent do
-    overridden: bool = False  # set by the registry from the user's settings
+    unlocks: str = ""  # what setting aside the rule on programs lets the agent do
+    bars: tuple[str, ...] = ()  # the uses its rules bar, of "ai" and "programs". Set by the registry
+    overridden: bool = False  # whether the rule on programs is set aside. Set by the registry
     fault: str = ""  # set by the agent when its own code failed, which only an add-on's should
 
     def __init__(self, transport: httpx.BaseTransport | None = None) -> None:

@@ -1,0 +1,5 @@
+name = "Portugal"
+forms = ["portugal"]
+keeper = "the archives of the district"
+note = "Look for civil registers, and for church books before them."
+basis = ["https://digitarq.arquivos.pt/"]

@@ -336,12 +336,23 @@ These are used only for people with a place in that country:
 |---|---|---|
 | Netherlands, Belgium | Open Archives, whose records name both parents | |
 | Australia | Trove newspapers, with your free key | |
-| UK, Ireland | UK National Archives catalog | FreeREG, FreeBMD, Irish Genealogy, Irish census 1901 and 1911 |
+| New Zealand | Papers Past newspapers | |
+| Sweden | Swedish birth registers, most of which name both parents | |
+| England, for people with a place in London | Old Bailey Proceedings | |
+| Most of Europe | Europeana, with your free key. You open what it finds | |
+| UK, Ireland | UK National Archives catalog | FreeREG, FreeBMD, Irish Genealogy, Irish census 1901 to 1926 |
 | Canada | | Library and Archives Canada |
 | Italy, Germany, Austria, Poland, Norway | | Antenati, Matricula, Geneteka, Digitalarkivet |
 | Any of these in Europe | | Statue of Liberty passenger lists |
 
-A login does not make the prepared sources automatic, because those sites do not permit programs or offer no connection for them. FamilySearch, Newspapers.com, MyHeritage and Matricula also bar AI use, so you [paste or type in](#bring-in-what-you-found) what those records say and it never goes to a model.
+**Sixty-six more sites** are listed in files, such as state archives, newspapers of one state, the national archives of the Nordic countries, ScotlandsPeople, Geneanet, old maps and archive catalogs. They would be too many to search for everyone, so they are used in two ways:
+
+- **When a record is needed.** Once the usual searches are done, the agent works out which birth, marriage, death, census, obituary and probate records should exist. It prepares a search on a listed site that covers that place and time, two at most for each record.
+- **When you like.** A person's page, under Research, has **Search other sites yourself**, with every site that fits them. Where the site allows it, the link opens with the name filled in.
+
+What these sites hold and allow was taken from a list made on December 31, 2026. Some search addresses have not been tried, so a link may open the wrong page. The files are in `genealogy_agent/catalog`, and [docs/CONNECTORS.md](docs/CONNECTORS.md) explains how to add a site to them.
+
+A login does not make the prepared sources automatic, because those sites do not permit programs or offer no connection for them. FamilySearch, Newspapers.com, MyHeritage, Matricula, Geni, GEDmatch and the DAR also bar AI use, so you [paste or type in](#bring-in-what-you-found) what those records say and it never goes to a model.
 
 ### Bring in what you found
 
@@ -395,13 +406,13 @@ The agent opens up to five pages from each search and keeps the part near the na
 
 ### Override a source's usage rules
 
-FamilySearch, Find a Grave, Ancestry, Newspapers.com, MyHeritage, Matricula and the National Archives Catalog each have a switch under Sources, off by default. It shows what the site's terms ask and what changes:
+Every source whose terms bar AI or programs has a switch for each under Sources, off by default. That includes sites you added. It shows what the site's terms ask and what changes:
 
-- What you bring from the source can go to your model. This applies to what you add while the switch is on.
-- The agent opens the prepared search itself and reads what it finds, as clues. If it gets anything, that search is not prepared for you.
+- **Let models read its records.** What you bring from the source can go to your model. This applies to what you add while the switch is on.
+- **Let the agent open it by itself.** The agent opens the prepared search and reads what it finds, as clues. If it gets anything, that search is not prepared for you. Where the site has no address that opens a search, as with FreeBMD, this only lets web search and the links you paste open its pages.
 - For the National Archives Catalog, it downloads the scans instead of only listing them.
 
-It does not sign in, solve puzzles or hide that it is a program. Most of these sites need a sign-in or a real browser, so expect many searches to come back to you. The site may act on a breach of its terms, such as by blocking your address or closing your account, and that risk is yours.
+It does not sign in, solve puzzles or hide that it is a program. On the listed sites and those you added it also follows `robots.txt`, whatever you override. Most of these sites need a sign-in or a real browser, so expect many searches to come back to you. The site may act on a breach of its terms, such as by blocking your address or closing your account, and that risk is yours.
 
 To add a source the agent searches by itself, see [docs/CONNECTORS.md](docs/CONNECTORS.md).
 
@@ -524,9 +535,9 @@ cp .env.example .env
 | `READS_PER_SEARCH` | Records read for each new search while any are waiting. 0 lets searches run freely | 3 |
 | `UNREAD_LIMIT` | Records waiting to be read that stop new searches and downloads, until half of them are left. 0 means no limit | 50 |
 | `SOURCES_ON`, `SOURCES_OFF` | Source ids, separated by commas | see `.env.example` |
-| `SOURCES_OVERRIDE` | Source ids whose usage rules are set aside | none |
+| `SOURCES_OVERRIDE` | Source ids whose usage rules are set aside. Add `:ai` or `:programs` to set only one aside | none |
 | `USER_AGENT` | The user-agent sent to the sites the app visits. `robots.txt` is still followed. | `genealogy-agent/` and the version |
-| `NARA_API_KEY`, `TROVE_API_KEY`, `DPLA_API_KEY` | Free keys for those sources | none |
+| `NARA_API_KEY`, `TROVE_API_KEY`, `DPLA_API_KEY`, `EUROPEANA_API_KEY` | Free keys for those sources | none |
 | `WEB_SEARCH` | Search the web | false |
 | `WEB_SEARCH_PROVIDER`, `SEARXNG_URL`, `BRAVE_API_KEY` | `searxng` with its address, or `brave` with its key | `searxng` |
 

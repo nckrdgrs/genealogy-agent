@@ -1,0 +1,158 @@
+# State archives and newspapers of one state.
+#
+# What each site holds and what its terms say comes from the owner's source list, checked on 2026-12-31. The app's makers
+# have not read the terms again. A search address marked "untried" in its comment follows the site's usual form and has
+# not been seen to work. Leave ``search`` out where none is known: the site's own page is opened then.
+
+[[source]]
+id = "missouri-deaths"
+name = "Missouri death certificates"
+website = "https://s1.sos.mo.gov/records/archives/archivesmvc/deathcertificates"
+about = "Images of death certificates from 1910 on, which name both parents."
+records = ["death"]
+places = ["missouri"]
+years = [1910, 1975]
+
+[[source]]
+id = "illinois-archives"
+name = "Illinois State Archives"
+website = "https://www.ilsos.gov/departments/archives/databases.html"
+about = "Indexes of deaths to 1972, marriages from 1763 to 1900, land sales and veterans."
+records = ["marriage", "death", "military"]
+holds = ["marriage", "death", "military", "land", "probate"]
+places = ["illinois"]
+years = [1763, 1972]
+
+[[source]]
+id = "washington-archives"
+name = "Washington Digital Archives"
+website = "https://digitalarchives.wa.gov/"
+about = "Births, marriages, divorces, deaths, censuses, naturalizations and court records."
+records = ["birth", "marriage", "death", "divorce", "burial", "census", "naturalization", "military"]
+holds = ["birth", "marriage", "death", "divorce", "burial", "census", "naturalization", "military", "land", "court"]
+places = ["washington"]
+
+[[source]]
+id = "virginia-chancery"
+name = "Virginia chancery records"
+website = "https://www.lva.virginia.gov/collections/chancery"
+about = "Court cases over estates, wills and land up to the First World War, which often name whole families."
+records = ["probate", "divorce"]
+holds = ["probate", "divorce", "court", "land"]
+places = ["virginia"]
+years = [1700, 1918]
+
+[[source]]
+id = "michiganology"
+name = "Michiganology"
+website = "https://michiganology.org/vital-records/"
+about = "Michigan death records and state censuses."
+records = ["death", "census"]
+places = ["michigan"]
+years = [0, 1943]
+programs = "barred"
+bulk = "barred"
+note = "Its terms bar automated use and copying without a written agreement"
+
+[[source]]
+id = "west-virginia"
+name = "West Virginia vital records"
+website = "https://archive.wvculture.org/vrr/"
+about = "Images of county births, marriages and deaths from 1853, and death certificates from 1917."
+records = ["birth", "marriage", "death"]
+places = ["west virginia", "virginia"]
+years = [1853, 1964]
+
+[[source]]
+id = "south-carolina"
+name = "South Carolina Archives index"
+website = "https://scdah.sc.gov/"
+about = "An index of wills, land grants, court cases and Confederate pensions."
+records = ["probate", "military"]
+holds = ["probate", "military", "land", "court"]
+places = ["south carolina"]
+years = [1782, 1938]
+
+[[source]]
+id = "utah-archives"
+name = "Utah State Archives"
+website = "https://archives.utah.gov/research/indexes"
+about = "Death certificates from 1905 to 1968, early births, probate, naturalizations and burials."
+records = ["birth", "death", "burial", "probate", "naturalization"]
+places = ["utah"]
+
+[[source]]
+id = "georgia-vault"
+name = "Georgia's Virtual Vault"
+website = "https://vault.georgiaarchives.org/"
+about = "Images of colonial wills, marriages, pensions, and death certificates from 1919 to 1930."
+records = ["marriage", "death", "probate", "military"]
+places = ["georgia"]
+years = [1733, 1942]
+
+[[source]]
+id = "indiana-archives"
+name = "Research Indiana"
+website = "https://www.in.gov/iara/services-for-public/search-archives-holdings/"
+about = "An index of over 1.5 million names in naturalizations, probate and court cases."
+records = ["naturalization", "probate"]
+holds = ["naturalization", "probate", "court"]
+places = ["indiana"]
+
+[[source]]
+id = "minnesota"
+name = "Minnesota People Records"
+website = "https://www.mnhs.org/search/people"
+about = "An index of births from 1900, deaths from 1904, state censuses and veterans' graves."
+records = ["birth", "death", "census", "burial"]
+places = ["minnesota"]
+years = [1849, 2001]
+programs = "barred"
+also = ["personal"]
+limits = "Copies cost $9"
+note = "Its terms bar automated use beyond what a person could do"
+
+[[source]]
+id = "new-jersey"
+name = "New Jersey State Archives"
+website = "https://wwwdnet-dos.nj.gov/DOS_ArchivesDBPortal/index.aspx"
+about = "Indexes of marriages and deaths from 1848 to 1900, early land and court cases, and name changes."
+records = ["marriage", "death"]
+holds = ["marriage", "death", "land", "court"]
+places = ["new jersey"]
+years = [1650, 1947]
+limits = "Copies are paid"
+
+[[source]]
+id = "nys-newspapers"
+name = "New York State Historic Newspapers"
+website = "https://nyshistoricnewspapers.org/"
+about = "Over 1,200 newspapers from every county of New York, from 1725 on."
+records = ["marriage", "death", "obituary"]
+holds = ["marriage", "death", "obituary", "newspaper"]
+places = ["new york"]
+years = [1725, 2100]
+
+[[source]]
+id = "california-newspapers"
+name = "California Digital Newspaper Collection"
+website = "https://cdnc.ucr.edu/"
+about = "California newspapers from 1846 on."
+records = ["marriage", "death", "obituary"]
+holds = ["marriage", "death", "obituary", "newspaper"]
+places = ["california"]
+years = [1846, 2100]
+search = "https://cdnc.ucr.edu/?a=q&txq=%22{name}%22"  # untried
+
+[[source]]
+id = "texas-history"
+name = "Portal to Texas History"
+website = "https://texashistory.unt.edu/"
+about = "Texas newspapers from 1813 on, photos, letters, maps and books."
+records = ["marriage", "death", "obituary"]
+holds = ["marriage", "death", "obituary", "newspaper", "book", "map"]
+places = ["texas"]
+years = [1813, 2100]
+search = "https://texashistory.unt.edu/search/?q=%22{name}%22&t=fulltext"  # untried
+programs = "allowed"
+note = "Programs may collect its descriptions. Most items are under copyright"

@@ -1,0 +1,153 @@
+# Sites that are not limited to one country.
+#
+# What each site holds and what its terms say comes from the owner's source list, checked on 2026-12-31. The app's makers
+# have not read the terms again. A search address marked "untried" in its comment follows the site's usual form and has
+# not been seen to work. Leave ``search`` out where none is known: the site's own page is opened then.
+
+[[source]]
+id = "billiongraves"
+name = "BillionGraves"
+website = "https://billiongraves.com/"
+about = "Photos of gravestones, with where each one stands."
+records = ["burial"]
+cost = "free"
+stones = true
+
+[[source]]
+id = "hathitrust"
+name = "HathiTrust"
+website = "https://www.hathitrust.org/"
+about = "Scanned books: county histories, genealogies and church histories."
+holds = ["book"]
+kind = "clue"
+search = "https://babel.hathitrust.org/cgi/ls?q1=%22{name}%22&anyall1=phrase&lmt=ft"  # untried
+
+[[source]]
+id = "google-books"
+name = "Google Books"
+website = "https://books.google.com/"
+about = "Finds a name inside millions of books. Older ones can be read whole."
+holds = ["book"]
+kind = "clue"
+search = "https://www.google.com/search?tbm=bks&q=%22{name}%22"  # untried
+programs = "allowed"
+note = "Programs may use its connection with a free key. Storing what they get is limited"
+
+[[source]]
+id = "open-library"
+name = "Open Library"
+website = "https://openlibrary.org/"
+about = "Finds published family and town histories by title."
+holds = ["book"]
+kind = "clue"
+search = "https://openlibrary.org/search?q={surname}+genealogy"
+programs = "allowed"
+bulk = "allowed"
+note = "Light use is open to programs. Its whole catalog is offered as files"
+
+[[source]]
+id = "gutenberg"
+sites = ["gutenberg.org"]
+name = "Project Gutenberg"
+website = "https://www.gutenberg.org/"
+about = "Old books in full, with some family and county histories."
+holds = ["book"]
+kind = "clue"
+ai = "allowed"
+programs = "barred"
+bulk = "allowed"
+note = "Its website is for people only. Programs must use its bulk files"
+
+[[source]]
+id = "snac"
+name = "SNAC"
+website = "https://snaccooperative.org/"
+about = "Finds which archives hold the papers of a person or family."
+holds = ["catalog"]
+kind = "clue"
+ai = "allowed"
+programs = "allowed"
+note = "Its data is free of copyright"
+
+[[source]]
+id = "werelate"
+name = "WeRelate"
+website = "https://www.werelate.org/"
+about = "A shared family tree with sources, written by volunteers."
+holds = ["family tree"]
+kind = "clue"
+ai = "allowed"
+programs = "allowed"
+note = "Free to use when it is credited and shared alike"
+
+[[source]]
+id = "rodovid"
+sites = ["rodovid"]
+name = "Rodovid"
+website = "https://en.rodovid.org/"
+about = "A shared family tree in many languages, strongest for Eastern Europe."
+holds = ["family tree"]
+kind = "clue"
+programs = "barred"
+bulk = "barred"
+note = "It blocks harvesting by programs. Its text may be used with credit"
+
+[[source]]
+id = "geni"
+name = "Geni"
+website = "https://www.geni.com/"
+about = "One large family tree that many people work on."
+holds = ["family tree"]
+kind = "clue"
+cost = "free"
+ai = "barred"
+programs = "barred"
+bulk = "barred"
+also = ["personal"]
+search = "https://www.geni.com/search?search_type=people&names={name}"
+note = "Its terms bar AI agents and bots, and training AI on its content"
+
+[[source]]
+id = "gedmatch"
+name = "GEDmatch"
+website = "https://www.gedmatch.com/"
+about = "Compares DNA tests from different companies. It has no search by name."
+holds = ["dna", "family tree"]
+kind = "clue"
+cost = "free"
+ai = "barred"
+programs = "barred"
+bulk = "barred"
+also = ["personal"]
+note = "Its terms bar crawling and scraping. Other people's DNA is theirs, so do not give it to a model"
+
+[[source]]
+id = "jewishgen"
+name = "JewishGen"
+website = "https://www.jewishgen.org/databases/"
+about = "Jewish births, marriages, deaths, censuses and burials from many countries, and a finder for towns."
+holds = ["birth", "marriage", "death", "census", "burial", "place"]
+cost = "free"
+limits = "Basic search is free"
+
+[[source]]
+id = "grandma"
+name = "GRanDMA"
+website = "https://grandmaonline.org/"
+about = "A compiled genealogy of Mennonite and Hutterite families from Prussia and South Russia."
+holds = ["family tree"]
+kind = "clue"
+cost = "paid"
+limits = "Free at some Mennonite libraries"
+
+[[source]]
+id = "geonames"
+name = "GeoNames"
+website = "https://www.geonames.org/"
+about = "Where a place is, and its other and older names, anywhere in the world."
+holds = ["place"]
+search = "https://www.geonames.org/search.html?q={place}"
+ai = "allowed"
+programs = "allowed"
+bulk = "allowed"
+note = "Free to use when it is credited, offered whole for download"

@@ -1,5 +1,5 @@
 // Someone's profile: their facts in order of time, with the sources and family beside them, and the forms that change it all.
-import { act, api, check, chooser, field, form, h, heading, KIN, menu, meta, personFields, plural, standing, tabs, toast, values } from "./core.js";
+import { act, api, check, chooser, field, form, h, heading, KIN, menu, meta, outside, personFields, plural, standing, tabs, toast, values } from "./core.js";
 import { addOther, buttons, change, dialog, editKind, face, mergeWith, otherActions, photos } from "./person-more.js";
 import { icon } from "./icons.js";
 import { questionsOf } from "./questions.js";
@@ -140,9 +140,18 @@ const records = (p) => h("section", {}, p.artifacts.length ? h("div", { class: "
   h("p", { class: "gap" }, h("a", { class: "button", href: `#/artifacts/paste/person/${p.personId}` }, "Paste a link or record")));
 
 async function research(p) {
-  return h("div", { class: "stack-wide" }, p.research?.reason && h("p", { class: "note" }, p.research.reason), p.maybe_living && living(p), await questionsOf(p.personId, p.parents),
+  return h("div", { class: "stack-wide" }, p.research?.reason && h("p", { class: "note" }, p.research.reason), p.maybe_living && living(p), await questionsOf(p.personId, p.parents), await elsewhere(p),
     p.estimates.length ? h("section", {}, h("h2", {}, "Estimated dates"), h("p", { class: "soft" }, "Worked out from their family. An estimate is not a fact and is never used as evidence."), p.estimates.map(estimate)) : null,
     h("section", {}, h("h2", {}, "Notes"), p.notes ? h("p", { class: "words-plain" }, p.notes) : h("p", { class: "soft" }, "None. Add some under Edit facts."), h("p", { class: "soft small gap" }, "Person ID ", h("code", {}, p.personId))));
+}
+
+// Every site that fits, to open by hand. Nothing is sent to one until its link is pressed.
+async function elsewhere(p) {
+  const found = p.off_limits ? [] : await api(`person/${p.personId}/elsewhere`);
+  if (!found.length) return null;
+  const list = (title, some) => some.length ? [h("h3", {}, title), h("ul", { class: "list" }, some.map((s) => h("li", {}, outside(s.url, s.name), h("div", { class: "soft small" }, meta([s.good_for.join(", "), s.limits])))))] : [];
+  return h("section", {}, h("h2", {}, "Search other sites yourself"), h("p", { class: "soft" }, "These fit when and where this person lived. The agent prepares a search only where it needs one, so the rest are here to open when you like."),
+    h("details", {}, h("summary", {}, plural(found.length, "site")), list("Opens with the name filled in", found.filter((s) => s.filled)), list("Type the name in yourself", found.filter((s) => !s.filled))));
 }
 
 const living = (p) => h("section", { class: "sheet" }, h("h2", {}, "Research on someone who may be living"),

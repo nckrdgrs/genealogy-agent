@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 
 from .. import court, sourcebook, tree
+from ..connectors import unlocks
 from ..connectors.own import BLANKS
 from ..forms import OrderIn, OwnSourceIn, SourceIn, SwitchIn
 from ..names import fold
@@ -31,7 +32,7 @@ def routes(ctx: Context) -> APIRouter:
             used = db.one("SELECT * FROM source_state WHERE source = ?", c.id)
             result.append({"id": c.id, "name": c.name, "mode": c.mode, "about": c.about, "limits_note": c.limits,
                            "website": c.website, "kind": c.kind, "ai_allowed": s.registry.ai_allowed(c), "cost": c.cost,
-                           "rules": c.rules, "unlocks": c.unlocks, "overridden": s.registry.overridden(c),
+                           "rules": c.rules, "unlocks": unlocks(c), "set_aside": s.registry.set_aside(c),
                            "override_fixed": s.settings.env.fixed.get(f"override:{c.id}", ""),
                            "enabled": s.registry.enabled(c), "fixed": s.settings.env.fixed.get(f"source:{c.id}", ""),
                            "missing": s.registry.missing(c),
@@ -159,11 +160,12 @@ def routes(ctx: Context) -> APIRouter:
                 s.secrets.set(f"source:{cid}:{name}", value.strip())
         if body.enabled is not None and (var := s.settings.env.fixed.get(f"source:{cid}")):
             raise HTTPException(422, f"{var} in .env decides this. Change it there and restart the app.")
-        if body.override is not None and (var := s.settings.env.fixed.get(f"override:{cid}")):
+        uses = {x: on for x in ("ai", "programs") if (on := getattr(body, f"override_{x}")) is not None}
+        if uses and (var := s.settings.env.fixed.get(f"override:{cid}")):
             raise HTTPException(422, f"{var} in .env decides this. Change it there and restart the app.")
-        if body.override and not c.rules:
-            raise HTTPException(422, "This source has no usage rules to override.")
-        changes = body.model_dump(include={"enabled", "override", "account"}, exclude_none=True)
+        if any(on and x not in c.bars for x, on in uses.items()):
+            raise HTTPException(422, "This source has no such rule to override.")
+        changes = body.model_dump(include={"enabled", "override_ai", "override_programs", "account"}, exclude_none=True)
         if body.limits:
             if (body.limits.work_from is None) != (body.limits.work_to is None):
                 raise HTTPException(422, "Give both the hour to start and the hour to stop, or neither.")
@@ -178,12 +180,12 @@ def routes(ctx: Context) -> APIRouter:
             db.log("you", "source", f"Changed the limits of {c.name}", source=c.name)
         if body.enabled is not None:
             db.log("you", "source", f"Turned {c.name} {'on' if body.enabled else 'off'}", source=c.name)
-        if body.override is not None:
-            db.log("you", "source", f"{'Overrode' if body.override else 'Went back to'} the usage rules of {c.name}",
-                   source=c.name)
+        for use, on in uses.items():
+            db.log("you", "source", f"{'Overrode' if on else 'Went back to'} the rule of {c.name} on "
+                                    f"{'AI' if use == 'ai' else 'programs'}", source=c.name)
         s.registry.refresh(c)
         with db.tx() as conn:  # a new key or a fresh start deserves an immediate try
-            if body.override and c.can_open():  # links left for the user are now the agent's to follow
+            if body.override_programs and c.can_open():  # links left for the user are now the agent's to follow
                 conn.execute("UPDATE lead SET status = 'new', attempts = 0 WHERE source = ? AND status = 'open'",
                              (cid,))
             conn.execute("UPDATE source_state SET next_at = '', failures = 0, error = '', code = 0 WHERE source = ?",

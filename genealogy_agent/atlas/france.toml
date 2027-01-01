@@ -1,0 +1,5 @@
+name = "France"
+forms = ["france"]
+keeper = "the archives of the department"
+note = "Look for civil registers, and for church books before them."
+basis = ["https://www.insee.fr/fr/information/4190491"]

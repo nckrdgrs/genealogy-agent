@@ -9,18 +9,25 @@ from typing import Any
 
 from ..names import fold
 from ..settings import Secrets, Settings, SettingsFile
-from . import assisted, census, library, open_sources, own, web, world
+from ..tree import Known
+from . import assisted, census, library, listed, nations, open_sources, own, web, world
 from .base import Connector, Lead, on_site
 from .policies import POLICIES, Policy
 
 log = logging.getLogger(__name__)
+
+USES = {"ai": "AI use of its content", "programs": "programs"}  # what the user can allow against a source's rules
+READS = "What you bring from it can go to your model"
+NO_SEARCH = ("Web search and the links you paste may open its pages. The agent still prepares its searches for you, "
+             "because the site has no address that opens a search")
+_ANYONE = Known(0, "Ada", "Reed", "", [("Ada", "Reed")], (1880, 1880), True, (1950, 1950), ["Ohio"])
 
 BUILT_IN: tuple[type[Connector], ...] = (
     assisted.OwnPapers, assisted.FamilySearch, census.Census1950, census.Census1940,
     assisted.FindAGrave, open_sources.Newspapers, library.Directories, library.FamilyHistories,
     open_sources.NationalArchives, open_sources.WikiTree, open_sources.InternetArchive, assisted.Ancestry,
     assisted.NewspapersCom, assisted.MyHeritage, *assisted.FREE, world.OpenArchives, world.Trove, world.UkArchives,
-    world.Wikidata, world.PublicLibrary, web.WebSearch)
+    world.Wikidata, world.PublicLibrary, *nations.NATIONS, web.WebSearch)
 
 
 class Registry:
@@ -30,6 +37,8 @@ class Registry:
         self.errors: list[str] = []
         for cls in BUILT_IN:
             self.add(cls())
+        for entry in listed.catalog():
+            self.add(listed.Listed(entry))
         for path in sorted(extra.glob("*.py")) if extra and extra.is_dir() else []:
             try:
                 self._load(path)
@@ -42,7 +51,7 @@ class Registry:
         """Take in the sites the user added. The whole list is replaced at once, because the agent may be reading it."""
         found = {k: c for k, c in self.connectors.items() if not isinstance(c, own.OwnSite)}
         for site in self.settings.get().own_sources:
-            found.setdefault(site.id, own.OwnSite(site))
+            found.setdefault(site.id, _ruled(own.OwnSite(site)))
         self.connectors = found
 
     def add(self, connector: Connector) -> None:
@@ -50,7 +59,7 @@ class Registry:
             raise ValueError(f"a connector needs its own id (got {connector.id!r})")
         if connector.policy is None:
             connector.policy = POLICIES.get(connector.id, Policy())
-        self.connectors[connector.id] = connector
+        self.connectors[connector.id] = _ruled(connector)
         if isinstance(connector, web.WebSearch | world.PublicLibrary):
             connector.barred = self.barred
 
@@ -73,13 +82,17 @@ class Registry:
         self.refresh(connector, settings)
         return connector.missing(lambda name: self.secrets.has(f"source:{connector.id}:{name}"))
 
-    def overridden(self, connector: Connector, settings: Settings | None = None) -> bool:
-        """Whether the user chose to set this source's own usage rules aside."""
+    def set_aside(self, connector: Connector, settings: Settings | None = None) -> list[str]:
+        """The uses this source's own rules bar that the user chose to allow all the same."""
         config = (settings or self.settings.get()).sources.get(connector.id)
-        return bool(connector.rules and config and config.override)
+        return [x for x in connector.bars if config and getattr(config, f"override_{x}")]
+
+    def overridden(self, connector: Connector, settings: Settings | None = None) -> bool:
+        """Whether the agent may use this source against its rule on programs."""
+        return "programs" in self.set_aside(connector, settings)
 
     def ai_allowed(self, connector: Connector) -> bool:
-        return connector.ai_allowed or self.overridden(connector)
+        return connector.ai_allowed or "ai" in self.set_aside(connector)
 
     def named(self, name: str) -> Connector | None:
         """The source a user means by a name they typed or picked."""
@@ -91,8 +104,7 @@ class Registry:
 
     def barred(self, url: str) -> bool:
         """Whether a web page belongs to a source whose rules keep the agent out and are not overridden."""
-        return any((c.rules or (c.policy and c.policy.programs == "barred")) and not self.overridden(c)
-                   for c in self._at(url))
+        return any("programs" in c.bars and not self.overridden(c) for c in self._at(url))
 
     def page_ai_allowed(self, url: str) -> bool:
         """Whether models may read a web page, going by the source it belongs to."""
@@ -100,8 +112,7 @@ class Registry:
 
     def _at(self, url: str) -> list[Connector]:
         """The sources a web page belongs to."""
-        return [c for c in self.connectors.values() if on_site(url, c.sites)
-                or (isinstance(c, own.OwnSite) and c.has(url))]
+        return [c for c in self.connectors.values() if on_site(url, c.sites)]
 
     def refresh(self, connector: Connector, settings: Settings | None = None) -> None:
         """Bring a connector up to date with the settings."""
@@ -131,6 +142,26 @@ class Registry:
         config = s.sources.get(connector.id)
         given = config.order if s.source_order == "mine" and config else None
         return given is None, given or 0, *rank(connector)
+
+
+def _ruled(c: Connector) -> Connector:
+    """Work out which uses a source's rules bar, so that each has a switch, and put in words what is not."""
+    programs = bool(c.rules) or bool(c.policy and c.policy.programs == "barred")
+    c.bars = (*([] if c.ai_allowed else ["ai"]), *(["programs"] if programs else []))
+    if c.bars and not c.rules:
+        said = c.policy.note if c.policy and not isinstance(c, own.OwnSite) else ""
+        c.rules = said or f"Its terms bar {' and '.join(USES[x] for x in c.bars)}"
+    if programs and not c.unlocks:
+        try:
+            c.unlocks = assisted.UNLOCKS if c.link(_ANYONE) != c.website else NO_SEARCH
+        except Exception:  # an add-on may fail in any way
+            c.unlocks = assisted.UNLOCKS
+    return c
+
+
+def unlocks(c: Connector) -> dict[str, str]:
+    """What allowing each barred use does."""
+    return {x: READS if x == "ai" else c.unlocks for x in c.bars}
 
 
 def rank(connector: Connector) -> tuple[bool, int]:

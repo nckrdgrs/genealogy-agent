@@ -9,6 +9,26 @@ There are two kinds:
 - **Automatic**: the agent searches it. Use this only where the site's terms permit programs.
 - **Assisted**: the agent prepares a search and you open it. Use this for everything else.
 
+## A site in the catalog
+
+A site that needs only a description goes in a file of `genealogy_agent/catalog`, without any code:
+
+```toml
+[[source]]
+id = "ohio-deaths"              # never change this once used
+name = "Ohio death index"
+website = "https://records.example.org/"
+search = "https://records.example.org/?q=%22{name}%22"   # leave out if there is none
+about = "Deaths from 1908 on."
+records = ["death"]
+places = ["ohio"]
+years = [1908, 1970]
+programs = "barred"
+note = "Its terms bar automated use"
+```
+
+With `records`, the agent prepares a search there when someone needs such a record and the place and years fit. Without it, as for maps and family trees, the site is only offered on a person's page, and `holds` says what it is good for. `search` takes `{given}`, `{surname}`, `{name}`, `{birth_year}`, `{death_year}` and `{place}`. `sites` lists its addresses if it has more than those given. The other fields mean what they do below.
+
 ## Assisted
 
 ```python
@@ -57,9 +77,11 @@ These fill in its tags on the Sources page:
 - `places = ("ohio", "ireland")`: the states or countries it covers, in lower case. Leave it out if it covers anywhere.
 - `policy = Policy(ai="barred", programs="silent", bulk="unchecked", note="What the terms say", url="https://…", read="2026-12-31")`, from `genealogy_agent.connectors.policies`: what the site's terms say about AI, programs and bulk download. Each is `allowed`, `approval`, `training` (no AI training), `barred`, `silent` or `unchecked`. Without it the source is tagged "Terms not checked". It only informs: to keep records from models, also set `ai_allowed = False`.
 
+Set `general = False` to have a search prepared only for a record someone needs, and not once for everyone.
+
 Set `cost` to `"open"`, `"free"` (needs an account or key) or `"paid"`. Paid sources come after all others.
 
-If the site's terms keep the agent out, say so in `rules`, say in `unlocks` what changes when they are set aside, and list the site's names in `sites`, such as `sites = ("ancestry",)`. A name stands for that site under any ending and its subdomains. For one host alone, give it in full, such as `"catalog.archives.gov"`. The user then gets a switch to override the rules, and web search leaves the site's pages alone until they do. While it is on, `self.overridden` is true and the agent opens `link` by itself.
+If the site's terms keep the agent out, say so in `rules`, say in `unlocks` what changes when they are set aside, and list the site's names in `sites`, such as `sites = ("ancestry",)`. A name stands for that site under any ending and its subdomains. For one host alone, give it in full, such as `"catalog.archives.gov"`. The user then gets a switch to override the rules, and another for AI if `ai_allowed` is `False`, and web search leaves the site's pages alone until they do. While it is on, `self.overridden` is true and the agent opens `link` by itself.
 
 ## Countries
 
