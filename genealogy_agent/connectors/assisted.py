@@ -8,13 +8,13 @@ user as usual.
 from __future__ import annotations
 
 from typing import Any
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode
 
 from ..artifacts import WHOLE_PAGE, passages
 from ..atlas import abroad
 from ..names import fold, same_name, split_full
 from ..tree import Known
-from .base import Connector, Found, Lead, Query, SourceError
+from .base import Connector, Found, Lead, Query, SourceError, on_site
 from .pages import open_page, public
 
 VITAL = ("birth", "baptism", "marriage", "divorce", "death", "burial", "census", "probate", "military", "immigration",
@@ -39,7 +39,7 @@ class Assisted(Connector):
 
     def _own(self, url: str) -> None:
         public(url)
-        if not set(self.sites) & set((urlsplit(url).hostname or "").lower().split(".")):
+        if not on_site(url, self.sites):
             raise SourceError(f"That address is not part of {self.name}.", permanent=True)
 
     def plan(self, person: Known) -> list[Query]:
@@ -56,7 +56,7 @@ class Assisted(Connector):
         page = open_page(self.http, p["url"], self._own)
         leads: dict[str, Lead] = {}
         for url, label in page.links:
-            if not url.startswith("https://") or not set(self.sites) & set((urlsplit(url).hostname or "").split(".")):
+            if not url.startswith("https://") or not on_site(url, self.sites):
                 continue
             words = " ".join(label.split()[:6])
             if any(same_name(split_full(" ".join(words.split()[:n])), (p["given"], p["surname"]))

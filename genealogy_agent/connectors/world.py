@@ -244,14 +244,16 @@ class Trove(Connector):
 
     def search(self, query: Query) -> list[Lead]:
         p = query.params
-        data = self._get("result", {"category": "newspaper", "n": 10, "sortby": "relevance", "q":
+        # Later pages need a mark from the one before, so the list is asked for from its start, up to the page's end.
+        data = self._get("result", {"category": "newspaper", "n": 10 * query.page, "sortby": "relevance", "q":
                                     f"({p['q']}) date:[{p['from']}-01-01T00:00:00Z TO {p['to']}-12-31T23:59:59Z]"})
         try:
             found = next(c for c in data["category"] if c.get("code") == "newspaper")["records"].get("article", [])
         except (KeyError, TypeError, StopIteration) as exc:
             raise SourceError(f"{self.name} did not send usable data.") from exc
+        query.more = len(found) >= 10 * query.page
         leads = []
-        for x in found:
+        for x in found[10 * (query.page - 1):]:
             if str(x.get("id") or "").isdigit():
                 paper = (x.get("title") or {}).get("title", "") if isinstance(x.get("title"), dict) else ""
                 leads.append(Lead(str(x["id"]), f"{x.get('heading') or 'Notice'}, {paper}, {x.get('date', '')}"[:200],
@@ -305,10 +307,11 @@ class UkArchives(Connector):
         p = query.params
         data = self.http.json(f"{self.website}API/search/records", {
             "sps.searchQuery": p["q"], "sps.dateFrom": f"{p['from']}-01-01", "sps.dateTo": f"{p['to']}-12-31",
-            "sps.resultsPageSize": 15})
+            "sps.resultsPageSize": 10, **({"sps.page": query.page} if query.page > 1 else {})})
         found = data.get("records") if isinstance(data, dict) else None
         if not isinstance(found, list):
             raise SourceError(f"{self.name} did not send usable data.")
+        query.more = len(found) >= 10
         leads = []
         for x in found:
             text = _plain(f"{x.get('title') or ''} {x.get('description') or ''}")
@@ -316,7 +319,7 @@ class UkArchives(Connector):
                 where = ", ".join(str(h) for h in _many(x.get("heldBy"))[:1])
                 leads.append(Lead(str(x["id"]), f"{text[:150]} ({x.get('coveringDates') or 'undated'})",
                                   f"{self.website}details/r/{x['id']}", where))
-        return leads[:8]
+        return leads
 
     def test(self) -> str:
         found = self.http.json(f"{self.website}API/search/records", {"sps.searchQuery": "will",

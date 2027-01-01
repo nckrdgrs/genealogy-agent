@@ -11,7 +11,7 @@ from typing import Any
 from .. import coverage, fitting, guided, leads, limits, proposals, siblings, spellings, strategy
 from ..balance import Hold
 from ..connectors.base import Connector, Query
-from ..court import same_record
+from ..court import Wanted, same_record
 from ..dates import years
 from ..llm import ModelError, NotAvailable
 from ..reading import on_page
@@ -60,12 +60,16 @@ def _because(query: Query, why: str) -> Query:
     return replace(query, description=query.description.replace("to settle a question", why))
 
 
-def _plan(connector: Connector, person: Known) -> list[Query]:
-    """The searches of one source, or none when it can hold nothing on this person."""
-    return connector.plan(person) if fitting.fits(connector, person) else []
-
-
 class PlanningMixin(RequestsMixin, SearchingMixin, ReadingMixin):
+    def _plan(self, connector: Connector, person: Known) -> list[Query]:
+        """The searches of one source, or none when it can hold nothing on this person."""
+        return self._safely(connector, [], connector.plan, person) if fitting.fits(connector, person) else []
+
+    def _follow(self, connector: Connector, person: Known, wanted: list[Wanted]) -> list[Query]:
+        """Its searches for the records named, of those it can hold."""
+        return [q for w in wanted if self._holds(connector, person, w)
+                for q in self._safely(connector, [], connector.follow, person, w)]
+
     def _research_one(self) -> bool:
         s = self.settings.get()
         self._waits = False
@@ -483,14 +487,14 @@ class PlanningMixin(RequestsMixin, SearchingMixin, ReadingMixin):
         # What the judge asked for comes before the usual searches, whichever source holds it.
         wanted = self._wanted(person)
         for c in sources:
-            yield from fresh(c, [q for w in wanted for q in c.follow(person, w)])
+            yield from fresh(c, self._follow(c, person, wanted))
         # What would answer the other questions comes after the parents, whose records often answer those as well.
         others = [w for w in self._asked().get(person.id, []) if not any(same_record(w.key, x.key) for x in wanted)]
 
         def answers() -> Iterator[Job]:
             for c in sources:
                 yield from fresh(c, [_because(q, "to answer an open question")
-                                     for w in others for q in c.follow(person, w)])
+                                     for q in self._follow(c, person, others)])
 
         if errand:
             yield from answers()
@@ -498,29 +502,29 @@ class PlanningMixin(RequestsMixin, SearchingMixin, ReadingMixin):
                 for n in range(len(person.by_surname())):
                     for c in sources:
                         yield from fresh(c, [replace(q, description=f"{q.description}, to learn more about them")
-                                             for p in _named(c, person)[n:n + 1] for q in _plan(c, p)])
+                                             for p in _named(c, person)[n:n + 1] for q in self._plan(c, p)])
             yield from pages()
             yield from follow(doubtful)
             return
         # Every source under a woman's married name, then every source under her maiden name.
         for n in range(len(person.by_surname())):
             for c in sources:
-                yield from fresh(c, [q for p in _named(c, person)[n:n + 1] for q in _plan(c, p)])
+                yield from fresh(c, [q for p in _named(c, person)[n:n + 1] for q in self._plan(c, p)])
         for other in spellings.learned(self.db, person):
             for c in sources:
                 yield from fresh(c, [replace(q, description=f"{q.description}, as a record of the family spells it")
-                                     for q in _plan(c, other)[:SPELLING_SEARCHES]])
+                                     for q in self._plan(c, other)[:SPELLING_SEARCHES]])
         for sibling in siblings.find(self.db, person)[:MOST_SIBLINGS]:
             for c in [] if sibling.off_limits else sources:
                 yield from fresh(c, self._sibling_queries(c, person, sibling), sibling)
         suggested = self._suggested(person)
         for w in suggested:
             for c in sources:
-                yield from fresh(c, [_because(q, "suggested on looking back") for q in c.follow(person, w)])
+                yield from fresh(c, [_because(q, "suggested on looking back") for q in self._follow(c, person, [w])])
         for other in strategy.spellings(person, suggested):
             for c in sources:
                 yield from fresh(c, [replace(q, description=f"{q.description}, a spelling suggested on looking back")
-                                     for q in _plan(c, other)[:SPELLING_SEARCHES]])
+                                     for q in self._plan(c, other)[:SPELLING_SEARCHES]])
         yield from answers()
         yield from pages()
         yield from follow(doubtful)
@@ -561,9 +565,9 @@ class PlanningMixin(RequestsMixin, SearchingMixin, ReadingMixin):
     def _sibling_queries(self, connector: Connector, person: Known, sibling: Sibling) -> list[Query]:
         """The best few searches for a sibling, kept apart from the person's own by their keys."""
         # Leave out what the person's own searches cover, such as one for books about a shared surname.
-        mine = {q.key for p in _named(connector, person) for q in connector.plan(p)}
+        mine = {q.key for p in _named(connector, person) for q in self._safely(connector, [], connector.plan, p)}
         fresh = [q for p in _named(connector, sibling.known)
-                 for q in [q for q in _plan(connector, p) if q.key not in mine][:SIBLING_SEARCHES]]
+                 for q in [q for q in self._plan(connector, p) if q.key not in mine][:SIBLING_SEARCHES]]
         return [replace(q, key=f"sibling|{sibling.key}|{q.key}",
                            description=f"{q.description}, sibling of {person.name}") for q in fresh]
 

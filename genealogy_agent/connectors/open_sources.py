@@ -435,6 +435,7 @@ class NationalArchives(Connector):
     rules = "Its terms ask programs not to store its content, so only links are kept"
     unlocks = "The agent downloads the scans of the files it finds and reads them"
     website = "https://catalog.archives.gov/"
+    sites = ("catalog.archives.gov",)
     holds = ("military", "immigration", "naturalization", "land", "court")
     american = True
     order = 45

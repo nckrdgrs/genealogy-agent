@@ -10,7 +10,7 @@ from typing import Any
 from ..names import fold
 from ..settings import Secrets, Settings, SettingsFile
 from . import assisted, census, library, open_sources, own, web, world
-from .base import Connector, Lead
+from .base import Connector, Lead, on_site
 from .policies import POLICIES, Policy
 
 log = logging.getLogger(__name__)
@@ -100,8 +100,7 @@ class Registry:
 
     def _at(self, url: str) -> list[Connector]:
         """The sources a web page belongs to."""
-        parts = web.labels(url)
-        return [c for c in self.connectors.values() if parts & set(c.sites)
+        return [c for c in self.connectors.values() if on_site(url, c.sites)
                 or (isinstance(c, own.OwnSite) and c.has(url))]
 
     def refresh(self, connector: Connector, settings: Settings | None = None) -> None:
