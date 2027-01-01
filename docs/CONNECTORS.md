@@ -83,6 +83,8 @@ Set `cost` to `"open"`, `"free"` (needs an account or key) or `"paid"`. Paid sou
 
 If the site's terms keep the agent out, say so in `rules`, say in `unlocks` what changes when they are set aside, and list the site's names in `sites`, such as `sites = ("ancestry",)`. A name stands for that site under any ending and its subdomains. For one host alone, give it in full, such as `"catalog.archives.gov"`. The user then gets a switch to override the rules, and another for AI if `ai_allowed` is `False`, and web search leaves the site's pages alone until they do. While it is on, `self.overridden` is true and the agent opens `link` by itself.
 
+If the source is one collection of a site that has a source of its own, set `part_of` to that source's id. The rules for the site's pages are then decided by the switches of that source alone. The collection's own switches decide only about its own searches.
+
 ## Countries
 
 A source is matched with people by its `places`, `years` and `records`, so write down only what it really covers. What each country kept, and from when, is in a file of its own in `genealogy_agent/atlas/`. To add a country, copy one of those files. No code needs to change. If one of its `forms` also takes in other countries, as "United Kingdom" does, list it in `wider`, so that the country written before it counts. `birth` and `death` hold the earliest year anywhere there and the year from which every place kept such records, or 0 if you do not know it. Say in `basis` where each fact comes from, and leave out what you could not confirm.

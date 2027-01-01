@@ -1,3 +1,3 @@
 """A research agent that answers the open questions in a family tree from records, for the user to approve."""
 
-__version__ = "4.24.0"
+__version__ = "4.25.0"

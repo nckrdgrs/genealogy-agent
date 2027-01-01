@@ -34,6 +34,11 @@ ALSO = {"personal": "Personal use only", "store": "No storing of results", "publ
 # Added to what was taken from the owner's list of sources, whose terms the app's makers have not read.
 LISTED = ". This is from a list made in December 2026, not from its terms themselves"
 
+_FAMILYSEARCH = Policy(
+    "barred", "barred", "barred", ("personal",), "Its terms bar bulk downloads, scraping and harvesting without "
+    "written permission. Its developer rules bar AI use of its content",
+    "https://www.familysearch.org/en/legal/terms", READ)
+
 _ANCESTRY = Policy(
     "training", "barred", "barred", (), "Ancestry's terms cover this site. They bar any automated or programmatic use "
     "beyond that of a person, and using its content to train AI", "https://www.ancestry.com/c/legal/termsandconditions",
@@ -44,10 +49,11 @@ _CONGRESS = Policy(
     "https://www.loc.gov/apis/json-and-yaml/working-within-limits/", READ)
 
 POLICIES: dict[str, Policy] = {
-    "familysearch": Policy(
-        "barred", "barred", "barred", ("personal",), "Its terms bar bulk downloads, scraping and harvesting without "
-        "written permission. Its developer rules bar AI use of its content",
-        "https://www.familysearch.org/en/legal/terms", READ),
+    "familysearch": _FAMILYSEARCH,
+    "pension-index": _FAMILYSEARCH,
+    "draft-1917": _FAMILYSEARCH,
+    "draft-1942": _FAMILYSEARCH,
+    "army-enlistments": _FAMILYSEARCH,
     "census-1950": Policy(
         "silent", "allowed", "allowed", ("public",), "A US Government work, offered whole for download without an "
         "account", "https://registry.opendata.aws/nara-1950-census/", READ),

@@ -137,7 +137,7 @@ class FamilySearch(Assisted):
     unlocks = UNLOCKS
     website = "https://www.familysearch.org/en/search/"
     order = 20
-    records = VITAL
+    records: tuple[str, ...] = VITAL
     ai_allowed = False
 
     def link(self, person: Known) -> str:
