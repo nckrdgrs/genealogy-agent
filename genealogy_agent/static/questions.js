@@ -21,8 +21,7 @@ export async function question(id, kind) {
   const q = p.questions.find((x) => x.kind === kind);
   if (!q) return [heading("This question is not open", { back: ["#/cases", "Back to Questions"] }), h("p", { class: "soft" }, "It is not asked about someone who may be living."), h("a", { href: `#/case/${id}` }, `Questions about ${p.name}`)];
   const decide = async (json, done) => {
-    await api(`questions/${id}/${kind}`, { method: "POST", json });
-    settled(done);
+    settled(done, await api(`questions/${id}/${kind}`, { method: "POST", json }));
   };
   return [heading(q.title, { back: ["#/cases", "Back to Questions"], actions: h("a", { class: "button", href: `#/person/${p.personId}` }, "Open the person"), about: meta([p.life, STATUS[q.status][0], p.off_limits && "May be living, so not searched for online"]) }),
     caseTabs(id, kind, p.questions),
@@ -60,8 +59,7 @@ function answer(p, q, a) {
 // Approve or reject one answer. With `keys`, the letters A and R do it too.
 export function answerButtons(p, q, a, finish = settled, keys = false) {
   const decide = (action, said) => async () => {
-    await api(`questions/${p.personId}/${q.kind}`, { method: "POST", json: { action, answer: a.id } });
-    finish(said);
+    finish(said, await api(`questions/${p.personId}/${q.kind}`, { method: "POST", json: { action, answer: a.id } }));
   };
   return [a.person ? adding(p, a, finish, keys) : act("Approve", decide("accept", "Approved."), { class: "main", "aria-label": `Approve: ${a.text}`, key: keys && "a" }),
     act("Reject", decide("reject", "Rejected."), { "aria-label": `Reject: ${a.text}`, class: "danger", key: keys && "r" })];
@@ -71,7 +69,7 @@ export function answerButtons(p, q, a, finish = settled, keys = false) {
 function adding(p, a, finish, keys) {
   const send = (type, who) => async () => {
     const made = await api(`artifact/${a.assetId}/people/${a.id}`, { method: "POST", json: { ...who, relations: [{ type, person_id: p.person_id }] } });
-    finish(`${made.name} is in the tree.`);
+    finish(`${made.name} is in the tree.`, made);
   };
   const person = { ...a.person, living: a.person.death_date ? "no" : "unknown" };
   const others = a.alike.filter((x) => x.id !== p.person_id);

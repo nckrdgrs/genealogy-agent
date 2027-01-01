@@ -2,7 +2,7 @@ import { searching } from "./paste.js";
 import { act, api, check, everyTree, field, form, h, heading, listing, menu, meta, outside, plural, tabs, toast, values, when } from "./core.js";
 import { endpointScreen, modelSection } from "./models.js";
 import { ocrSection } from "./ocr.js";
-import { forget, view } from "./run.js";
+import { forget, told, view } from "./run.js";
 import { lookupBar } from "./waiting.js";
 
 const redraw = () => window.dispatchEvent(new Event("redraw"));
@@ -59,7 +59,7 @@ export async function leads(which = "active", id = "") {
   const row = (p) => ({ href: `#/leads/person/${p.personId}`, title: p.name || "No name", about: p.life });
   return [heading("To look up", { about: h("p", {}, "Records on sites the agent cannot search, or may not copy. Look them up yourself.") }),
     lookupBar(which === "all" ? "leads-all" : "leads", yours.length, redraw),
-    yours.length ? listing(["Person", "For you", "With the agent"], yours.map((p) => ({ ...row(p), cells: [[p.prepared ? h("div", {}, h("span", { class: "tag warn" }, plural(p.prepared, "search", "searches") + " to run")) : null, p.open ? h("div", {}, h("span", { class: "tag warn" }, plural(p.open, "page") + " to open")) : null], h("span", { class: "soft small" }, now(p))] })), { label: "For you to look up" })
+    yours.length ? listing(["Person", "For you"], yours.map((p) => ({ ...row(p), cells: [[p.prepared ? h("div", {}, h("span", { class: "tag warn" }, plural(p.prepared, "search", "searches") + " to run")) : null, p.open ? h("div", {}, h("span", { class: "tag warn" }, plural(p.open, "page") + " to open")) : null]], verb: "Look up" })), { label: "For you to look up" })
       : h("p", { class: "nothing" }, people.length ? "Nothing for you to look up." : "Nothing yet. Searches appear here as the agent works."),
     rest.length ? h("details", { class: "block big after" }, h("summary", {}, `With the agent (${rest.length})`), h("p", { class: "soft gap" }, "Nothing for you to do. Open a person to see what was found for them."), listing(["Person", "What was found"], rest.map((p) => ({ ...row(p), cells: [h("span", { class: "soft small" }, now(p))] })), { label: "With the agent" })) : null,
     everyTree("leads", which === "all")];
@@ -68,7 +68,7 @@ export async function leads(which = "active", id = "") {
 async function personLeads(id) {
   const p = await api("leads/" + id);
   const open = p.requests.filter((r) => r.status === "open"), closed = p.requests.filter((r) => r.status !== "open");
-  const said = (message) => { toast(message); redraw(); };
+  const said = (message, undo) => { told(message, undo); redraw(); };
   const close = (r, status, message) => closing(r, status, message, said);
   const lead = (x) => h("li", { class: "row between" }, h("div", {},
     x.artifact_id ? h("a", { href: `#/artifacts/item/${x.assetId}` }, x.title) : outside(x.url, x.title) || x.title,
@@ -99,11 +99,11 @@ async function personLeads(id) {
 const setSearch = (r, status) => api("request/" + r.requestId, { method: "POST", json: { status } });
 const closing = (r, status, message, finish) => async () => {
   await setSearch(r, status);
-  finish(message);
+  finish(message, status === "open" ? null : () => setSearch(r, "open"));
 };
 const dismiss = (x, finish, key) => act("Dismiss", async () => {
   await api(`lead/${x.id}/dismiss`, { method: "POST" });
-  finish("Dismissed.");
+  finish("Dismissed.", () => api(`lead/${x.id}/dismiss`, { method: "DELETE" }));
 }, { key });
 
 // Has the app copy a page that was found, on the sources that allow it, and opens the record.

@@ -62,7 +62,8 @@ ul { margin: 0 0 .75rem; padding-left: 1.2rem; }
 .agent[data-state=working]::before { background: var(--accent); border-color: var(--accent); }
 .agent[data-state=stuck]::before { background: var(--warn); border-color: var(--warn); }
 .second { display: flex; gap: .4rem; padding: 0 max(2rem, calc((100% - 1240px) / 2)); background: var(--bg); border-bottom: 1px solid var(--line); }
-.second a { padding: .75rem .9rem .6rem; color: var(--soft); font-weight: 600; border-bottom: 3px solid transparent; }
+.second .apart { margin-left: auto; }
+.second a { white-space: nowrap; padding: .75rem .9rem .6rem; color: var(--soft); font-weight: 600; border-bottom: 3px solid transparent; }
 .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .skip { position: absolute; left: -999px; z-index: 9; background: var(--card); padding: .5rem 1rem; }
 .skip:focus { left: 1rem; top: 1rem; }
@@ -411,6 +412,38 @@ main:has(.tree-stage) { padding: 0; min-height: 0; }
 /* A key that presses a button. */
 kbd { min-width: 1.35em; padding: 0 .35em; border: 1px solid currentColor; border-radius: 4px; font: 600 .75rem/1.5 inherit; font-family: inherit; text-align: center; opacity: .75; }
 
+/* For you: what to do, by kind, with the agent's own work kept apart on the right. */
+.todo { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 2rem; align-items: start; }
+.todo > .panel { background: none; border-color: var(--line); }
+.todo-jump { gap: .3rem 1.4rem; margin-top: .7rem; }
+.todo-group { margin-bottom: 2.2rem; scroll-margin-top: calc(var(--bar) + 4.5rem); }
+.todo-group:focus { outline: none; }
+.todo-group > header { margin-bottom: .7rem; }
+.todo-group h2 { margin: 0; font-size: 1.2rem; }
+.todo-group header p { margin: 0; }
+.todo-group > button { margin-top: .7rem; }
+.todo-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--rule); border-radius: 7px; background: var(--card); }
+.todo-list > li { position: relative; display: flex; align-items: center; gap: .6rem 1.2rem; padding: .7rem 1rem .7rem 1.25rem; }
+.todo-list > li + li { border-top: 1px solid var(--rule); }
+.todo-list > li:hover { background: color-mix(in srgb, var(--accent) 9%, var(--card)); }
+.todo-what { flex: 1; min-width: 0; }
+.todo-what > * + * { margin-top: .2rem; }
+.todo-title { color: var(--ink); font-weight: 650; overflow-wrap: anywhere; }
+.todo-title:hover { text-decoration: none; }
+.todo-title::after { content: ""; position: absolute; inset: 0; }
+.todo-title:focus-visible { outline: none; }
+.todo-title:focus-visible::after { outline: 3px solid var(--accent); outline-offset: -3px; border-radius: 7px; }
+.todo-list .row { position: relative; z-index: 1; }
+.todo-what .small { max-width: 75ch; }
+.todo-says { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.todo-later h2 { font-size: 1rem; }
+.todo .note, .todo-held { max-width: none; margin-bottom: 1.3rem; }
+.agent-work { margin-bottom: 2.4rem; }
+.agent-now { overflow-wrap: anywhere; }
+.agent-now::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: .5rem; border-radius: 50%; border: 2px solid var(--soft); }
+.agent-now[data-state=working]::before { background: var(--accent); border-color: var(--accent); }
+.agent-now[data-state=stuck]::before { background: var(--warn); border-color: var(--warn); }
+
 /* The lists of what waits. */
 .review-bar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .7rem .9rem; margin-bottom: 1.1rem; }
 .review-bar label { display: flex; align-items: center; gap: .5rem; }
@@ -642,7 +675,7 @@ mark { background: var(--mark); color: inherit; border-radius: 2px; }
 .detail[open] > summary { margin-bottom: .6rem; }
 .person-box { border-top: 1px solid var(--line); padding: .9rem 0; }
 table { border-collapse: collapse; width: 100%; }
-.scroll { overflow-x: auto; }
+.scroll { position: relative; overflow-x: auto; }
 th, td { text-align: left; padding: .5rem .7rem .5rem 0; border-top: 1px solid var(--line); vertical-align: top; }
 thead th { border-top: 0; color: var(--soft); font-size: .85rem; font-weight: 600; }
 details > summary { cursor: pointer; }
@@ -655,7 +688,8 @@ pre.terms { white-space: pre-wrap; font: inherit; background: var(--fill); borde
 .words-plain { white-space: pre-wrap; }
 .big > summary { font-size: 1.07rem; font-weight: 600; }
 #toast { position: fixed; bottom: 1.4rem; left: 50%; transform: translateX(-50%); width: max-content; background: var(--ink); color: var(--bg); border-radius: 6px; padding: .6rem 1rem; max-width: min(92vw, 560px); visibility: hidden; z-index: 9; }
-#toast.show { visibility: visible; }
+#toast.show { visibility: visible; display: flex; align-items: center; gap: 1rem; }
+#toast button { flex: none; min-height: 32px; padding: .15rem .7rem; color: inherit; background: none; border-color: currentColor; }
 #toast a { color: inherit; }
 .ocr-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .875rem; }
 
@@ -668,7 +702,7 @@ pre.terms { white-space: pre-wrap; font: inherit; background: var(--fill); borde
   .nav { min-height: 56px; }
   .nav a { padding-inline: .55rem; }
   .bar-end { min-height: 56px; gap: .7rem; }
-  .review, .work { grid-template-columns: minmax(0, 1fr); }
+  .review, .work, .todo { grid-template-columns: minmax(0, 1fr); }
   .panel, .jobs { position: static; max-height: none; }
   .deck-body { grid-template-columns: minmax(0, 1fr); }
   .person-item { grid-template-columns: minmax(0, 1fr); }
@@ -688,6 +722,23 @@ pre.terms { white-space: pre-wrap; font: inherit; background: var(--fill); borde
   main { padding: 1.4rem 1rem 4rem; }
   .boxes, .records.two, .panes, .profile, .request, .compare { grid-template-columns: minmax(0, 1fr); }
   .profile > :first-child { grid-row: auto; }
+  .second .apart { margin-left: 0; }
+  .deck-bar { flex-wrap: wrap; gap: .6rem 1rem; }
+  .deck-at { justify-content: flex-end; }
+  .deck-at progress { display: none; }
+  .deck-do { width: 100%; }
+  .todo-list > li { flex-wrap: wrap; padding: .8rem 1rem; }
+  .todo-what { flex-basis: 100%; }
+  /* A list of decisions turns into cards, so that no button is out of sight. */
+  .waits thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .waits tr { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .5rem .8rem; padding: .8rem 1rem; }
+  .waits tr + tr { border-top: 2px solid var(--rule); }
+  .waits tbody td { grid-column: 1 / -1; width: auto; padding: 0; border: 0; }
+  .waits td.tick-cell { grid-column: 1; }
+  .waits td.tick-cell + td { grid-column: 2; }
+  .waits td.tick-cell:empty { display: none; }
+  .waits td.tick-cell:empty + td { grid-column: 1 / -1; }
+  .waits .row-do .row { justify-content: flex-start; }
   .portrait-button { display: none; }
   .pane + .pane { border-left: 0; border-top: 1px solid var(--rule); }
   .compare > .original { position: static; }

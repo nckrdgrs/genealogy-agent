@@ -1,7 +1,7 @@
 // Two pages where you settle what the tree says: things that cannot all be true, and relationships worked out from the rest. Each is a list that opens one at a time.
 import { act, api, everyTree, field, form, h, heading, meta, tabs as tabBar, toast, values, when } from "./core.js";
 import { address, load } from "./run.js";
-import { grouped, waitingList } from "./waiting.js";
+import { waitingList } from "./waiting.js";
 
 const redraw = () => window.dispatchEvent(new Event("redraw"));
 
@@ -9,9 +9,9 @@ const redraw = () => window.dispatchEvent(new Event("redraw"));
 
 export async function conflicts(which = "active", key = "") {
   if (which === "item") return forward(address("conflicts-all", key));
-  if (which === "people") return grouped("conflicts");
+  if (which === "people") return forward("#/todo/people");
   const all = which === "all";
-  const [data, list] = await Promise.all([api("conflicts?trees=" + (all ? "all" : "active")), waitingList(all ? "conflicts-all" : "conflicts", "conflicts", "Nothing in the tree contradicts anything else.")]);
+  const [data, list] = await Promise.all([api("conflicts?trees=" + (all ? "all" : "active")), waitingList(all ? "conflicts-all" : "conflicts", "Nothing in the tree contradicts anything else.")]);
   return [heading("Conflicts", { about: h("p", {}, "These cannot all be true. Choose the one that is right, and the rest is set aside with its source.") }),
     list,
     data.fine.length ? h("details", { class: "block big after" }, h("summary", {}, `Kept as they are (${data.fine.length})`), h("ul", { class: "list gap" }, data.fine.map((x) =>
@@ -23,8 +23,7 @@ export async function conflicts(which = "active", key = "") {
 // What disagrees, and beside it what the agent thinks and the other ways to settle it. `whole` links to a question's own page.
 export function conflictParts(c, finish, whole) {
   const settle = async (json, done) => {
-    await api("conflicts/" + c.key, { method: "POST", json });
-    finish(done);
+    finish(done, await api("conflicts/" + c.key, { method: "POST", json }));
   };
   const favored = (s) => Boolean(c.advice?.side_id) && c.advice.side_kind === s.kind && c.advice.side_id === s.id;
   const side = (s, n) => h("li", { class: `side-of ${favored(s) && c.pick === "right" ? "favored" : ""}` }, h("div", { class: "question" }, s.text),
@@ -55,8 +54,7 @@ function records(c, finish) {
     h("li", { class: "row between" }, h("div", {}, h("span", { class: "name" }, r.text), " ", r.hearsay && h("span", { class: "tag warn" }, "Secondhand"),
       h("div", { class: "soft small" }, h("a", { href: `#/artifacts/item/${r.assetId}` }, r.title), r.made && `, ${r.made}`, r.quote && ` “${r.quote}”`)),
     act("Go by this record", async () => {
-      await api(`conflicts/${c.key}/record`, { method: "POST", json: { reading_id: r.reading_id, type: r.type } });
-      finish("Settled by this record.");
+      finish("Settled by this record.", await api(`conflicts/${c.key}/record`, { method: "POST", json: { reading_id: r.reading_id, type: r.type } }));
     }, { "aria-label": `Go by this record: ${r.title}` }))))) : null,
   c.looking.length ? h("section", {}, h("h2", {}, "Records that would settle it"), h("ul", {}, c.looking.map((x) => h("li", {}, [x.title, x.years].filter(Boolean).join(", "), x.why && `. ${x.why}`,
     x.held && h("span", { class: "soft" }, " Not searched for, because they may be living.")))), h("p", { class: "soft small" }, "The agent searches the sources that hold these. Those only you can open are prepared under ", h("a", { href: "#/leads" }, "To look up"), ".")) : null];
@@ -79,9 +77,9 @@ export async function deductions(which = "start", limit = "", type = "", b = "")
     const x = (await load("deductions-all")).find((y) => y.people[0].personId === limit && y.type === type && y.people[1].personId === b);
     return forward(address("deductions-all", x?.key || "decided"));
   }
-  if (which === "people") return grouped("deductions");
+  if (which === "people") return forward("#/todo/people");
   const everyone = which === "everyone";
-  const [data, list] = await Promise.all([api(`deductions?about=${everyone ? "everyone" : "start"}&limit=1`), waitingList(everyone ? "deductions-all" : "deductions", "deductions", "Nothing is waiting. More appear as parents, brothers, sisters and couples are confirmed.")]);
+  const [data, list] = await Promise.all([api(`deductions?about=${everyone ? "everyone" : "start"}&limit=1`), waitingList(everyone ? "deductions-all" : "deductions", "Nothing is waiting. More appear as parents, brothers, sisters and couples are confirmed.")]);
   return [heading("Relationships", { about: h("p", {}, "Worked out from people already in your tree. If the tree is right, these must be true too.") }),
     tabs(everyone ? "everyone" : "start"),
     list,

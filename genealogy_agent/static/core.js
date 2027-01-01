@@ -46,12 +46,21 @@ export async function api(path, { method = "GET", json, form } = {}) {
 }
 
 let timer;
-export function toast(message) {
+// `undo` takes back what the message tells of. It gets a button and the letter U, and the message stays a little longer.
+export function toast(message, undo) {
   const box = document.getElementById("toast");
-  box.replaceChildren(...linked(message));
+  box.replaceChildren(h("span", {}, linked(message)), ...undo ? [act("Undo", async () => {
+    try { await undo(); toast("Undone."); } finally { window.dispatchEvent(new Event("redraw")); }
+  }, { key: "u" })] : []);
   box.classList.add("show");
   clearTimeout(timer);
-  timer = setTimeout(() => box.classList.remove("show"), 6000);
+  timer = setTimeout(() => box.classList.remove("show"), undo ? 12000 : 6000);
+}
+
+// How to take back decisions, from the answers the server gave to them, or nothing when they cannot be.
+export function undoing(...made) {
+  const ids = made.map((x) => x?.undo).filter(Boolean);
+  return ids.length ? async () => { for (const id of ids.toReversed()) await api("undo/" + id, { method: "POST" }); } : null;
 }
 
 // Turns the name of a screen in a message into a link to it, so "Undo is in History" leads there.
