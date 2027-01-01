@@ -38,6 +38,7 @@ class FakeModel:
         self.answers: dict[str, Any] = {"answers": [], "justification": "It is not clear.", "leads": []}
         self.review: dict[str, Any] = {"assessment": "Nothing stands out.", "searches": []}
         self.screen: dict[str, Any] = {"unlikely": []}
+        self.chances: dict[str, float] | Exception = {}  # what a decision model says of each search result
         self.prompts: list[tuple[str, str, bool]] = []
         self.error: Exception | None = None
         self.blind: set[str] = set()  # models that read only text
@@ -71,6 +72,13 @@ class FakeModel:
         if system == strategy.SYSTEM:
             return self.review
         return self.readings.pop(0) if purpose == "read" else self.ruling if purpose == "judge" else self.verdict
+
+    def decide(self, purpose: str, state: dict[str, Any], questions: dict[str, str], means: dict[str, str], *,
+               private: bool = False, endpoint_id: str = "") -> dict[str, float]:
+        self.prompts.append((purpose, f"{state} {questions}", private))
+        if isinstance(self.chances, Exception):
+            raise self.chances
+        return self.chances
 
 
 class World:

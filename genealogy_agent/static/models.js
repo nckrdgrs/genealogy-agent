@@ -12,6 +12,7 @@ const JOBS = [["reading_endpoint", "Reads records", "reads records"], ["reasonin
 // Models that step in when the one for a job is down, has spent its share, or may not see private records.
 const BACKUPS = [["reading_backup", "Reads records instead"], ["reasoning_backup", "Double-checks instead"], ["judge_backup", "Decides instead"]];
 const SMALL = [["small_endpoint", "Does the easy work"]];
+const SORT = [["sorting_endpoint", "Sorts search results"]];
 const SECOND = [["second_judge_endpoint", "Gives a second opinion"]];
 const said = (verdict) => (VERDICTS[verdict]?.[0] || verdict).toLowerCase();
 let openNext = ""; // the endpoint just added, whose list of models opens by itself
@@ -72,6 +73,7 @@ export function modelSection(data, setting, save) {
     const does = JOBS.filter(([job]) => (s[job] || (job === "judge_endpoint" ? s.reasoning_endpoint : "")) === ref).map((j) => j[2]);
     if (BACKUPS.some(([job]) => s[job] === ref)) does.push("steps in for another");
     if (s.small_endpoint === ref) does.push("does the easy work");
+    if (s.sorting_endpoint === ref) does.push("sorts search results");
     if (s.second_judge_endpoint === ref) does.push("gives a second opinion");
     const blind = sight[ref] === false, reads = ["reading_endpoint", "reading_backup", "ocr_model"].some((job) => s[job] === ref);
     const unpriced = e.hosted && s.monthly_limit && !m.price_in && !m.price_out;
@@ -156,6 +158,7 @@ export function modelSection(data, setting, save) {
     return [h("h3", { class: "gap" }, "Which model does what"), choose(JOBS, choices),
       ...choices.length > 1 ? [h("h3", { class: "gap" }, "When that model is not available"), h("p", { class: "soft" }, "A model that steps in when the first one is down, has spent its share, or may not be shown a private record. A local one keeps the work going once a hosted one has reached its limit."), choose(BACKUPS, choices),
         h("h3", { class: "gap" }, "A small model for the easy work"), h("p", { class: "soft" }, "It double-checks records that already fit well. Anything it has the least doubt about is asked again of the model above, so a small, quick or cheap one will do."), choose(SMALL, choices),
+        h("h3", { class: "gap" }, "A decision model to sort search results"), h("p", { class: "soft" }, "A decision model writes no text. It only says how likely something is, which makes it quick and cheap. This one looks at new search results, and those it finds unlikely to be about the person are opened last. None is dropped. Choose one made for this, such as nimble in Ollama, and give it no other job. With None, or when it gives no answer, the small model above sorts them."), choose(SORT, choices),
         h("h3", { class: "gap" }, "A second opinion"), h("p", { class: "soft" }, "When the agent accepts parents on little evidence, against other records, or of a kind you often rejected, this model weighs them too, without being told the first answer. The more careful of the two answers stands. Choose a different model from the one that decides."), choose(SECOND, choices)] : []];
   };
 
@@ -198,7 +201,7 @@ export function endpointScreen(editing, s, keys, save) {
     preset && h("p", { class: "soft" }, "Next, choose from the models it offers."),
     h("div", { class: "row" }, h("button", { type: "submit", class: "main" }, "Save"), !preset && act("Remove", async () => {
       if (!confirm(`Remove ${e.name}?`)) return;
-      const freed = Object.fromEntries([...JOBS, ...BACKUPS, ...SMALL, ...SECOND].filter(([job]) => s[job].split("/")[0] === e.id).map(([job]) => [job, ""]));
+      const freed = Object.fromEntries([...JOBS, ...BACKUPS, ...SMALL, ...SORT, ...SECOND].filter(([job]) => s[job].split("/")[0] === e.id).map(([job]) => [job, ""]));
       if (s.ocr_model.startsWith(e.id + "/")) freed.ocr_model = "";
       await save({ endpoints: s.endpoints.filter((x) => x.id !== e.id), ...freed });
       location.hash = "#/settings";

@@ -117,7 +117,7 @@ class Endpoint(BaseModel):
 JOBS = ("reading_endpoint", "reasoning_endpoint", "judge_endpoint")
 # Models that step in when the one for a job is down, spent or not allowed. None is needed.
 BACKUPS = ("reading_backup", "reasoning_backup", "judge_backup")
-ROLES = (*JOBS, *BACKUPS, "small_endpoint", "second_judge_endpoint")
+ROLES = (*JOBS, *BACKUPS, "small_endpoint", "sorting_endpoint", "second_judge_endpoint")
 
 
 class SourceConfig(BaseModel):
@@ -194,6 +194,7 @@ class Settings(BaseModel):
     reasoning_backup: str = ""
     judge_backup: str = ""  # empty means the reasoning one
     small_endpoint: str = ""  # a quick model for the easy work, whose doubts go to the reasoning one
+    sorting_endpoint: str = ""  # a decision model that sorts search results; empty means the small one does
     second_judge_endpoint: str = ""  # hears the claims that hang by a thread as well; the lower verdict stands
     ocr: bool = False
     ocr_model: str = ""  # one the app downloads, or "endpoint/model"
