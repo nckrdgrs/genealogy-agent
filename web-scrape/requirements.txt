@@ -1,0 +1,4 @@
+# Exact versions for the image and CI. The version of playwright must be the one in the image's name in the Dockerfile.
+playwright==1.66.1
+starlette==1.11.2
+uvicorn==0.58.0
