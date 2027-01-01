@@ -114,29 +114,40 @@ class ModelsMixin(AgentBase):
 
     def _aside(self, endpoint: str, item: Hashable, purpose: str, system: str, asked: str, private: bool,
                images: list[bytes] | None = None) -> dict[str, Any]:
-        """Ask a model the work can do without. Its trouble is noted, and the answer is then empty."""
-        if (not endpoint or self._barred(purpose, endpoint, private, bool(images)) or not self.health.ready(endpoint)
+        """Ask a model the work can do without."""
+        return self._extra(endpoint, item, purpose, private, lambda: self.model.ask(
+            purpose, system, asked, images, private=private, endpoint_id=endpoint), bool(images))
+
+    def _extra[V](self, endpoint: str, item: Hashable, purpose: str, private: bool, work: Callable[[], dict[str, V]],
+                  pictures: bool = False) -> dict[str, V]:
+        """Do work with a model that can be done without. Its trouble is noted, and the answer is then empty."""
+        if (not endpoint or self._barred(purpose, endpoint, private, pictures) or not self.health.ready(endpoint)
                 or self.model.share_spent(endpoint)):
             return {}
         try:
-            return self._consult(endpoint, item, lambda: self.model.ask(
-                purpose, system, asked, images, private=private, endpoint_id=endpoint))
+            return self._consult(endpoint, item, work)
         except (ModelError, NotAvailable, Later) as exc:
             log.info("%s gave no answer: %s", endpoint, exc)
             return {}
 
     def _screen_leads(self) -> bool:
-        """Have the small model look through a pile of leads. Those it calls unlikely are opened last, never dropped."""
-        if not self.settings.get().small_endpoint or not (found := leads.unscreened(self.db)):
+        """Have a decision model or the small one look through a pile of leads. Unlikely ones are opened last, never
+        dropped."""
+        s = self.settings.get()
+        sorter = s.sorting_endpoint
+        if not (sorter or s.small_endpoint) or not (found := leads.unscreened(self.db)):
             return False
         person, rows = known(self.db, found[0]), found[1]
         private = maybe_living(self.db, person.id)
         look = f"Look through {len(rows)} search results for {person.name}"
         with self.actions.run("Discovery", look, person.id) as action:
-            answer = self._quick_answer("plan", leads.SYSTEM,
-                                        leads.question(self._facts(person, private), rows), private)
+            facts = self._facts(person, private)
+            state, questions = leads.to_sort(facts, rows)
+            answer = leads.sorted_out(self._extra(sorter, ("sort", person.id), "plan", private, lambda: (
+                self.model.decide("plan", state, questions, leads.SORT_MEANS, private=private, endpoint_id=sorter))))
+            answer = answer or self._quick_answer("plan", leads.SYSTEM, leads.question(facts, rows), private)
             count = leads.screened(self.db, rows, answer)
-            action.detail = f"{count} look like someone else" if answer else "The small model gave no answer"
+            action.detail = f"{count} look like someone else" if answer else "No model gave an answer"
         return True
 
     def _to_decide(self) -> bool:

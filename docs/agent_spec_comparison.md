@@ -152,7 +152,7 @@ The shared request helper follows redirects (`connectors/base.py:114`) and sent 
 ### Models (10)
 
 - **Met:** any OpenAI-compatible endpoint, separate jobs, backups, a second judge, JSON repair, and token estimates for hosted models.
-- **Beyond the specification:** a separate Anthropic connection, a small model for easy work, and prices with a monthly limit.
+- **Beyond the specification:** a separate Anthropic connection, a small model for easy work, an optional decision model that sorts search results, and prices with a monthly limit.
 - **Missing:** the usable context size. Prompts are kept short by fixed limits, such as 14,000 characters in the double-check, which a small context can still overflow.
 - **Missing:** a temperature setting. Each server uses its own default.
 - **Different:** for an endpoint set in `.env`, the app guesses from the address whether it is local, unless `MODEL_HOSTED` is set. The specification treats it as remote until told otherwise.

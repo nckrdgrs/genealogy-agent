@@ -24,6 +24,12 @@ Reply with one JSON object: {{"unlikely": [numbers]}}
 
 List the numbers of the results that are clearly about another person or another time or place, or that could not name \
 this person's parents. When in doubt, leave a result out of the list."""
+SORT_QUESTION = "Could the search result in `results.{key}` help research the family of the person in `person`?"
+SORT_MEANS = {
+    "true": "It may name the person or a relative, or cover their family or community in their time, even if it does "
+            "not say so. Spellings and initials may differ.",
+    "false": "It is clearly about someone else, another time or another place, or it is not about family history."}
+UNLIKELY = 0.2  # a decision model must find a result less likely than this to help before it waits
 ENOUGH_STRANGERS = 3  # opened from one search, before its other leads give way
 _TELLING = re.compile(r"\b(obituar\w*|funeral|died|death|born|birth|baptism|marriage|married|wedding|probate|bible"
                       r"|(?:son|daughter|children|parents) of|genealogy|family)\b", re.I)
@@ -84,6 +90,17 @@ def question(facts: list[str], rows: list[Any]) -> str:
     listed = "\n".join(f"{n}. {r['title'][:200]}" + (f" ({r['detail'][:200]})" if r["detail"] else "")
                        for n, r in enumerate(rows, 1))
     return PROMPT.format(person="\n".join(facts), leads=listed)
+
+
+def to_sort(facts: list[str], rows: list[Any]) -> tuple[dict[str, Any], dict[str, str]]:
+    """The same for a decision model: what it is shown, and one yes-or-no question for each lead."""
+    results = {f"r{n}": {"title": r["title"][:200], "detail": r["detail"][:200]} for n, r in enumerate(rows, 1)}
+    return {"person": facts, "results": results}, {key: SORT_QUESTION.format(key=key) for key in results}
+
+
+def sorted_out(chances: dict[str, float]) -> dict[str, Any]:
+    """What a decision model said, as an answer for ``screened``. Nothing when it said nothing."""
+    return {"unlikely": [int(key[1:]) for key, chance in chances.items() if chance < UNLIKELY]} if chances else {}
 
 
 def screened(db: Database, rows: list[Any], answer: dict[str, Any]) -> int:

@@ -7,9 +7,11 @@ import json
 import re
 import time
 from calendar import monthrange
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol
+from urllib.parse import urlsplit
 
 import anthropic
 import httpx
@@ -157,6 +159,29 @@ def _anthropic(endpoint: Chosen, key: str, system: str, prompt: str, images: lis
     return Reply(text, tokens_in, u.output_tokens, message.stop_reason == "max_tokens")
 
 
+def _decisions(endpoint: Chosen, key: str, state: dict[str, Any], questions: dict[str, Any]) -> Reply:
+    """Ask a decision model, which writes nothing and gives each question a probability.
+
+    Ollama, llama.cpp, vLLM, SGLang, OpenRouter and TypeSafe all take this one format.
+    """
+    try:
+        r = httpx.post(f"{endpoint.base_url}/systemone", timeout=httpx.Timeout(endpoint.timeout, connect=15),
+                       json={"model": endpoint.model, "state": state, "questions": questions},
+                       headers={"Authorization": f"Bearer {key}"} if key else {})
+    except httpx.HTTPError as exc:
+        raise ModelError(f"{endpoint.name} could not be reached at {endpoint.base_url} ({type(exc).__name__}).",
+                         temporary=True) from exc
+    if r.status_code != 200:
+        raise _explain(r.status_code, r.text, endpoint)
+    try:
+        data = r.json()
+        answers, usage = data["answers"], data.get("usage") or {}
+        tokens_in, tokens_out = usage.get("input_tokens"), usage.get("output_tokens") or 0
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise ModelError(f"{endpoint.name} sent an answer that is not in the expected format.") from exc
+    return Reply(json.dumps(answers), tokens_in or 0, tokens_out, counted=tokens_in is not None)
+
+
 def list_models(endpoint: Endpoint, key: str) -> list[dict[str, Any]]:
     """The models an endpoint says it offers, with prices per million tokens where it gives them."""
     if endpoint.provider == "anthropic" and not key:
@@ -165,7 +190,9 @@ def list_models(endpoint: Endpoint, key: str) -> list[dict[str, Any]]:
         url = f"{endpoint.base_url or 'https://api.anthropic.com'}/v1/models?limit=1000"
         headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
     else:
-        url, headers = f"{endpoint.base_url}/models", {"Authorization": f"Bearer {key}"} if key else {}
+        # OpenRouter leaves decision models out unless asked for them.
+        more = "?output_modalities=text,decisions" if urlsplit(endpoint.base_url).hostname == "openrouter.ai" else ""
+        url, headers = f"{endpoint.base_url}/models{more}", {"Authorization": f"Bearer {key}"} if key else {}
     try:
         r = httpx.get(url, headers=headers, timeout=15)
     except httpx.HTTPError as exc:
@@ -246,6 +273,9 @@ class Model(Protocol):
     def ask(self, purpose: str, system: str, prompt: str, images: list[bytes] | None = None,
             *, private: bool = False, endpoint_id: str = "") -> dict[str, Any]: ...
 
+    def decide(self, purpose: str, state: dict[str, Any], questions: dict[str, str], means: dict[str, str], *,
+               private: bool = False, endpoint_id: str = "") -> dict[str, float]: ...
+
 
 class ModelClient:
     """Chooses the endpoint for a job, applies the privacy and spending rules, and records usage."""
@@ -321,15 +351,15 @@ class ModelClient:
         return self.check(purpose, endpoint_id=endpoint_id).model
 
     def _send(self, endpoint: Chosen, purpose: str, system: str, prompt: str, images: list[bytes], *,
-              as_json: bool = True) -> Reply:
-        """One request, logged and counted towards the spending limit."""
+              as_json: bool = True, work: Callable[[str], Reply] | None = None) -> Reply:
+        """One request, logged and counted towards the spending limit. ``work`` sends it in another format than chat."""
         key = self.secrets.get(f"endpoint:{endpoint.endpoint_id}")
         call = _anthropic if endpoint.provider == "anthropic" else _openai
         address = endpoint.base_url or "https://api.anthropic.com"
         with self.actions.run("Request", f"POST {address} · {endpoint.model}") as action:
             self.actions.sent(action, purpose, endpoint.model, system, prompt, len(images))
             try:
-                reply = call(endpoint, key, system, prompt, images, as_json=as_json)
+                reply = work(key) if work else call(endpoint, key, system, prompt, images, as_json=as_json)
             except NoPictures:
                 self._sight[endpoint.id] = False, time.monotonic() + SIGHT
                 raise
@@ -367,3 +397,23 @@ class ModelClient:
                     self.check(purpose, private=private, endpoint_id=endpoint_id)
                     prompt += "\n\nReply with one JSON object only."
         raise ModelError(f"{endpoint.name} did not reply with usable JSON.")
+
+    def decide(self, purpose: str, state: dict[str, Any], questions: dict[str, str], means: dict[str, str], *,
+               private: bool = False, endpoint_id: str = "") -> dict[str, float]:
+        """How likely a decision model finds "yes" for each question, from 0 to 1. One it did not answer is left out.
+
+        ``means`` says what "true" and "false" stand for, because these models take a question at its word.
+        """
+        endpoint = self.check(purpose, private=private, endpoint_id=endpoint_id)
+        if endpoint.provider != "openai":
+            raise NotAvailable(f"{endpoint.name} offers no decision models.")
+        asked = {key: {"type": "noul", "instructions": text, "criteria": means} for key, text in questions.items()}
+        shown = json.dumps({"state": state, "questions": asked}, indent=2, ensure_ascii=False)
+        reply = self._send(endpoint, purpose, "", shown, [],
+                           work=lambda key: _decisions(endpoint, key, state, asked))
+        answers = json.loads(reply.text)
+        if not isinstance(answers, dict):
+            raise ModelError(f"{endpoint.name} sent an answer that is not in the expected format.")
+        found = {key: a.get("noul") for key, a in answers.items() if key in questions and isinstance(a, dict)}
+        return {key: float(p) for key, p in found.items()
+                if isinstance(p, int | float) and not isinstance(p, bool) and 0 <= p <= 1}

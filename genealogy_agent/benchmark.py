@@ -281,6 +281,12 @@ class _Counted:
         self.calls += 1
         return self._model.ask(*args, **more)
 
+    def decide(self, *args: Any, **more: Any) -> dict[str, float]:
+        if self._stopped():
+            raise ModelError("The benchmark was stopped.", temporary=True)
+        self.calls += 1
+        return self._model.decide(*args, **more)
+
     def share_spent(self, endpoint_id: str) -> str:
         return ""  # you asked for this now
 

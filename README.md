@@ -286,6 +286,11 @@ One model can read, another can double-check, and a third can decide. Deciding w
 
 Each job can also have a backup model, which steps in when the first one is down, has spent its share, or may not be shown a private record. A local model as backup keeps the research going once a hosted one has reached its limit. A small, quick model can take the easy double-checks: those where the record states the parents, two or more things fit and nothing speaks against it. Any doubt it has goes to the main model. It also looks through long lists of search results, so that those clearly about someone else are opened last. None is dropped. OpenRouter's prices are filled in when you enable a model.
 
+**A decision model to sort search results (optional).** A decision model writes no text. It only says how likely something is, which makes it quick and cheap. Choose one in Settings beside "Sorts search results", and it looks through the long lists of search results instead of the small model. A result it finds less than 20% likely to help with the person's family is opened last. None is dropped. If it gives no answer, the small model sorts them. It has no other job: it never double-checks a match or decides an answer.
+
+- **On your computer:** Ollama 0.35 or later runs them, for example `ollama pull nimble`. In a small test on made-up results, Nimble sorted all 28 rightly, while the much smaller `tev1:0.8b` was too unsure to put any last. Any server that answers at `/v1/systemone` will do, such as llama.cpp. Ollama models whose names end in `cloud` run on Ollama's servers, so put those on an endpoint marked as hosted.
+- **Hosted:** OpenRouter and TypeSafe (`https://api.typesafe.ai/v1`) offer them. The privacy and spending rules apply.
+
 ## OCR
 
 OCR is an optional second reader for scans and photos, off by default. An OCR model copies the text of each image by itself, and the record's page then shows its copy and points out where a name, age or year differs from what the first model read. A difference means one of the two is wrong, so look at the scan. OCR never changes what was read or an answer.

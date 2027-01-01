@@ -317,6 +317,8 @@ def test_endpoints_are_asked_which_models_they_offer(monkeypatch: pytest.MonkeyP
     assert [m["name"] for m in list_models(claude, "k")] == ["a", "b"]
     assert sent[0] == ("http://ollama:11434/v1/models", {})
     assert sent[1][0] == "https://api.anthropic.com/v1/models?limit=1000" and sent[1][1]["x-api-key"] == "k"
+    list_models(Endpoint(id="o", name="OpenRouter", base_url="https://openrouter.ai/api/v1"), "k")
+    assert sent[2][0] == "https://openrouter.ai/api/v1/models?output_modalities=text,decisions"
     with pytest.raises(Exception, match="API key"):
         list_models(claude, "")
     reply = httpx.Response(200, json={"data": None})  # Ollama with nothing pulled yet
