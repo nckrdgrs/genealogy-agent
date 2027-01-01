@@ -168,6 +168,8 @@ def routes(ctx: Context) -> APIRouter:
             save(c.conn, doc, r, "you", pages=(1, pages), checked=True)
             c.conn.execute("UPDATE artifact SET status = 'read', pages_read = pages WHERE id = ?", (doc,))
             c.conn.execute("UPDATE event SET artifact_id = ? WHERE id = ?", (doc, c.event_id))
+            # What was typed counts as well, because a file kept with it may be a scan.
+            private.guard(db, s.library, c, doc, [r.transcription, *(full(p.given, p.surname) for p in r.people)])
         found_for(doc, body.person_id, body.request_id)
         s.agent.wake()
         return stored(doc)
