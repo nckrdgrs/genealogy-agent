@@ -90,13 +90,15 @@ The app stays in charge and the container only runs scripts:
 
 All of Chromium's traffic goes through a small proxy in the same container, which refuses any address that is not public and connects only to the address it checked.
 
-**Tried during planning** with Playwright 1.63 on a made-up local site:
+**Tried during planning** with Playwright 1.63, and again in the review with Playwright 1.66.1 for Python, on a made-up local site:
 
 | Question | Result |
 |---|---|
 | Does answering the first navigation with given HTML work, with the right origin? | Yes. A relative `fetch` went to the page's own host |
 | Do script and `<meta>` redirects reach the route handler? | Yes, as navigation requests. Stopping one leaves the page blank, so its HTML is useless and only the address is returned |
 | Do requests to `localhost`, `127.0.0.1` and `192.168.1.1` go through the proxy? | Yes, WebSockets included |
+| Do scripts from `blob:` and `data:` addresses work, and do requests of a worker reach the handler? | Yes to both. The scripts themselves do not reach it |
+| Does a page survive an endless script? | Yes, with the browser closed after the time limit (0.1 s) and started again |
 | Does a redirect of a script's own request reach the route handler? | No, only the first address does. The proxy still sees every one |
 
 **Not tried:** building the image, and Chromium's sandbox inside Docker. Step 1.5 settles both.
@@ -151,14 +153,15 @@ It can be built, run and tested alone. The app does not use it yet.
     - `class Refused(Exception)`.
     - `async def addresses(host: str, port: int) -> list[str]`: raise `Refused` if the port is not in `PORTS`. Look the host up with `loop.getaddrinfo(..., type=socket.SOCK_STREAM)`, and raise `Refused` if it fails. Apply the test in `_addresses()` of `genealogy_agent/connectors/pages.py`: unwrap `ipv4_mapped`, then refuse the whole host if **any** address is not `is_global` or is multicast.
     - `class Guard` with `async start()`, `async stop()` and `address` (such as `http://127.0.0.1:40123`). It uses `asyncio.start_server` on `127.0.0.1`, port 0.
-    - For each connection, read up to the blank line, and answer `400` if that is over `HEAD_BYTES` or malformed. For `CONNECT host:port` (IPv6 in brackets), check, connect to one of the **checked IP addresses**, answer `HTTP/1.1 200 Connection Established`, and copy bytes both ways. For `GET http://host/path` and other methods, check and connect the same way, rewrite the first line to `METHOD /path HTTP/1.1`, drop every `Proxy-*` and `Connection` header, add `Connection: close`, and copy both ways. A `Refused` is answered with `403`, and a failed connection with `502`. Close both sides at the end.
+    - For each connection, read up to the blank line, and answer `400` if that is over `HEAD_BYTES` or malformed. Pass `limit=HEAD_BYTES` to `asyncio.start_server`. For `CONNECT host:port` (IPv6 in brackets), check, connect to one of the **checked IP addresses**, answer `HTTP/1.1 200 Connection Established`, and copy bytes both ways. For `GET http://host/path` and other methods, check and connect the same way, rewrite the first line to `METHOD /path HTTP/1.1`, drop every `Proxy-*` and `Connection` header and add `Connection: close`. Pass on only as much body as `Content-Length` says, and nothing the browser sends after it. In the head of the answer, drop `Connection`, `Keep-Alive` and `Proxy-*`, add `Connection: close`, then copy the rest. Pass any 1xx head on as it is and read the next one. Without that header Chromium reuses the connection, and its next request goes to the wrong host (seen in the review). A `Refused` is answered with `403`, and a failed connection with `502`. Close both sides at the end, and in `stop()` end the connections still open.
+    - `async def connect(ip: str, port: int)` is a module function that wraps `asyncio.open_connection` with `CONNECT_SECONDS`, and is the only place that opens a connection, so that tests can replace it.
     - Log a refusal at `info` with the host only, never the path.
   - Depends on: none
   - Verify: `web-scrape/tests/test_guard.py` from 1.4 -> passes
 
 - [ ] **1.2** Add `robots.txt` for what a page loads in `web-scrape/rules.py` (new)
-  - Details: `class Rules` with `__init__(self, fetch)`, where `fetch` is `async (url: str) -> tuple[int, str]`, and `async def allows(self, url: str, user_agent: str) -> bool`.
-    - Keep one `RobotFileParser` per scheme and host, at most 500, cleared when full, as `Robots` in `pages.py` does. Use an `asyncio.Lock` so that parallel requests to one host read the file once.
+  - Details: `class Rules` with `__init__(self, fetch)`, where `fetch` is `async (url: str, user_agent: str) -> tuple[int, str]`, and `async def allows(self, url: str, user_agent: str) -> bool`.
+    - An address that is not `http` or `https` is not allowed. Keep one `RobotFileParser` per scheme and host, at most 500, cleared when full, as `Robots` in `pages.py` does. Use an `asyncio.Lock` so that parallel requests to one host read the file once.
     - As `Robots._read()` does: cut the text at 500 KB at a line break. A status of 429 or 500 and above, or a failed fetch, means nothing may be opened there, and that answer is not kept. Any other status than 200, or text that starts with `<`, means there are no rules.
     - Return true only if both `user_agent` and `genealogy-agent` may fetch the address.
   - Depends on: none
@@ -169,11 +172,11 @@ It can be built, run and tested alone. The app does not use it yet.
     - Constants in `render.py`: `LOAD_SECONDS = 20`, `QUIET_SECONDS = 5`, `WHOLE_SECONDS = 40`, `HTML_BYTES = 12 * 1024 * 1024`, `LOADED = {"script", "stylesheet", "xhr", "fetch"}`.
     - `class RenderError(Exception)`, `class TooLarge(RenderError)`, and a frozen dataclass `Rendered(html: str, moved: str = "")`.
     - `class Renderer` with `async start()`, `async stop()`, `ready: bool`, `sandbox: bool` and `async render(url, html, user_agent) -> Rendered`.
-    - `start()` starts the `Guard`, then `chromium.launch(proxy={"server": guard.address}, chromium_sandbox=True, args=["--disable-quic", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"])`. If that raises, log a warning, launch with `chromium_sandbox=False` and set `sandbox = False`. Create the `Rules` with a `fetch` built on `playwright.request.new_context(proxy={"server": guard.address}, user_agent="genealogy-agent")` and a 10-second timeout.
+    - `start()` starts the `Guard`, then `chromium.launch(proxy={"server": guard.address}, chromium_sandbox=True, args=["--disable-quic", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"])`. If that raises, log a warning, launch with `chromium_sandbox=False` and set `sandbox = False`. Create the `Rules` with a `fetch` built on `playwright.request.new_context(proxy={"server": guard.address})`, which sends `user_agent` as the `User-Agent` header of each request, with a 10-second timeout.
     - `render()` holds an `asyncio.Lock`, so there is one page at a time. It starts Chromium again if `browser.is_connected()` is false, and runs the work below under `asyncio.wait_for(..., WHOLE_SECONDS)`. On a timeout or a Playwright error it closes the browser, waiting 5 seconds at most, so the next call gets a new one, and raises `RenderError`.
     - The work: open `browser.new_context(user_agent=user_agent, service_workers="block", accept_downloads=False)`, then `context.route_web_socket("**/*", ...)` closing each socket, and `context.route("**/*", handle)`. Open one page and `goto(url, wait_until="load", timeout=LOAD_SECONDS)`, then `wait_for_load_state("networkidle", timeout=QUIET_SECONDS)`. A timeout in either is not an error. If `moved` is set after either, return `Rendered("", moved)`. An error from `goto` counts only if `moved` is empty. Else return `page.content()`, or raise `TooLarge` over `HTML_BYTES`. Always close the context.
-    - `handle(route)`, in this order:
-      1. A navigation that is not in the page's main frame, such as an iframe or a pop-up: abort.
+    - `handle(route)` catches Playwright's `Error` around everything it does, because a page may close while it works, and logs it at `debug`. An error that escapes it ends the whole page. In this order:
+      1. A navigation that is not in the page's main frame, such as an iframe or a pop-up: abort. `request.frame` **raises** for a pop-up, whose frame does not exist yet, so take that error to mean "not the main frame" (seen in the review: without this, one pop-up loses the page).
       2. The first main-frame navigation: `fulfill(status=200, content_type="text/html; charset=utf-8", body=html)`.
       3. Any later main-frame navigation: set `moved` to its address if that is still empty, and abort.
       4. A `resource_type` not in `LOADED`: abort.
@@ -185,10 +188,10 @@ It can be built, run and tested alone. The app does not use it yet.
   - Verify: `web-scrape/tests/test_render.py` and `test_server.py` from 1.4 -> pass
 
 - [ ] **1.4** Add `web-scrape/conftest.py` (new), the tests in `web-scrape/tests/` (new), and a CI job in `.github/workflows/ci.yml`
-  - Details: `web-scrape/conftest.py` holds only a docstring. Its place makes pytest put `web-scrape/` on the import path, so that tests can `import guard`. Use `asyncio.run` in the tests, with no pytest plugin. `testpaths` in `pyproject.toml` stays `["tests"]`, so the app's own test run is unchanged. Serve made-up pages from `http.server` on `127.0.0.1`. Where a test needs that server, replace `guard.addresses` with a stand-in that sends `family.example` and `data.example` there and calls the real function for the rest. `Guard` must therefore call it as a module function and take the port to connect to from what it returns or from a patched constant.
-    - `test_guard.py`: refuses `127.0.0.1`, `localhost`, `192.168.1.1`, `169.254.169.254`, `[::1]`, `[::ffff:10.0.0.1]` and port 8080, with `403`, for both `CONNECT` and plain `GET`. Refuses a host with one public and one private address. Connects to the checked IP and does not look the name up again. Passes a plain request and its body on.
+  - Details: `web-scrape/conftest.py` holds only a docstring. Its place makes pytest put `web-scrape/` on the import path, so that tests can `import guard`. Use `asyncio.run` in the tests, with no pytest plugin. `testpaths` in `pyproject.toml` stays `["tests"]`, so the app's own test run is unchanged. Serve made-up pages from `http.server` on `127.0.0.1`. Where a test needs that server, replace two functions of the module with `monkeypatch`: `guard.addresses`, to give `93.184.216.34` for `family.example` and `data.example` and call the real one for the rest, and `guard.connect`, to open the local server when it is given that address and fail the test for any other. `Guard` calls both through the module, so that this works.
+    - `test_guard.py`: refuses `127.0.0.1`, `localhost`, `192.168.1.1`, `169.254.169.254`, `[::1]`, `[::ffff:10.0.0.1]` and port 8080, with `403`, for both `CONNECT` and plain `GET`. Use port 80 for the private addresses, so that the address is what is refused and not the port. Refuses a host with one public and one private address. Connects to the checked IP and does not look the name up again. Passes a plain request and its body on. After an answer with a `Content-Length`, a second request on the same connection is not passed on, and the answer says `Connection: close`.
     - `test_rules.py`: a barred path, a rule that names only `genealogy-agent`, 404, 503, an HTML answer, and one read for two parallel requests.
-    - `test_render.py`: text put in by `fetch` appears. A page whose script sets `location.href`, one that does so after 300 ms, and one with `<meta http-equiv="refresh">` each return `moved` and no HTML, and the other address is never asked for. Images and iframes are not asked for. Data barred by `robots.txt` is not asked for. A page that asks for `http://127.0.0.1:<port>/` with the real guard never reaches that server. An endless script raises `RenderError` within `WHOLE_SECONDS` (set to 3 in the test), and the next page works. The site receives the user-agent that was given.
+    - `test_render.py`: text put in by `fetch` appears. A page whose script sets `location.href`, one that does so after 300 ms, and one with `<meta http-equiv="refresh">` each return `moved` and no HTML, and the other address is never asked for. Images and iframes are not asked for. Data barred by `robots.txt` is not asked for. A page that asks for `http://127.0.0.1/` and `http://localhost/` never gets as far as `guard.connect`. A page that opens a pop-up is still read, and the pop-up's address is not asked for. Six requests in a row to three hosts each reach the right one. An endless script raises `RenderError` within `WHOLE_SECONDS` (set to 3 in the test), and the next page works. Whether the sandbox started is not tested, because that depends on the computer. The site receives the user-agent that was given.
     - `test_server.py`: start it with uvicorn in a thread on a free port and use `urllib`. Cover `/healthz`, a good page, and each 422.
     - CI: a second job `web-scrape`, with the same `actions/checkout@v4` and `actions/setup-python@v5` on Python 3.13 as job `test`, then `pip install -r web-scrape/requirements.txt pytest`, `playwright install --with-deps chromium`, `pytest -q web-scrape/tests`. This builds no Docker image, which `CLAUDE.md` forbids in CI.
   - Depends on: 1.1, 1.2, 1.3
@@ -291,15 +294,25 @@ Needs phase 1 merged: the service `web-scrape` at `http://web-scrape:8090`, and 
                 return page
             if _LOGIN.search(urlsplit(moved).path):
                 raise TurnedAway(host)
-            page = _open(http, moved, allowed)
+            if urldefrag(moved).url == urldefrag(page.url).url:
+                return page  # it only loads itself again
+            try:
+                page = _open(http, moved, allowed)
+            except TurnedAway:
+                raise
+            except SourceError as exc:
+                log.info("A page on %s led to an address that was not opened: %s", host, exc)
+                return page
             if not _needs_browser(http, page, lacks):
                 return page
-        raise SourceError("The address redirects too many times.", permanent=True)
+        return page
     ```
+
+    Every way out except a sign-in page or a puzzle gives back the plain page, so the caller says what it says today.
 
     `_CHALLENGE` is a text pattern, so it takes `html` as it is.
   - Depends on: 2.2
-  - Verify: tests in `tests/test_browser.py`, with a stand-in browser and the `site()` and `names` helpers copied from `tests/test_reach.py`: not used without `lacks`, with the switch off (the stand-in records no call), without an address, without a script, for a PDF, or when nothing is lacking. Used otherwise, and the new text is returned. `moved` to `/login` and a puzzle in the HTML raise `TurnedAway`. `moved` to a private address or one barred by `robots.txt` is refused and never asked for. Three moves in a row end in an error. `BrowserDown` returns the plain page -> pass
+  - Verify: tests in `tests/test_browser.py`, with a stand-in browser and the `site()` and `names` helpers copied from `tests/test_reach.py`: not used without `lacks`, with the switch off (the stand-in records no call), without an address, without a script, for a PDF, or when nothing is lacking. Used otherwise, and the new text is returned. `moved` to `/login` and a puzzle in the HTML raise `TurnedAway`. `moved` to a private address or one barred by `robots.txt` is never asked for, and the plain page comes back. A page that loads itself again is rendered once. Three moves in a row end with the last page. `BrowserDown` returns the plain page -> pass
 
 - [ ] **2.4** Say what is lacking, in the callers of `open_page()`
   - Details:
@@ -342,9 +355,23 @@ Turn the switch off in Settings, or set `BROWSER=false`, and the app works as be
 
 ## Review
 
-Self-checked against `references/plan-review.md` of the planning skill. It was not independent: no reviewer was started, because the user had not asked for one. The plan counts as large (an added service, more than five files), so an independent review before phase 1 is worthwhile.
+Reviewed on 2027-01-01 after the merge, against `main` at 3d55a91, by the planner, so it is **not independent**. The risky parts of 1.1 and 1.3 were built as a throwaway prototype and run.
+
+| Severity | Step | Found | Fixed by |
+|---|---|---|---|
+| Blocker | 1.1 | Chromium reused a connection of the guard after an answer, and its next request went down the connection of the earlier host. Seen in the prototype | `Connection: close` in the answer, and nothing passed on after the body. Run again: none reused |
+| Blocker | 1.3 | `request.frame` raises for a pop-up, which lost the whole page. Seen in the prototype | That error counts as "not the main frame". Run again: the page is read |
+| Gap | 2.3 | A script that led to a refused address, or that loaded the page again, turned a page that is read today into an error | The plain page comes back instead |
+| Gap | 1.4 | The test server needed a port the guard refuses, and the plan left the way around it open | `guard.connect`, which tests replace |
+| Gap | 1.4 | The test of private addresses used a refused port, so it would pass with a broken address check | Port 80 |
+| Minor | 1.2, 1.3 | `robots.txt` was asked for under another user-agent than the page | The page's own is sent |
+
+Checked and found right: the paths, functions and callers named in the plan (five of `open_page()`, and `PublicLibrary._get()` left alone on purpose), the import order of `browser.py` and `base.py`, and `compose.yaml` with the new service, which `docker compose config` accepts and lists only with the profile.
+
+Still open until there is a Docker daemon: the image, the sandbox under the seccomp profile with no capabilities, and whether Compose finds the profile by its relative path. Steps 1.5 and 1.6 check all three.
 
 ## Change log
 
 - 2027-01-01: Plan created
 - 2027-01-01: Added the switch, off by default, at the user's request
+- 2027-01-01: Reviewed, with two blockers, three gaps and a minor point fixed
