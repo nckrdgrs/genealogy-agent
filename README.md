@@ -421,6 +421,27 @@ Turn it on under Settings, Web search. It works with:
 
 The agent opens up to five pages from each search and keeps the part near the name. It follows each site's `robots.txt`, never opens addresses on your own network, and skips people-finder and social sites. Pages of a source whose rules keep programs out are left as links for you, and those of a source that bars AI, one you added included, are kept from every model. A web page is a secondhand source and never proves a parent by itself.
 
+### Pages that need a browser
+
+Some pages are empty until their scripts run. The agent can open those in a real browser, headless Chromium, which runs in a container of its own beside the app. It is optional and off until you turn it on. Without it the app reads pages as it always has.
+
+1. Start the container. It takes up to 1.5 GB of memory.
+
+   ```sh
+   docker compose --profile web-scrape up -d --build web-scrape
+   ```
+2. In Settings, Web search, turn on **Use the browser container** and press **Save and test**. The address is right already, unless the container runs elsewhere.
+
+The app still fetches every page itself. Only if the page lacks what was looked for, and has scripts, does it go to the browser. That holds for web search, for links you paste, for the libraries of the DPLA and for sources whose rules you have overridden. Agent, Logs says when a page's scripts were run and whether that helped.
+
+- It does not sign in, solve puzzles or hide that it is a program, and it follows `robots.txt` for what a page loads as well.
+- Pages in the browser cannot reach your own network.
+- Other companies whose scripts are on a page can see that page's address.
+- If the container is not running, the agent goes on with the page as it was.
+- Pages that failed before you turned it on are not tried again.
+
+More is in [web-scrape/README.md](web-scrape/README.md).
+
 ### Override a source's usage rules
 
 Every source whose terms bar AI or programs has a switch for each under Sources, off by default. That includes sites you added. It shows what the site's terms ask and what changes:
@@ -429,7 +450,7 @@ Every source whose terms bar AI or programs has a switch for each under Sources,
 - **Let the agent open it by itself.** The agent opens the prepared search and reads what it finds, as clues. If it gets anything, that search is not prepared for you. Where the site has no address that opens a search, as with FreeBMD, this only lets web search and the links you paste open its pages.
 - For the National Archives Catalog, it downloads the scans instead of only listing them.
 
-It does not sign in, solve puzzles or hide that it is a program. On the listed sites and those you added it also follows `robots.txt`, whatever you override. Most of these sites need a sign-in or a real browser, so expect many searches to come back to you. The site may act on a breach of its terms, such as by blocking your address or closing your account, and that risk is yours.
+It does not sign in, solve puzzles or hide that it is a program. On the listed sites and those you added it also follows `robots.txt`, whatever you override. Most of these sites need a sign-in or a real browser, and the [browser container](#pages-that-need-a-browser) helps only with the second, so expect many searches to come back to you. The site may act on a breach of its terms, such as by blocking your address or closing your account, and that risk is yours.
 
 To add a source the agent searches by itself, see [docs/CONNECTORS.md](docs/CONNECTORS.md).
 
@@ -558,6 +579,7 @@ cp .env.example .env
 | `NARA_API_KEY`, `TROVE_API_KEY`, `DPLA_API_KEY`, `EUROPEANA_API_KEY` | Free keys for those sources | none |
 | `WEB_SEARCH` | Search the web | false |
 | `WEB_SEARCH_PROVIDER`, `SEARXNG_URL`, `BRAVE_API_KEY` | `searxng` with its address, or `brave` with its key | `searxng` |
+| `BROWSER`, `BROWSER_URL` | Use the [browser container](#pages-that-need-a-browser), and its address | false, `http://web-scrape:8090` |
 
 ### Open it from another device
 

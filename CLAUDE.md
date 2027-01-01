@@ -14,6 +14,7 @@ mypy genealogy_agent
 npx --yes eslint@10.16.0 genealogy_agent/static
 pytest -q                       # everything, about two minutes
 pytest -q tests/test_court.py   # one file
+pytest -q web-scrape/tests      # the browser container, see web-scrape/README.md
 ```
 
 CI runs ruff, mypy, ESLint and pytest, and all must pass. To run the app on <http://localhost:8080>:
@@ -42,6 +43,7 @@ Every Python module starts with a line that says what it is for. In `genealogy_a
 | What waits for the user | `waiting.py`, `review.py` |
 | Models, settings, backups, the log | `llm.py`, `settings.py`, `backup.py`, `logs.py` |
 | Tests of the models | `modeltest.py`, `judgetest.py`, `benchmark.py`, `scorecard.py` |
+| The optional browser container | `web-scrape/` at the top of the repository, with its own README, requirements and tests. The app's side is `connectors/browser.py` and `open_page()` in `connectors/pages.py` |
 | The browser code | `static/`: `app.js` has the menu and screens, `core.js` the shared helpers |
 
 Tests are in `tests/`, with shared fixtures in `tests/conftest.py`. They use a stand-in model and never the internet.
