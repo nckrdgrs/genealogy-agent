@@ -197,7 +197,7 @@ It can be built, run and tested alone. The app does not use it yet.
   - Depends on: 1.1, 1.2, 1.3
   - Verify: `pytest -q web-scrape/tests` -> all pass. `ruff check .` -> no errors. `pytest -q` -> the same number of tests as before
 
-- [ ] **1.5** Add the image: `web-scrape/Dockerfile` (new), `web-scrape/.dockerignore` (new), `web-scrape/seccomp_profile.json` (new)
+- [x] **1.5** Add the image: `web-scrape/Dockerfile` (new), `web-scrape/.dockerignore` (new), `web-scrape/seccomp_profile.json` (new)
   - Details: copy `seccomp_profile.json` unchanged from `utils/docker/seccomp_profile.json` at tag `v1.66.1` of `microsoft/playwright` (Apache-2.0). It lets Chromium build its sandbox as an ordinary user. `.dockerignore` starts with `*` and lets in `requirements.txt` and the four modules. The `Dockerfile`:
 
     ```dockerfile
@@ -217,7 +217,7 @@ It can be built, run and tested alone. The app does not use it yet.
   - Depends on: 1.3
   - Verify: `docker build -t genealogy-web-scrape web-scrape` -> succeeds. `docker run --rm genealogy-web-scrape id -un` -> `pwuser`
 
-- [ ] **1.6** Add the service `web-scrape` to `compose.yaml`, after `searxng`
+- [x] **1.6** Add the service `web-scrape` to `compose.yaml`, after `searxng`
   - Details:
 
     ```yaml
@@ -232,6 +232,7 @@ It can be built, run and tested alone. The app does not use it yet.
         mem_limit: 1500m
         pids_limit: 500
         cap_drop: [ALL]
+        cap_add: [SYS_CHROOT]
         security_opt:
           - no-new-privileges:true
           - seccomp:./web-scrape/seccomp_profile.json
@@ -376,3 +377,4 @@ Still open until there is a Docker daemon: the image, the sandbox under the secc
 - 2027-01-01: Added the switch, off by default, at the user's request
 - 2027-01-01: Reviewed, with two blockers, three gaps and a minor point fixed
 - 2027-01-01: Phase 1 written. Steps 1.5 and 1.6 wait for the image to be built on the user's computer. Each site now has its own lock in `rules.py`, and a tunnel in `guard.py` ends when either side does
+- 2027-01-01: The first build showed `"sandbox": false`. The seccomp profile allows `chroot` only with the right `SYS_CHROOT`, which `cap_drop: [ALL]` takes away, so step 1.6 now gives it back

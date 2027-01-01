@@ -56,6 +56,12 @@ class Rendered:
     moved: str = ""  # where the page tried to go, in which case there is no HTML
 
 
+def _reason(said: str) -> str:
+    """What Chromium itself wrote, which comes after a command line too long to be of use."""
+    own = [line.partition("[err]")[2].strip() for line in said.splitlines() if "[err]" in line]
+    return " | ".join(dict.fromkeys(x for x in own if x))[:1000] or said[-1000:]
+
+
 async def _shut(what: Browser | BrowserContext) -> None:
     """Close it, without waiting long for a page that is busy."""
     with suppress(Error, TimeoutError):
@@ -106,7 +112,7 @@ class Renderer:
             self.sandbox = True
         except Error as exc:
             log.warning("Chromium did not start in its sandbox, so it runs without one. See README.md. It said: %s",
-                        str(exc)[:1000])
+                        _reason(str(exc)))
             self._browser = await self._playwright.chromium.launch(chromium_sandbox=False, **options)
             self.sandbox = False
         log.info("Chromium %s is ready", self._browser.version)
