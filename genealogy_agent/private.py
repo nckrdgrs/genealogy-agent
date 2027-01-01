@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from typing import Any
 
 from .artifacts import Library
@@ -32,12 +33,15 @@ def named(db: Database, text: str) -> str:
     return ""
 
 
-def guard(db: Database, library: Library, c: Change, artifact_id: int) -> str:
-    """Keep a record from hosted models if its title, its file name or its own text names such a person."""
+def guard(db: Database, library: Library, c: Change, artifact_id: int, more: Iterable[str] = ()) -> str:
+    """Keep a record from hosted models if its title, its file name or its own text names such a person.
+
+    ``more`` is text known to say what the record shows, as where a library gives the words of a scan.
+    """
     doc: Any = c.conn.execute("SELECT * FROM artifact WHERE id = ?", (artifact_id,)).fetchone()
     if doc["mentions_living"]:
         return ""
-    parts = [doc["title"], doc["original_name"]]
+    parts = [doc["title"], doc["original_name"], *more]
     if doc["mime"] == "text/plain":
         parts.append((library.folder / doc["file"]).read_text("utf-8", "replace"))
     else:

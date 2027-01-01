@@ -60,6 +60,17 @@ class Reply:
     counted: bool = True  # whether the service said how many tokens it used
 
 
+# An answer is streamed, so trouble at Anthropic may come after the status said all was well. These pass by themselves.
+PASSING = {"overloaded_error": 529, "api_error": 500, "rate_limit_error": 429, "timeout_error": 504}
+
+
+def _status(exc: anthropic.APIStatusError) -> int:
+    """The status an error stands for, which is not always the one it came with."""
+    error = exc.body.get("error") if isinstance(exc.body, dict) else None
+    kind = error.get("type") if isinstance(error, dict) else None
+    return PASSING.get(kind, exc.status_code) if isinstance(kind, str) else exc.status_code
+
+
 def _explain(status: int, body: str, endpoint: Chosen, *, pictures: bool = False) -> ModelError:
     detail = " ".join(re.sub(r"<[^>]+>", " ", body).split())[:300]
     if pictures and NO_PICTURES.search(detail):
@@ -135,7 +146,7 @@ def _anthropic(endpoint: Chosen, key: str, system: str, prompt: str, images: lis
                                     messages=[{"role": "user", "content": content}]) as stream:
             message = stream.get_final_message()
     except anthropic.APIStatusError as exc:
-        raise _explain(exc.status_code, exc.message, endpoint, pictures=bool(images)) from exc
+        raise _explain(_status(exc), exc.message, endpoint, pictures=bool(images)) from exc
     except anthropic.APIConnectionError as exc:
         raise ModelError(f"{endpoint.name} could not be reached.", temporary=True) from exc
     if message.stop_reason == "refusal":

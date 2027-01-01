@@ -8,7 +8,8 @@ without pretending they are exact. Text it cannot read raises
 Understood: ``1842``, ``1842-03``, ``1842-03-12``, ``12 Mar 1842``,
 ``March 12, 1842``, ``Mar 1842``, ``abt/about/c./circa/est/cal 1842`` (two years
 either side), ``bef/before 1900``, ``aft/after 1850``, ``1840-1850``,
-``bet 1840 and 1850``, and ``Q1 1871``.
+``bet 1840 and 1850``, and ``Q1 1871``. The words before a year may also stand
+before a month or a day, as in ``bef 12 Mar 1900``.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from __future__ import annotations
 import calendar
 import re
 from dataclasses import dataclass
-from datetime import date
+from datetime import MAXYEAR, MINYEAR, date, timedelta
 from typing import Literal
 
 __all__ = ["DateParseError", "ParsedDate", "parse_date", "years"]
@@ -52,6 +53,10 @@ _MONTHS = {
 
 # ``abt`` spans this many years either side.
 _ABT_SPAN_YEARS = 2
+
+_QUALIFIED = re.compile(
+    r"(?:(?P<abt>abt|about|circa|ca|c|est|cal)|(?P<bef>bef|before)|(?P<aft>aft|after))(?:\.\s*|\s+)(?P<rest>.+)"
+)
 
 
 class DateParseError(ValueError):
@@ -98,8 +103,48 @@ def _quarter_date(raw: str, year: int, quarter: int) -> ParsedDate:
     )
 
 
+def _qualified(raw: str, lowered: str) -> ParsedDate | None:
+    """``bef``, ``aft`` or ``abt`` before a date with a month or a day."""
+    match = _QUALIFIED.fullmatch(lowered)
+    if match is None:
+        return None
+    try:
+        given = _parse(match["rest"])
+    except DateParseError:
+        return None
+    if given.qualifier != "exact" or given.start is None or given.end is None:
+        return None
+    if match["bef"]:
+        last = given.start - timedelta(days=1)
+        return ParsedDate(raw=raw, qualifier="bef", norm=f"BEF {given.norm}", end_year=last.year, end=last)
+    if match["aft"]:
+        first = given.end + timedelta(days=1)
+        return ParsedDate(raw=raw, qualifier="aft", norm=f"AFT {given.norm}", start_year=first.year, start=first)
+    return ParsedDate(
+        raw=raw, qualifier="abt", norm=f"ABT {given.norm}",
+        start_year=given.start.year - _ABT_SPAN_YEARS,
+        end_year=given.end.year + _ABT_SPAN_YEARS,
+    )
+
+
 def parse_date(raw: str) -> ParsedDate:
-    """Parse an uncertain date string; raises DateParseError if unknown."""
+    """Parse an uncertain date string; raises DateParseError if unknown.
+
+    A year no calendar has, such as the ``0000`` some programs write for an
+    unknown date, is unknown here too.
+    """
+    try:
+        parsed = _parse(raw)
+    except DateParseError:
+        raise
+    except (ValueError, OverflowError) as exc:
+        raise DateParseError(f"not a real calendar date: {raw!r}") from exc
+    if any(y is not None and not MINYEAR <= y <= MAXYEAR for y in (parsed.start_year, parsed.end_year)):
+        raise DateParseError(f"not a real year: {raw!r}")
+    return parsed
+
+
+def _parse(raw: str) -> ParsedDate:
     if not isinstance(raw, str) or not raw.strip():
         raise DateParseError("date must be a non-empty string")
     text = _clean(raw)
@@ -201,6 +246,9 @@ def parse_date(raw: str) -> ParsedDate:
             start_year=year + 1, end_year=None,
         )
 
+    if (qualified := _qualified(raw, lowered)) is not None:
+        return qualified
+
     match = re.fullmatch(
         r"(?:bet|between)\s+(\d{4})\s+and\s+(\d{4})", lowered
     ) or re.fullmatch(r"(\d{4})\s*-\s*(\d{4})", text)
@@ -271,7 +319,16 @@ def years(raw: str | None) -> tuple[int | None, int | None]:
         parsed = parse_date(raw or "")
     except DateParseError:
         found = re.findall(r"\b(1[5-9]\d{2}|20\d{2})\b", raw or "")
-        if len(found) == 1:
-            return int(found[0]), int(found[0])
-        return None, None
+        if len(found) != 1:
+            return None, None
+        year = int(found[0])
+        # A word that loosens the date still does so when the rest of it cannot be read.
+        word = _QUALIFIED.fullmatch(_clean(raw or "").lower())
+        if word and word["bef"]:
+            return None, year
+        if word and word["aft"]:
+            return year, None
+        if word:
+            return year - _ABT_SPAN_YEARS, year + _ABT_SPAN_YEARS
+        return year, year
     return parsed.start_year, parsed.end_year

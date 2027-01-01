@@ -333,9 +333,10 @@ class PlanningMixin(RequestsMixin, SearchingMixin, ReadingMixin):
         if len(options) < 2 or self._hold() is not Hold.NONE or self.health.resting(item):
             return []
         needs = coverage.needs(person, self.registry)
-        asked, private = guided.prompt(self.db, person, self._facts(person), options, needs,
+        living = maybe_living(self.db, person.id)
+        asked, private = guided.prompt(self.db, person, self._facts(person, living), options, needs,
                                        {c.id: c.name for c in self.registry.connectors.values()})
-        private |= maybe_living(self.db, person.id)
+        private |= living
         try:
             self._check("plan", private)
             if not self._model_ready("plan", private):
@@ -370,8 +371,9 @@ class PlanningMixin(RequestsMixin, SearchingMixin, ReadingMixin):
         if self.db.one("SELECT 1 FROM lead l JOIN artifact a ON a.id = l.artifact_id WHERE l.person_id = ? "
                        "AND a.status = 'new'", person.id):
             return False  # what was found has yet to be read
-        asked, private = strategy.prompt(self.db, person, self._facts(person))
-        private |= maybe_living(self.db, person.id)
+        living = maybe_living(self.db, person.id)
+        asked, private = strategy.prompt(self.db, person, self._facts(person, living))
+        private |= living
         try:
             self._check("plan", private)
         except NotAvailable:

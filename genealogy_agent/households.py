@@ -12,7 +12,7 @@ from typing import Any
 from .dates import years
 from .db import Database
 from .matching import Outcome, birth_years
-from .names import fold, same_given
+from .names import first_name, same_given
 from .tree import Known
 
 SLACK = 3  # years by which ages in a census are commonly off
@@ -83,7 +83,7 @@ def _strangers(a: Household, b: Household, born: int | None) -> bool:
     first, last = sorted((a, b), key=lambda h: h.year)
     if a.year == b.year or not born or born > first.year or last.year - born >= AT_HOME:
         return False
-    names = {fold(x.given).split()[0] for x in last.others}
+    names = {first_name(x.given) for x in last.others}
     return len(first.others) >= 3 and len(last.others) >= 3 and not any(
         same_given(x.given, n) for x in first.others for n in names)
 

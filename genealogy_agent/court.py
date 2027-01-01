@@ -16,7 +16,7 @@ from typing import Any
 from .copies import repeats, same
 from .informants import stranger, told
 from .matching import NAMES_PARENTS
-from .names import fold, full
+from .names import first_name, full
 
 VERDICTS = ("justified", "insufficient", "not justified")
 ORDER = {"possible": 0, "probable": 1, "proven": 2}
@@ -49,7 +49,7 @@ class Wanted:
     @property
     def key(self) -> str:
         """Whose record it is, by first name only, because a later ruling may know the name more fully."""
-        name = f"{fold(self.given).split()[0]} {self.spelling}".strip()
+        name = f"{first_name(self.given)} {self.spelling}".strip()
         return f"{self.record}|{self.who} {name}|{self.low or ''}-{self.high or ''}"
 
     @property

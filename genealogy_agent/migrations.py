@@ -461,6 +461,14 @@ UPDATE search SET outcome = 'nothing' WHERE results = 0 AND EXISTS (SELECT 1 FRO
 """
 
 
+_NAMES_AND_DATES = """
+-- Catherine was not known as Kate, nor Eleanor as Nellie, and “BEF 12 MAR 1900” was read as 1900. Records passed over
+-- by those rules are compared once more.
+DELETE FROM comparison WHERE outcome IN ('different', 'silent');
+DELETE FROM sighting WHERE record_person_id IS NULL;
+"""
+
+
 def _remember(conn: sqlite3.Connection, table: str, extra: dict[str, Any]) -> None:
     """Undo compares whole rows, so remembered rows need the new columns too."""
     for change_id, *sides in conn.execute("SELECT id, before, after FROM change WHERE tbl = ?", (table,)).fetchall():
@@ -579,4 +587,4 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (26, _runs(_EXCHANGES)), (27, _runs(_SOURCES)),
     (28, _addresses), (29, _runs(_PASSED_OVER)),
     (30, _runs(_ATTACHED)), (31, _families), (32, _runs(_COPIES)), (33, _runs(_OUTCOMES)), (34, _levels),
-    (35, _decisions)]
+    (35, _decisions), (36, _runs(_NAMES_AND_DATES))]

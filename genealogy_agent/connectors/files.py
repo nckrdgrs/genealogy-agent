@@ -9,7 +9,7 @@ from typing import Any
 
 from PIL import Image, ImageOps
 
-from ..artifacts import MODEL_SIDE, ArtifactError, sniff
+from ..artifacts import MODEL_SIDE, ArtifactError, eight_bit, sniff
 from .base import SourceError
 
 MOST_PAGES = 40  # a longer item, such as a whole yearbook, is left on the library's site
@@ -78,7 +78,7 @@ def gather(urls: list[str], get: Callable[[str], bytes], rest: Callable[[], None
             return data
         try:
             with Image.open(io.BytesIO(data)) as opened:
-                page = ImageOps.exif_transpose(opened).convert("RGB")
+                page = eight_bit(ImageOps.exif_transpose(opened)).convert("RGB")
         except Exception as exc:  # PIL raises all kinds of errors on damaged files
             raise SourceError("One of its scans is damaged.", permanent=True) from exc
         page.thumbnail((MODEL_SIDE, MODEL_SIDE))

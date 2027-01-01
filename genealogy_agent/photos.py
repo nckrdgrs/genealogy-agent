@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from PIL import Image, ImageOps
 
-from .artifacts import MAX_BYTES, ArtifactError, Library, nested, sniff
+from .artifacts import MAX_BYTES, ArtifactError, Library, eight_bit, nested, sniff
 from .db import Change, Database, now
 
 SIDE = 1600  # the longest side kept
@@ -39,7 +39,7 @@ def prepare(data: bytes) -> bytes:
         raise ArtifactError("Choose a picture, such as a JPEG or PNG. Add papers under Records instead.")
     try:
         with Image.open(io.BytesIO(data)) as opened:
-            image = ImageOps.exif_transpose(opened).convert("RGB")
+            image = eight_bit(ImageOps.exif_transpose(opened)).convert("RGB")
             image.thumbnail((SIDE, SIDE))
             out = io.BytesIO()
             image.save(out, "JPEG", quality=88)

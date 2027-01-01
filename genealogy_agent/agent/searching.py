@@ -11,9 +11,10 @@ from typing import Any
 from urllib.parse import quote, quote_plus
 
 from .. import limits, siblings
-from ..artifacts import ArtifactError
+from ..artifacts import ArtifactError, sniff
 from ..connectors.base import Connector, Found, Lead, Query, SourceError
 from ..db import Change
+from ..private import guard
 from ..reading import Reading, save
 from ..settings import SecretError
 from ..siblings import Sibling
@@ -143,6 +144,10 @@ class SearchingMixin(AgentBase):
             self.library.attach(c, doc_id, x.name, x.data, x.url)
         c.conn.execute("UPDATE event SET artifact_id = ?, message = message || ? WHERE id = ?",
                        (doc_id, f". {found.note}" if found.note else "", c.event_id))
+        if fresh:  # after the message is complete, because this adds to it
+            guard(self.db, self.library, c, doc_id, [
+                x.data.decode("utf-8", "replace") for x in found.attached if sniff(x.data) == "text/plain"]
+                if found.file else ())
         return doc_id, fresh
 
     @staticmethod

@@ -26,7 +26,7 @@ from .names import full, same_name
 from .proposals import DecisionError, detail_facts, filed_under, moot, record_facts
 from .reading import on_page
 from .relatives import relatives
-from .tree import LIVING_SPAN, Known, known, maybe_living, members, off_limits, slots
+from .tree import LIVING_SPAN, Known, known, maybe_living, members, off_limits, slots, told_kin
 
 KINDS = ("birth", "death", "residence", "siblings", "marriage")  # asked about everyone
 # Asked only when what you said of their life calls for it. See stated.py.
@@ -592,14 +592,15 @@ def told_facts(db: Database, person_id: int, most: int = 20) -> list[str]:
         if (said := ", ".join(x for x in (f["value"], f["date"], f["place"]) if x)) or f["type"] in stated.KINDS]
 
 
-def prompt(db: Database, q: Question) -> str:
+def prompt(db: Database, q: Question, *, living: bool = False) -> str:
+    """What the judge is told. Relatives who may be living are named only if ``living``."""
     name = _name(db, q.person_id)
     person = known(db, q.person_id)
     facts = [f"- {x}" for x in told_facts(db, q.person_id)]
     facts += ["- still living"] if person.living == "yes" else []
     spouse = "partner" if stated.UNMARRIED & person.stated else "spouse"
-    facts += [f"- {spouse}, {full(*n)}" for n in person.spouses[:3]] + [
-        f"- child, {full(*n)}" for n in person.children[:8]]
+    spouses, children = told_kin(db, person, living)
+    facts += [f"- {spouse}, {full(*n)}" for n in spouses[:3]] + [f"- child, {full(*n)}" for n in children[:8]]
     answers = []
     for n, a in enumerate(q.answers, 1):
         lines = [f"A{n}. {a.text}"]

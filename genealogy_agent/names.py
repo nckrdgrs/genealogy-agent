@@ -10,11 +10,11 @@ from functools import lru_cache
 _GROUPS = """
 abigail abby nabby gail|abraham abram abe|albert al bert|alexander alex alec sandy|alfred alf fred
 andrew andy drew|ann anna anne annie nancy hannah|anthony tony|augusta gussie|augustus gus august
-barbara babs barbie|benjamin ben benny|bridget biddy delia bridie|caroline carrie lena|catherine
-katherine kathryn catharine cathryn kate katie kitty cathy kathy|charles chas charlie chuck
+barbara babs barbie|benjamin ben benny|bridget biddy delia bridie|caroline carrie lena
+catherine katherine kathryn catharine cathryn kate katie kitty cathy kathy|charles chas charlie chuck
 charlotte lottie|christopher chris kit|clarence clare|cornelius neil con|daniel dan danl danny
-david dave davey|deborah debby|dorothy dot dolly dora|edward ed eddie ned ted teddy edw|eleanor
-elinor nell nellie ellen helen lena|elizabeth eliza liz lizzie beth betsy betty bess bessie libby elisabeth
+david dave davey|deborah debby|dorothy dot dolly dora|edward ed eddie ned ted teddy edw
+eleanor elinor nell nellie ellen helen lena|elizabeth eliza liz lizzie beth betsy betty bess bessie libby elisabeth
 emily emma em|ernest ernie|eugene gene|florence flo flora|frances fanny fannie|francis frank fran
 franklin frank|frederick fred freddie fredk|geoffrey jeffrey jeff|george geo georgie|gertrude gertie trudy
 harold hal harry|harriet hattie|henry harry hank hy|herbert herb bert|isaac ike|isabella isabel bella belle
@@ -46,6 +46,12 @@ def fold(text: str) -> str:
     text = "".join(c for c in text if not unicodedata.combining(c)).lower()
     text = re.sub(r"['’`]", "", text)
     return " ".join(re.sub(r"[^a-z0-9]+", " ", text).split())
+
+
+def first_name(given: str) -> str:
+    """The first of someone's first names, for a key. One in another alphabet, of which folding leaves nothing, is
+    kept as written."""
+    return next(iter((fold(given) or given.casefold()).split()), "")
 
 
 def words(text: str) -> list[str]:

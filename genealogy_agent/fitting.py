@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 from . import atlas, coverage, siblings, stated
 from .court import RECORDS, Wanted, same_record
 from .db import Database
-from .names import fold, same_name
+from .names import first_name, fold, same_name
 from .places import states
 from .tree import LIVING_SPAN, Known, known, off_limits, parents, sought
 
@@ -165,7 +165,7 @@ def _useless(db: Database, source: Connector, r: Any) -> str:
         name = (given, "")
         if who != "person" and (link := parents(db, person.id).get(who)):
             parent = known(db, link["parent_id"])
-            if fold(parent.given).split()[:1] == given.split()[:1]:
+            if first_name(parent.given) == first_name(given):
                 name = parent.given, parent.surname
                 if parent.living == "yes" and off_limits(db, parent.id):
                     return f"{parent.name} is living"

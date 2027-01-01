@@ -133,7 +133,8 @@ class ModelsMixin(AgentBase):
         private = maybe_living(self.db, person.id)
         look = f"Look through {len(rows)} search results for {person.name}"
         with self.actions.run("Discovery", look, person.id) as action:
-            answer = self._quick_answer("plan", leads.SYSTEM, leads.question(self._facts(person), rows), private)
+            answer = self._quick_answer("plan", leads.SYSTEM,
+                                        leads.question(self._facts(person, private), rows), private)
             count = leads.screened(self.db, rows, answer)
             action.detail = f"{count} look like someone else" if answer else "The small model gave no answer"
         return True
@@ -141,5 +142,5 @@ class ModelsMixin(AgentBase):
     def _to_decide(self) -> bool:
         raise NotImplementedError  # in RulingMixin
 
-    def _facts(self, person: Known) -> list[str]:
+    def _facts(self, person: Known, private: bool = False) -> list[str]:
         raise NotImplementedError  # in ComparingMixin
