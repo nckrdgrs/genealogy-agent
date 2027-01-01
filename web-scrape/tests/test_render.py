@@ -160,6 +160,13 @@ def test_a_page_that_never_rests_is_taken_as_it_is(internet: Internet, monkeypat
     assert "Here" in one("<body>Here<script>setInterval(() => fetch('/data'), 100)</script></body>").html
 
 
+def test_the_log_says_why_the_sandbox_failed() -> None:
+    said = ("Target closed\n<launching> /chrome --many --options\n[pid=25][err] Check failed: sys_chroot\n"
+            "  - [pid=25][err] Check failed: sys_chroot\n[pid=25][err] Zygote ended")
+    assert render._reason(said) == "Check failed: sys_chroot | Zygote ended"
+    assert render._reason("No browser here") == "No browser here"
+
+
 def test_a_page_that_grows_too_large(internet: Internet, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(render, "HTML_BYTES", 1000)
     [done] = finish(script("document.body.append('x'.repeat(2000))"))

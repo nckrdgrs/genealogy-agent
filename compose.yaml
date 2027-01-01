@@ -80,6 +80,7 @@ services:
     mem_limit: 1500m
     pids_limit: 500
     cap_drop: [ALL]
+    cap_add: [SYS_CHROOT]   # Chromium's sandbox needs it, and it is one of Docker's defaults
     security_opt:
       - no-new-privileges:true
       - seccomp:./web-scrape/seccomp_profile.json   # lets Chromium build its sandbox as an ordinary user

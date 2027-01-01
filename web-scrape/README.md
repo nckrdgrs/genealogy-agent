@@ -59,14 +59,14 @@ It finishes one page at a time. The limits are at the top of `render.py`.
 ## How it is kept apart
 
 - **Your network is out of reach for pages.** All the browser's traffic goes through `guard.py`. It opens only ports 80 and 443, refuses every host that has an address on this computer, the home network or another container, and connects only to the address it checked.
-- **The container has nothing to find.** It has no folders of yours, no keys, no special rights, and does not run as root.
+- **The container has nothing to find.** It has no folders of yours, no keys, and does not run as root. Of Docker's special rights it keeps only `SYS_CHROOT`, which Chromium's sandbox needs.
 - **It has no password.** Only other containers of this project can reach it. Never give it `ports` in `compose.yaml`.
 - **A page's scripts can come from other companies,** and those can see the page's address, as in any browser.
 - **Not covered:** a flaw in Chromium that lets a page out of the browser and its sandbox. Code that got that far could reach your network.
 
 ### If it says `"sandbox": false`
 
-Chromium's own sandbox did not start, and the log says why. Pages still work, and everything else above still holds, but one layer of protection is missing. The usual cause is a computer that does not let ordinary users make user namespaces. Ubuntu 23.10 and later limit them with AppArmor, and some hardened systems turn them off.
+Chromium's own sandbox did not start, and the log says why. Pages still work, and everything else above still holds, but one layer of protection is missing. If the log mentions `sys_chroot`, `cap_add: [SYS_CHROOT]` is missing from `compose.yaml`. Otherwise the usual cause is a computer that does not let ordinary users make user namespaces. Ubuntu 23.10 and later limit them with AppArmor, and some hardened systems turn them off.
 
 ## Work on the code
 
