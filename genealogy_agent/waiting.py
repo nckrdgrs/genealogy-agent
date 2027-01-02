@@ -49,6 +49,7 @@ class Item:
     level: str = ""
     why: str = ""
     quick: bool = False
+    parts: list[tuple[str, str]] = field(default_factory=list)  # the summary under headings, where it has several
     distance: int = FAR
     lines: list[dict[str, Any]] = field(default_factory=list)
     more: dict[str, Any] = field(default_factory=dict)  # what the page needs to show and decide it
@@ -179,16 +180,25 @@ FITS = (("Birth year fits", "birth year"), ("Year of death fits", "year of death
         ("It also names a spouse", "husband or wife"), ("It also names a child", "child"))
 
 
-def matching(supports: list[str], against: list[str], linked: str = "You said this record is about them.") -> str:
-    """The second sentence: why the record is thought to be about this person, and what speaks against it."""
-    if linked in supports:
-        told = "You said this record is about them."
-    else:
-        fits = ["name", *(word for start, word in FITS if any(s.startswith(start) for s in supports))]
-        told = f"The {listed(fits)} {'match' if len(fits) > 1 else 'matches'}."
-        if len(fits) == 1:
-            told = "Only the name matches."
-    return " ".join([told, *against[:1]])
+LINKED = "You said this record is about them."
+
+
+def matching(supports: list[str]) -> str:
+    """What the record and the tree have in common, which is why it is thought to be about this person."""
+    if LINKED in supports:
+        return LINKED
+    fits = ["name", *(word for start, word in FITS if any(s.startswith(start) for s in supports))]
+    return f"The {listed(fits)} match." if len(fits) > 1 else "Only the name matches."
+
+
+def in_parts(record: str, supports: list[str], against: list[str]) -> tuple[str, list[tuple[str, str]]]:
+    """What the record says, apart from how it compares with the tree: in one text, and under headings."""
+    fits = matching(supports)
+    parts = [("The record says", record),
+             ("Whose record it is" if fits == LINKED else "Checked against your tree", fits),
+             *(("What speaks against it", x) for x in against[:1])]
+    beside = fits if fits == LINKED else f"Checked against your tree: {fits[0].lower()}{fits[1:]}"
+    return " ".join([record, beside, *(f"Against it: {x}" for x in against[:1])]), parts
 
 
 def _others(n: int) -> str:
@@ -275,23 +285,24 @@ class Waiting:
                               next(iter(against), ""), all(e["artifact"]["kind"] == "clue" for e in told),
                               bool(ruling and ruling["judge"] == BY_RULES))
         p["on_appeal"] = bool(p["appeal"] and p["appeal"]["status"] == "open")
+        summary, parts = self._names_parents(told, name)
         flagged = any(x and x["flags"] for e in told for x in (e["child"], e["father"], e["mother"]))
         return self._item(
             "cases", "parents", key("parents", self.uids[child], proposal_id), child, asks,
-            self._names_parents(told, name), level=level, why=why, lines=lines, more=more,
+            summary, level=level, why=why, parts=parts, lines=lines, more=more,
             # Someone who is only suggested must be decided first, because this builds on them.
             quick=level == "strong" and not flagged and not p["on_appeal"] and p["child"]["status"] != "provisional")
 
     @staticmethod
-    def _names_parents(told: list[dict[str, Any]], name: str) -> str:
+    def _names_parents(told: list[dict[str, Any]], name: str) -> tuple[str, list[tuple[str, str]]]:
         if not told:
-            return "No record names these parents any more."
+            return "No record names these parents any more.", []
         e = told[0]
         said = listed([f"{_full(e[role])} as the {role}" for role in ("father", "mother") if e[role]])
         r = e["reading"]
         whose = f" of a sibling, {e['sibling']}," if e["sibling"] else ""
         first = f"{record_name(r['record_type'], r['record_date'], e['artifact']['title'])}{whose} names {said}."
-        return " ".join(x for x in (first, matching(e["supports"], e["against"]), _others(len(told) - 1)) if x)
+        return in_parts(" ".join(x for x in (first, _others(len(told) - 1)) if x), e["supports"], e["against"])
 
     def answers(self, asked: dict[int, list[questions.Question]]) -> list[Item]:
         """What records say in answer to the other questions, one decision for each answer."""
@@ -328,11 +339,12 @@ class Waiting:
         level, why = sureness(a.verdict, a.strength, len(records), next(iter(against), ""), not records)
         if not against and alike:
             why = "Someone like this is in the tree"
+        summary, parts = in_parts(" ".join(x for x in (lead, first.note, _others(len(a.findings) - 1)) if x),
+                                  first.supports, first.against)
         return self._item(
             "cases", "answer", key("answer", self.uids[pid], q.kind, a.id), pid, title,
-            " ".join(x for x in (lead, first.note, matching(first.supports, first.against),
-                                 _others(len(a.findings) - 1)) if x),
-            level=level, why=why, quick=level == "strong" and not alike, lines=[x for x in lines if x],
+            summary, parts=parts, level=level, why=why, quick=level == "strong" and not alike,
+            lines=[x for x in lines if x],
             more={"question": q.kind, "answer": a.id, "href": f"#/case/{self.uids[pid]}/{q.kind}"})
 
     def _dated(self, q: questions.Question, f: questions.Finding, a: questions.Answer, name: str,
@@ -342,8 +354,8 @@ class Waiting:
         if said:
             place = f"{'in ' if q.kind != 'burial' else 'at '}{f.place}" if f.place else ""
             when = spoken(f.date)
-            value = f"({f.value})" if f.value else ""
-            tail = " ".join(x for x in (said, *((place, when) if q.kind == "residence" else (when, place)), value) if x)
+            tail = " ".join(x for x in (said, *((place, when) if q.kind == "residence" else (when, place))) if x)
+            tail += f", recorded as “{f.value}”" if f.value else ""
             asks = {"was": "Was", "died": "Did", "lived": "Did", "served": "Did", "arrived": "Did",
                     "became": "Did"}[said.split()[0]]
             verb = said.split(" ", 1)[1] if asks == "Was" else {"died": "die", "lived": "live", "served": "serve",

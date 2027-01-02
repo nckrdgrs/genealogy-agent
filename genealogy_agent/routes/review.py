@@ -223,8 +223,8 @@ def routes(ctx: Context) -> APIRouter:
             return {"id": a.id, "text": a.text, "strength": a.strength, "verdict": a.verdict, "differs": a.differs,
                     "relation": first.relation, "artifact_id": first.artifact_id, "alike": who(named.get(a.id, [])),
                     "person": None if q.kind in questions.FACTS else waiting.named_as(db, q, a),
-                    "findings": [{k: getattr(f, k) for k in ("artifact_id", "title", "made", "text", "quote", "note",
-                                                             "stated", "supports", "against", "hearsay")}
+                    "findings": [{k: getattr(f, k) for k in ("artifact_id", "title", "made", "text", "quote", "words",
+                                                             "note", "stated", "supports", "against", "hearsay")}
                                  for f in a.findings]}
 
         return {"person_id": pid, "personId": p["uid"], "name": full(p["given"], p["surname"]), "life": life(pid),

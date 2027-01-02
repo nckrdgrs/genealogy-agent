@@ -669,11 +669,24 @@ def detail_facts(db: Database, rp_id: int, record_date: str) -> list[tuple[str, 
     return facts
 
 
+# What a form has where something did not happen or nobody knew, such as "No" beside "Veteran".
+_DENIED = re.compile(r"(no|n|none|nil|n/?a|unknown|no[,;:(].*|no (military )?(service|record)|never served"
+                     r"|did not serve|(is |was )?not? (a )?veteran"
+                     r"|not (stated|given|known|recorded|reported|applicable))\W*", re.I)
+_AGREED = re.compile(r"(yes|y)\W*", re.I)
+
+
 def as_fact(d: Any, record_date: str) -> tuple[str, str, str, str] | None:
-    """A detail as kind, date, place and detail of a fact, or None if it is not one."""
-    if d["type"] not in FACTS:
+    """A detail as kind, date, place and detail of a fact, or None if it is not one.
+
+    A "No" says that something did not happen, so it is no fact about when or where it did. A "Yes" tells nothing
+    without what was asked, so that is given instead.
+    """
+    if d["type"] not in FACTS or _DENIED.fullmatch(d["value"].strip()):
         return None
     date, place, value = d["date"], d["place"], d["value"]
+    if _AGREED.fullmatch(value.strip()):
+        value = f"{d['label']}: yes" if d["label"] else ""
     if d["type"] == "residence" and not place:
         place, value = value, ""
     if d["type"] == "occupation":
