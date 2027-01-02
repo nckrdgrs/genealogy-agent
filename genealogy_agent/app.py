@@ -22,7 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as AnyHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import __version__, gedcom, logs, proposals, scripts, tree
+from . import __version__, gedcom, logs, proposals, scripts, timing, tree
 from .actions import ActionLog
 from .addresses import answers
 from .agent import Agent
@@ -62,6 +62,7 @@ class Services:
         log.info("Starting version %s with the data in %s", __version__, data)
         self.data = data
         self.db = Database(data / "genealogy.sqlite3")
+        timing.date_old_facts(self.db)
         self.settings = SettingsFile(data / "config.yaml")
         self.secrets = Secrets(self.db, key_file)
         self.library = Library(self.db, data / "library", old=data / "documents")

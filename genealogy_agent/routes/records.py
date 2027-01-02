@@ -400,7 +400,8 @@ def routes(ctx: Context) -> APIRouter:
         """The other details of a deposition, and whom in the tree each could be added to as a fact."""
         found = []
         for x in details_of(db.conn, r["id"]):
-            pid, fact = settled.get(x["record_person_id"]), proposals.as_fact(x, r["record_date"])
+            pid = settled.get(x["record_person_id"])
+            fact = proposals.as_fact(x, r["record_date"], r["record_type"])
             held = pid and fact and db.one("SELECT 1 FROM fact WHERE person_id = ? AND type = ? AND date = ? AND "
                                            "place = ? AND value = ? AND source = ?", pid, *fact, title)
             found.append({**x, "about": x["record_person_id"] or "", "held": bool(held),
@@ -410,9 +411,11 @@ def routes(ctx: Context) -> APIRouter:
     @router.post("/api/artifact/{did}/detail/{detail}")
     def use_detail(did: ArtifactPath, detail: int) -> dict[str, str]:
         """Add a detail to the page of the person in the tree it is about."""
-        x = row("SELECT d.*, r.record_date, a.title FROM record_detail d JOIN reading r ON r.id = d.reading_id "
-                "JOIN artifact a ON a.id = r.artifact_id WHERE d.id = ? AND a.id = ?", detail, did)
-        pid, fact = relatives.identified(db, did).get(x["record_person_id"]), proposals.as_fact(x, x["record_date"])
+        x = row("SELECT d.*, r.record_date, r.record_type, a.title FROM record_detail d "
+                "JOIN reading r ON r.id = d.reading_id JOIN artifact a ON a.id = r.artifact_id "
+                "WHERE d.id = ? AND a.id = ?", detail, did)
+        pid = relatives.identified(db, did).get(x["record_person_id"])
+        fact = proposals.as_fact(x, x["record_date"], x["record_type"])
         if not pid or not fact:
             raise HTTPException(422, "This detail is not a fact about someone in the tree.")
         kind, date, place, value = fact

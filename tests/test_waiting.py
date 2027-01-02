@@ -70,7 +70,7 @@ def test_records_and_matches_are_told_in_plain_words() -> None:
 
 
 @pytest.mark.parametrize(("value", "title"), [
-    ("No", None), ("5th Ohio Infantry", "Did Thomas Hawthorne serve, recorded as “5th Ohio Infantry”?")])
+    ("No", None), ("5th Ohio Infantry", "Did Thomas Hawthorne serve before 1881, recorded as “5th Ohio Infantry”?")])
 def test_a_no_in_a_record_is_not_taken_for_service(world: World, value: str, title: str | None) -> None:
     child = world.person("Thomas", "Hawthorne", "M", "12 Mar 1842", "Millbrook, Ohio", death="1910", root=True)
     say(world, child, "served")  # only then is it asked at all
@@ -91,7 +91,7 @@ def test_a_no_in_a_record_is_not_taken_for_service(world: World, value: str, tit
         [q] = [q for q in questions.of(world.db, child) if q.kind == "military"]
         assert q.answers[0].findings[0].words == f"Veteran: {value}"  # the line to highlight
         assert found[0].parts[0][1] == (
-            "The 1880 census says Thomas Hawthorne served, recorded as “5th Ohio Infantry”.")
+            "The 1880 census says Thomas Hawthorne served before 1881, recorded as “5th Ohio Infantry”.")
 
 
 @pytest.mark.parametrize(("date", "told"), [

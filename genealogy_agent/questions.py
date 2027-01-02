@@ -296,8 +296,8 @@ def _dates(db: Database, kind: str, seen: list[Any]) -> list[Finding]:
     for r in seen:
         told, words = record_facts(r, r), {}
         if kind not in ("birth", "death", "residence"):
-            told = detail_facts(db, r["id"], r["record_date"])
-            words = {as_fact(d, r["record_date"]): d["quote"] for d in db.all(
+            told = detail_facts(db, r["id"], r["record_date"], r["record_type"])
+            words = {as_fact(d, r["record_date"], r["record_type"]): d["quote"] for d in db.all(
                 "SELECT * FROM record_detail WHERE record_person_id = ? AND quote_ok = 1", r["id"])}
             # These records are dated by the event itself, but name more people than the one it happened to.
             theirs = kind == "divorce" and not _is_child(db, r) or kind == "baptism" and (
