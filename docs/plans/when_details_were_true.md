@@ -13,12 +13,12 @@
 The app keeps the time a detail belongs to: the year a record gives for an event, or else that it was true by the day the record was made. It then follows what changes in a life, such as single, married and widowed, and says so when records cannot all be right.
 
 **Done when:**
-- [ ] A year a record gives for an event is the date of that event, and not its detail.
-- [ ] An event that a record only looks back on, such as "Veteran: yes", is dated "before" the record.
-- [ ] A status that says an event has not happened, such as "Alien" under citizenship, gives no fact.
-- [ ] Facts already in the tree get their dates once, in one step that History shows and that can be undone.
-- [ ] Marital status is followed from record to record. "Widowed" gives the latest the husband or wife can have died.
-- [ ] Records that cannot all be right about marital status, or that put someone in two distant homes at once, become a conflict.
+- [x] A year a record gives for an event is the date of that event, and not its detail.
+- [x] An event that a record only looks back on, such as "Veteran: yes", is dated "before" the record.
+- [x] A status that says an event has not happened, such as "Alien" under citizenship, gives no fact.
+- [x] Facts already in the tree get their dates once, in one step that History shows and that can be undone.
+- [x] Marital status is followed from record to record. "Widowed" gives the latest the husband or wife can have died.
+- [x] Records that cannot all be right about marital status, or that put someone in two distant homes at once, become a conflict.
 
 **Out of scope:**
 - Changing any date the user entered.
@@ -77,7 +77,7 @@ none for phase 1. Before phase 2: whether "widowed" should also narrow the searc
 
 ### Phase 3: Two homes at once
 
-- [ ] **3.1** In `conflicts.py`, a conflict of the kind `order` where two homes with a day each are less than two days apart and `places_differ()` says that they are different towns. Same state and no town given is no conflict, and neither are homes known only by year, because people move.
+- [x] **3.1** In `conflicts.py`, a conflict of the kind `order` where two homes with a day each are less than two days apart and `places_differ()` says that they are different towns. Same state and no town given is no conflict, and neither are homes known only by year, because people move.
   - Verify: tests for two towns on one day, for one year, and for a renamed town
 
 ## Risks
@@ -107,3 +107,4 @@ Self-checked against the code, and not independently.
   - Further conflicts: widowed before the other died, and "never married" in the tree against a record.
   - The user can say that a record is wrong. This is kept among the settled conflicts and can be undone.
   - "Widowed" narrows the search for the other's death only where the user said that someone was widowed, because only then is it searched for on their account.
+- 2027-01-02: Phase 3 written. `places_differ()` takes two streets of one town, and two boroughs of New York City, for different towns, so `far_apart()` is stricter. The conflict has a kind of its own, `homes`, because "dates out of order" would be the wrong words for it

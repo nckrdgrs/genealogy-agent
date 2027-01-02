@@ -14,7 +14,7 @@ from itertools import combinations
 from typing import Any
 
 from . import marital, stated
-from .dates import parse_date, years
+from .dates import day, parse_date, years
 from .db import Change, Database, now
 from .deductions import Family, decisions, enter, link_side
 from .deductions import key as relationship
@@ -26,6 +26,7 @@ from .proposals import DecisionError, moot, named, remove_link
 ONCE = ("birth", "baptism", "death", "burial")  # these happen once, so two different ones cannot both be right
 WHILE_ALIVE = ("residence", "immigration", "naturalization", "military", "divorce")
 WORDS = {"birth": "Born", "baptism": "Baptized", "death": "Died", "burial": "Buried"}
+COUNTRY = {"united states", "united states of america", "usa", "us"}
 YOUNGEST, OLDEST, LONGEST = 13, {"father": 85, "mother": 56}, 115
 STATES = dict(x.split("=") for x in """al=alabama|ak=alaska|az=arizona|ar=arkansas|ca=california|co=colorado|
 ct=connecticut|de=delaware|dc=district of columbia|fl=florida|ga=georgia|hi=hawaii|id=idaho|il=illinois|in=indiana|
@@ -104,6 +105,18 @@ def places_differ(a: str, b: str, year: int | None = None) -> bool:
     return not (everything_a <= everything_b or everything_b <= everything_a)
 
 
+def _within(place: str) -> set[str]:
+    """What a place names besides the state or country it ends with, or nothing if that is all there is."""
+    parts = [x for x in (fold(x) for x in place.split(",")) if x and x not in COUNTRY]
+    return place_words(", ".join(parts[:-1]))
+
+
+def far_apart(a: str, b: str) -> bool:
+    """Whether two homes are surely in different towns. Two streets of one town, or two parts of a city, are not."""
+    return places_differ(a, b) and bool(_within(a) and _within(b)) and not place_words(a) & _within(b) \
+        and not _within(a) & place_words(b)
+
+
 def facts_differ(a: Any, b: Any) -> bool:
     return dates_differ(a["date"], b["date"]) or places_differ(
         a["place"], b["place"], min((y for f in (a, b) if (y := years(f["date"])[0])), default=None))
@@ -143,6 +156,7 @@ class _Search:
             self._life(person)
             self._stated(person)
             self._married(person)
+            self._homes(person)
             for link in self.family.parents.get(person, {}).values():
                 self._parent(person, link)
         self._recorded()
@@ -244,6 +258,18 @@ class _Search:
                 sides = {(s["kind"], s["id"]): s for s in [_fact_side(f), *against]}
                 self.add("never", f"{kind.text}: is that right for {name}?", "The tree says otherwise.", people,
                          list(sides.values()))
+
+    def _homes(self, person: int) -> None:
+        """Two records of one day, or of two days in a row, that have someone living in different towns."""
+        homes = [(when, f) for f in self.facts.get(person, []) if f["type"] == "residence" and (when := day(f["date"]))]
+        for (a_day, a), (b_day, b) in combinations(homes, 2):
+            if abs((a_day - b_day).days) > 1 or not far_apart(a["place"], b["place"]) or (
+                    a["artifact_id"] and a["artifact_id"] == b["artifact_id"]):
+                continue
+            name = self.family.name(person)
+            self.add("homes", f"Where did {name} live on {a['date']}?", "Two records have them in different towns at "
+                     "about the same time. One of them may be about someone else of that name.", [person],
+                     [_fact_side(a), _fact_side(b)])
 
     def _married(self, person: int) -> None:
         """What records say of being single, married or widowed, against each other and the tree."""

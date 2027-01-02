@@ -213,6 +213,7 @@ Setting something back to "Not known" lets the agent look for it again. If you s
 
 - two different dates or places for one birth, baptism, death or burial
 - dates out of order, such as a residence years after a death
+- homes in two different towns on the same day or the next, which often means that two people of one name were mixed up
 - a parent too young, too old or no longer alive when the child was born
 - marriages that do not fit, such as a record that has someone single after they married, or widowed before the husband or wife died
 - relationships that contradict each other

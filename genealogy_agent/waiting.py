@@ -27,7 +27,7 @@ FAR = 999  # steps from the starting person, for someone nothing ties to them
 CLASH = {"facts": "Sources disagree", "order": "Dates out of order", "family": "Ages do not fit",
          "claims": "Different parents", "related": "Relationships clash", "role": "Relationships clash",
          "rejected": "You rejected this", "living": "Living or not", "never": "Not what you entered",
-         "status": "Marriages do not fit"}
+         "status": "Marriages do not fit", "homes": "Two homes at once"}
 SAID = {"birth": "was born", "death": "died", "residence": "lived", "divorce": "was divorced", "military": "served",
         "immigration": "arrived", "naturalization": "became a citizen", "baptism": "was baptized",
         "burial": "was buried"}
