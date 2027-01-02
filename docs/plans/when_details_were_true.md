@@ -69,10 +69,10 @@ none for phase 1. Before phase 2: whether "widowed" should also narrow the searc
 
 ### Phase 2: Marital status over time
 
-- [ ] **2.1** Read it: in `timing.py`, `statuses(db, person_id)` gives what each record says, as record, date and one of `single`, `married`, `widowed`, `divorced`. It uses only records whose person the user approved or linked, which `relatives.identified()` tells. It reads the label "Marital status" and the same words within "Other columns".
-- [ ] **2.2** Find what cannot be: in `conflicts.py`, a new kind `status` with the title "Was <name> married?" for: single after married, widowed or divorced in an earlier record. Married after widowed is a second marriage and no conflict, and neither is a year's difference between two records. Each side names its record. It can be settled only as "both are fine", because no fact is behind it.
-- [ ] **2.3** Use "widowed": where someone with one known husband or wife is widowed in a record, and that one has no date of death, `estimates.py` gives the record's year as the latest for it, with the reason in words. It is shown as an estimate and never stored.
-- [ ] **2.4** Show it on the profile, under "Their life in general": "Widowed by 1930, from the 1930 census".
+- [x] **2.1** Read it: in `timing.py`, `statuses(db, person_id)` gives what each record says, as record, date and one of `single`, `married`, `widowed`, `divorced`. It uses only records whose person the user approved or linked, which `relatives.identified()` tells. It reads the label "Marital status" and the same words within "Other columns".
+- [x] **2.2** Find what cannot be: in `conflicts.py`, a new kind `status` with the title "Was <name> married?" for: single after married, widowed or divorced in an earlier record. Married after widowed is a second marriage and no conflict, and neither is a year's difference between two records. Each side names its record. It can be settled only as "both are fine", because no fact is behind it.
+- [x] **2.3** Use "widowed": where someone with one known husband or wife is widowed in a record, and that one has no date of death, `estimates.py` gives the record's year as the latest for it, with the reason in words. It is shown as an estimate and never stored.
+- [x] **2.4** Show it on the profile, under "Their life in general": "Widowed by 1930, from the 1930 census".
   - Verify, for all: tests with invented families for each rule, and one for each case that is no conflict
 
 ### Phase 3: Two homes at once
@@ -101,3 +101,9 @@ Self-checked against the code, and not independently.
 
 - 2027-01-02: Plan created
 - 2027-01-02: Phase 1 written. Trying it showed that "Na" has two meanings
+- 2027-01-02: Phase 2 written, in `marital.py` and not in `timing.py`, because `timing.py` needs `proposals.py`. Changes from the plan:
+  - A record that has someone single beside their own husband or wife says nothing. A real census index has this slip.
+  - "Widowed" counts only where the one marriage is known to be older than the record, and not in a record of a marriage, which may be of the next one.
+  - Further conflicts: widowed before the other died, and "never married" in the tree against a record.
+  - The user can say that a record is wrong. This is kept among the settled conflicts and can be undone.
+  - "Widowed" narrows the search for the other's death only where the user said that someone was widowed, because only then is it searched for on their account.

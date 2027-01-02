@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from . import fitting, stated
+from . import fitting, marital, stated
 from .conflicts import facts_differ
 from .copies import same
 from .court import CAP, ORDER, PLAIN, RECORDS, VERDICTS, Wanted, read_leads, same_record
@@ -535,6 +535,11 @@ def _spouses(db: Database, person: Known) -> list[Wanted]:
             continue
         low, high = _range(years(p["wed"])[0] or _more(person.birth[0], 16),
                            person.death[1] or _more(person.birth[1], 76))
+        wed = years(p["wed"])[1]
+        if len(married) == 1 and not person.stated & stated.AGAIN and wed:  # a record may say they were by then
+            by = next((s.last for s in marital.found(db).get(person.id, []) if s.status == marital.WIDOWED
+                       and s.record_type != "marriage" and wed < s.first), None)
+            low, high = _range(years(p["wed"])[0], min(high or 9999, by)) if by else (low, high)
         found.append(Wanted("death", "associate", p["given"], p["surname"], low, high, "",
                             f"It would show when {_name(db, person.id)} was widowed."))
     return found

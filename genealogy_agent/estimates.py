@@ -1,4 +1,5 @@
-"""Likely years of birth and death for people without a date, from what is known of their family.
+"""Likely years of birth and death for people without a date, from what is known of their family and from
+a record that has the one they married widowed.
 
 These are never stored, never evidence and never sent to a source or a model. They change as the tree does.
 """
@@ -8,6 +9,7 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass
 
+from . import marital
 from .dates import years
 from .db import Database
 from .deductions import Family
@@ -82,12 +84,21 @@ def find(db: Database, family: Family) -> dict[int, list[Estimate]]:
     def first(person: int, *kinds: str) -> Span:
         return next((dated[person][k][0] for k in kinds if person in dated and dated[person][k]), (None, None))
 
+    said: dict[int, set[str]] = defaultdict(set)
+    for f in db.all("SELECT person_id, type FROM fact WHERE set_aside = 0"):
+        said[f["person_id"]].add(f["type"])
+    widowed: dict[int, tuple[int, marital.Status]] = {}  # who had died by then, and whom that left widowed
+    for person, seen in marital.found(db).items():
+        if person in family.people and (gone := marital.lost(
+                family, person, seen, said[person], lambda child: first(child, "birth", "baptism")[1])):
+            widowed[gone[0]] = person, gone[1]
+
     found: dict[int, list[Estimate]] = {}
     for person in family.people:
         birth, death = first(person, "birth", "baptism"), first(person, "death", "burial")
         mine = [
             None if birth != (None, None) else _birth(family, person, first, dated),
-            None if death != (None, None) else _death(family, person, birth, first, dated)]
+            None if death != (None, None) else _death(family, person, birth, first, dated, widowed.get(person))]
         if mine[1] and maybe_living(db, person):
             mine[1] = None
         if any(mine):
@@ -140,8 +151,11 @@ def _birth(family: Family, person: int, first, dated) -> Estimate | None:
     return found if found and found.low and found.high else None
 
 
-def _death(family: Family, person: int, birth: Span, first, dated) -> Estimate | None:
+def _death(family: Family, person: int, birth: Span, first, dated,
+           left: tuple[int, marital.Status] | None) -> Estimate | None:
     b = _Bounds()
+    if left:
+        b.before(left[1].last, f"{family.name(left[0])}, whom they married, is widowed in {left[1].title}")
     for k in family.children_of(person):
         low, _ = born = first(k["child_id"], "birth", "baptism")
         b.after(_plus(low, -1 if k["role"] == "father" else 0),

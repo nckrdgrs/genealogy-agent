@@ -27,7 +27,7 @@ export function conflictParts(c, finish, whole) {
   };
   const favored = (s) => Boolean(c.advice?.side_id) && c.advice.side_kind === s.kind && c.advice.side_id === s.id;
   const side = (s, n) => h("li", { class: `side-of ${favored(s) && c.pick === "right" ? "favored" : ""}` }, h("div", { class: "question" }, s.text),
-    h("div", { class: "soft small" }, s.kind === "fact" && [s.artifact_id ? h("a", { href: `#/artifacts/item/${s.assetId}` }, s.source || "Record") : s.source || "No source given", s.quote && ` “${s.quote}”`]),
+    h("div", { class: "soft small" }, ["fact", "record"].includes(s.kind) && [s.artifact_id ? h("a", { href: `#/artifacts/item/${s.assetId}` }, s.source || "Record") : s.source || "No source given", s.quote && ` “${s.quote}”`]),
     h("div", {}, favored(s) && h("span", { class: `tag ${c.pick === "right" ? "good" : "warn"}` }, `The agent says: likely ${c.pick}`), " ", !!s.claimed && h("span", { class: "tag warn" }, "Suggested")),
     h("div", { class: "row" }, choose(s, n + 1), s.sibling && act("They are half-siblings", () => settle({ action: "half", kind: s.kind, id: s.id }, "Changed to half-siblings."))));
   const choose = (s, n) => {
@@ -36,7 +36,7 @@ export function conflictParts(c, finish, whole) {
     if (s.case) return whole(`#/case/${s.caseId}`, "Decide on the question");
     if (c.pick === "right") return act("This is right", () => settle({ action: "right", kind: s.kind, id: s.id }, "Settled. The others are set aside."), label);
     if (s.kind === "rejection") return act("It is right after all", () => settle({ action: "wrong", kind: s.kind, id: s.id }, "Accepted."), label);
-    return act("This is wrong", () => settle({ action: "wrong", kind: s.kind, id: s.id }, { fact: "Set aside.", sex: "Corrected.", living: "Marked as no longer living." }[s.kind] || "Removed from the tree."), label);
+    return act("This is wrong", () => settle({ action: "wrong", kind: s.kind, id: s.id }, { fact: "Set aside.", sex: "Corrected.", living: "Marked as no longer living.", record: "Noted. The record stays, but nothing goes by this." }[s.kind] || "Removed from the tree."), label);
   };
   return { sides: h("ul", { class: "sides" }, c.sides.map(side)), others: c.advised && records(c, finish),
     side: h("aside", { class: "panel" }, c.advised && advice(c), h("section", {}, h("h3", {}, "Your decision"),

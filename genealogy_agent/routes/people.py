@@ -7,7 +7,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 
-from .. import conflicts, deductions, families, merging, photos, proposals, relatives, stated, tree
+from .. import conflicts, deductions, families, marital, merging, photos, proposals, relatives, stated, tree
 from ..addresses import PersonPath, PhotoPath
 from ..artifacts import MAX_BYTES
 from ..dates import years
@@ -151,6 +151,8 @@ def routes(ctx: Context) -> APIRouter:
                 "maybe_living": tree.maybe_living(db, pid),
                 "off_limits": tree.off_limits(db, pid),
                 "stated": life_told(pid, facts),
+                "marital": [{"status": x.status, "year": str(x.last), "title": x.title, "artifact_id": x.artifact_id}
+                            for x in marital.found(db).get(pid, [])],
                 "conflicts": [{"title": x.title, "key": x.key if x.pick else "", "case": x.case}
                               for x in review.conflicts("all") if pid in x.people],
                 "relatives": [{**x, "name": person_name(x["person_id"]), "personId": public_id(x["person_id"]),

@@ -214,6 +214,7 @@ Setting something back to "Not known" lets the agent look for it again. If you s
 - two different dates or places for one birth, baptism, death or burial
 - dates out of order, such as a residence years after a death
 - a parent too young, too old or no longer alive when the child was born
+- marriages that do not fit, such as a record that has someone single after they married, or widowed before the husband or wife died
 - relationships that contradict each other
 - suggestions that name different parents, which you decide on the question's page
 
@@ -221,9 +222,11 @@ Say which entry is right or wrong, enter the true date or place, or keep them al
 
 The agent helps with each one, but only you settle it:
 
-- **It says which it believes.** It weighs the sources behind each entry and says which is more likely right, or that it is not sure. This takes one request per conflict, and another when a new record speaks to it. Conflicts over a relationship, a rejected relationship or whether someone is living rest on your own word, so it does not advise on those.
+- **It says which it believes.** It weighs the sources behind each entry and says which is more likely right, or that it is not sure. This takes one request per conflict, and another when a new record speaks to it. Conflicts over a marriage, a relationship, a rejected relationship or whether someone is living rest on your own word, so it does not advise on those.
 - **It looks for the record that would settle it.** A model names the records, and the agent searches for them when it researches that person. Without a model, it looks for a birth or death record around the disputed dates. Records only you can open are prepared under **To look up**.
 - **Records you already hold are checked too.** Any that give the disputed date are listed, and you can go by one of them.
+
+The agent follows **single, married, widowed and divorced** from record to record, and their page lists what each record says. Only records you linked to someone or approved count. One that has someone single beside their own husband or wife contradicts itself, which is common in the indexes of censuses, so it is passed over. Marrying again is no conflict. Where the only person they married is known, “widowed” also tells by when that one had died. That is shown as an estimate, and ends the search for the death in that year. If you say that a record is wrong, it stays, but nothing goes by what it says of this.
 
 **Relationships** lists what must be true if your tree is right: the sister of your father must be your aunt. Say whether each one is right or wrong.
 

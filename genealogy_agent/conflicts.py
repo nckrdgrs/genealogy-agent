@@ -13,7 +13,7 @@ from datetime import date
 from itertools import combinations
 from typing import Any
 
-from . import stated
+from . import marital, stated
 from .dates import parse_date, years
 from .db import Change, Database, now
 from .deductions import Family, decisions, enter, link_side
@@ -134,6 +134,7 @@ class _Search:
             "CASE f.status WHEN 'confirmed' THEN 0 WHEN 'imported' THEN 1 ELSE 2 END, f.id"
         ):
             self.facts[f["person_id"]].append(f)
+        self.marital = marital.found(db)
         self.found: list[Conflict] = []
 
     def run(self) -> list[Conflict]:
@@ -141,6 +142,7 @@ class _Search:
             self._facts(person)
             self._life(person)
             self._stated(person)
+            self._married(person)
             for link in self.family.parents.get(person, {}).values():
                 self._parent(person, link)
         self._recorded()
@@ -242,6 +244,35 @@ class _Search:
                 sides = {(s["kind"], s["id"]): s for s in [_fact_side(f), *against]}
                 self.add("never", f"{kind.text}: is that right for {name}?", "The tree says otherwise.", people,
                          list(sides.values()))
+
+    def _married(self, person: int) -> None:
+        """What records say of being single, married or widowed, against each other and the tree."""
+        seen, family, name = self.marital.get(person, []), self.family, self.family.name(person)
+        title = f"Was {name} ever married?"
+        once = next((s for s in seen if s.status != marital.SINGLE), None)
+        if once and (never := next((f for f in self.facts[person] if f["type"] == "never married"), None)):
+            self.add("status", title, "The tree says never, but a record says otherwise.", [person],
+                     [_fact_side(never), once.side])
+        for single in (s for s in seen if s.status == marital.SINGLE):
+            wed = next((c for c in family.couples.get(person, []) if (y := years(c["date"])[1]) and y < single.first),
+                       None)
+            if once and once.last < single.first:
+                self.add("status", title, f"One record has them {once.status}, and a later one single.", [person],
+                         [once.side, single.side])
+            elif wed:
+                other = wed["b_id"] if wed["a_id"] == person else wed["a_id"]
+                text = f"{name} and {family.name(other)} married, {wed['date']}"
+                self.add("status", title, "A record has them single after their wedding.", [person, other],
+                         [{"kind": "couple", "id": wed["id"], "text": text}, single.side])
+
+        def born(child: int) -> int | None:
+            return years(b["date"])[1] if (b := self._born(child)) else None
+
+        gone = marital.lost(family, person, seen, {f["type"] for f in self.facts[person]}, born)
+        died = self._best(gone[0], "death", "burial") if gone else None
+        if gone and died and (first := span(died["date"])[0]) and first.year > gone[1].last:
+            self.add("status", f"When was {name} widowed?", f"A record has them widowed before {family.name(gone[0])} "
+                     "died.", [person, gone[0]], [_fact_side(died, family.name(gone[0])), gone[1].side])
 
     def _parent(self, child: int, link: Any) -> None:
         parent, role = link["parent_id"], link["role"]
@@ -371,6 +402,11 @@ def settle(db: Database, conflict_key: str, action: str, *, kind: str = "", side
                                 source="Entered by you")
                 _keep(db, c, x, db.one("SELECT * FROM fact WHERE id = ?", made))
                 done = f"Entered “{', '.join(v for v in (day, place) if v)}”"
+            elif action == "wrong" and x.pick == "wrong" and side and side["kind"] == "record":
+                told = f"“{side['text']}” in {side['source']} is wrong"
+                c.insert("settled", key=marital.setting_aside(side["id"]), text=f"{x.title} {told}.",
+                         reason=reason.strip(), created_at=now())
+                done = f"Noted that {told}"
             elif action == "wrong" and x.pick == "wrong":
                 done = _drop(db, c, side)  # type: ignore[arg-type]
             elif action == "half" and side and side.get("sibling"):

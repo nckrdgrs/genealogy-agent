@@ -39,7 +39,7 @@ Every Python module starts with a line that says what it is for. In `genealogy_a
 | Family files and the report | `gedcom.py`, `report.py` |
 | Records and reading them | `artifacts.py`, `inbox.py`, `reading.py`, `extraction.py`, `pasted.py`, `printed.py`, `ocr.py`, `private.py` (who may be living) |
 | Who the parents were | `matching.py`, `court.py`, `proposals.py` |
-| Other questions and contradictions | `questions.py`, `conflicts.py`, `deductions.py`, `estimates.py`, `timing.py` (when details were true) |
+| Other questions and contradictions | `questions.py`, `conflicts.py`, `deductions.py`, `estimates.py`, `timing.py` (when details were true), `marital.py` (single, married or widowed from record to record) |
 | What waits for the user | `waiting.py`, `review.py` |
 | Models, settings, backups, the log | `llm.py`, `settings.py`, `backup.py`, `logs.py` |
 | Tests of the models | `modeltest.py`, `judgetest.py`, `benchmark.py`, `scorecard.py` |
