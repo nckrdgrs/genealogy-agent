@@ -19,7 +19,7 @@ from .names import full
 from .proposals import DecisionError, filed_under, record_facts
 from .tree import Known, known, maybe_living
 
-ADVISED = {"facts", "order", "family"}  # the others rest on your own word, so there are no sources to weigh
+ADVISED = {"facts", "order", "family", "homes"}  # the others rest on your own word, so there are no sources to weigh
 AT_ONCE = 200  # readings compared in one step
 
 SYSTEM = """You are the judge in a court of genealogy. Entries in a family tree contradict each other, and you advise \
