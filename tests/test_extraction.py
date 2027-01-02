@@ -353,16 +353,31 @@ def test_details_become_facts_of_the_people_in_a_claim(world: World) -> None:
 @pytest.mark.parametrize(("detail", "fact"), [
     ({"type": "residence", "value": "Mill Road", "date": "1900"}, ("residence", "1900", "Mill Road", "")),
     ({"type": "occupation", "value": "cooper"}, ("occupation", "1910", "", "cooper")),
-    ({"type": "military", "value": "5th Ohio Infantry"}, ("military", "", "", "5th Ohio Infantry")),
-    ({"type": "military", "value": "No. 5 Battery"}, ("military", "", "", "No. 5 Battery")),
-    ({"type": "military", "value": "N Company"}, ("military", "", "", "N Company")),
-    ({"type": "military", "label": "Veteran", "value": "Yes"}, ("military", "", "", "Veteran: yes")),
+    ({"type": "military", "value": "5th Ohio Infantry"}, ("military", "bef 1911", "", "5th Ohio Infantry")),
+    ({"type": "military", "value": "No. 5 Battery"}, ("military", "bef 1911", "", "No. 5 Battery")),
+    ({"type": "military", "value": "N Company"}, ("military", "bef 1911", "", "N Company")),
+    ({"type": "military", "label": "Veteran", "value": "Yes"}, ("military", "bef 1911", "", "Veteran: yes")),
     *(({"type": "military", "label": "Veteran", "value": x, "date": "1910", "place": "Ohio"}, None) for x in (
         "No", "no.", "N", "None", "Not a veteran", "Never served", "Unknown", "No, World War II", "Not stated")),
     ({"type": "naturalization", "label": "Citizen", "value": "No"}, None),
+    *(({"type": "naturalization", "value": x}, None) for x in ("Al", "Alien", "PA", "First papers", "Native-born")),
+    ({"type": "naturalization", "value": "Na"}, ("naturalization", "bef 1911", "", "Na")),
+    ({"type": "immigration", "label": "Immigration year", "value": "1888"}, ("immigration", "1888", "", "")),
+    ({"type": "immigration", "value": "abt 1888", "place": "New York"}, ("immigration", "abt 1888", "New York", "")),
+    ({"type": "immigration", "value": "SS Example", "date": "1888"}, ("immigration", "1888", "", "SS Example")),
+    ({"type": "military", "value": "1862-1865"}, ("military", "1862-1865", "", "")),
+    ({"type": "probate", "value": "Book 12"}, ("probate", "", "", "Book 12")),
     ({"type": "burial", "label": "Burial"}, None), ({"type": "health", "value": "typhoid"}, None)])
 def test_which_details_are_facts(detail: dict[str, str], fact: Any) -> None:
-    assert proposals.as_fact({"label": "", "value": "", "date": "", "place": "", **detail}, "1910") == fact
+    assert proposals.as_fact({"label": "", "value": "", "date": "", "place": "", **detail}, "1910", "death") == fact
+
+
+@pytest.mark.parametrize(("made", "kind", "date"), [
+    ("6 April 1950", "census", "bef 6 April 1950"), ("1950", "census", "bef 1951"),
+    ("abt 1950", "obituary", "bef 1953"), ("", "census", ""), ("1863", "military", "")])
+def test_what_a_record_looks_back_on_happened_before_it(made: str, kind: str, date: str) -> None:
+    detail = {"type": "military", "label": "Unit", "value": "5th Ohio Infantry", "date": "", "place": ""}
+    assert proposals.as_fact(detail, made, kind) == ("military", date, "", "5th Ohio Infantry")
 
 
 def test_a_review_of_the_case_hears_the_other_details(world: World) -> None:

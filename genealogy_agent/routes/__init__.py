@@ -155,7 +155,8 @@ class Context:
                 pid = self.add_person(c, body.person, rp["title"], rid)
                 relatives.keep_name(c, pid, body.person.given.strip(), body.person.surname.strip(), rp)
                 for kind, date, place, value in (*proposals.record_facts(rp, rp),
-                                                 *proposals.detail_facts(self.db, rid, rp["record_date"])):
+                                                 *proposals.detail_facts(
+                                                     self.db, rid, rp["record_date"], rp["record_type"])):
                     if kind not in ("birth", "death"):  # those two were on the form
                         c.insert("fact", person_id=pid, type=kind, date=date, place=place, value=value,
                                  source=rp["title"], status="confirmed", record_person_id=rid)

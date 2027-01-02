@@ -10,6 +10,7 @@ from typing import Any
 from . import court, fitting
 from .copies import same
 from .court import ORDER, Wanted, assess, lacking, same_record
+from .dates import day, parse_date, years
 from .db import Change, Database, now
 from .matching import Match, agrees, birth_years, parent_name
 from .names import fold, full, words
@@ -660,11 +661,11 @@ def record_facts(rp: Any, row: Any) -> list[tuple[str, str, str, str]]:
     return [f for f in facts if any(f[1:])]
 
 
-def detail_facts(db: Database, rp_id: int, record_date: str) -> list[tuple[str, str, str, str]]:
+def detail_facts(db: Database, rp_id: int, record_date: str, record_type: str) -> list[tuple[str, str, str, str]]:
     """The other details a record gives about someone, where they are a kind of fact. Only what its words bear out."""
     facts = []
     for d in db.all("SELECT * FROM record_detail WHERE record_person_id = ? AND quote_ok = 1 ORDER BY id", rp_id):
-        if fact := as_fact(d, record_date):
+        if fact := as_fact(d, record_date, record_type):
             facts.append(fact)
     return facts
 
@@ -674,19 +675,48 @@ _DENIED = re.compile(r"(no|n|none|nil|n/?a|unknown|no[,;:(].*|no (military )?(se
                      r"|did not serve|(is |was )?not? (a )?veteran"
                      r"|not (stated|given|known|recorded|reported|applicable))\W*", re.I)
 _AGREED = re.compile(r"(yes|y)\W*", re.I)
+# How a census marks someone who has not become a citizen, or who was one from birth.
+_NO_CITIZEN = re.compile(r"(al(ien)?|pa(pers)?|(has |having )?first papers|not naturali[sz]ed|native([ -]born)?"
+                         r"|am\.? ?cit|american citizen born abroad)\W*", re.I)
+LOOKED_BACK_ON = ("military", "immigration", "naturalization", "divorce")  # what other records often only mention
+EARLIEST = 1500
 
 
-def as_fact(d: Any, record_date: str) -> tuple[str, str, str, str] | None:
+def _as_date(value: str) -> bool:
+    """Whether a detail is nothing but a date, such as the 1925 beside "Immigration year"."""
+    try:
+        found = parse_date(value)
+    except ValueError:
+        return False
+    first = found.start_year or found.end_year
+    return bool(first and first >= EARLIEST)
+
+
+def known_by(record_date: str) -> str:
+    """The time before which something had happened that a record of this date looks back on."""
+    if day(record_date):
+        return f"bef {record_date}"
+    last = years(record_date)[1]
+    return f"bef {last + 1}" if last else ""
+
+
+def as_fact(d: Any, record_date: str, record_type: str) -> tuple[str, str, str, str] | None:
     """A detail as kind, date, place and detail of a fact, or None if it is not one.
 
     A "No" says that something did not happen, so it is no fact about when or where it did. A "Yes" tells nothing
-    without what was asked, so that is given instead.
+    without what was asked, so that is given instead. The date is the one the record gives for the event, or else
+    "before" the record, unless that is from the event itself.
     """
-    if d["type"] not in FACTS or _DENIED.fullmatch(d["value"].strip()):
+    citizen = d["type"] == "naturalization" and fold(d["value"]) == "na"  # naturalized, and not "not applicable"
+    if d["type"] not in FACTS or _DENIED.fullmatch(d["value"].strip()) and not citizen:
         return None
     date, place, value = d["date"], d["place"], d["value"]
     if _AGREED.fullmatch(value.strip()):
         value = f"{d['label']}: yes" if d["label"] else ""
+    if d["type"] == "naturalization" and _NO_CITIZEN.fullmatch(value.strip()):
+        return None
+    if not date and d["type"] not in ("residence", "occupation") and _as_date(value):
+        date, value = value.strip(), ""
     if d["type"] == "residence" and not place:
         place, value = value, ""
     if d["type"] == "occupation":
@@ -695,6 +725,8 @@ def as_fact(d: Any, record_date: str) -> tuple[str, str, str, str] | None:
         value = ""
     elif d["type"] not in ("residence", "occupation") and value in (date, place):
         value = ""
+    if not date and (place or value) and d["type"] in LOOKED_BACK_ON and record_type != d["type"]:
+        date = known_by(record_date)
     return (d["type"], date, place, value) if date or place or value else None
 
 
@@ -703,7 +735,8 @@ def _add_facts(db: Database, c: Change, person_id: int, row: Any, rp_id: int, pr
     have = {(f["type"], fold(f["date"]), fold(f["place"]), fold(f["value"]))
             for f in db.all("SELECT * FROM fact WHERE person_id = ?", person_id)}
     added = False
-    for kind, date, place, value in record_facts(rp, row) + detail_facts(db, rp_id, row["record_date"]):
+    for kind, date, place, value in record_facts(rp, row) + detail_facts(
+            db, rp_id, row["record_date"], row["record_type"]):
         if (kind, fold(date), fold(place), fold(value)) in have:
             continue
         c.insert("fact", person_id=person_id, type=kind, date=date, place=place, value=value,

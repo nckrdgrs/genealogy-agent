@@ -267,6 +267,8 @@ The lists can be put in order (easiest first, closest family first, or by name) 
 
 A “No” in a record, such as “Veteran: No”, is kept with the record but is never taken as a sign that something happened.
 
+A record often only looks back on something, as when the 1950 census has “Veteran: yes”. That is dated “before” the record, and a year the record gives for the event, such as the year of immigration, is its date. Facts that older versions took from records without a date were given one when you updated. History shows that as one step, which you can undo.
+
 The highlight sits on the page itself for a PDF that holds text. For a picture of a record, the words read from it are shown above it and highlighted there.
 
 ## Models
