@@ -69,6 +69,7 @@ function facts(p) {
         const x = choice.get(f.type);
         return h("li", { class: "row between nowrap" }, h("div", {}, h("strong", {}, x.text), h("div", { class: "soft small" }, x.effect)), act("Remove", () => change(() => api("fact/" + f.id, { method: "DELETE" }), "Removed."), { class: "link quiet", "aria-label": `Remove: ${x.text}` }));
       })) : h("p", { class: "soft" }, "Say what you know, such as that they never married, married again or left a will. The agent looks for what fits and skips what does not."),
+      p.marital.length ? h("p", { class: "gap" }, h("strong", {}, "In the records: "), p.marital.map((x, n) => [n ? ", " : "", `${x.status} in `, h("a", { href: `#/artifacts/item/${x.assetId}`, title: x.title }, x.year)]), ".") : null,
       aside.length ? h("details", { class: "gap" }, h("summary", {}, `Set aside (${aside.length})`), h("p", { class: "soft small gap-small" }, "Kept with their source, but nothing goes by them."), h("ul", { class: "list" }, aside.map((f) => h("li", { class: "row between" },
         h("div", { class: "soft" }, h("strong", {}, choice.get(f.type)?.text || event(f.type)[1]), " ", said(f.date, f.value, f.place), h("div", { class: "small" }, from(f))),
         h("div", { class: "row" }, act("Use again", () => change(() => api("fact/" + f.id, { method: "PATCH", json: { set_aside: false } }), "Used again."), { class: "link" }), act("Remove", () => change(() => api("fact/" + f.id, { method: "DELETE" }), "Removed."), { class: "link quiet" })))))) : null),
