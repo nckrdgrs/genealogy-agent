@@ -29,7 +29,7 @@ export async function deck(name = "all", key = "") {
   const { left, right, lead = x.summary } = await SHOWN[x.kind](x, finish);
   const before = previous(key);
   box.append(bar(before && act("Previous", () => { location.hash = address(name, before); }, { key: "p" }), act("Skip", () => skip(key), { key: "s" })),
-    h("header", { class: "deck-top" }, h("h1", {}, x.title), h("div", { class: "row deck-about" }, h("a", { href: `#/person/${x.person.personId}` }, x.person.name), x.person.life && h("span", { class: "soft" }, x.person.life), level(x)), lead && h("p", { class: "lead" }, lead)),
+    h("header", { class: "deck-top" }, h("h1", {}, x.title), h("div", { class: "row deck-about" }, h("a", { href: `#/person/${x.person.personId}` }, x.person.name), x.person.life && h("span", { class: "soft" }, x.person.life), level(x)), lead && (x.parts?.length ? h("dl", { class: "lead parts" }, x.parts.map(([label, text]) => h("div", {}, h("dt", {}, label), h("dd", {}, text)))) : h("p", { class: "lead" }, lead))),
     h("div", { class: `deck-body ${left ? "" : "alone"}` }, left && h("div", { class: "deck-left" }, left), right));
   return [box];
 }
@@ -67,7 +67,7 @@ async function answer(x, finish) {
   const p = await api("questions/" + x.person.personId), q = p.questions.find((y) => y.kind === x.question), a = q?.answers.find((y) => y.id === x.answer);
   if (!a) throw new Error("This has changed since the list was made. Go back and open it again.");
   return {
-    left: viewer(a.findings.map((f) => ({ assetId: f.assetId, title: f.title, quotes: [f.quote || p.name] }))),
+    left: viewer(a.findings.map((f) => ({ assetId: f.assetId, title: f.title, quotes: [f.quote || p.name, f.words] }))),
     right: h("aside", { class: "panel" }, notes(a.differs.length ? [`The tree has something else: ${a.differs.join("; ")}. If you approve this, both are kept until you choose between them under Conflicts.`] : []),
       h("section", { class: "stack decide" }, h("h3", {}, "Your decision"), a.person && !a.person.surname && a.relation === "spouse_of" ? h("p", { class: "soft small" }, "The record gives her married name, so her surname at birth is left empty.") : null, answerButtons(p, q, a, finish, true)),
       changes(x.lines),

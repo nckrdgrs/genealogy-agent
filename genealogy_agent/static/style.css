@@ -481,6 +481,10 @@ kbd { min-width: 1.35em; padding: 0 .35em; border: 1px solid currentColor; borde
 .deck-about { margin-top: .5rem; gap: .3rem 1rem; }
 .lead { max-width: 85ch; margin: .7rem 0 0; font-size: 1.1rem; line-height: 1.5; }
 .top + .lead { margin: 0 0 1.4rem; }
+.parts > div { display: grid; grid-template-columns: 13.5rem minmax(0, 1fr); gap: .1rem .6rem; padding: .25rem 0; }
+.parts dt { color: var(--soft); }
+.parts dd { margin: 0; }
+@media (max-width: 700px) { .parts > div { grid-template-columns: 1fr; } }
 .deck-body { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 1.6rem; align-items: start; }
 .deck-body.alone { grid-template-columns: minmax(0, 860px); }
 .deck-left > * + * { margin-top: 1.4rem; }

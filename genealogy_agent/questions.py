@@ -23,7 +23,7 @@ from .dates import years
 from .db import Database, now
 from .matching import compare
 from .names import full, same_name
-from .proposals import DecisionError, detail_facts, filed_under, moot, record_facts
+from .proposals import DecisionError, as_fact, detail_facts, filed_under, moot, record_facts
 from .reading import on_page
 from .relatives import relatives
 from .tree import LIVING_SPAN, Known, known, maybe_living, members, off_limits, slots, told_kin
@@ -103,6 +103,7 @@ class Finding:
     value: str = ""
     name: tuple[str, str] = ("", "")
     quote: str = ""
+    words: str = ""  # the line that gives the answer, where that is not the one that names them
     stated: bool = True
     note: str = ""  # how the record shows it, when it does not say so outright
     relation: str = ""  # what the person named is to them, for the questions answered by a person
@@ -293,9 +294,11 @@ def _is_child(db: Database, r: Any) -> bool:
 def _dates(db: Database, kind: str, seen: list[Any]) -> list[Finding]:
     found = []
     for r in seen:
-        told = record_facts(r, r)
+        told, words = record_facts(r, r), {}
         if kind not in ("birth", "death", "residence"):
             told = detail_facts(db, r["id"], r["record_date"])
+            words = {as_fact(d, r["record_date"]): d["quote"] for d in db.all(
+                "SELECT * FROM record_detail WHERE record_person_id = ? AND quote_ok = 1", r["id"])}
             # These records are dated by the event itself, but name more people than the one it happened to.
             theirs = kind == "divorce" and not _is_child(db, r) or kind == "baptism" and (
                 _is_child(db, r) or _is_subject(r))
@@ -305,7 +308,7 @@ def _dates(db: Database, kind: str, seen: list[Any]) -> list[Finding]:
             if said == kind:
                 rough = kind == "birth" and not on_page(r, "birth_date") and bool(date)
                 found.append(_finding(r, r, text=_said(kind, date, place, value), date=date, place=place,
-                                      value=value, quote=r["quote"],
+                                      value=value, quote=r["quote"], words=words.get((said, date, place, value), ""),
                                       stated=not rough, note=f"Worked out from the age “{r['age']}”." if rough else ""))
     return found
 

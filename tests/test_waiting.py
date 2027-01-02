@@ -10,9 +10,10 @@ from conftest import World, certificate
 from numbers_client import TestClient
 from test_app import client, inside, start, work  # noqa: F401
 from test_questions import JUSTIFIED, death_notice, family_census
+from test_stated import say
 
-from genealogy_agent import waiting
-from genealogy_agent.waiting import compared, matching, record_name
+from genealogy_agent import questions, waiting
+from genealogy_agent.waiting import compared, in_parts, matching, record_name
 
 HERE = Path(__file__).parent
 
@@ -58,8 +59,39 @@ def test_records_and_matches_are_told_in_plain_words() -> None:
     assert record_name("census", "1 Apr 1950", "x") == "The 1950 census"
     assert record_name("death", "", "x") == "The death record"
     assert record_name("other", "1900", "Old page") == "“Old page”"
-    assert matching(["Birth year fits: a.", "The place fits: Ohio."], []) == "The name, birth year and place match."
-    assert matching([], ["Birth year is 4 years off: a."]) == "Only the name matches. Birth year is 4 years off: a."
+    assert matching(["Birth year fits: a.", "The place fits: Ohio."]) == "The name, birth year and place match."
+    summary, parts = in_parts("The 1850 census says so.", [], ["Birth year is 4 years off: a."])
+    assert summary == ("The 1850 census says so. Checked against your tree: only the name matches. "
+                       "Against it: Birth year is 4 years off: a.")
+    assert parts == [("The record says", "The 1850 census says so."),
+                     ("Checked against your tree", "Only the name matches."),
+                     ("What speaks against it", "Birth year is 4 years off: a.")]
+    assert in_parts("So.", [waiting.LINKED], [])[1][1] == ("Whose record it is", waiting.LINKED)
+
+
+@pytest.mark.parametrize(("value", "title"), [
+    ("No", None), ("5th Ohio Infantry", "Did Thomas Hawthorne serve, recorded as “5th Ohio Infantry”?")])
+def test_a_no_in_a_record_is_not_taken_for_service(world: World, value: str, title: str | None) -> None:
+    child = world.person("Thomas", "Hawthorne", "M", "12 Mar 1842", "Millbrook, Ohio", death="1910", root=True)
+    say(world, child, "served")  # only then is it asked at all
+    # Without parents, because what a suggestion of parents would add is asked there and not here.
+    world.record(f"CENSUS 1880\nThomas Hawthorne, aged 38, Millbrook, Ohio\nVeteran: {value}", {
+        "record_type": "census", "record_date": "1880", "record_place": "Millbrook, Ohio", "relations": [],
+        "people": [{"id": "p1", "given": "Thomas", "surname": "Hawthorne", "sex": "M", "age": "38",
+                    "quote": "Thomas Hawthorne, aged 38, Millbrook, Ohio"}],
+        "details": [{"about": "p1", "type": "military", "label": "Veteran", "value": value,
+                     "quote": f"Veteran: {value}"}]})
+    world.run()
+    found = [x for x in waiting.Waiting(world.db, world.agent.review).answers({child: questions.of(world.db, child)})
+             if "serve" in x.title]
+    assert [x.title for x in found] == ([title] if title else [])
+    [detail] = world.db.all("SELECT value FROM record_detail WHERE type = 'military'")
+    assert detail["value"] == value  # the record keeps what it says
+    if title:
+        [q] = [q for q in questions.of(world.db, child) if q.kind == "military"]
+        assert q.answers[0].findings[0].words == f"Veteran: {value}"  # the line to highlight
+        assert found[0].parts[0][1] == (
+            "The 1880 census says Thomas Hawthorne served, recorded as “5th Ohio Infantry”.")
 
 
 @pytest.mark.parametrize(("date", "told"), [
@@ -76,7 +108,9 @@ def test_a_suggestion_says_what_the_record_shows_and_waits_for_the_agent(inside:
     [x] = items(inside, "?page=cases")
     assert x["title"] == "Were Nathaniel Hawthorne and Hannah Pell the parents of Thomas Hawthorne?"
     assert x["summary"].startswith("The 1910 death record names Nathaniel Hawthorne as the father and Hannah Pell as "
-                                   "the mother. The name, birth year, year of death and place match.")
+                                   "the mother. Checked against your tree: the name, birth year, year of death and "
+                                   "place match.")
+    assert [label for label, _ in x["parts"]] == ["The record says", "Checked against your tree"]
     assert x["person"]["id"] == child and x["distance"] == 0
     assert (x["level"], x["why"], x["quick"]) == ("likely", "No model has weighed it", False)
     told = {line["label"]: line["says"] for line in x["lines"]}
@@ -109,8 +143,8 @@ def test_answers_are_one_decision_each_and_can_be_approved_together(inside: Test
     work(inside)
     found = {x["title"]: x for x in items(inside, "?page=cases")}
     home = found["Did Nathaniel Hawthorne live in Millbrook, Ohio in 1850?"]
-    assert home["summary"].startswith("The 1850 census says Nathaniel Hawthorne lived in Millbrook, Ohio in 1850. The "
-                                      "name")
+    assert home["summary"].startswith("The 1850 census says Nathaniel Hawthorne lived in Millbrook, Ohio in 1850. "
+                                      "Checked against your tree: the name")
     assert home["href"].endswith("/residence") and home["lines"][0]["says"] == "New"
     assert inside.get("/api/home").json()["waiting"]["answers"] == len(found)
 

@@ -354,6 +354,12 @@ def test_details_become_facts_of_the_people_in_a_claim(world: World) -> None:
     ({"type": "residence", "value": "Mill Road", "date": "1900"}, ("residence", "1900", "Mill Road", "")),
     ({"type": "occupation", "value": "cooper"}, ("occupation", "1910", "", "cooper")),
     ({"type": "military", "value": "5th Ohio Infantry"}, ("military", "", "", "5th Ohio Infantry")),
+    ({"type": "military", "value": "No. 5 Battery"}, ("military", "", "", "No. 5 Battery")),
+    ({"type": "military", "value": "N Company"}, ("military", "", "", "N Company")),
+    ({"type": "military", "label": "Veteran", "value": "Yes"}, ("military", "", "", "Veteran: yes")),
+    *(({"type": "military", "label": "Veteran", "value": x, "date": "1910", "place": "Ohio"}, None) for x in (
+        "No", "no.", "N", "None", "Not a veteran", "Never served", "Unknown", "No, World War II", "Not stated")),
+    ({"type": "naturalization", "label": "Citizen", "value": "No"}, None),
     ({"type": "burial", "label": "Burial"}, None), ({"type": "health", "value": "typhoid"}, None)])
 def test_which_details_are_facts(detail: dict[str, str], fact: Any) -> None:
     assert proposals.as_fact({"label": "", "value": "", "date": "", "place": "", **detail}, "1910") == fact

@@ -245,7 +245,7 @@ Nothing enters your tree until you approve it. **Review** opens on **For you**, 
 
 Beside the list is what the agent is doing by itself. If it is paused or held up until you do something, that stands at the top. **With the agent** has the rest: who is stuck without your help, who is being researched, and the next searches.
 
-**Start with the first**, or **Review one at a time** on Home and above each list, shows one decision per screen: a sentence that sums it up, the record with the matching words highlighted, and only the details that are new or different. What already matches, the reasoning and the research notes are folded away. After each decision the next one opens. To take a decision back, press **Undo** in the message that follows it, or go to **Agent, History** later.
+**Start with the first**, or **Review one at a time** on Home and above each list, shows one decision per screen: what the record says, how it compares with your tree, the record with the matching words highlighted, and only the details that are new or different. What already matches, the reasoning and the research notes are folded away. After each decision the next one opens. To take a decision back, press **Undo** in the message that follows it, or go to **Agent, History** later.
 
 | Key | What it does |
 |---|---|
@@ -264,6 +264,8 @@ Each item says how sure the agent is, and why in a few words:
 - **Disagrees:** sources, or your tree, say something else. Open it and compare.
 
 The lists can be put in order (easiest first, closest family first, or by name) and cut down to one label, such as only what disagrees. **By person**, on For you, puts everything that needs you about someone on one card.
+
+A “No” in a record, such as “Veteran: No”, is kept with the record but is never taken as a sign that something happened.
 
 The highlight sits on the page itself for a PDF that holds text. For a picture of a record, the words read from it are shown above it and highlighted there.
 
